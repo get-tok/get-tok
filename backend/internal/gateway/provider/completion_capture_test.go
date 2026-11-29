@@ -307,3 +307,100 @@ func TestVideoUsageKeepsOneDiagnosticID(t *testing.T) {
 		require.NotEqual(t, "upstream", alias.Kind, "usage must not add an unclassified truncated alias")
 	}
 }
+
+// TestCaptureMessages_GeminiThinkingLevel captures a native Gemini result and
+// request body carrying thinkingLevel in camelCase and snake_case. Both
+// RequestedReasoningEffort and executed ReasoningEffort must survive snapshot
+// capture independently of subsequent source mutations.
+func TestCaptureMessages_GeminiThinkingLevel(t *testing.T) {
+	tests := []struct {
+		name      string // scenario label for diagnostics
+		body      string // native Gemini request payload
+		executed  string // executed effort attached by native forwarding
+		wantReq   string // expected canonical requested effort
+		wantFinal string // expected recorded effort
+	}{
+		{
+			name:      "camelCase HIGH",
+			body:      `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`,
+			executed:  "high",
+			wantReq:   "high",
+			wantFinal: "high",
+		},
+		{
+			name:      "snake_case MINIMAL keeps requested only",
+			body:      `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generation_config":{"thinking_config":{"thinking_level":"MINIMAL"}}}`,
+			executed:  "",
+			wantReq:   "minimal",
+			wantFinal: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var finalEffort *string
+			if tc.executed != "" {
+				v := tc.executed
+				finalEffort = &v
+			}
+			body := []byte(tc.body)
+			res := &forward.MessagesResult{
+				RequestID:       "req-gemini-1",
+				Model:           "gemini-4-hydrogen",
+				UpstreamModel:   "gemini-4-hydrogen",
+				ReasoningEffort: finalEffort,
+			}
+			out := CaptureMessages(context.Background(), &MessagesCapture{
+				Result:      res,
+				RequestBody: body,
+			})
+			require.NotNil(t, out)
+			require.NotNil(t, out.RequestedReasoningEffort)
+			require.Equal(t, tc.wantReq, *out.RequestedReasoningEffort)
+			if tc.wantFinal == "" {
+				require.Nil(t, out.Result.ReasoningEffort)
+			} else {
+				require.NotNil(t, out.Result.ReasoningEffort)
+				require.Equal(t, tc.wantFinal, *out.Result.ReasoningEffort)
+			}
+		})
+	}
+}
+
+// TestCompletionCapturePropagatesContextProtocolConversion verifies that
+// CaptureMessages and CaptureOpenAI extract staged attempt ProtocolConversion
+// diagnostics from ctx when absent on Result and attach them to matched attempts.
+func TestCompletionCapturePropagatesContextProtocolConversion(t *testing.T) {
+	var latest telemetry.RequestRecord
+	ctx := context.WithValue(context.Background(), telemetry.RequestID, "req-conv-capture")
+	ctx = telemetry.WithRequestCapture(ctx, telemetry.RequestRecord{
+		RequestID: "req-conv-capture",
+		State:     "running",
+	}, func(r telemetry.RequestRecord) {
+		latest = r
+	})
+	target := &providercore.Record{ID: 77, Platform: capability.PlatformOpenAI}
+	ctx = telemetry.WithRequestProvider(ctx, target.ID, "X-Request-ID")
+	telemetry.ObserveProtocolConversion(ctx, telemetry.NewProtocolConversion(
+		telemetry.ConversionModeNativeReplay,
+		"openai_responses",
+		"openai_responses",
+		"openai",
+		"openai",
+		map[string]int{"replay_token_dropped": 1},
+	))
+
+	out := CaptureOpenAI(ctx, &OpenAICapture{
+		Provider: target,
+		Result: &forward.OpenAIResult{
+			RequestID: "up-77",
+			Model:     "gpt-5.4",
+		},
+	})
+	require.NotNil(t, out)
+	require.NotNil(t, out.Result.ProtocolConversion)
+	require.Equal(t, telemetry.ConversionModeNativeReplay, out.Result.ProtocolConversion.Mode)
+	require.Equal(t, 1, out.Result.ProtocolConversion.LossCounts["replay_token_dropped"])
+	require.Len(t, latest.Attempts, 1)
+	require.Equal(t, out.Result.ProtocolConversion, latest.Attempts[0].ProtocolConversion)
+}

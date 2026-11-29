@@ -17,9 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	protocolbridge "github.com/TokenFlux/TokenRouter/internal/protocol/bridge"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -31,19 +28,18 @@ import (
 
 // openai_messages_execution_ports.go binds Messages and Chat conversion
 // runners to request preparation and response services.
-// Messages conversion needs cache and continuation identities that follow the
-// selected provider and downstream key across turns. The adapter binds those
-// identities to the same HTTP request used for model and error observation,
-// while the shared Messages runner owns conversion, response resources and
-// recovery ordering.
+// Messages conversion needs prompt-cache and turn-state identities that follow
+// the selected provider and downstream key across turns. The adapter binds
+// those identities to the same HTTP request used for model and error
+// observation, while the shared Messages runner owns conversion, response
+// resources and recovery ordering.
 //
-// The process-local continuation store can retain response ID, opaque turn
-// state and a disablement decision under one deadline; its merged updates need
-// caller coordination for the same key. Digest history is cloned with specific
-// shallow-copy rules before model conversion. Fresh adapter transport state
-// belongs to one attempt, but the services and session stores are shared
-// across calls. These distinctions keep body rewrites, stored history and
-// observed output attached to their intended request.
+// The process-local turn-state store retains opaque Codex turn state under a
+// TTL deadline keyed by provider, API Key and prompt identity. Digest history
+// is published through AnthropicPromptCache with ordered prefix replacement.
+// Fresh adapter transport state belongs to one attempt, while the services and
+// session stores are shared across calls so body rewrites, stored cache keys
+// and observed output stay attached to their intended request.
 
 // OpenAICompatMessagesBridgeContextKey identifies the enabled request hint consumed by
 // Codex compatibility handling after Messages input has been converted into Responses.
@@ -113,13 +109,12 @@ func IsOpenAICompatMessagesBridgeContext(c *gin.Context) bool {
 // Prepare resolves this attempt's provider and resets model, endpoint and
 // reverse-tool observations before preparing identity. It replaces provider
 // state on successful route resolution even if later identity preparation
-// fails. The returned profile carries credential and continuation
-// capabilities.
+// fails. The returned profile carries platform, credential and shadow state.
 //
 // Native Anthropic and adaptive protocol routes choose NativeMessages
 // dispatch, while raw-Chat model policy or a resolved other-platform Chat preference
 // selects Chat conversion. The remaining route uses Responses conversion.
-// These routing hints describe one selected provider; RunMessages owns the
+// These routing hints describe one selected provider; RunConvertedResponses owns the
 // subsequent exchange and the outer text loop owns provider switching.
 func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (openaiexecution.MessagesProfile, openaiexecution.Dispatch, error) {
 	provider, err := gatewayprovider.ProviderForProtocolAttempt(ctx, p.provider)
@@ -136,7 +131,7 @@ func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (openaiexe
 	if _, err := PrepareCodexIdentity(ctx, p.c, p.s.Requests.Providers, provider); err != nil {
 		return openaiexecution.MessagesProfile{}, openaiexecution.DispatchResponses, err
 	}
-	profile := openaiexecution.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth(), Shadow: provider.View().IsShadow(), ContinuationSupported: providercore.ResolveResponsesContinuationSupported(provider.Record.Extra)}
+	profile := openaiexecution.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth(), Shadow: provider.View().IsShadow()}
 	route := openaiexecution.DispatchResponses
 	if gatewayprovider.ExecutionProtocolTarget(provider).IsAnthropicProtocol() || gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol() {
 		route = openaiexecution.DispatchAnthropic
@@ -204,7 +199,7 @@ func (p *openAIMessagesExecutionAdapter) ClaudeSession(body []byte) string {
 
 // FindDigestKey searches the shared prompt cache by provider, key ID and
 // digest chain. A missing provider supplies ID zero to the cache; the returned
-// key and matched chain guide later history binding in RunMessages.
+// key and matched chain guide later history binding in RunConvertedResponses.
 func (p *openAIMessagesExecutionAdapter) FindDigestKey(key int64, chain string) (string, string) {
 	var id int64
 	if p.provider != nil {
@@ -213,50 +208,9 @@ func (p *openAIMessagesExecutionAdapter) FindDigestKey(key int64, chain string) 
 	return p.s.PromptCache.Find(id, key, chain)
 }
 
-// ContinuationEnabled delegates automatic continuation admission using
-// provider credentials, saved capability and model.
-func (p *openAIMessagesExecutionAdapter) ContinuationEnabled(model string) bool {
-	return gatewayprovider.CompatContinuationEnabled(p.provider, model)
-}
-
-// ResponseID reads saved continuation for this provider/key/prompt identity
-// from process-local state. The store can expire or remove unusable bindings
-// during lookup; callers coordinate same-session access when retaining merged
-// state across concurrent updates matters.
-func (p *openAIMessagesExecutionAdapter) ResponseID(ctx context.Context, key string) string {
-	return p.s.Continuation.Response(compatResponseKey(p.c, p.provider, key))
-}
-
-// ContinuationDisabled reads the process-local unsupported-continuation
-// decision for the shared session key. Missing or expired evidence permits
-// ordinary policy handling, and callers coordinate same-session updates
-// because store lookup and cleanup are separate operations.
-func (p *openAIMessagesExecutionAdapter) ContinuationDisabled(ctx context.Context, key string) bool {
-	return p.s.Continuation.Disabled(compatResponseKey(p.c, p.provider, key))
-}
-
-// Convert resolves model capabilities and converts Anthropic input to
-// Responses using their options. Successful resolution updates
-// provider.Capabilities before request serialization; later serialization or
-// conversion errors can leave that request-local capability publication
-// visible.
-func (p *openAIMessagesExecutionAdapter) Convert(r *protocolanthropic.AnthropicRequest) (*protocolopenai.ResponsesRequest, error) {
-	result, err := p.modelResolution(r.Model, r, "openai_responses")
-	if err != nil {
-		return nil, err
-	}
-	return protocolbridge.AnthropicToResponses(r, gatewayprovider.ModelConversionOptions(result))
-}
-
 // BetaFast reports whether the inbound Anthropic beta list contains fast mode.
 func (p *openAIMessagesExecutionAdapter) BetaFast() bool {
 	return claude.ContainsBetaToken(p.c.GetHeader("anthropic-beta"), claude.BetaFastMode)
-}
-
-// MessagesEffort delegates model-sensitive effort selection using the
-// Anthropic request and resolved attributes.
-func (p *openAIMessagesExecutionAdapter) MessagesEffort(r *protocolanthropic.AnthropicRequest, model, effort string) string {
-	return gatewayprovider.OpenAICompatAnthropicReasoningEffort(r, model, effort, gatewayprovider.ExecutionModelAttributes(p.provider, model))
 }
 
 // Debug writes supplied structured execution diagnostics through the shared
@@ -279,7 +233,7 @@ func (p *openAIMessagesExecutionAdapter) ForcedTemplate() string {
 
 // ForcedInstructions delegates template rendering using the writable request
 // map and supplied template data. The returned change flag identifies
-// installed instructions, and a render error stops RunMessages before outgoing
+// installed instructions, and a render error stops RunConvertedResponses before outgoing
 // request serialization.
 func (p *openAIMessagesExecutionAdapter) ForcedInstructions(body map[string]any, text string, data openaiexecution.TemplateData) (bool, error) {
 	return applyForcedCodexInstructionsTemplate(body, text, forcedCodexInstructionsTemplateData(data))
@@ -294,9 +248,8 @@ func (p *openAIMessagesExecutionAdapter) ProviderIdentity(body map[string]any, k
 }
 
 // TurnState reads opaque process-local state for this provider/key/prompt
-// identity. The store permits it even when continuation is disabled; expiry
-// and same-key update coordination follow CompatResponses rather than the
-// unused context argument.
+// identity. Expiry and same-key update coordination follow CompatResponses
+// rather than the unused context argument.
 func (p *openAIMessagesExecutionAdapter) TurnState(ctx context.Context, key string) string {
 	return p.s.Continuation.TurnState(compatResponseKey(p.c, p.provider, key))
 }
@@ -316,7 +269,7 @@ func (p *openAIMessagesExecutionAdapter) ApplyEffort(ctx context.Context, body [
 
 // ApplyFast applies current provider fast-tier policy to the prepared
 // Responses body. A BlockedError marks local policy limitation and writes
-// Anthropic forbidden output; RunMessages returns that preparation error
+// Anthropic forbidden output; RunConvertedResponses returns that preparation error
 // before acquiring upstream request resources.
 func (p *openAIMessagesExecutionAdapter) ApplyFast(ctx context.Context, model string, body []byte) ([]byte, error) {
 	updated, err := tierpolicy.ApplyBody(body, p.s.FastPolicy.Input(ctx, p.provider, model))
@@ -341,7 +294,7 @@ func (p *openAIMessagesExecutionAdapter) GrokCacheIdentity(body []byte, key, mod
 
 // PatchGrokBody prepares Grok Responses fields with the selected model and
 // runtime attributes. It uses the live HTTP request context for resolution,
-// and errors return to RunMessages before the outgoing request can be
+// and errors return to RunConvertedResponses before the outgoing request can be
 // serialized or sent.
 func (p *openAIMessagesExecutionAdapter) PatchGrokBody(body []byte, model string) ([]byte, error) {
 	return gatewayprovider.PrepareGrokResponses(p.c.Request.Context(), p.provider, model, body, p.s.modelAttributes())
@@ -349,7 +302,7 @@ func (p *openAIMessagesExecutionAdapter) PatchGrokBody(body []byte, model string
 
 // GrokFreeToolRoute delegates cache-route preparation for free Grok Messages
 // function tools. Provider policy and canonical intent determine the route;
-// the returned body or error reaches RunMessages before the exchange begins.
+// the returned body or error reaches RunConvertedResponses before the exchange begins.
 func (p *openAIMessagesExecutionAdapter) GrokFreeToolRoute(body, intent []byte, key string) ([]byte, error) {
 	return gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intent, p.provider, key)
 }
@@ -443,7 +396,7 @@ func (p *openAIMessagesExecutionAdapter) IsAgentIdentity(ctx context.Context) bo
 
 // RecoverAgentTask delegates recovery using the selected provider's current
 // task ID. The identity service owns the exchange and credential update;
-// RunMessages controls whether this request has already consumed its recovery
+// RunConvertedResponses controls whether this request has already consumed its recovery
 // attempt.
 func (p *openAIMessagesExecutionAdapter) RecoverAgentTask(ctx context.Context) error {
 	return p.s.Requests.Identity.Recover(ctx, p.provider, p.provider.View().GetCredential("task_id"))
@@ -455,22 +408,6 @@ func (p *openAIMessagesExecutionAdapter) RecoverAgentTask(ctx context.Context) e
 // sensitive provider fields.
 func (p *openAIMessagesExecutionAdapter) RedactErrorBody(ctx context.Context, body []byte) []byte {
 	return p.s.Requests.Identity.Redact(ctx, p.provider, body)
-}
-
-// DisableContinuation records unsupported continuation for this
-// provider/key/prompt binding. The shared store retains opaque turn state and
-// renews its lifetime; callers coordinate same-key writes before replaying
-// history without previous_response_id.
-func (p *openAIMessagesExecutionAdapter) DisableContinuation(ctx context.Context, key string) {
-	p.s.Continuation.Disable(compatResponseKey(p.c, p.provider, key))
-}
-
-// DeleteResponseID removes the saved response ID after continuation becomes
-// unavailable. The shared store can retain opaque turn state or disablement
-// and renew their lifetime; callers coordinate same-key updates before
-// submitting full replay input.
-func (p *openAIMessagesExecutionAdapter) DeleteResponseID(ctx context.Context, key string) {
-	p.s.Continuation.DeleteResponse(compatResponseKey(p.c, p.provider, key))
 }
 
 // FailoverHTTP delegates text HTTP recovery classification for the selected
@@ -502,9 +439,7 @@ func (p *openAIMessagesExecutionAdapter) UpdateGrokUsage(ctx context.Context, mo
 }
 
 // BindTurnState stores opaque state for the selected provider/key/prompt
-// identity. The process-local store renews the shared binding deadline and
-// retains loaded response/disablement fields; callers coordinate same-key
-// writes to retain those merged values.
+// identity and renews its expiration deadline in process-local storage.
 func (p *openAIMessagesExecutionAdapter) BindTurnState(ctx context.Context, key, state string) {
 	p.s.Continuation.BindTurnState(compatResponseKey(p.c, p.provider, key), state)
 }
@@ -515,26 +450,10 @@ func (p *openAIMessagesExecutionAdapter) Sink() upstream.OutputSink {
 	return NewResponseSink(p.c)
 }
 
-// ResponseOptions binds Responses-to-Messages reading callbacks to the current
-// request and provider. Callers keep the response and configured output
-// services live through reading, and the runner retains responsibility for
-// closing the response body afterward.
-func (p *openAIMessagesExecutionAdapter) ResponseOptions(r *http.Response, original, billing, model string) openai.MessagesResponseOptions {
-	return p.s.Output.MessagesOptions(p.c, p.provider, r, original, billing, model)
-}
-
 // CyberPolicy reports whether this request holds observed OpenAI cyber-policy
 // evidence.
 func (p *openAIMessagesExecutionAdapter) CyberPolicy() bool {
 	return GetOpsCyberPolicy(p.c) != nil
-}
-
-// BindResponseID stores a successful response ID for this provider/key/prompt
-// binding. The shared store retains loaded turn state and renews the binding
-// lifetime; callers coordinate same-key updates, and a disabled binding
-// remains disabled after this operation.
-func (p *openAIMessagesExecutionAdapter) BindResponseID(ctx context.Context, key, id string) {
-	p.s.Continuation.BindResponse(compatResponseKey(p.c, p.provider, key), id)
 }
 
 // BindDigestKey publishes the Anthropic digest-chain cache binding for this

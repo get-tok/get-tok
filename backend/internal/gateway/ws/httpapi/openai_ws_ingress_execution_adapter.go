@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -175,10 +176,26 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		return normalizer.Normalize(ctx, raw, replace, turn)
 	}
 
+	var boundResponsesMu sync.Mutex
+	boundResponses := make(map[string]struct{}, 4)
 	writeClientMessage := func(message []byte) error {
 		writeCtx, cancel := newOpenAIWSDownstreamWriteContext(ctx, hooks, s.openAIWSWriteTimeout())
 		defer cancel()
 		message = gatewayhttp.RestoreCodexToolNamesFromContext(c, message)
+		// Publish provider affinity and user ownership before the client receives a
+		// response.id event, preventing an immediate follow-up HTTP or WS continuation
+		// from racing post-turn bookkeeping.
+		if _, respID, _ := protocolopenai.ParseWSEventEnvelope(message); respID != "" {
+			boundResponsesMu.Lock()
+			_, alreadyBound := boundResponses[respID]
+			if !alreadyBound {
+				boundResponses[respID] = struct{}{}
+			}
+			boundResponsesMu.Unlock()
+			if !alreadyBound {
+				s.bindOpenAIWSResponseIdentity(ctx, c, provider, respID)
+			}
+		}
 		return clientConn.Write(writeCtx, coderws.MessageText, message)
 	}
 
@@ -440,6 +457,12 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			return &wsIngressLease{lease}, nil
 		},
 		RelayFn: func(turn int, lease gatewayws.ConnLease, input gatewayws.ClientPayload) (*gatewayws.ForwardResult, error) {
+			turnCtx := ctx
+			if hooks != nil && hooks.ContextForTurn != nil {
+				if resolved := hooks.ContextForTurn(turn); resolved != nil {
+					turnCtx = resolved
+				}
+			}
 			streamPort := &wsStreamAdapter{
 				wsPassthroughAdapter: &wsPassthroughAdapter{service: s, request: c, provider: provider, hooks: hooks},
 				state:                state,
@@ -457,7 +480,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			if !ok {
 				panic("unexpected websocket ingress lease type")
 			}
-			return gatewayws.RelayTurn(ctx, streamPort, typedLease, input, turn, gatewayws.StreamOptions{ProviderID: provider.Record.ID, WriteTimeout: s.openAIWSWriteTimeout(), ReadTimeout: s.openAIWSReadTimeout(), PreviousRecovery: s.openAIWSIngressPreviousResponseRecoveryEnabled(), Debug: debugEnabled}, streamHooks)
+			return gatewayws.RelayTurn(turnCtx, streamPort, typedLease, input, turn, gatewayws.StreamOptions{ProviderID: provider.Record.ID, WriteTimeout: s.openAIWSWriteTimeout(), ReadTimeout: s.openAIWSReadTimeout(), PreviousRecovery: s.openAIWSIngressPreviousResponseRecoveryEnabled(), Debug: debugEnabled}, streamHooks)
 		},
 
 		PinFn:       func(id int64, conn string) bool { return pool.PinConn(id, conn) },
