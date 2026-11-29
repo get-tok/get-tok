@@ -6,6 +6,7 @@
 
 ## 章节导航
 
+- [共享身份浏览器接口](#shared_identity_browser)：opaque cookie、CSRF、中央登录与回调。
 - [全局入口与中间件](#全局入口与中间件)：统一处理链、请求 ID 入口、限流与优雅停机。
 - [路由族与模块归属](#路由族与模块归属)：URL 前缀、认证要求、模块边界和通用兼容约定。
 - [认证与安全机制](#认证与安全机制)：各类凭据的授权范围与外部支付管理集成。
@@ -20,6 +21,31 @@
 - [已移除的接口](#已移除的接口)：已下线且返回 404 或 400 的路径与字段。
 - [产品名称兼容](#product_name_compatibility)：新旧导入标识、请求头、WebSocket 子协议与浏览器存储键。
 - [新增接口检查清单](#新增接口检查清单)：新增或迁移接口时的核对项。
+
+<a id="shared_identity_browser"></a>
+## 共享身份浏览器接口
+
+共享身份通过同源 BFF 连接既有本地账户、Keycloak 和版本固定的 Identity 契约。以下路由使用现有面板 envelope。浏览器只能获得现有用户资料、opaque HttpOnly cookie 和独立的 CSRF proof；provider access、refresh、ID token 及 workload token 都留在服务端。
+
+| 方法与路径 | 输入或结果 | 边界 |
+| --- | --- | --- |
+| `GET /api/v1/auth/central/config` | `enabled`、`provider_name`、`providers`、`legacy_binding_enabled` | 只返回展示和能力信息 |
+| `POST /api/v1/auth/central/start` | `intent: login\|register\|bind`，可选 `provider`、`invitation_code` 和现有人机验证字段；返回 `authorization_url` | 精确 Origin/Host，未知字段拒绝；bind 才允许显式的旧 Bearer 加 TEST 密码/TOTP proof |
+| `GET /api/v1/auth/central/callback` | provider code、state 和 browser transaction cookie | 原子消费一次性事务；nonce、PKCE、issuer、主体和中央 admission 校验成功后才写 session cookie |
+| `GET /api/v1/auth/central/session` | `user`、`csrf_token`、RFC3339 `expires_at`、`auth_mode: central` | 读取当前中央状态；bootstrap 可不带 CSRF，已带的 CSRF 必须匹配 |
+| `POST /api/v1/auth/central/logout` | opaque cookie、`X-CSRF-Token` | 精确 Origin；在本地数据库撤销当前浏览器 session，不依赖 Keycloak 可用性 |
+
+回调只跳转到 `/auth/central/callback`。失败时 `error` 限于 `account_not_linked`、`account_conflict`、`temporarily_unavailable`、`access_denied`、`authentication_failed`；授权码和 token 不进入前端 callback query 或 fragment。`login` 不建号，`register` 不按相同邮箱接管旧账户，既有账户迁移见[身份领域](../domains/identity_and_tenancy.md#shared_identity_sessions)。
+
+生产 cookie 为 `__Host-gettok-central` 和 `__Host-gettok-central-login`，带 `Secure`、`HttpOnly`、`SameSite=Lax`、`Path=/` 且无 Domain。loopback TEST 使用不同名称 `gettok-central-test` 与 `gettok-central-login-test`。认证响应使用 `Cache-Control: no-store`。opaque session 与 legacy Bearer 同时出现时拒绝混合身份；只有数据库确认该 cookie 已撤销或过期后，显式的 legacy Bearer 才能进入既有校验，已中央管理的用户仍会被拒绝。
+
+公开的 `POST /api/v1/auth/logout` 保留旧的可选 `refresh_token` payload，不要求 access token。浏览器仍带有 central cookie 时，只有数据库确认该 session 已撤销或过期，才交给旧 handler 撤销 refresh token；活动 session、未知 cookie 和数据库读取失败继续走 central proof 检查，不进入旧凭据撤销路径。这个选择不授予账户访问权限。
+
+central 模式的前端把 CSRF 只保存在内存，并在所有已认证请求上发送 `X-CSRF-Token`，包括 GET。受保护路由缺少或带错 proof 都返回 403，避免另一个标签页替换 cookie 后，旧页面把新账户的数据放入旧用户界面。写请求还必须通过 Origin 检查。专用的 `/central/session` bootstrap 可以不带 proof；若提供 proof，仍必须匹配。`/auth/me` 不能充当隐式 bootstrap。
+
+退出成功只提交撤销，不发删除 session cookie 的 `Set-Cookie`。这样延迟返回的旧退出请求不会清除另一次新登录的 cookie。已撤销 cookie 最迟随原 session 的 5 分钟绝对期限过期；网络或数据库错误时，前端保持可重试状态，不宣称已退出。全部 session 撤销只作用于本地 human sessions，API Key 和 MCP machine credentials 使用各自的生命周期。
+
+`/central/session` 在共享身份未启用时返回 503 `CENTRAL_DISABLED`，浏览器启动将这个明确的 capability 状态视为未登录。已启用服务的中央状态不可用或过期仍返回 503 `CENTRAL_UNAVAILABLE`，不能因此降级到旧登录；失效的身份或 session 返回 401；需要更强证明时返回 403 `CENTRAL_PROOF_REQUIRED`，有效的普通 session 不因此被删除。这里的错误码是 JSON 顶层的字符串 `code`。资源 owner、团队角色和余额规则继续由各产品模块决定。生产时限及恢复规则见[共享身份部署](../operations/shared_identity_deployment.md)。
 
 ## 全局入口与中间件
 
@@ -50,15 +76,15 @@ RequestLogger
 | `/health`、`/setup/status` | 无 | `server`：进程健康检查和正常模式下的 setup 状态 |
 | `/api/event_logging/batch` | 无 | 兼容 Claude Code 遥测的空接收端，固定返回成功 |
 | `/api/v1/auth/*` | 大多公开；账户管理子流程按路由要求 JWT 或短期状态 | `identity`：注册、登录、刷新、找回密码、OAuth、Passkey 登录和身份补全 |
-| `/api/v1/user/*`、`/keys`、`/team`、`/groups`、`/subscriptions`、`/redeem` 等 | 用户 JWT | `identity`、`team`、`apikey`、`billing`、`usage`：用户面板资源、团队、Key、用量和权益 |
+| `/api/v1/user/*`、`/keys`、`/team`、`/groups`、`/subscriptions`、`/redeem` 等 | 用户 JWT 或已启用的 central cookie | `identity`、`team`、`apikey`、`billing`、`usage`：用户面板资源、团队、Key、用量和权益 |
 | `/api/v1/marketplace/models`、`/api/v1/marketplace/stats` | 无 | `routing`：公开模型分组和首页汇总 |
-| `/api/v1/marketplace/models/available` | 用户 JWT | `routing`：公开分组与当前用户获授权的专属分组，返回私有、不缓存响应 |
+| `/api/v1/marketplace/models/available` | 用户 JWT 或已启用的 central cookie | `routing`：公开分组与当前用户获授权的专属分组，返回私有、不缓存响应 |
 | `/api/v1/admin/plugins*`、`/api/v1/admin/plugin-catalog*`、`/api/v1/admin/plugin-indexes*` | 管理员（执行代码与来源变更另需 step-up） | `plugin`：安装、更新回滚、市场与索引来源，见[安装管理](plugin_contracts.md#administration) |
-| `/api/v1/plugins/*` | UI 描述需用户 JWT；静态资源公开；API 按 manifest 决定 | `plugin`：插件页面描述、版本化静态资源和非流式 HTTP 代理，见[插件契约](plugin_contracts.md#http_contributions) |
+| `/api/v1/plugins/*` | UI 描述需用户 JWT 或 central cookie；静态资源公开；API 按 manifest 决定 | `plugin`：插件页面描述、版本化静态资源和非流式 HTTP 代理，见[插件契约](plugin_contracts.md#http_contributions) |
 | `/api/v1/admin/*` | 管理员 JWT 或受限管理密钥（部分操作另需 step-up） | 各领域管理入口：用户、分组、提供商、价格配置、设置、运维、备份、支付和安全管理 |
 | `/mcp` | 专用 MCP Bearer 令牌或 OAuth access token | MCP 管理入口：四个通用管理工具，按操作授权，MCP JSON-RPC 协议，见 [MCP 管理接口](mcp_management.md) |
 | `/api/v1/admin/mcp/oauth/*` | 管理员 JWT | MCP OAuth 浏览器授权与应用管理，见 [MCP OAuth 应用授权](mcp_management.md#oauth_authorization) |
-| `/api/v1/payment/*` | 用户 JWT | `payment`：配置和套餐查询、下单、查单、取消、invoice 和申请退款 |
+| `/api/v1/payment/*` | 用户 JWT 或已启用的 central cookie | `payment`：配置和套餐查询、下单、查单、取消、invoice 和申请退款 |
 | `/api/v1/payment/public/*` | 签名 resume token 或旧订单验证约束 | `payment`：恢复已知订单的支付结果，禁止匿名列举订单 |
 | `/api/v1/payment/webhook/*` | 提供商验签（按原始 body、query 和 Header） | `payment`：EasyPay、Alipay、WeChat Pay、Stripe、Airwallex、EPUSDT 异步回调 |
 | `/v1/*` 及兼容裸路径别名 | TokenRouter API Key | `gateway`：Anthropic、OpenAI 兼容的消息、Responses、Chat、图片、视频、模型、用量、批任务及 `/v1/systemone` |
@@ -94,6 +120,7 @@ RequestLogger
 | 凭据 | 传递位置 | 授权范围 |
 | --- | --- | --- |
 | JWT access token | 面板 `Authorization: Bearer`，少数 WebSocket 用子协议 | 校验用户状态、token version 及可选会话绑定；管理员路由另校验角色 |
+| central session | `HttpOnly` cookie 加内存中的 `X-CSRF-Token` | 检查当前中央状态、原始 admission、固定时限和本地账户；受保护读取也需 CSRF，资源权限独立判断 |
 | Refresh token | `/api/v1/auth/refresh` 及 logout 约定 payload 或 cookie | 仅用于令牌轮换和撤销，不可直接访问业务资源 |
 | 管理 API Key | 管理接口 `x-api-key` | 代表首个实际管理员；开启敏感操作 step-up 后，无法执行需要近期 TOTP 的操作 |
 | TokenRouter API Key | 网关 `Authorization: Bearer`、`x-api-key`，Gemini 入口另支持 `x-goog-api-key` | 校验 Key、用户与团队、分组、IP、额度、订阅和资源归属；通用网关拒绝 query 参数传 Key |
@@ -112,6 +139,8 @@ RequestLogger
 - 查询与手工调账：前置查询使用 `GET /api/v1/admin/users/:id`；`POST /api/v1/admin/users/:id/balance` 仅用于明确的人工增减或补偿，同样要求幂等键。
 - 嵌入页透传参数：购买页和用户自定义页面 URL 由前端追加 `user_id`、`token`、`theme`、`lang`、`ui_mode`、`src_host` 和 `src_url`。
 - 凭据安全：`token` 是用户 Bearer 凭据，仅可发往部署者信任的 HTTPS 页面，接收方不得写入访问日志、分析参数或转发第三方。请求示例见[外部支付管理 API 指南](../guides/payments/admin_integration_api.md)。
+
+central 模式没有可转发的 Bearer token，嵌入 URL 的 token 占位值为空；HttpOnly cookie 和 provider credential 不进入嵌入 URL。依赖旧 token 参数的外部页面需单独接入，不能以用户 ID 代替凭据。
 
 ## 关键业务接口约定
 

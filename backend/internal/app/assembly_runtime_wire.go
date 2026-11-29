@@ -21,6 +21,8 @@ var runtimeAssemblyProviders = wire.NewSet(
 	provideModelCatalogRuntime,
 	provideSettingsRuntime,
 	provideAuthRuntime,
+	provideCentralClosureRuntime,
+	provideCentralEventRuntime,
 	provideMaintenanceRuntime,
 	provideOpsRuntime,
 	provideQueuesRuntime,

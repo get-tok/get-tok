@@ -1,6 +1,12 @@
 import { ADMIN_UI_REQUEST_HEADER } from '../adminUIRequest'
 import { apiClient, buildApiUrl } from '../client'
 import { refreshAuthTokens } from '../tokenRefresh'
+import {
+  authenticationHeaders,
+  authenticationEpoch,
+  assertAuthenticationEpoch,
+  centralTransport,
+} from '../authenticationContext'
 import type {
   AdminDataImportResult,
   AdminDataPayload,
@@ -1021,6 +1027,11 @@ export async function refreshOllamaCloudUsage(id: number): Promise<OllamaCloudUs
  * initial handshake returns HTTP 401 and a refresh token is stored, it rotates
  * the browser session once through refreshAuthTokens and retries with the
  * replacement access token before returning the final HTTP Response.
+ * Central sessions send their cookie and CSRF proof without borrowing stored
+ * legacy tokens or attempting refresh. Each dispatch and response remains owned
+ * by its starting authentication generation; a replacement cancels an unopened
+ * response before stale data or a retry can reach the caller. The caller owns
+ * reading and cancelling the returned body after this handshake completes.
  */
 export async function openProviderTestStream(
   providerId: number,
@@ -1030,37 +1041,57 @@ export async function openProviderTestStream(
     signal?: AbortSignal // Caller-owned stream cancellation signal.
   } = {},
 ): Promise<Response> {
+  const expectedSession = authenticationEpoch()
+  const cookieSession = centralTransport() !== null
   const serializedBody = JSON.stringify(requestBody)
-  const buildHeaders = (accessToken: string | null): Record<string, string> => ({
-    Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json',
-    [ADMIN_UI_REQUEST_HEADER]: '1',
-    ...(options.usesImages ? { 'TypeSafe-Danger-Zone-Images': 'true' } : {}),
-  })
-
-  const sentToken = localStorage.getItem('auth_token')
+  const sentToken = cookieSession ? null : localStorage.getItem('auth_token')
   const url = buildApiUrl(`/admin/providers/${providerId}/test`)
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: buildHeaders(sentToken),
-    body: serializedBody,
-    signal: options.signal,
-  })
+  const send = async (): Promise<Response> => {
+    assertAuthenticationEpoch(expectedSession)
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...authenticationHeaders(),
+        'Content-Type': 'application/json',
+        [ADMIN_UI_REQUEST_HEADER]: '1',
+        ...(options.usesImages ? { 'TypeSafe-Danger-Zone-Images': 'true' } : {}),
+      },
+      body: serializedBody,
+      signal: options.signal,
+      credentials: 'include',
+    })
+    try {
+      assertAuthenticationEpoch(expectedSession)
+    } catch (error) {
+      // A replaced session cannot consume the old response. Cancel its unopened
+      // body without letting a cleanup rejection hide the authentication failure.
+      await response.body?.cancel().catch(() => {})
+      throw error
+    }
+    return response
+  }
+  const response = await send()
 
-  if (response.status === 401 && localStorage.getItem('refresh_token')) {
+  if (response.status === 401 && !cookieSession && localStorage.getItem('refresh_token')) {
     try {
       // Rotate expired administrator tokens once before surfacing an SSE 401 failure,
       // falling back to the original 401 response when token rotation fails.
-      const tokens = await refreshAuthTokens({ failedAccessToken: sentToken })
-      return await fetch(url, {
-        method: 'POST',
-        headers: buildHeaders(tokens.access_token),
-        body: serializedBody,
-        signal: options.signal,
-      })
+      await refreshAuthTokens({ failedAccessToken: sentToken })
     } catch {
+      try {
+        assertAuthenticationEpoch(expectedSession)
+      } catch (error) {
+        // The failed refresh no longer owns its original rejected response.
+        // Cancel that unread body before propagating session replacement to the caller.
+        await response.body?.cancel().catch(() => {})
+        throw error
+      }
       return response
     }
+    // The retry owns the successful token rotation. Release the rejected body's
+    // transport resources before opening another response for the same session.
+    await response.body?.cancel().catch(() => {})
+    return send()
   }
   return response
 }

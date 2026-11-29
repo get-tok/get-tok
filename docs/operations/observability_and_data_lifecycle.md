@@ -15,6 +15,10 @@
 - [备份与恢复范围](#备份与恢复范围)：修改 dump 内容或恢复流程时读取。
 
 <a id="observation_ownership"></a>
+
+中央身份普通会话使用[个人资源范围](../domains/identity_and_tenancy.md#central_resource_scope)。Key 与用量在 SQL 中排除团队归属，个人仪表盘保留同样条件；缺少对应 reader 时拒绝查询。统计缓存包含个人范围、团队开关和模型来源，较宽结果不能复用于个人查询。
+
+
 ## 各类数据的作用
 
 | 数据 | 主要持久化 | 作用 | 要点 |

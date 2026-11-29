@@ -8,6 +8,7 @@
 - [页面私有实现与共享组件](#页面私有实现与共享组件)：跨页面复用组件与各业务页面私有边界。
 - [类型所有权与依赖方向](#dependency_ownership)：API 类型归属、允许循环、静态依赖门禁与插件管理页规则。
 - [插件页面与共享运行时](#插件页面与共享运行时)：插件菜单、宿主运行时与 Web SDK 构建约定。
+- [共享身份与浏览器会话](#central_browser_session)：cookie 恢复、账户切换和退出约束。
 - [启动与验证约束](#启动与验证约束)：Vite/TS 配置、启动时序、路由顺序与测试规范。
 
 ## 目录归属
@@ -78,6 +79,26 @@
 - 宿主加载：`pluginHost/` 首次加载前发布共享 Vue 和 SDK，按资源 URL 与完整性摘要复用加载。`views/plugin/PluginPageView.vue` 管当前选择、单次重试和错误边界，每挂载实例提供独立 HostApi 和确认弹窗，退出页面拒绝新调用并取消待确认决定。
 - 资源清理：资源保留订阅独立于页面生命周期，登出、禁用和描述变化时仍清理旧资源，详见[插件前端宿主](plugin_system.md#frontend_host)。
 - SDK 打包与 Docker 上下文：宿主按源码路径引用本地 Web SDK 类型，Vite 仅将共享错误类和常量映射到运行时源码；生产插件外置 SDK 和 Vue。根目录及 deploy Docker 构建在前端安装依赖前复制 Web SDK 源码，后端编译前复制 Go SDK；独立 `backend/Dockerfile` 同样使用仓库根目录作为构建上下文。
+
+<a id="central_browser_session"></a>
+
+## 共享身份与浏览器会话
+
+| 阶段 | 边界与失败语义 |
+| --- | --- |
+| 请求 | 同源 BFF 使用 HttpOnly cookie；所有保护资源请求，包括 GET，都携带当前文档的 CSRF |
+| 首次恢复 | `/auth/central/session` 只有 401、404 或明确的 `CENTRAL_DISABLED` 才允许恢复 legacy storage |
+| 账户切换 | 派发、发布、刷新重试及 legacy storage 写入均核对原 generation；旧请求不能借用新身份 |
+| 中央会话 | profile、CSRF 和绝对到期时间仅存当前文档内存；不调用 legacy refresh，不延长原 deadline |
+| 退出 | 服务器确认同一 generation 退出后才清理本地状态；网络错误、拒绝响应和额外证明要求保留可重试状态 |
+
+中央账户绑定和资源范围见[身份与租户](../domains/identity_and_tenancy.md#shared_identity_sessions)。`api/authenticationContext.ts` 是 API 与 store 共用的传输边界，API 不反向依赖 store 或 router。文档 CSRF 防止另一标签页替换共享 cookie 后把不同账户的数据交给旧页面；网络或服务故障不能降级为旧身份。
+
+无错误参数的中央 callback 自己处理恢复：先停止旧定时任务、清空内存身份并增加 generation，保留尚未验证的持久凭据。确认 cookie 后才删除旧凭据并发布中央身份，已经确认的中央会话无需重复读取。固定错误参数保留在 URL 中，重载该错误页面不读取 session；code、token、state、fragment 和自定义 redirect 均被拒绝。
+
+登录及注册按钮使用服务器声明的 provider，并沿用父表单已有的协议和 captcha 条件。无绑定的 login 不能自动变为注册或邮箱合并。会话替换增加 generation，队列中的请求也在进入 HTTP 队列前绑定原身份。
+
+已有中央身份时使用中央 logout；恢复中的未知状态由通用 `/auth/logout` 根据 cookie 和持久撤销记录判断，缺少匹配 proof 时拒绝。logout 始终发送服务器请求，没有 legacy refresh token 时也不能仅清空本地状态。403 `CENTRAL_PROOF_REQUIRED` 不视为退出成功。部署和原生浏览器验证入口见[共享身份部署](../operations/shared_identity_deployment.md)。
 
 ## 启动与验证约束
 

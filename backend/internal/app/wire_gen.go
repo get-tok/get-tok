@@ -184,7 +184,8 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	defaultLoadBalancer := providePaymentLoadBalancer(instanceStore, encryptionKey)
 	configService := providePaymentConfigCore(instanceStore, store, encryptionKey, plans)
 	runtime := providePaymentRuntime(client, registry, defaultLoadBalancer, redeemService, subscriptionService, affiliateService, notificationEmailService, instanceStore, groupStore, userStore, configService, encryptionKey, oAuthSettings, tasks, calendar, cfg)
-	appIdentityHTTP := provideIdentityHTTP(appIdentityAuthGraph, userService, cfg, appIdentityAuthSettings, backendMode, publicService, promoService, redeemService, totpService, userAttributeService, tasks, runtime)
+	centralHandler := provideCentralIdentity(cfg, db, appIdentityAuthGraph, userService, appIdentityAuthSettings, backendMode, totpService, secretEncryptor)
+	appIdentityHTTP := provideIdentityHTTP(appIdentityAuthGraph, userService, cfg, appIdentityAuthSettings, backendMode, publicService, promoService, redeemService, totpService, userAttributeService, tasks, runtime, centralHandler)
 	appAuthRouteMount := provideAuthRouteMount(marketplaceHandler, publicHandler, handler, passkeyHandler, appIdentityHTTP)
 	userHandler := providePromotionUserHTTP(affiliateService)
 	subscriptionHandler := httpapi.NewSubscriptionHandler(subscriptionService)
@@ -564,13 +565,13 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	idempotencyCoordinator := provideIdempotencyCoordinator(idempotencyRepository, cfg)
 	idempotencyCleanupService := provideIdempotencyCleanupService(idempotencyRepository, cfg)
 	appHttpRouteMount := provideHTTPRouteMount(appAuthRouteMount, appUserRouteMount, appAdminRouteMount, appGatewayRouteMount, appPaymentRouteMount, appPluginRouteMount, idempotencyCoordinator, idempotencyCleanupService)
-	jwtAuthMiddleware := provideJWTAuth(appIdentityAuthGraph, userService, runtimeSettings, auditLogService)
+	jwtAuthMiddleware := provideJWTAuth(appIdentityAuthGraph, userService, runtimeSettings, auditLogService, centralHandler)
 	mcpoAuthServer, err := provideMCPOAuth(db, userService, cfg, store, manager)
 	if err != nil {
 		return nil, err
 	}
 	mcpTokenService := provideMCPTokens(db, userService, secretEncryptor, cfg, mcpoAuthServer)
-	adminAuthMiddleware := provideAdminAuth(appIdentityAuthGraph, userService, runtimeSettings, auditLogService, mcpTokenService)
+	adminAuthMiddleware := provideAdminAuth(appIdentityAuthGraph, userService, runtimeSettings, auditLogService, mcpTokenService, centralHandler)
 	v := provideAuditMiddleware(auditLogService, redactor)
 	stepUpAuthMiddleware := provideStepUpAuth(totpService, userService, runtimeSettings)
 	handler4, err := provideMCPHTTP(mcpoAuthServer, mcpTokenService, redisClient, secretEncryptor, totpService, userService, runtimeSettings, store, cfg)
@@ -587,6 +588,14 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	appModelCatalogRuntimeReady := provideModelCatalogRuntime(providerService, manager)
 	appSettingsRuntimeReady := provideSettingsRuntime(manager, gatewayRuntimeSettings, forwardedSettings)
 	appAuthRuntimeReady := provideAuthRuntime(apiKeyService, errorPassthroughService, claudeAuthorization, openAIAuthorization, geminiAuthorization, antigravityAuthorization, qoderAuthorization, qoderTokenProvider, grokAuthorization, tlsFingerprintProfileService, tlsFingerprintRouterService, manager)
+	appCentralClosureRuntimeReady, err := provideCentralClosureRuntime(cfg, db, appIdentityAuthGraph, manager)
+	if err != nil {
+		return nil, err
+	}
+	appCentralEventRuntimeReady, err := provideCentralEventRuntime(cfg, db, appIdentityAuthGraph, manager)
+	if err != nil {
+		return nil, err
+	}
 	expiryService := provideProviderExpiry(providerStore)
 	proxyExpiryService := provideProxyExpiry(proxyStore)
 	subscriptionExpiryService := provideSubscriptionExpiry(subscriptionStore, store, notificationEmailService, leaderLock, db)
@@ -609,7 +618,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	appCoreRuntimeReady := provideCoreRuntime(authCacheInvalidationWorker, snapshotService, usageCleanupService, usageExportService, idempotencyCleanupService, orderExpiry, tlsFingerprintCollectorService, manager, wheel, digestSessionStore, usageLogRepository, tasks, transportClient, appGatewayBillingRates)
 	appPluginRuntimeReady := providePluginRuntime(cfg, pluginManager, kv, catalogService, manager)
 	appIdempotencyHTTPReady := provideIdempotencyHTTP(idempotencyCoordinator, managementHandler, archiveHandler, codexImportHandler, apiKeyHandler, adminRedeemHandler, adminSubscriptionHandler, proxyHandler, adminUserHandler, groupHandler, systemHandler, adminUsageHandler, usageHandler)
-	appRuntimeReady := provideRuntime(appBstatsRuntimeReady, appModelCatalogRuntimeReady, appSettingsRuntimeReady, appAuthRuntimeReady, appMaintenanceRuntimeReady, appOpsRuntimeReady, appQueuesRuntimeReady, appJobsRuntimeReady, appCoreRuntimeReady, appPluginRuntimeReady, appIdempotencyHTTPReady, promptpolicyService)
+	appRuntimeReady := provideRuntime(appBstatsRuntimeReady, appModelCatalogRuntimeReady, appSettingsRuntimeReady, appAuthRuntimeReady, appCentralClosureRuntimeReady, appCentralEventRuntimeReady, appMaintenanceRuntimeReady, appOpsRuntimeReady, appQueuesRuntimeReady, appJobsRuntimeReady, appCoreRuntimeReady, appPluginRuntimeReady, appIdempotencyHTTPReady, promptpolicyService)
 	application := provideApplication(httpServer, manager, appRuntimeReady, opsService, errorLogQueue)
 	return application, nil
 }

@@ -65,6 +65,7 @@ import { useRoute } from 'vue-router'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
 import { paymentAPI } from '@/api/payment'
+import { authenticationEpoch, assertAuthenticationEpoch } from '@/api/authenticationContext'
 
 /**
  * StripePopupView.vue initializes a wallet checkout after a same-origin opener supplies
@@ -278,7 +279,11 @@ async function pollOrderStatus() {
   if (pollInFlight) return
   pollInFlight = true
   try {
+    // Capture the session before reading an order so a late poll cannot publish
+    // payment state after this tab adopts another account or completes logout.
+    const expectedSession = authenticationEpoch()
     const res = await paymentAPI.getOrder(orderId)
+    assertAuthenticationEpoch(expectedSession)
     const status = res.data?.status
     if (status === 'PROCESSING') {
       hint.value = t('payment.result.processing')
