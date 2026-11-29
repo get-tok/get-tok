@@ -215,3 +215,44 @@ func TestProxyMarksAuthorResponsesAfterAuthentication(t *testing.T) {
 		}
 	}
 }
+
+// TestProxyHostCallerAuthorization runs the host guard before a ticket or
+// transport call and releases the lease when the host refuses admission.
+func TestProxyHostCallerAuthorization(t *testing.T) {
+	router, handler, runtime, _, _ := publicFixture(t)
+	handler.options.AuthorizeCaller = func(c *gin.Context, _ []string) bool {
+		c.AbortWithStatus(http.StatusForbidden)
+		return false
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/plugins/test.http/api/user", nil)
+	request.Header.Set("Authorization", "Bearer user")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, http.StatusForbidden, response.Code)
+	require.Zero(t, runtime.transport.calls)
+	require.Equal(t, 1, runtime.acquired)
+	require.Equal(t, 1, runtime.released)
+}
+
+// TestProxyPublicExplicitHostCredential uses the native authentication guard
+// for a public route with an explicit host proof, never forwarding that proof.
+func TestProxyPublicExplicitHostCredential(t *testing.T) {
+	_, handler, runtime, _, _ := publicFixture(t)
+	router := gin.New()
+	guards := PublicMiddleware{
+		JWT:                     func(c *gin.Context) { c.AbortWithStatus(http.StatusUnauthorized) },
+		Admin:                   func(c *gin.Context) { c.Next() },
+		BackendUser:             func(c *gin.Context) { c.Next() },
+		Panel:                   func(c *gin.Context) { c.Next() },
+		PublicIP:                func(c *gin.Context) { c.Next() },
+		HasAdditionalCredential: func(c *gin.Context) bool { return c.GetHeader("X-CSRF-Token") != "" },
+	}
+	RegisterPublicRoutes(router.Group("/api/v1"), handler, guards)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/test.http/api/public", nil)
+	request.Header.Set("X-CSRF-Token", "invalid-proof")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, http.StatusUnauthorized, response.Code)
+	require.Zero(t, runtime.transport.calls)
+	require.NotContains(t, requestHeaders(request.Header), "X-Csrf-Token")
+}

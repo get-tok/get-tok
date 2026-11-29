@@ -45,6 +45,9 @@ type PublicOptions struct {
 	ClientIP func(*gin.Context) string // shared security client-address resolver
 	Language func(*gin.Context) string // shared negotiated request-language reader
 	Logger   *slog.Logger              // bounded contribution diagnostic destination
+	// AuthorizeCaller optionally applies host assurance before issuing a caller grant.
+	// False means the host already wrote its refusal. Permissions are read-only.
+	AuthorizeCaller func(*gin.Context, []string) bool
 }
 
 // PublicHandler serves declared HTTP endpoints, public assets, and authenticated UI descriptions.

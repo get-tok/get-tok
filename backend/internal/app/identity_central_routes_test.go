@@ -3,9 +3,13 @@ package app
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 )
 
 // identity_central_routes_test.go protects the existing route assurance
@@ -38,6 +42,47 @@ func TestCentralRouteAccess(t *testing.T) {
 			got, err := centralRouteAccess(context.Background(), 42, tc.route, tc.method)
 			if err != nil || got != tc.want {
 				t.Fatalf("route assurance = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestCentralPluginCallerAllowed preserves anonymous/legacy behavior while
+// preventing an ordinary central session from acquiring an organizational grant.
+func TestCentralPluginCallerAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		kind        string
+		permissions []string
+		qualified   bool
+		want        bool
+	}{
+		{name: "anonymous", permissions: []string{"usage.self"}, want: true},
+		{name: "legacy", kind: "jwt", permissions: []string{"usage.self"}, want: true},
+		{name: "ordinary no usage", kind: "central", want: true},
+		{name: "ordinary usage", kind: "central", permissions: []string{"usage.self"}},
+		{name: "qualified usage", kind: "central", permissions: []string{"usage.self"}, qualified: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.kind != "" {
+				authctx.SetPrincipal(c, identity.Principal{UserID: 7, CredentialKind: tc.kind}, 1, "")
+			}
+			if tc.qualified {
+				authctx.SetCentralAccess(c, func(required identity.CentralAccessClass) error {
+					if required != identity.CentralAccessOrganizational {
+						t.Fatalf("unexpected assurance class %v", required)
+					}
+					return nil
+				})
+			}
+			if got := centralPluginCallerAllowed(c, tc.permissions); got != tc.want {
+				t.Fatalf("caller allowed = %v; want %v", got, tc.want)
+			}
+			if !tc.want && w.Code != http.StatusForbidden {
+				t.Fatalf("refusal status = %d", w.Code)
 			}
 		})
 	}

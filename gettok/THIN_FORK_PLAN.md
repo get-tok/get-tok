@@ -46,3 +46,13 @@ Introduce additional independent plugins when a real product capability is appro
 ## Related
 
 [Upstream maintenance protocol](UPSTREAM.md), [upstream Plugin SDK](https://github.com/TokenFlux/TokenRouter/blob/9e84a29657efa8f75500dc45b6e71010db089b8d/docs/guides/plugins/sdk_reference.md), [plugin contracts](https://github.com/TokenFlux/TokenRouter/blob/9e84a29657efa8f75500dc45b6e71010db089b8d/docs/interfaces/plugin_contracts.md).
+
+## Implementation review finding
+
+The plugin contribution path needs two small host-owned seams: explicit central
+credential detection for public routes, and assurance before signing an SDK
+caller grant for an installation with `usage.self`. The latter uses a native
+reader that includes owned-team usage. Preserve the existing SDK contracts and
+legacy behavior; deny unqualified central access instead of widening the
+personal-only policy. Cover both refusals and retain release/permission identity
+across acquisition. This is integration safety, not a new plugin runtime.

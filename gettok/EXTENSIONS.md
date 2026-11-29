@@ -47,3 +47,13 @@ approved provider contract before adding an adapter.
   components. For central browser sessions use the native BFF; external
   embedded pages cannot assume a bearer token is available. Never pass
   opaque cookies, CSRF proofs or provider credentials in a URL.
+
+### Central authentication at the plugin boundary
+
+The native app composition owns additional credential detection and caller-grant
+assurance. Public contributions with an explicit central proof use the existing
+panel verifier; the plugin never receives that proof or the browser cookie.
+The upstream `usage.self` query currently includes owned-team usage, so central
+sessions require organizational assurance before obtaining a caller grant for
+an installation with this capability. Administrator-approved broad permissions
+are a separate trusted-plugin contract; do not treat them as user grants.

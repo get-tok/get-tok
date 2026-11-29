@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -110,11 +111,6 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 		httpx.Error(c, http.StatusRequestEntityTooLarge, "Request body exceeds the plugin route limit")
 		return
 	}
-	caller, err := h.caller(c, selected.loaded.Installation.PluginID)
-	if err != nil {
-		httpx.ErrorFrom(c, err)
-		return
-	}
 	lease, err := h.options.Runtime.Acquire(c.Request.Context(), selected.loaded.Installation.PluginID)
 	if err != nil {
 		httpx.ErrorFrom(c, err)
@@ -123,12 +119,22 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 	defer lease.Release()
 	current, found := h.options.Runtime.Snapshot(selected.loaded.Installation.PluginID)
 	if !found || current.Installation == nil || lease.Version != selected.loaded.Installation.Version ||
-		current.Installation.ManifestSHA256 != selected.loaded.Installation.ManifestSHA256 {
+		current.Installation.ManifestSHA256 != selected.loaded.Installation.ManifestSHA256 ||
+		!slices.Equal(current.Installation.GrantedPermissions, selected.loaded.Installation.GrantedPermissions) {
 		httpx.ErrorFrom(c, plugin.ErrPluginRestarting)
 		return
 	}
 	if lease.Conn == nil || lease.Conn.HTTP == nil {
 		httpx.ErrorFrom(c, plugin.ErrPluginRequestFailed)
+		return
+	}
+	// Apply host assurance before minting a ticket that can outlive this request.
+	if h.options.AuthorizeCaller != nil && !h.options.AuthorizeCaller(c, current.Installation.GrantedPermissions) {
+		return
+	}
+	caller, err := h.caller(c, selected.loaded.Installation.PluginID)
+	if err != nil {
+		httpx.ErrorFrom(c, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(selected.route.Timeout())*time.Second)

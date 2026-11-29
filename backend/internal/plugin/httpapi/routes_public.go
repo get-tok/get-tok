@@ -20,11 +20,14 @@ type PublicMiddleware struct {
 	BackendUser gin.HandlerFunc // existing panel self-service mode guard
 	Panel       gin.HandlerFunc // existing authenticated panel request limiter
 	PublicIP    gin.HandlerFunc // existing public-address panel request limiter
+	// HasAdditionalCredential signals an explicit host-specific authentication attempt.
+	// The normal JWT guard still verifies all credentials; this hook grants nothing.
+	HasAdditionalCredential func(*gin.Context) bool
 }
 
 // RegisterPublicRoutes mounts authenticated UI discovery, public assets, and declared API forwarding.
 // All guards must be initialized before registration. The proxy's public path
-// accepts missing credentials; supplied Authorization uses the normal JWT rejection rules.
+// accepts missing credentials; supplied credentials use the normal JWT rejection rules.
 func RegisterPublicRoutes(v1 *gin.RouterGroup, handler *PublicHandler, guards PublicMiddleware) {
 	group := v1.Group("/plugins", handler.Ready)
 	group.GET("/ui", guards.JWT, guards.BackendUser, guards.Panel, handler.UI)
@@ -33,7 +36,7 @@ func RegisterPublicRoutes(v1 *gin.RouterGroup, handler *PublicHandler, guards Pu
 }
 
 // proxyAuthentication selects the shared authentication handler from the matched declaration.
-// Public endpoints are anonymous when Authorization is absent. Each selected
+// Public endpoints are anonymous when no explicit credential attempt is present. Each selected
 // middleware owns its normal continuation and abort behavior within the Gin chain.
 func proxyAuthentication(guards PublicMiddleware) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -45,7 +48,7 @@ func proxyAuthentication(guards PublicMiddleware) gin.HandlerFunc {
 		}
 		switch selected.route.Auth {
 		case "public":
-			if c.GetHeader("Authorization") == "" {
+			if c.GetHeader("Authorization") == "" && (guards.HasAdditionalCredential == nil || !guards.HasAdditionalCredential(c)) {
 				c.Next()
 				return
 			}
