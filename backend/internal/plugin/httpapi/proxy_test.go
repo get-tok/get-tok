@@ -109,7 +109,7 @@ func TestProxySelectsExistingAuthenticationAndLimits(t *testing.T) {
 	}
 }
 
-// TestProxyRejectsTraversalOversizedBodiesAndVersionChanges submits traversal paths, oversized chunked input, and release changes between selection and acquisition.
+// TestProxyRejectsTraversalOversizedBodiesAndVersionChanges submits traversal paths, oversized chunked input, and release or permission changes between selection and acquisition.
 // None reaches the contribution transport, and any acquired lease is released even when the selected authorization snapshot has become stale.
 func TestProxyRejectsTraversalOversizedBodiesAndVersionChanges(t *testing.T) {
 	for _, requestPath := range []string{"/wild/../admin", "/wild/%2e%2e/admin", "/wild//path", "/wild/%5cpath"} {
@@ -129,18 +129,22 @@ func TestProxyRejectsTraversalOversizedBodiesAndVersionChanges(t *testing.T) {
 		require.Equal(t, 413, response.Code)
 		require.Zero(t, runtime.acquired)
 	}
-	for _, changeDigest := range []bool{false, true} {
+	for _, change := range []string{"version", "manifest", "permissions"} {
 		router, _, runtime, _, _ := publicFixture(t)
-		if changeDigest {
+		if change == "version" {
+			runtime.version = "2.0.0"
+		} else {
 			runtime.onAcquire = func() {
 				loaded := runtime.loaded["test.http"]
 				updated := *loaded.Installation
-				updated.ManifestSHA256 = strings.Repeat("b", 64)
+				if change == "manifest" {
+					updated.ManifestSHA256 = strings.Repeat("b", 64)
+				} else {
+					updated.GrantedPermissions = []string{"usage.self"}
+				}
 				loaded.Installation = &updated
 				runtime.loaded["test.http"] = loaded
 			}
-		} else {
-			runtime.version = "2.0.0"
 		}
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/plugins/test.http/api/public", nil))
@@ -255,4 +259,31 @@ func TestProxyPublicExplicitHostCredential(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	require.Zero(t, runtime.transport.calls)
 	require.NotContains(t, requestHeaders(request.Header), "X-Csrf-Token")
+}
+
+// TestProxyCallerGrantUsageScope binds caller-only usage to the accepted
+// permissions checked by the host before the grant was issued.
+func TestProxyCallerGrantUsageScope(t *testing.T) {
+	for _, usageSelf := range []bool{false, true} {
+		router, handler, runtime, _, _ := publicFixture(t)
+		if usageSelf {
+			loaded := runtime.loaded["test.http"]
+			updated := *loaded.Installation
+			updated.GrantedPermissions = []string{"usage.self"}
+			loaded.Installation = &updated
+			runtime.loaded["test.http"] = loaded
+		}
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/plugins/test.http/api/user", nil)
+		request.Header.Set("Authorization", "Bearer user")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, http.StatusCreated, response.Code)
+		grant := runtime.transport.last.Caller.Grant
+		require.NoError(t, handler.options.Grants.Verify("test.http", 7, grant))
+		if usageSelf {
+			require.NoError(t, handler.options.Grants.VerifyUsageSelf("test.http", 7, grant))
+		} else {
+			require.ErrorIs(t, handler.options.Grants.VerifyUsageSelf("test.http", 7, grant), plugin.ErrGrantInvalid)
+		}
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +22,8 @@ import (
 // therefore preserves still-valid grants without exposing the JWT signing key
 // or permitting a grant for one plugin to authorize another plugin's request.
 //
-// Tokens contain only the plugin identity, user identity, and expiration time.
+// Tokens contain the plugin identity, user identity, expiration time, and the
+// caller-only usage permission accepted when the grant was issued.
 // Verification authenticates the exact encoded JSON bytes before inspecting the
 // claims, then checks both identities and expiry. Financial idempotency records
 // exclude this temporary token so retrying with a refreshed grant can recover
@@ -38,9 +40,10 @@ type Grants struct {
 
 // callerGrant contains the only claims accepted by the plugin authorization protocol.
 type callerGrant struct {
-	PluginID string `json:"p"` // authorized plugin identity
-	UserID   int64  `json:"u"` // authorized account identifier
-	Expiry   int64  `json:"e"` // expiration in Unix seconds
+	PluginID  string `json:"p"`           // authorized plugin identity
+	UserID    int64  `json:"u"`           // authorized account identifier
+	Expiry    int64  `json:"e"`           // expiration in Unix seconds
+	UsageSelf bool   `json:"s,omitempty"` // caller-only usage permitted at issuance
 }
 
 // NewGrants derives a dedicated key from an already initialized persistent JWT secret.
@@ -61,11 +64,19 @@ func NewGrants(jwtSecret string, now func() time.Time) (*Grants, error) {
 // Issue signs one authenticated user's authorization for the selected plugin.
 // The caller obtains user identity from existing panel authentication. Grants last
 // five minutes and cannot be issued for anonymous users or malformed plugin IDs.
+// This generic ticket does not authorize caller-only usage reports.
 func (g *Grants) Issue(pluginID string, userID int64) (string, error) {
+	return g.IssueForPermissions(pluginID, userID, nil)
+}
+
+// IssueForPermissions records whether the host admitted caller-only usage at
+// issuance. The HTTP caller must already have passed the host assurance policy.
+// A later plugin upgrade cannot promote a generic ticket to usage.self.
+func (g *Grants) IssueForPermissions(pluginID string, userID int64, permissions []string) (string, error) {
 	if !manifest.ValidID(pluginID) || userID <= 0 {
 		return "", ErrGrantInvalid
 	}
-	claims := callerGrant{PluginID: pluginID, UserID: userID, Expiry: g.now().Add(300 * time.Second).Unix()}
+	claims := callerGrant{PluginID: pluginID, UserID: userID, Expiry: g.now().Add(300 * time.Second).Unix(), UsageSelf: slices.Contains(permissions, "usage.self")}
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
@@ -86,6 +97,17 @@ func (g *Grants) Verify(pluginID string, userID int64, value string) error {
 	return nil
 }
 
+// VerifyUsageSelf requires both caller identity and permission at issuance.
+// Previously issued generic tickets remain valid for ordinary grant verification
+// but cannot authorize caller-only usage after a permission upgrade.
+func (g *Grants) VerifyUsageSelf(pluginID string, userID int64, value string) error {
+	claims, err := g.verifiedClaims(pluginID, value)
+	if err != nil || userID <= 0 || claims.UserID != userID || !claims.UsageSelf {
+		return ErrGrantInvalid
+	}
+	return nil
+}
+
 // Subject authenticates the exact payload and returns its plugin-scoped user identity.
 // Invalid signatures, unknown fields, malformed encodings, and expired tickets
 // return the same safe error. No token content enters diagnostics or metadata.
@@ -99,40 +121,49 @@ func (g *Grants) Verify(pluginID string, userID int64, value string) error {
 // scope before authorizing an effect. Audit can attribute an optional grant even
 // when an unrestricted credit targets a different user.
 func (g *Grants) Subject(pluginID string, value string) (int64, error) {
+	claims, err := g.verifiedClaims(pluginID, value)
+	if err != nil {
+		return 0, err
+	}
+	return claims.UserID, nil
+}
+
+// verifiedClaims centralizes signature, identity, and expiry validation for both grant purposes.
+func (g *Grants) verifiedClaims(pluginID string, value string) (callerGrant, error) {
 	if len(value) > 512 || strings.ContainsAny(value, "\r\n") {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	parts := strings.Split(value, ".")
 	if len(parts) != 3 || parts[0] != "v1" {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	payload, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
 	if err != nil {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	signature, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
 	if err != nil || len(signature) != sha256.Size {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	mac := hmac.New(sha256.New, g.key)
 	_, _ = mac.Write(payload)
 	if !hmac.Equal(mac.Sum(nil), signature) {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	var claims callerGrant
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&claims); err != nil {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
 	if claims.PluginID != pluginID || claims.UserID <= 0 || claims.Expiry <= g.now().Unix() {
-		return 0, ErrGrantInvalid
+		return callerGrant{}, ErrGrantInvalid
 	}
-	return claims.UserID, nil
+	return claims, nil
 }
 
 // RedeemCode derives a stable single-use code for a validated financial operation key.

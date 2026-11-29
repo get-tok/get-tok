@@ -132,7 +132,7 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 	if h.options.AuthorizeCaller != nil && !h.options.AuthorizeCaller(c, current.Installation.GrantedPermissions) {
 		return
 	}
-	caller, err := h.caller(c, selected.loaded.Installation.PluginID)
+	caller, err := h.caller(c, selected.loaded.Installation.PluginID, current.Installation.GrantedPermissions)
 	if err != nil {
 		httpx.ErrorFrom(c, err)
 		return
@@ -172,7 +172,7 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 // reader, while identity and role remain those established by panel authentication.
 // Locale uses the shared language reader's negotiated value instead of reparsing
 // the client's raw Accept-Language preferences inside the plugin boundary.
-func (h *PublicHandler) caller(c *gin.Context, id string) (*plugin.HTTPCaller, error) {
+func (h *PublicHandler) caller(c *gin.Context, id string, permissions []string) (*plugin.HTTPCaller, error) {
 	principal, found := authctx.GetPrincipal(c)
 	if !found || principal.UserID <= 0 {
 		return nil, nil
@@ -181,7 +181,7 @@ func (h *PublicHandler) caller(c *gin.Context, id string) (*plugin.HTTPCaller, e
 	if err != nil {
 		return nil, err
 	}
-	ticket, err := h.options.Grants.Issue(id, principal.UserID)
+	ticket, err := h.options.Grants.IssueForPermissions(id, principal.UserID, permissions)
 	if err != nil {
 		return nil, err
 	}

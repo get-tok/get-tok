@@ -49,3 +49,23 @@ func TestCallerGrantRejectsTamperingAndRedeemCodesRemainStable(t *testing.T) {
 	require.NotEqual(t, code, signer.RedeemCode("test.other", "claim:one"))
 	require.NotEqual(t, code, signer.RedeemCode("test.plugin", "claim:two"))
 }
+
+// TestUsageSelfGrantRequiresAdmissionAtIssuance prevents generic tickets from
+// acquiring caller-only usage authority through later permission changes.
+func TestUsageSelfGrantRequiresAdmissionAtIssuance(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	grants, err := NewGrants("usage-scope-fixture", func() time.Time { return now })
+	require.NoError(t, err)
+	generic, err := grants.Issue("test.plugin", 42)
+	require.NoError(t, err)
+	require.NoError(t, grants.Verify("test.plugin", 42, generic))
+	require.ErrorIs(t, grants.VerifyUsageSelf("test.plugin", 42, generic), ErrGrantInvalid)
+	scoped, err := grants.IssueForPermissions("test.plugin", 42, []string{"usage.self"})
+	require.NoError(t, err)
+	require.NoError(t, grants.Verify("test.plugin", 42, scoped))
+	require.NoError(t, grants.VerifyUsageSelf("test.plugin", 42, scoped))
+	require.ErrorIs(t, grants.VerifyUsageSelf("test.other", 42, scoped), ErrGrantInvalid)
+	require.ErrorIs(t, grants.VerifyUsageSelf("test.plugin", 43, scoped), ErrGrantInvalid)
+	now = now.Add(300 * time.Second)
+	require.ErrorIs(t, grants.VerifyUsageSelf("test.plugin", 42, scoped), ErrGrantInvalid)
+}

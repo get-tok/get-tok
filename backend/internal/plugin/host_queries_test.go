@@ -102,7 +102,12 @@ func TestUsageQueriesEnforceCallerScopeAndBoundedInputs(t *testing.T) {
 	source := &usageQueryFixture{}
 	query := NewQueries(QueryReaders{Usage: source}, grants)
 	binding := Binding{PluginID: "test.queries", Permissions: []string{"usage.self"}}
-	token, err := grants.Issue(binding.PluginID, 7)
+	generic, err := grants.Issue(binding.PluginID, 7)
+	require.NoError(t, err)
+	_, err = query.UsageSummary(t.Context(), binding, 7, generic)
+	require.ErrorIs(t, err, ErrGrantInvalid)
+	require.Zero(t, source.calls)
+	token, err := grants.IssueForPermissions(binding.PluginID, 7, binding.Permissions)
 	require.NoError(t, err)
 	_, err = query.UsageSummary(t.Context(), binding, 8, token)
 	require.ErrorIs(t, err, ErrGrantInvalid)

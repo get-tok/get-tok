@@ -140,8 +140,8 @@ func (q *Queries) Subscriptions(ctx context.Context, binding Binding, id int64, 
 // UsageSummary accepts broad usage authority or a matching caller-only grant.
 // A valid target remains required for both paths. A broader usage.read grant
 // does not require the optional caller ticket to match the requested account.
-// The caller-only path verifies plugin identity, target identity, and expiration
-// before reading statistics. A valid ticket supplies user scope but never grants
+// The caller-only path verifies plugin identity, target identity, expiration,
+// and usage.self admission at issuance before reading statistics. A valid ticket supplies user scope but never grants
 // the capability by itself. This distinction lets operators authorize account-wide
 // reporting without weakening the narrower usage.self contract for other plugins.
 func (q *Queries) UsageSummary(ctx context.Context, binding Binding, id int64, grant string) (UsageSummaryView, error) {
@@ -153,7 +153,7 @@ func (q *Queries) UsageSummary(ctx context.Context, binding Binding, id int64, g
 		return UsageSummaryView{}, ErrInvalidArgument
 	}
 	if !broad {
-		if err := q.grants.Verify(binding.PluginID, id, grant); err != nil {
+		if err := q.grants.VerifyUsageSelf(binding.PluginID, id, grant); err != nil {
 			return UsageSummaryView{}, err
 		}
 	}

@@ -55,4 +55,8 @@ caller grant for an installation with `usage.self`. The latter uses a native
 reader that includes owned-team usage. Preserve the existing SDK contracts and
 legacy behavior; deny unqualified central access instead of widening the
 personal-only policy. Cover both refusals and retain release/permission identity
-across acquisition. This is integration safety, not a new plugin runtime.
+across acquisition. A generic caller ticket issued before a permission upgrade
+must not acquire `usage.self` authority afterwards: sign the admitted caller-only
+usage scope at issuance and verify it at the native usage reader. Existing
+unscoped tickets remain valid for other grant purposes, but need a fresh grant
+for caller-only usage. This is integration safety, not a new plugin runtime.
