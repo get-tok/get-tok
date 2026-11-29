@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { CentralSession } from '@/api/centralAuth'
 import type { User } from '@/api/identity.types'
-import { centralSessionDeadline, matchesCentralSession, permitsLegacyRestore } from '../centralSessionPolicy'
+import {
+  centralSessionDeadline,
+  matchesCentralSession,
+  permitsLegacyRestore,
+} from '../centralSessionPolicy'
 
 // central-session-policy.spec.ts exercises pure central session decisions.
 // Store tests separately cover timers, replacement, storage, and transport races.

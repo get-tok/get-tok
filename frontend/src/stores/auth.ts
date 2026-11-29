@@ -4,7 +4,11 @@ import { ref, computed, readonly, onScopeDispose } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
 import type { User } from '@/api/identity.types'
 import { centralAuthAPI } from '@/api/centralAuth'
-import { centralSessionDeadline, matchesCentralSession, permitsLegacyRestore } from './centralSessionPolicy'
+import {
+  centralSessionDeadline,
+  matchesCentralSession,
+  permitsLegacyRestore,
+} from './centralSessionPolicy'
 import {
   authenticationEpoch,
   assertAuthenticationEpoch,

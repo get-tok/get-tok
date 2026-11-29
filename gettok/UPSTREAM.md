@@ -32,7 +32,7 @@ Status: proposed maintenance policy; the upstream sync candidate requires native
 
 ### Migration safety
 
-Both sides added different filenames numbered 317, 318, and 319. The current runner tracks the full filename and trimmed-content SHA-256, not only the numeric prefix. Preserve the seven new files (three Identity, four upstream), including the original names and contents of already published Identity migrations. Do not renumber, delete, rewrite their checksums, or run both renamed copies. Validate the actual migration ordering and Atlas baseline metadata on a clean database and an upgrade from current GetTok and upstream-only databases. Backup/restore must preserve session/binding/fence/inbox state and reconcile NATS durable checkpoints before accepting traffic. Choose any future GetTok migration naming convention only after validating all runner, tooling and baseline assumptions; prefer a unique product namespace without a second uncoordinated migration engine.
+Both sides added different filenames numbered 317, 318, and 319. The current runner tracks the full filename and trimmed-content SHA-256, not only the numeric prefix. Preserve the seven new files (three Identity, four upstream), including the original names and contents of already published Identity migrations. Do not renumber, delete, rewrite their checksums, or run both renamed copies. Validate the actual migration ordering and Atlas baseline metadata on a clean database and an upgrade from current GetTok and upstream-only databases. Backup/restore must preserve session/binding/fence/inbox state and reconcile NATS durable checkpoints before accepting traffic. Future product migration names use the existing numeric filename convention with a unique GetTok marker: `NNN_gettok_<description>.sql`. Select the prefix at creation and verify dependencies and ordering; do not rename existing migrations. The fork boundary guard checks full names and immutability. The real PostgreSQL upgrade tests remain required.
 
 ### Required evidence before integration
 
@@ -41,6 +41,10 @@ Both sides added different filenames numbered 317, 318, and 319. The current run
 - Real browser Identity login, legacy login, account binding, CSRF/mixed credentials, revocation/closure, NATS redelivery/ACK loss, cross-account and personal/organization authorization; gateway API keys and MCP credentials stay separate. Re-run native shared Identity workflow against the exact pinned authority producer.
 - Upstream gateway streaming/conversion, new usage protocol diagnostics and ops status, pricing/settlement and payments regression. No loss of upstream behavior or duplicated financial effects.
 - Additional audit of plugin route grants, new authenticated routes, and external embedded payment pages when central auth has no Bearer token.
+
+### Product maintenance tools
+
+See [THIN_FORK_PLAN.md](THIN_FORK_PLAN.md) for scope and [EXTENSIONS.md](EXTENSIONS.md) for configuration, plugin adoption, and the boundary checker. The inventory is relative to the pinned upstream ancestor, not a moving remote branch. The checker verifies committed paths, not the semantic correctness of each change. Changes to the inventory and anchor require code review.
 
 ### References
 
