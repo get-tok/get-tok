@@ -69,9 +69,13 @@ func (g *Grants) Issue(pluginID string, userID int64) (string, error) {
 	return g.IssueForPermissions(pluginID, userID, nil)
 }
 
-// IssueForPermissions records whether the host admitted caller-only usage at
-// issuance. The HTTP caller must already have passed the host assurance policy.
-// A later plugin upgrade cannot promote a generic ticket to usage.self.
+// IssueForPermissions signs the user and the caller-only usage scope accepted by
+// the host for this request. The caller supplies the installation's admitted
+// permissions after applying the host assurance policy; declaring usage.self in
+// an untrusted manifest is insufficient. The scope travels inside the signed
+// claims so a later permission upgrade cannot promote an earlier generic ticket.
+// Tickets keep the existing five-minute lifetime, and omitted usage scope retains
+// the generic token representation used by other host capabilities.
 func (g *Grants) IssueForPermissions(pluginID string, userID int64, permissions []string) (string, error) {
 	if !manifest.ValidID(pluginID) || userID <= 0 {
 		return "", ErrGrantInvalid
@@ -108,18 +112,9 @@ func (g *Grants) VerifyUsageSelf(pluginID string, userID int64, value string) er
 	return nil
 }
 
-// Subject authenticates the exact payload and returns its plugin-scoped user identity.
-// Invalid signatures, unknown fields, malformed encodings, and expired tickets
-// return the same safe error. No token content enters diagnostics or metadata.
-//
-// Signature comparison happens before claim decoding, and claims must
-// identify a positive user within the requested plugin namespace. The payload has
-// a small fixed size bound before base64 decoding, preventing oversized caller
-// tokens from multiplying allocations.
-// An expiration equal to the current Unix second is already invalid. The method
-// returns identity only; capability methods still check permission and target-user
-// scope before authorizing an effect. Audit can attribute an optional grant even
-// when an unrestricted credit targets a different user.
+// Subject authenticates the plugin-scoped ticket and returns its user identity.
+// Its result carries no capability permission; host methods still check their own
+// permission and target-user rules before reading or changing data.
 func (g *Grants) Subject(pluginID string, value string) (int64, error) {
 	claims, err := g.verifiedClaims(pluginID, value)
 	if err != nil {
@@ -128,7 +123,13 @@ func (g *Grants) Subject(pluginID string, value string) (int64, error) {
 	return claims.UserID, nil
 }
 
-// verifiedClaims centralizes signature, identity, and expiry validation for both grant purposes.
+// verifiedClaims authenticates one bounded ticket before returning its claims.
+// Signature comparison covers the exact encoded payload before JSON fields can
+// affect authorization. Strict decoding refuses unknown fields and trailing
+// values, while absent usage scope remains false for generic tickets. Plugin
+// identity, positive user identity, and the original expiry must all be valid
+// under the same signer clock. Callers apply their capability and target-user
+// rules to this result; successful verification alone never grants usage access.
 func (g *Grants) verifiedClaims(pluginID string, value string) (callerGrant, error) {
 	if len(value) > 512 || strings.ContainsAny(value, "\r\n") {
 		return callerGrant{}, ErrGrantInvalid

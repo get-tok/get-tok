@@ -261,8 +261,9 @@ func TestProxyPublicExplicitHostCredential(t *testing.T) {
 	require.NotContains(t, requestHeaders(request.Header), "X-Csrf-Token")
 }
 
-// TestProxyCallerGrantUsageScope binds caller-only usage to the accepted
-// permissions checked by the host before the grant was issued.
+// TestProxyCallerGrantUsageScope exercises real proxy issuance with and without
+// usage.self on the accepted installation. The forwarded ticket retains that
+// scope independently of ordinary plugin and user verification.
 func TestProxyCallerGrantUsageScope(t *testing.T) {
 	for _, usageSelf := range []bool{false, true} {
 		router, handler, runtime, _, _ := publicFixture(t)

@@ -25,6 +25,12 @@
 
 ## 未发布与近期升级
 
+### 未发布：插件调用方用量票据的签发范围
+
+1. 按单实例规则整体切换前后端。新宿主要求 `usage.self` 票据包含签发时获准的用量范围；升级前签发的普通票据仍可用于其他既有能力，调用方用量查询需通过正常鉴权的插件 HTTP 请求取得新票据。插件新增权限不会扩大旧票据的范围。
+2. 票据沿用原有有效期。移除插件当前权限会拒绝对应调用；恢复权限不会重置已有票据的到期时间。签发范围与当前能力检查同时生效，具体范围见[只读能力与字段范围](../architecture/plugin_system.md#read_capabilities)。
+3. 旧宿主的严格解析器会拒绝带签发范围的新票据。回退到未验证签发范围的版本前，停用具有 `usage.self` 的插件；不能通过删除范围字段或接受无范围票据恢复该能力。该变更不修改数据库结构、插件 SDK 或金融操作的幂等键。
+
 ### 迁移 320：价格配置免费 Fast 开关下线
 
 - 变更要点：`320_drop_pricing_config_free_openai_fast.sql` 删除 `pricing_configs.free_openai_fast` 列，管理端价格配置 API、MCP 操作与计费设置面板移除该字段；模型广场同步改为按分组内候选路由能力与 `openai_fast_policy` 裁剪 `Fast`、`Flex`、`Ultrafast` 展示档位（见[服务档位展示](../interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers)）。

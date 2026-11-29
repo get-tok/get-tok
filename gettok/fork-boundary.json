@@ -126,6 +126,7 @@
     "backend/migrations/319_central_identity_lifecycle_inbox.sql": "A",
     "backend/tests/integration/migrations/gettok_upstream_scenario_integration_test.go": "A",
     "docs/architecture/frontend_modules.md": "M",
+    "docs/architecture/plugin_system.md": "M",
     "docs/architecture/system_architecture.md": "M",
     "docs/domains/identity_and_tenancy.md": "M",
     "docs/interfaces/configuration.md": "M",
