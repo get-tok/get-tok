@@ -4,6 +4,7 @@
 
 ## 章节导航
 
+- [共享身份配置](#shared_identity_configuration)：独立 authority、浏览器来源与服务凭据。
 - [配置分层](#配置分层)：确定配置项所属层级和生效方式。
 - [进程配置来源](#configuration_sources)：文件查找顺序、加载管线和各模块启动参数。
   - [配置版本与自动升级](#config_versioning)：v1 到 v2 升级、备份写回与离线迁移命令。
@@ -100,6 +101,40 @@ database:
 - 首次自动安装（服务与密钥）：`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`SERVER_HOST`、`SERVER_PORT`、`SERVER_MODE`、`JWT_SECRET`、`JWT_EXPIRE_HOUR`、`TOTP_ENCRYPTION_KEY`、`TZ`、`SETUP_MIGRATION_TIMEOUT_SECONDS`（安装向导监听地址同样使用 `SERVER_HOST`、`SERVER_PORT`）。
 - 运行时标准输入：`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`GIN_MODE`、`GOMEMLIMIT`、`SystemRoot`、`TZ`。
 - 配置文件显式引用的变量。应用时区以 `timezone` 为准，`TIMEZONE` 不再用于常规加载或安装。
+
+<a id="shared_identity_configuration"></a>
+### 共享身份配置
+
+`central_identity` 是默认关闭的进程配置，校验在监听 HTTP 之前完成。它和数据库里的通用 OIDC 设置互相独立；修改通用 OIDC issuer、client 或 scope 不会改变已选定的共享身份 authority。凭据遵循[显式环境引用](#config_env_references)，例如 `client_secret: "${CENTRAL_IDENTITY_CLIENT_SECRET}"`；没有 YAML 引用的环境变量不会覆盖配置。
+
+| 配置 | 默认值与约束 |
+| --- | --- |
+| `enabled` | `false`；已有安装保留现有登录方式 |
+| `origin` | 必填的浏览器精确 origin，不带路径或尾斜线；回调固定为该 origin 下的 `/api/v1/auth/central/callback` |
+| `api_url` | 必填的 Identity Connect 服务地址；不能带凭据、查询参数或 fragment |
+| `issuer_url` | 必填的 Keycloak realm issuer，必须与签名 token 的 issuer 完全一致 |
+| `authority_incarnation` | 必填的 authority 连续性标识；账户恢复或重新部署不得默默复用已失效的连续性 |
+| `consumer_id` | `gettok`；须与 Identity 为客户端配置的 consumer 一致 |
+| `client_id`、`client_secret` | 服务端持有的 confidential human client，用于 Authorization Code + PKCE |
+| `workload_client_id`、`workload_client_secret` | 独立的只读状态客户端；client ID 必须与 human client 不同 |
+| `closure_enabled` | `false`；显式启用 terminal polling，并要求 `enabled=true` |
+| `terminal_client_id`、`terminal_client_secret` | 启用 terminal polling 时必填；client ID 必须同时区别于 human 和 status client，不能回退使用它们的 secret |
+| `lifecycle_broker_url` | 空字符串；配置普通事件时须为单个无路径、query、fragment 或内嵌凭据的 TLS NATS endpoint；已有 TEST profile 只允许 literal loopback 明文 NATS |
+| `lifecycle_broker_user` | 空字符串；只允许该 recipient 固定 stream/durable 的独立 broker 用户，不授予管理权限 |
+| `lifecycle_broker_password` | 空字符串；独立 broker 凭据，不使用 human、status 或 terminal secret 作为缺省值 |
+| `lifecycle_stream` | 空字符串；预先创建的 file-backed stream 名，必须与固定 recipient subject 一致 |
+| `lifecycle_durable` | 空字符串；预先创建的 durable consumer 名，使用精确 filter、explicit ACK 和有限投递及在途上限 |
+| `provider_name`、`providers` | 显示名默认 `Agent Teams`；broker alias 默认 `github`、`gitlab`，最多 8 个，必须唯一且只含小写字母、数字、`_`、`-` |
+| `test_loopback` | `false`；显式开启后，所有端点必须是 loopback，才允许 HTTP 和单独命名的非 Secure TEST cookie |
+| `test_binding_profile` | 空字符串；仅 loopback TEST 可选择 `test-password-totp-v1`，生产迁移没有可用别名 |
+
+普通 lifecycle 的五个字段必须全为空或同时提供，且要求已有共享身份模式开启；这组配置不引入另一个 enable 开关。只绑定已存在的 broker 资源，资源约束、启动与关闭和故障恢复见[普通 lifecycle 投递](../operations/shared_identity_deployment.md#ordinary_lifecycle_delivery)。
+
+生产形式的 HTTP 配置只接受 HTTPS。启用共享身份且未选择 loopback TEST 时，必须提供固定的 `security.secret_encryption_key`，可通过 YAML 的 `${CENTRAL_ENCRYPTION_KEY}` 引用注入，用于保存浏览器事务密文；自动生成的临时密钥不满足这个条件。密钥与数据库一起备份，并在恢复时保持一致。
+
+Keycloak 的 human client 必须输出本接入所需的 `sub`、`sid`、`auth_time`、`exp`、`iat`、audience 和 scope；GetTok 使用 `openid email profile`，userinfo 的 `sub` 必须与签名 ID token 一致。workload client 只申请 `identity.status:read`；独立 terminal client 只申请 `identity.closure:participate`，使用自己的 token cache。客户端、realm 和允许的 admission policy 由 Identity 独立校验，不能靠 GetTok 的字段填充值授予权限。
+
+当前普通登录固定使用 `gettok-ordinary-login` policy version 1。独立连续性及敏感操作没有启用开关；未通过对应机制验证前，受保护资源返回 `CENTRAL_PROOF_REQUIRED`。backend mode 下不开始或完成新的共享登录，能力接口返回关闭，已有 session 的 bootstrap 和退出仍可使用。部署及恢复约束见[共享身份部署](../operations/shared_identity_deployment.md)。
 
 ### 网关、时区与流保活
 

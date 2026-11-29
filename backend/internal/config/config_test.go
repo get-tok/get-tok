@@ -206,3 +206,91 @@ func TestValidateAfterBootstrapNormalizesAgain(t *testing.T) {
 		require.Equal(t, forwarding, cfg.ForwardedClientIPSettings())
 	}
 }
+
+// TestLoadCentralIdentityRequiresPersistentEncryption loads versioned YAML with explicit environment
+// references. Production-form central authentication requires a configured
+// key before retaining browser transactions across process restarts.
+func TestLoadCentralIdentityRequiresPersistentEncryption(t *testing.T) {
+	fixture := newConfigFixture(t)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`config_version: 2
+auth:
+  jwt:
+    secret: "${JWT_SECRET}"
+security:
+  secret_encryption_key: "${CENTRAL_ENCRYPTION_KEY:-}"
+central_identity:
+  enabled: true
+  origin: "${CENTRAL_IDENTITY_ORIGIN}"
+  api_url: "${CENTRAL_IDENTITY_API_URL}"
+  issuer_url: "${CENTRAL_IDENTITY_ISSUER_URL}"
+  authority_incarnation: "${CENTRAL_IDENTITY_AUTHORITY_INCARNATION}"
+  client_id: "${CENTRAL_IDENTITY_CLIENT_ID}"
+  client_secret: "${CENTRAL_IDENTITY_CLIENT_SECRET}"
+  workload_client_id: "${CENTRAL_IDENTITY_WORKLOAD_CLIENT_ID}"
+  workload_client_secret: "${CENTRAL_IDENTITY_WORKLOAD_CLIENT_SECRET}"
+`), 0o600))
+	fixture.Setenv("CONFIG_FILE", path)
+	for name, value := range map[string]string{
+		"CENTRAL_IDENTITY_ORIGIN":                 "https://gettok.example.invalid",
+		"CENTRAL_IDENTITY_API_URL":                "https://identity.example.invalid",
+		"CENTRAL_IDENTITY_ISSUER_URL":             "https://accounts.example.invalid/realms/identity",
+		"CENTRAL_IDENTITY_AUTHORITY_INCARNATION":  "authority-test",
+		"CENTRAL_IDENTITY_CLIENT_ID":              "human-test",
+		"CENTRAL_IDENTITY_CLIENT_SECRET":          "synthetic-human-secret",
+		"CENTRAL_IDENTITY_WORKLOAD_CLIENT_ID":     "workload-test",
+		"CENTRAL_IDENTITY_WORKLOAD_CLIENT_SECRET": "synthetic-workload-secret",
+		"CENTRAL_ENCRYPTION_KEY":                  "",
+	} {
+		fixture.Setenv(name, value)
+	}
+	_, err := fixture.Load()
+	require.ErrorContains(t, err, "central_identity requires a configured persistent")
+	fixture.Setenv("CENTRAL_ENCRYPTION_KEY", strings.Repeat("a", 64))
+	cfg, err := fixture.Load()
+	require.NoError(t, err)
+	require.True(t, cfg.CentralIdentity.Enabled)
+	require.True(t, cfg.Security.SecretEncryptionKeyConfigured)
+	// Browser serialization removes default ports and numeric padding. Startup
+	// rejects those inputs while preserving ordinary and non-default TEST origins.
+	for _, row := range []struct {
+		origin  string // supplied browser-facing origin with otherwise valid inputs
+		allowed bool   // startup accepts the browser's canonical port representation
+	}{
+		{"https://gettok.example.invalid", true},
+		{"https://gettok.example.invalid:443", false},
+		{"https://gettok.example.invalid:0443", false},
+		{"https://gettok.example.invalid:8443", true},
+		{"https://gettok.example.invalid:08443", false},
+		{"https://gettok.example.invalid:65536", false},
+		{"http://127.0.0.1", true},
+		{"http://127.0.0.1:", false},
+		{"http://127.0.0.1:80", false},
+		{"http://127.0.0.1:0080", false},
+		{"http://127.0.0.1:18182", true},
+		{"http://[::1]:80", false},
+		{"http://[::1]:18182", true},
+	} {
+		t.Run(row.origin, func(t *testing.T) {
+			candidate := cfg.CentralIdentity
+			candidate.Origin = row.origin
+			if strings.HasPrefix(row.origin, "http:") {
+				candidate.TestLoopback = true
+				candidate.APIURL = "http://127.0.0.1:18183"
+				candidate.IssuerURL = "http://127.0.0.1:18184/realms/identity"
+			}
+			err := candidate.Validate()
+			if row.allowed {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "central_identity.origin")
+			}
+		})
+	}
+	cfg.CentralIdentity.APIURL += "?"
+	require.Error(t, cfg.CentralIdentity.Validate())
+	cfg.CentralIdentity.APIURL = "http://127.0.0.1:18183"
+	require.Error(t, cfg.CentralIdentity.Validate())
+	cfg.CentralIdentity.TestLoopback = true
+	require.Error(t, cfg.CentralIdentity.Validate(), "TEST mode cannot retain remote identity endpoints")
+}

@@ -19,6 +19,8 @@ func provideRuntime(
 	_ *modelCatalogRuntimeReady,
 	_ *settingsRuntimeReady,
 	_ *authRuntimeReady,
+	_ *centralClosureRuntimeReady,
+	_ *centralEventRuntimeReady,
 	_ *maintenanceRuntimeReady,
 	_ *opsRuntimeReady,
 	_ *queuesRuntimeReady,

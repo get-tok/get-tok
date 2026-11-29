@@ -19,7 +19,7 @@ var (
 	roleLibraries = map[string]dependencySet{
 		"assembly": {Production: `entgo.io/ent/dialect entgo.io/ent/dialect/sql github.com/gin-gonic/gin github.com/google/uuid
 github.com/google/wire github.com/imroc/req/v3 github.com/lib/pq github.com/redis/go-redis/v9
-go.uber.org/zap golang.org/x/term gopkg.in/yaml.v3`, Tests: `github.com/coder/websocket github.com/stretchr/testify/assert github.com/stretchr/testify/require
+go.uber.org/zap golang.org/x/term gopkg.in/yaml.v3`, Tests: `github.com/nats-io/nats.go github.com/nats-io/nats.go/jetstream github.com/coder/websocket github.com/stretchr/testify/assert github.com/stretchr/testify/require
 github.com/testcontainers/testcontainers-go/modules/postgres
 github.com/testcontainers/testcontainers-go/modules/redis github.com/tidwall/gjson
 go.uber.org/zap/zaptest/observer modernc.org/sqlite`},
@@ -58,9 +58,11 @@ github.com/stretchr/testify/require github.com/stretchr/testify/suite
 github.com/testcontainers/testcontainers-go/modules/postgres
 github.com/testcontainers/testcontainers-go/modules/redis modernc.org/sqlite`},
 		"provider": {Production: `gopkg.in/yaml.v3
+github.com/nats-io/nats.go github.com/nats-io/nats.go/jetstream connectrpc.com/connect github.com/agent-teams-ai/identity/packages/contracts/gen/go/identity/v1
+github.com/agent-teams-ai/identity/packages/contracts/gen/go/identity/v1/identityv1connect
 github.com/hashicorp/go-plugin github.com/hashicorp/go-plugin/runner github.com/hashicorp/go-hclog
 google.golang.org/grpc/... google.golang.org/protobuf/... google.golang.org/genproto/googleapis/rpc/...
-github.com/shirou/gopsutil/v4/process golang.org/x/time/rate
+github.com/shirou/gopsutil/v4/process golang.org/x/sync/singleflight golang.org/x/time/rate
 golang.org/x/crypto/bcrypt github.com/ory/fosite github.com/ory/fosite/compose
 github.com/alibabacloud-go/captcha-20230305/client
 github.com/alibabacloud-go/darabonba-openapi/v2/utils github.com/alibabacloud-go/tea/dara
@@ -421,6 +423,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 	// File permissions bind imports to reviewed source files; neighboring files
 	// and target subpackages do not inherit these permissions.
 	filePermissions = []filePermission{
+		// Only the ordinary lifecycle adapter and its real native fixture acquire
+		// NATS resources. No neighboring core, adapter or assembly file inherits them.
+		{Scope: "internal", Imports: "github.com/nats-io/nats.go github.com/nats-io/nats.go/jetstream", Files: "identity/provider/central_event.go app/identity_lifecycle_scenario_integration_test.go"},
 		// Personal marketplace requests read the JWT subject through the shared identity context.
 		{Scope: "internal/routing/httpapi", Imports: "internal/identity/httpapi/authctx", Files: "marketplace.go marketplace_test.go group_handler_test.go"},
 		// The composite-key scenario reads the actual SystemOne envelope after
@@ -428,6 +433,14 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/server", Imports: "internal/protocol/systemone", Files: "middleware/api_key_model_scenario_test.go"},
 		// OAuth registration hashes confidential-client secrets; revocation tests verify their authentication behavior.
 		{Scope: "internal/identity/provider", Imports: "golang.org/x/crypto/bcrypt", Files: "mcp_oauth_clients.go mcp_oauth_test.go"},
+		// Central workload refreshes coalesce inside their owning provider adapter.
+		{Scope: "internal/identity/provider", Imports: "golang.org/x/sync/singleflight", Files: "central_identity.go"},
+		// The authority adapters and their boundary tests classify real Connect transport failures.
+		{Scope: "internal", Imports: "connectrpc.com/connect", Files: "identity/provider/central_identity.go identity/provider/central_identity_test.go identity/provider/central_closure.go identity/provider/central_closure_test.go identity/provider/central_event_status.go identity/provider/central_event_status_test.go"},
+		// The authority adapters and their real protocol tests consume the generated messages.
+		{Scope: "internal", Imports: "github.com/agent-teams-ai/identity/packages/contracts/gen/go/identity/v1", Files: "identity/provider/central_identity.go identity/provider/central_identity_test.go identity/provider/central_closure.go identity/provider/central_closure_test.go identity/provider/central_event_wire.go identity/provider/central_event_wire_test.go identity/provider/central_event_status_test.go"},
+		// Only the production adapters construct generated authority clients.
+		{Scope: "internal", Imports: "github.com/agent-teams-ai/identity/packages/contracts/gen/go/identity/v1/identityv1connect", Files: "identity/provider/central_identity.go identity/provider/central_closure.go identity/provider/central_event_status.go"},
 		// Protocol acceptance uses migrated PostgreSQL and the production account reader on one connection pool.
 		{Scope: "internal/mcp/httpapi", Imports: "database/sql ent ent/runtime entgo.io/ent/dialect entgo.io/ent/dialect/sql github.com/modelcontextprotocol/go-sdk/auth github.com/modelcontextprotocol/go-sdk/oauthex internal/identity/postgres golang.org/x/oauth2", Files: "oauth_integration_test.go"},
 		// Creative's OpenAI adapter uses the shared native Images reader for mode
@@ -538,6 +551,7 @@ internal/routing/testkit`,
 	}
 
 	permissionChildImports = map[string]string{
+		"internal":                         "github.com/agent-teams-ai/identity/packages/contracts/gen/go/identity/v1/identityv1connect github.com/nats-io/nats.go/jetstream",
 		"internal/mcp/httpapi":             "ent/runtime entgo.io/ent/dialect/sql",
 		"internal/gateway/provider":        "internal/modelcatalog/provider internal/modelcatalog/testkit",
 		"internal/testutil/rediscontainer": "github.com/testcontainers/testcontainers-go/modules/redis github.com/testcontainers/testcontainers-go/wait",

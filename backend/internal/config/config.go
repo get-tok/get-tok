@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 )
 
 // config.go decodes, normalizes, and validates versioned process configuration.
@@ -23,33 +25,36 @@ import (
 // application construction. Load normalizes and validates these values, while
 // the forwarded-IP accessors separately publish copied live policy snapshots.
 type Config struct {
-	APIKey        APIKeyConfig        `yaml:"api_key"`        // api key settings
-	Auth          AuthConfig          `yaml:"auth"`           // process auth settings
-	BatchImage    BatchImageConfig    `yaml:"batch_image"`    // batch image settings
-	Billing       BillingConfig       `yaml:"billing"`        // process billing settings
-	ConfigVersion int                 `yaml:"config_version"` // Current configuration schema version.
-	Creative      CreativeConfig      `yaml:"creative"`       // process creative settings
-	Database      DatabaseConfig      `yaml:"database"`       // process database settings
-	Debug         DebugConfig         `yaml:"debug"`          // process debug settings
-	Egress        EgressConfig        `yaml:"egress"`         // process egress settings
-	Environment   string              `yaml:"environment"`    // record environment label text
-	Gateway       GatewayConfig       `yaml:"gateway"`        // process gateway settings
-	Idempotency   IdempotencyConfig   `yaml:"idempotency"`    // process idempotency settings
-	Log           LogConfig           `yaml:"log"`            // process log settings
-	ModelCatalog  ModelCatalogConfig  `yaml:"model_catalog"`  // model catalog settings
-	Ops           OpsConfig           `yaml:"ops"`            // process ops settings
-	OutboundProxy OutboundProxyConfig `yaml:"outbound_proxy"` // outbound proxy settings
-	Payment       PaymentConfig       `yaml:"payment"`        // process payment settings
-	Plugins       PluginsConfig       `yaml:"plugins"`        // process plugins settings
-	Provider      ProviderConfig      `yaml:"provider"`       // process provider settings
-	Redis         RedisConfig         `yaml:"redis"`          // process redis settings
-	RequestLog    RequestLogConfig    `yaml:"request_log"`    // request log settings
-	Scheduling    SchedulingConfig    `yaml:"scheduling"`     // process scheduling settings
-	Security      SecurityConfig      `yaml:"security"`       // process security settings
-	Server        ServerConfig        `yaml:"server"`         // process server settings
-	Site          SiteConfig          `yaml:"site"`           // process site settings
-	Storage       StorageConfig       `yaml:"storage"`        // process storage settings
-	Team          TeamConfig          `yaml:"team"`           // process team settings
+	APIKey     APIKeyConfig     `yaml:"api_key"`     // api key settings
+	Auth       AuthConfig       `yaml:"auth"`        // process auth settings
+	BatchImage BatchImageConfig `yaml:"batch_image"` // batch image settings
+	Billing    BillingConfig    `yaml:"billing"`     // process billing settings
+	// CentralIdentity pins shared authentication independently of mutable legacy
+	// OAuth settings and uses explicit versioned YAML inputs for its credentials.
+	CentralIdentity authconfig.CentralIdentityConfig `yaml:"central_identity"`
+	ConfigVersion   int                              `yaml:"config_version"` // Current configuration schema version.
+	Creative        CreativeConfig                   `yaml:"creative"`       // process creative settings
+	Database        DatabaseConfig                   `yaml:"database"`       // process database settings
+	Debug           DebugConfig                      `yaml:"debug"`          // process debug settings
+	Egress          EgressConfig                     `yaml:"egress"`         // process egress settings
+	Environment     string                           `yaml:"environment"`    // record environment label text
+	Gateway         GatewayConfig                    `yaml:"gateway"`        // process gateway settings
+	Idempotency     IdempotencyConfig                `yaml:"idempotency"`    // process idempotency settings
+	Log             LogConfig                        `yaml:"log"`            // process log settings
+	ModelCatalog    ModelCatalogConfig               `yaml:"model_catalog"`  // model catalog settings
+	Ops             OpsConfig                        `yaml:"ops"`            // process ops settings
+	OutboundProxy   OutboundProxyConfig              `yaml:"outbound_proxy"` // outbound proxy settings
+	Payment         PaymentConfig                    `yaml:"payment"`        // process payment settings
+	Plugins         PluginsConfig                    `yaml:"plugins"`        // process plugins settings
+	Provider        ProviderConfig                   `yaml:"provider"`       // process provider settings
+	Redis           RedisConfig                      `yaml:"redis"`          // process redis settings
+	RequestLog      RequestLogConfig                 `yaml:"request_log"`    // request log settings
+	Scheduling      SchedulingConfig                 `yaml:"scheduling"`     // process scheduling settings
+	Security        SecurityConfig                   `yaml:"security"`       // process security settings
+	Server          ServerConfig                     `yaml:"server"`         // process server settings
+	Site            SiteConfig                       `yaml:"site"`           // process site settings
+	Storage         StorageConfig                    `yaml:"storage"`        // process storage settings
+	Team            TeamConfig                       `yaml:"team"`           // process team settings
 	// Timezone selects the calendar zone initialized by app/bootstrap after
 	// loading. The file value and bootstrap empty-value fallback use Asia/Shanghai
 	// by default; invalid IANA names fail before time.Local is published.
@@ -273,6 +278,12 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateOIDC(); err != nil {
 		return err
+	}
+	if err := c.CentralIdentity.Validate(); err != nil {
+		return err
+	}
+	if c.CentralIdentity.Enabled && !c.CentralIdentity.TestLoopback && !c.Security.SecretEncryptionKeyConfigured {
+		return fmt.Errorf("central_identity requires a configured persistent security.secret_encryption_key outside the TEST loopback profile")
 	}
 	if err := c.validateRuntimeDomains(); err != nil {
 		return err

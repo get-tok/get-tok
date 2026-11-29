@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
@@ -26,7 +27,10 @@ import (
 // bounded by explicit half-open timestamps and validated IANA timezones. Task
 // creation runs through the user idempotency executor and verifies optional API
 // key existence before delegating ownership pinning and active-task admission
-// limits to UsageExportService.
+// limits to UsageExportService. Central sessions require organizational
+// continuity before any authenticated export operation because existing tasks
+// and their stored filters can include team usage. A previously issued public
+// ticket retains its separate resource-bound lifetime.
 //
 // Browser clients exchange an authenticated POST request for a 60-second signed
 // download ticket and navigate directly to the streaming download route so
@@ -69,8 +73,12 @@ type CreateUsageExportTaskRequest struct {
 
 // ListExportTasks returns a paginated list of background export tasks owned by
 // the authenticated user, ordered newest first, along with scope-wide active IDs
-// and optional off-page watch_ids snapshots.
+// and optional off-page watch_ids snapshots. Central sessions require
+// organizational continuity because existing tasks can retain team-scoped data.
 func (h *UsageHandler) ListExportTasks(c *gin.Context) {
+	if !authctx.RequireCentralAccess(c, identity.CentralAccessOrganizational) {
+		return
+	}
 	if h.exportService == nil || !h.exportService.IsEnabled() {
 		WriteExportDisabledResponse(c)
 		return
@@ -103,7 +111,11 @@ func (h *UsageHandler) ListExportTasks(c *gin.Context) {
 // Optional API key filters verify key existence through apiKeyService while
 // UsageExportService pins UserID and owned-team scope on the persisted filter
 // snapshot. Replayed idempotency keys return the previously recorded task DTO.
+// Central sessions need organizational continuity before selectors are processed.
 func (h *UsageHandler) CreateExportTask(c *gin.Context) {
+	if !authctx.RequireCentralAccess(c, identity.CentralAccessOrganizational) {
+		return
+	}
 	if h.exportService == nil || !h.exportService.IsEnabled() {
 		WriteExportDisabledResponse(c)
 		return
@@ -201,8 +213,12 @@ func (h *UsageHandler) CreateExportTask(c *gin.Context) {
 }
 
 // CancelExportTask cancels a pending or running user export task owned by the
-// authenticated requester and returns the updated task DTO.
+// authenticated requester and returns the updated task DTO. Central sessions
+// require organizational continuity before accessing previously stored task data.
 func (h *UsageHandler) CancelExportTask(c *gin.Context) {
+	if !authctx.RequireCentralAccess(c, identity.CentralAccessOrganizational) {
+		return
+	}
 	if h.exportService == nil || !h.exportService.IsEnabled() {
 		WriteExportDisabledResponse(c)
 		return
@@ -227,7 +243,12 @@ func (h *UsageHandler) CancelExportTask(c *gin.Context) {
 
 // CreateExportDownloadTicket issues a 60-second HMAC-signed download ticket and
 // relative streaming URL for a succeeded user export task owned by the caller.
+// Central sessions require organizational continuity before minting a capability
+// that can download previously stored team-scoped records.
 func (h *UsageHandler) CreateExportDownloadTicket(c *gin.Context) {
+	if !authctx.RequireCentralAccess(c, identity.CentralAccessOrganizational) {
+		return
+	}
 	if h.exportService == nil || !h.exportService.IsEnabled() {
 		WriteExportDisabledResponse(c)
 		return
@@ -251,8 +272,12 @@ func (h *UsageHandler) CreateExportDownloadTicket(c *gin.Context) {
 }
 
 // DownloadExportTask streams a succeeded user CSV artifact directly to an
-// authenticated API client using bearer credentials.
+// authenticated API client. Central sessions require organizational continuity
+// because a stored artifact can contain team-scoped records selected earlier.
 func (h *UsageHandler) DownloadExportTask(c *gin.Context) {
+	if !authctx.RequireCentralAccess(c, identity.CentralAccessOrganizational) {
+		return
+	}
 	if h.exportService == nil || !h.exportService.IsEnabled() {
 		WriteExportDisabledResponse(c)
 		return

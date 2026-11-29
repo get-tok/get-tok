@@ -12,6 +12,11 @@ func defaultConfig() Config {
 	var cfg Config
 	cfg.ConfigVersion = CurrentConfigVersion
 	cfg.Auth.JWT.AccessTokenTTLMinutes = 1440
+	// Shared authentication stays disabled unless YAML explicitly enables it;
+	// these labels and provider choices apply only after that deliberate activation.
+	cfg.CentralIdentity.ConsumerID = "gettok"
+	cfg.CentralIdentity.ProviderName = "Agent Teams"
+	cfg.CentralIdentity.Providers = []string{"github", "gitlab"}
 	cfg.Gateway.OpenAI.ProxyStreamCircuit.Enabled = true
 	cfg.Provider.Antigravity.FallbackCooldownSeconds = 60
 	cfg.Provider.Antigravity.ForwardEndpoint = "auto"

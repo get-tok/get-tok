@@ -11,6 +11,7 @@
 //   - mcp_oauth*.go: frontend-derived settings, protocol service, client metadata, and Fosite storage.
 //   - email_oauth.go, linuxdo_oauth.go, and wechat_oauth.go: external login exchanges.
 //   - oidc_oauth.go, settings_oidc_discovery.go, and google_one_tap.go: verified claims and discovery.
+//   - central_*.go: shared human authentication, ordinary status and separately scoped terminal participation.
 //   - dingtalk*.go: enterprise identity and department queries.
 //   - aliyun_captcha_verifier.go, tencent_captcha_service.go, and turnstile_service.go: challenge verification.
 //   - passkey.go: WebAuthn verification using identity-owned challenge state.
