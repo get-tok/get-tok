@@ -162,8 +162,9 @@ export const useAuthStore = defineStore('auth', () => {
   let refreshIntervalId: ReturnType<typeof setInterval> | null = null
   let tokenRefreshTimeoutId: ReturnType<typeof setTimeout> | null = null
 
-  // Authentication selectors require both token and user for sign-in, inspect the user
-  // role for administrator access, and keep pending external sessions separate.
+  // Authentication selectors require a user and either central session ownership or a
+  // legacy token. Administrator access follows the user role; pending external sessions
+  // remain separate from authenticated state.
   const isAuthenticated = computed(() => {
     return (authMode.value === 'central' || !!token.value) && !!user.value
   })

@@ -63,7 +63,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: agent-teams-ai/identity
-          ref: 9f48141984855483d36ca4a4e79ec0d5726d6b21
+          ref: da78068dced0e7632ca2f9ed3d74a47472d1c468
           path: identity
           persist-credentials: false
       - name: Install the consumer Go toolchain

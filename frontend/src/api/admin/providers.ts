@@ -1046,6 +1046,9 @@ export async function openProviderTestStream(
   const serializedBody = JSON.stringify(requestBody)
   const sentToken = cookieSession ? null : localStorage.getItem('auth_token')
   const url = buildApiUrl(`/admin/providers/${providerId}/test`)
+  // send dispatches under the handshake's captured authentication generation.
+  // Before returning an unread response, it rejects a changed owner and attempts
+  // body cancellation without hiding that rejection.
   const send = async (): Promise<Response> => {
     assertAuthenticationEpoch(expectedSession)
     const response = await fetch(url, {
