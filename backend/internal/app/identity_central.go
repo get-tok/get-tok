@@ -1,10 +1,7 @@
 package app
 
 import (
-	"context"
 	"database/sql"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -48,21 +45,4 @@ func provideCentralIdentity(cfg *config.Config, db *sql.DB, graph *identityAuthG
 	}
 	handler.Flow = &identity.CentralFlow{Options: options, Store: identitypostgres.NewCentralSessionStore(db, graph.Client, graph.State, time.Now), Authority: identityprovider.NewCentralIdentityClient(identityprovider.CentralAuthorityOptions{BaseURL: c.APIURL, TokenURL: providerBase + "token", WorkloadClientID: c.WorkloadClientID, WorkloadClientSecret: c.WorkloadClientSecret}), Provider: identityprovider.NewCentralOIDCClient(), Cipher: cipher, Auth: graph.Core, TOTP: totp, SignupDefaults: settings.GetAuthSourceDefaultSettings, Now: time.Now}
 	return handler
-}
-
-// centralRouteAccess classifies wholly protected route families before
-// ordinary product authorization. Mixed personal and team handlers must
-// evaluate their server-selected resource downstream; this classification
-// grants neither local roles nor ownership.
-func centralRouteAccess(_ context.Context, _ int64, route, method string) (identity.CentralAccessClass, error) {
-	if route == "/api/v1/team" || strings.HasPrefix(route, "/api/v1/team/") {
-		if method == http.MethodGet || method == http.MethodHead {
-			return identity.CentralAccessOrganizational, nil
-		}
-		return identity.CentralAccessSensitive, nil
-	}
-	if strings.HasPrefix(route, "/api/v1/admin/") || route == "/api/v1/auth/oauth/bind-token" || route == "/api/v1/user/password" || strings.HasPrefix(route, "/api/v1/user/account-bindings/") || strings.HasPrefix(route, "/api/v1/user/auth-identities/") || strings.HasPrefix(route, "/api/v1/user/totp/") || strings.HasPrefix(route, "/api/v1/user/passkeys") {
-		return identity.CentralAccessSensitive, nil
-	}
-	return identity.CentralAccessOrdinary, nil
 }

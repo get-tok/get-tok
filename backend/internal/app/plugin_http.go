@@ -23,13 +23,14 @@ import (
 // comes from the global locale middleware, and profile lookup exposes only the existing projection.
 func providePluginPublicHandler(manager *plugin.Manager, files *provider.PackageFiles, grants *plugin.Grants, users *identity.UserService) *pluginhttp.PublicHandler {
 	return pluginhttp.NewPublicHandler(pluginhttp.PublicOptions{
-		Runtime:  manager,
-		Files:    files,
-		Profiles: &pluginUserQueries{service: users},
-		Grants:   grants,
-		ClientIP: identityhttp.SecurityClientIP,
-		Language: func(c *gin.Context) string { return locale.FromContext(c.Request.Context()) },
-		Logger:   slog.Default(),
+		Runtime:         manager,
+		Files:           files,
+		Profiles:        &pluginUserQueries{service: users},
+		Grants:          grants,
+		ClientIP:        identityhttp.SecurityClientIP,
+		Language:        func(c *gin.Context) string { return locale.FromContext(c.Request.Context()) },
+		Logger:          slog.Default(),
+		AuthorizeCaller: centralPluginCallerAllowed,
 	})
 }
 
@@ -39,11 +40,12 @@ func providePluginPublicHandler(manager *plugin.Manager, files *provider.Package
 func providePluginRouteMount(handler *pluginhttp.PublicHandler) pluginRouteMount {
 	return func(v1 *gin.RouterGroup, security httpRouteSecurity) {
 		pluginhttp.RegisterPublicRoutes(v1, handler, pluginhttp.PublicMiddleware{
-			JWT:         security.JWT,
-			Admin:       security.Admin,
-			BackendUser: security.BackendUser,
-			Panel:       security.Panel.Global(),
-			PublicIP:    security.Panel.PublicIP(),
+			JWT:                     security.JWT,
+			Admin:                   security.Admin,
+			BackendUser:             security.BackendUser,
+			Panel:                   security.Panel.Global(),
+			PublicIP:                security.Panel.PublicIP(),
+			HasAdditionalCredential: centralPluginCredentialAttempt,
 		})
 	}
 }

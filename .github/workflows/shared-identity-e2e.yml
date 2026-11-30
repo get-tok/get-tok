@@ -105,13 +105,18 @@ jobs:
         run: |
           set -euo pipefail
           go mod download
-          git diff --exit-code -- go.mod go.sum
-      - name: Verify generated consumer composition matches its source
+          go -C ../plugin-sdk/go mod download
+          git diff --exit-code -- go.mod go.sum ../plugin-sdk/go/go.mod ../plugin-sdk/go/go.sum
+      - name: Verify generated Ent and Wire match their sources
         working-directory: gettok/backend
         run: |
           set -euo pipefail
-          go generate ./cmd/server
-          git diff --exit-code -- internal/app/wire_gen.go
+          make generate
+          git diff --exit-code -- ent internal/app/wire_gen.go go.mod go.sum
+          if [ -n "$(git ls-files --others --exclude-standard -- ent internal/app/wire_gen.go)" ]; then
+            git ls-files --others --exclude-standard -- ent internal/app/wire_gen.go
+            exit 1
+          fi
       - name: Read the consumer linter pin
         id: golangci
         run: printf 'version=%s\n' "$(cat gettok/.golangci-version)" >> "$GITHUB_OUTPUT"

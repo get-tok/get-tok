@@ -7,7 +7,7 @@
 - [提供商与凭据](#提供商与凭据)：OAuth/API Key 区别、凭据边界、Codex 指纹与会话头。
 - [协议与传输](#openai_protocol_dispatch)：支持的协议族、原生协议配置与报文转换规则。
 - [图片与 GIF](#images_url_backfill)：Images 流式/非流式转换、URL 回填、创作台适配与 GIF 计费。
-- [Fast 与推理档位](#openai_fast_policy)：Fast/Ultra Fast 优先级、免费 Fast 计费与推理强度上限。
+- [Fast 与推理档位](#openai_fast_policy)：Fast/Ultra Fast 策略优先级与推理强度上限。
 - [远程压缩协议](#远程压缩协议)：原生 `remote_compaction_v2` 与旧版 `/responses/compact` 对比。
 - [Responses 请求细节](#responses-请求细节)：WS 长连接与调参、预热续接、路由提示、回合状态、Lite、namespace 与 Chat 降级。
 - [模型与能力](#模型与能力)：完整型号规则、工具能力校验与图片模型检查。
@@ -81,12 +81,12 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 
 - 提供商统一使用 `credentials.upstream_protocols` 声明原生能力，完整矩阵见[统一协议能力](protocol_capabilities.md#account_native_protocols)。API Key 可分别勾选 Responses、Chat、Embeddings、Images 生成/编辑、Responses WS、Compact 和 Alpha Search；OAuth 随 PAT/Agent Identity 收窄，不开放 Messages、Chat 和原生 Images。
 - 分组通过 `allowed_protocols` 控制客户端入口（新建分组默认开放 Messages、Responses、Chat），通过 `protocol_fallbacks` 指定单步转换目标；提供商具备原协议时直接转发。
-- `extra.openai_responses_continuation_supported` 与压缩开关独立管理，不计入文本协议集合。创建、更新、复制和批量编辑不会自动探测协议。
+- `extra.openai_responses_continuation_supported` 与压缩开关独立管理，不计入文本协议集合，创建、更新、复制和批量编辑不会自动探测协议。OpenAI API Key 默认关闭该开关，仅显式设为 `true` 时允许原生 HTTP `/v1/responses`、`/v1/responses/compact` 与 `/v1/responses/input_tokens` 携带 `previous_response_id`（OpenCode 原生 `openai_responses` 仅在显式设为 `false` 时拒绝，OpenAI OAuth HTTP 固定不支持）；未开启或不支持的绑定提供商直接返回 HTTP `400 invalid_request_error`（`CONTINUATION_UNSUPPORTED`），不切往其他凭据。
 - Chat 函数工具限制：Chat 请求携带普通 `function` 或旧式 `functions` 工具时，模型映射后跳过 `gpt-6.2-astra` 和 `gpt-6.2-sol` 的原厂 Chat 路线（同名中转支持时仍可选中；纯文本或仅含 `custom` 工具仍可走原厂 Chat）。跳过原厂不会隐式触发对该候选的协议转换；因工具不兼容耗尽候选时返回 `400 invalid_request_error`，提示改用 `/v1/responses`。
 
 ### 报文、流生命周期与 usage 兼容
 
-协议编解码与跨协议转换归 `protocol/openai` 和 `protocol/bridge`，平台单次执行与响应读取归 `upstream/openai`，全局故障转移循环统一在 `gateway/text`（WS 在 `gateway/ws`）。跨协议转换合并稀疏用量时优先采用嵌套终态字段，区分显式零与缺失字段，详见[客户端用量与缓存](protocol_capabilities.md#client_usage_cache)。
+原生报文归 `protocol/openai`，跨协议转换与同协议客户端工具适配归 `protocol/convert` 和 `protocol/codec/*`，平台单次执行与响应读取归 `upstream/openai`，全局故障转移循环统一在 `gateway/text`（WS 在 `gateway/ws`）。跨协议转换合并稀疏用量时优先采用嵌套终态字段，区分显式零与缺失字段，详见[客户端用量与缓存](protocol_capabilities.md#client_usage_cache)。
 
 HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态（仅限 HTTP，不影响 WS 与其他协议）：
 
@@ -96,8 +96,6 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 - 同一 Response ID 的重复成功终态仅下发一次，后续用量仍参与解析；缺少终态的断流不会补成成功。
 
 非流式 OpenAI 兼容响应的 usage 按 `usage` > `response.usage` > `data.usage` > `data.response.usage` 顺序解析，同层读取 hosted image usage，避免混用不同 envelope。
-
-推理历史缓存（`ReasoningHistory`）保留客户端 reasoning item ID，TTL 7 天、单次操作预算 2 秒；读取失败放行，写入失败仅记日志，缓存过期或丢失后不可恢复。
 
 <a id="images_url_backfill"></a>
 ## 图片与 GIF
@@ -147,19 +145,17 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 分组通过 `openai_fast_policy` 配置 `follow_request`、`force_priority`、`force_ultrafast` 或 `force_off`（兼容旧布尔字段 `force_openai_fast`：新字段优先，省略两者保留现值）。HTTP、Chat、Messages、passthrough 和 WS 共享同一判定顺序：
 
-1. 全局规则优先：先对请求中已有的合法 `service_tier` 执行全局过滤、阻断或强制（支持 `force_ultrafast`）。
-2. 分组策略：全局放行后，分组 `force_off` 移除 Fast/Ultra Fast 并阻止 Key 重开；`force_priority` / `force_ultrafast` 可为未带 tier 的请求注入档位（再受全局规则约束）。
-3. API Key 覆盖：Key 的 `force_off` 可关闭分组级加速；`force_on` 保留分组强制的 Ultra Fast；`force_ultrafast` 仅在 OpenAI 上游且模型定价声明了 Ultrafast 时将 Fast 升为 Ultrafast，改写后再次经过全局规则。
+1. 分组 `force_priority` 或 `force_ultrafast` 先选定待检查的档位，其他分组策略沿用请求档位。仅 OpenAI 提供商应用分组加速设置。
+2. 对已有档位执行系统规则，按付款用户、认证方式和上游型号匹配。过滤、阻断或强制动作立即生效。系统放行后，分组 `force_off` 移除加速档位并结束判定。
+3. 其余情况再应用 Key 策略。Key 的 `force_on` 保留分组强制的 Ultrafast，`force_ultrafast` 需要 OpenAI 上游和声明 Ultrafast 的模型价格。Key 新引入的档位再次接受系统规则检查。
 
-其他平台忽略此策略，公开分组接口不暴露该管理字段。认证快照缓存与失效见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
-
-免费 Fast（`free_openai_fast`）属于价格配置的用户计费策略，不改变出站 `service_tier`。当 OpenAI 提供商实际按 `priority` 或 `fast` 计费时，用户侧 `ActualCost` 与统一结算按同一模型、价卡、高峰和长上下文规则重算为 Standard 价格，Usage Log 的 `total_cost` 与提供商统计/额度仍记 Fast 成本（缺少 Standard 价格时走缺价零成本流程）。
+公开分组接口不暴露该管理字段。认证快照缓存与失效见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
 
 ### 推理档位上限
 
 分组可配置 `max_reasoning_effort` 与超限动作 `max_reasoning_effort_over_limit`（默认 `downgrade`，可选 `deny`）：
 
-- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort` 或 Messages `output_config.effort`；兼容桥补齐的默认 `medium` 不受影响。
+- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort` 或 Messages `output_config.effort`；跨协议转换补齐的默认 `medium` 不受影响。
 - 先执行分组模型范围映射，再按 `minimal < low < medium < high < xhigh < max` 比较（`none` 仅可用于映射，不参与上限排序）。
 - `downgrade` 将超限值压到上限；`deny` 在 HTTP 返回 403 `permission_error`，Messages 返回 `forbidden_error`，Responses WS 以 policy-violation 关闭。
 
@@ -190,8 +186,9 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 <a id="responses_ws_warmup"></a>
 ### WebSocket 预热与续接
 
-- 续接匹配：Codex WS v2 首轮发送 `generate=false` 预热帧，后续携带其 `previous_response_id`。严格续接比较忽略 `client_metadata` 和 `stream_options`，将 `generate=false` 与后续省略视为等价；`generate=true` 及 model、instructions、tools、reasoning、store 须一致。
-- HTTP 桥接本地预热：OpenAI 与 Grok 的 HTTP 桥接在本地完成 `generate=false`（返回同 ID 的 `response.created` + `response.completed`，空输出、零用量），把输入与工具声明/映射存入当前连接重放历史，下一轮续接时再调上游 HTTP。预热仍做身份、协议和资金准入，完成后立即释放并发槽，不触发计费、健康反馈和额度刷新。
+- 续接匹配：Codex WS v2 首轮发送 `generate=false` 预热帧，后续携带其 `previous_response_id`。严格续接比较忽略 `client_metadata` 和 `stream_options`，将 `generate=false` 与后续省略视为等价，且 `generate=true`、model、instructions、tools、reasoning 和 store 须保持一致。
+- 跨传输归属校验：HTTP 与三类 WS 路径（连接池、HTTP 桥接、专用直通）写出响应前均按分组登记已认证用户与 API Key 归属，真实上游响应同步登记提供商亲和（本地 `generate=false` 预热仅登记用户归属与连接内重放，不绑定上游提供商亲和）。HTTP 请求、WS 首帧以及携带非当前连接所产 `previous_response_id` 的 WS 后续轮次统一拒绝 `msg_*` 消息标识和跨用户或未知响应 ID（HTTP 返回 `400`，WS 以 `1008` 关闭），同分组同用户可在 HTTP 与 WS 之间双向续接。
+- HTTP 桥接本地预热：OpenAI 与 Grok 的 HTTP 桥接在本地完成 `generate=false`（返回同 ID 的 `response.created` + `response.completed`，空输出、零用量），把输入与工具声明及映射存入当前连接重放历史，下一轮续接时再调上游 HTTP。预热仍做身份、协议和资金准入，完成后立即释放并发槽，不触发计费、健康反馈和额度刷新。
 
 ### 路由提示、beta 头与回合状态
 
@@ -209,15 +206,17 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - TTFT 统计：HTTP/SSE、Chat/Messages 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
 - 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` / `gpt-6-astra*` 用 Astra 提示词，`gpt-6.1-sol` / `gpt-6.1-terra` 用各自提示词（识别推理档位、`-openai-compact` 与供应商前缀），其余按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
 - Responses Lite：仅由 HTTP 头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 标记识别（不看模型名）。所有带 Lite 标记的 OpenAI 请求强制 `parallel_tool_calls=false`；OAuth 额外设置 `reasoning.context=all_turns` 并将私有 namespace 工具移入 `input.additional_tools`。OAuth Lite 若已在 `input` 的 developer 消息提供非空指令，允许省略顶层 `instructions`。
-- Anthropic `count_tokens`：OAuth 提供商调用 Responses `input_tokens` 端点；遇缺少 scope、端点不存在或代理返回 HTML 403 时回退本地 token 估算并返回成功，不冷却或标错提供商。
+- 预检计数与回退：Anthropic `count_tokens` 在 OAuth 提供商调用 Responses `input_tokens` 端点，遇缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
 
-### namespace、工具 ID 与 Chat 降级
+### namespace、工具适配与跨协议 Chat 规则
 
 - 原生 namespace 保留：普通 Responses 保留 `function_call`、`tool_call`、`custom_tool_call`、`mcp_tool_call` 历史项的 `namespace`，清理非调用项上的残留值。上游 HTTP 400 拒绝特定 `input[i].namespace` 时仅删该索引（`Missing namespace` 不删），受 6 次恢复预算与重复报文检查约束。
-- 转换与平铺：转 Chat 或 function-only Responses 时，默认 `functions` 命名空间保留裸名，其他显式 namespace 生成稳定平铺名并在响应阶段还原；压缩后声明缺失的历史带 namespace 调用仅分配当次输入回放名（冲突时加摘要后缀），不进入工具声明与后续 WS 工具集。WS 桥接在后续轮次省略 `tools` 时复用前声明，显式空值清空；每次故障转移清空上次尝试的映射。OAuth 兼容中转不接受 namespace 时可开启 `extra.openai_responses_flatten_namespaces=true`。
-- 工具 ID 校验与转换：API Key Responses 校验输入项 ID 前缀（message=`msg`、工具=`fc`、reasoning=`rs`），类型不匹配直接删除。兼容层将 function-only 上游的 `fc_` 还原为 `custom_tool_call`（`ctc_`）或 `tool_search_call`（`tsc_`），再次降级时还原为 `fc_`。进入转发前统一将显式 `parameters.type: null` 修正为 `object`（省略 `type` 的宽松 schema 保持原样）。
-- Responses 降级到 Chat：工具结果中的图片（`input_image` / `image_url` / data URL）按 `call_id` 抽出，原位置替换为稳定标记并在该组工具回复后追加用户多模态消息，无图片结果保持原始字节以保护提示缓存前缀。
-- Messages 强制走 Chat：并行 `tool_calls` 按 `index` 聚合，流结束时按序发出完整 `content_block_start` / `input_json_delta` / `content_block_stop`（聚合期间发送下游空闲保活，文本与 thinking 即时流式输出）。空参数归一为 `{}`，`disable_parallel_tool_use=true` 映射为 `parallel_tool_calls=false`。
+- 同协议与跨协议工具降级：仅支持普通函数的 Responses 上游经 `AdaptResponsesTools` 与 `NewResponsesToolStream` 轻量改写客户端工具条目，跨协议路线共用 `ToolMap` 还原（见[工具适配](../architecture/protocol_conversion.md#tool_adaptation)）。
+- 命名空间与会话继承：默认 `functions` 保留裸名，显式 namespace 生成确定性平铺名；WS 桥跨预热与省略 `tools` 轮继承 `ToolMap`（空值清空），OAuth 中转可开启 `extra.openai_responses_flatten_namespaces=true`。
+- 工具 ID 与 Schema：API Key Responses 删除前缀不匹配的输入项 ID，`protocol/convert` 在 `fc_` 与 `ctc_`、`tsc_` 间双向转换，进入转发前统一将显式 `parameters.type: null` 修正为 `object`。
+- 原生重放解封：原生 HTTP/WS Responses 与 `/v1/responses/input_tokens` 出站前经 `PrepareNativeReplay` 解封同提供商 `trc1:openai` 密文或清理异源及跨账号信封，会话失效密文摘要按内部签发方原文计算哈希。
+- Responses 降级到 Chat：从 `reasoning.encrypted_content` 内的 `trc1:plain` 信封恢复历史 `reasoning_content`；工具结果图片按 `call_id` 抽出，在 `tool` 与紧邻 `user` 消息写入归属标记并以确定性键序编码。
+- Messages 走 Chat 上游：活动工具调用收到 `tool_calls` 分片时实时写出 `input_json_delta`，交错并行槽位由 `ir.Sequencer` 缓冲并在当前块闭合后按序释放，上游 `reasoning_content` 封装为 `trc1:plain`；空参数归一为 `{}`，`disable_parallel_tool_use=true` 映射为 `parallel_tool_calls=false`。
 
 ## 模型与能力
 

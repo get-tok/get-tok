@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -110,11 +111,6 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 		httpx.Error(c, http.StatusRequestEntityTooLarge, "Request body exceeds the plugin route limit")
 		return
 	}
-	caller, err := h.caller(c, selected.loaded.Installation.PluginID)
-	if err != nil {
-		httpx.ErrorFrom(c, err)
-		return
-	}
 	lease, err := h.options.Runtime.Acquire(c.Request.Context(), selected.loaded.Installation.PluginID)
 	if err != nil {
 		httpx.ErrorFrom(c, err)
@@ -123,12 +119,22 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 	defer lease.Release()
 	current, found := h.options.Runtime.Snapshot(selected.loaded.Installation.PluginID)
 	if !found || current.Installation == nil || lease.Version != selected.loaded.Installation.Version ||
-		current.Installation.ManifestSHA256 != selected.loaded.Installation.ManifestSHA256 {
+		current.Installation.ManifestSHA256 != selected.loaded.Installation.ManifestSHA256 ||
+		!slices.Equal(current.Installation.GrantedPermissions, selected.loaded.Installation.GrantedPermissions) {
 		httpx.ErrorFrom(c, plugin.ErrPluginRestarting)
 		return
 	}
 	if lease.Conn == nil || lease.Conn.HTTP == nil {
 		httpx.ErrorFrom(c, plugin.ErrPluginRequestFailed)
+		return
+	}
+	// Apply host assurance before minting a ticket that can outlive this request.
+	if h.options.AuthorizeCaller != nil && !h.options.AuthorizeCaller(c, current.Installation.GrantedPermissions) {
+		return
+	}
+	caller, err := h.caller(c, selected.loaded.Installation.PluginID, current.Installation.GrantedPermissions)
+	if err != nil {
+		httpx.ErrorFrom(c, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(selected.route.Timeout())*time.Second)
@@ -166,7 +172,7 @@ func (h *PublicHandler) Proxy(c *gin.Context) {
 // reader, while identity and role remain those established by panel authentication.
 // Locale uses the shared language reader's negotiated value instead of reparsing
 // the client's raw Accept-Language preferences inside the plugin boundary.
-func (h *PublicHandler) caller(c *gin.Context, id string) (*plugin.HTTPCaller, error) {
+func (h *PublicHandler) caller(c *gin.Context, id string, permissions []string) (*plugin.HTTPCaller, error) {
 	principal, found := authctx.GetPrincipal(c)
 	if !found || principal.UserID <= 0 {
 		return nil, nil
@@ -175,7 +181,7 @@ func (h *PublicHandler) caller(c *gin.Context, id string) (*plugin.HTTPCaller, e
 	if err != nil {
 		return nil, err
 	}
-	ticket, err := h.options.Grants.Issue(id, principal.UserID)
+	ticket, err := h.options.Grants.IssueForPermissions(id, principal.UserID, permissions)
 	if err != nil {
 		return nil, err
 	}

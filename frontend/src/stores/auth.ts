@@ -3,7 +3,12 @@ import { defineStore } from 'pinia'
 import { ref, computed, readonly, onScopeDispose } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
 import type { User } from '@/api/identity.types'
-import { centralAuthAPI, type CentralSession } from '@/api/centralAuth'
+import { centralAuthAPI } from '@/api/centralAuth'
+import {
+  centralSessionDeadline,
+  matchesCentralSession,
+  permitsLegacyRestore,
+} from './centralSessionPolicy'
 import {
   authenticationEpoch,
   assertAuthenticationEpoch,
@@ -547,11 +552,7 @@ export const useAuthStore = defineStore('auth', () => {
         const response = await centralAuthAPI.session()
         assertAuthenticationEpoch(expected)
         const current = centralTransport()
-        if (
-          response.user.id !== user.value?.id ||
-          response.csrf_token !== current?.csrfToken ||
-          Date.parse(response.expires_at) !== current?.expiresAt
-        ) {
+        if (!matchesCentralSession(response, user.value?.id, current)) {
           invalidateCentralTransport(expected)
           throw { status: 401, code: 'AUTH_SESSION_CHANGED' }
         }
@@ -593,19 +594,9 @@ export const useAuthStore = defineStore('auth', () => {
   // authentication, while failed reads never discard persisted legacy credentials.
   async function readCentralSession(): Promise<User> {
     const expected = authenticationEpoch()
-    const response: CentralSession = await centralAuthAPI.session()
+    const response = await centralAuthAPI.session()
     assertAuthenticationEpoch(expected)
-    const expiresAt = Date.parse(response.expires_at)
-    if (
-      response.auth_mode !== 'central' ||
-      !Number.isFinite(expiresAt) ||
-      expiresAt <= Date.now() ||
-      !response.csrf_token ||
-      response.csrf_token.length > 512 ||
-      !response.user?.id
-    ) {
-      throw new Error('Invalid central session response')
-    }
+    const expiresAt = centralSessionDeadline(response, Date.now())
     clearAuth()
     centralEpoch = replaceAuthentication({ csrfToken: response.csrf_token, expiresAt })
     authMode.value = 'central'
@@ -638,9 +629,7 @@ export const useAuthStore = defineStore('auth', () => {
         await readCentralSession()
       } catch (error) {
         assertAuthenticationEpoch(expected)
-        const { status, code } = error as { status?: number; code?: string }
-        const disabled = status === 503 && code === 'CENTRAL_DISABLED'
-        if (status !== 401 && status !== 404 && !disabled) throw error
+        if (!permitsLegacyRestore(error)) throw error
         checkAuth()
       }
     })()
