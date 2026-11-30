@@ -131,6 +131,8 @@
     "docs/domains/identity_and_tenancy.md": "M",
     "docs/interfaces/configuration.md": "M",
     "docs/interfaces/http_api.md": "M",
+    "docs/operations/deployment_and_migrations.md": "M",
+    "docs/operations/development_workflow.md": "M",
     "docs/operations/index.md": "M",
     "docs/operations/observability_and_data_lifecycle.md": "M",
     "docs/operations/shared_identity_deployment.md": "A",

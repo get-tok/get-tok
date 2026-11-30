@@ -1,8 +1,16 @@
-"""Check the committed GetTok delta against its reviewed upstream inventory.
+"""check_fork.py verifies the committed GetTok boundary and migration history.
 
-The guard runs on a full Git checkout. It reads committed objects rather than
-the working tree, never fetches a remote, and reports both missing and
-unreviewed entries. A reviewed inventory is not a substitute for code review.
+The checker reads a pinned upstream ancestor, product origin, and path
+inventory from the candidate commit. It compares committed Git objects so
+uncommitted files cannot change the result. A full checkout must already
+contain every referenced commit; the checker never fetches a remote or changes
+the checkout.
+
+An exact path inventory does not establish semantic correctness. The checker
+also requires upstream and product ancestry, preserves the original Identity
+migration names and bytes, and freezes later product migrations when CI
+supplies the previous published revision. These independent constraints prevent
+an inventory edit from authorizing a rewrite of a published SQL history.
 """
 import argparse
 import json
@@ -11,10 +19,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+# INVENTORY and MIGRATIONS locate the reviewed boundary record and SQL files
+# inside committed trees; working-tree edits do not supply either input.
 INVENTORY = "gettok/fork-boundary.json"
 MIGRATIONS = "backend/migrations/"
+# SHA restricts metadata references to full lowercase object IDs, preventing
+# moving branch names or abbreviated identifiers from selecting the baseline.
 SHA = re.compile(r"[0-9a-f]{40}")
+# NEW_MIGRATION identifies future product SQL by its complete GetTok filename;
+# upstream files with the same numeric prefix remain separate migration records.
 NEW_MIGRATION = re.compile(r"[0-9]{3}_gettok_[a-z0-9]+(?:_[a-z0-9]+)*\.sql")
+# LEGACY names the three already published Identity migrations whose exact
+# contents remain frozen against the original product revision on every check.
 LEGACY = (
     "317_central_identity_sessions.sql",
     "318_central_identity_closures.sql",
@@ -23,12 +39,17 @@ LEGACY = (
 
 
 def git(root, *args):
-    """Read Git objects without shell expansion or network access."""
+    """git reads the caller's repository and returns Git output."""
     return subprocess.check_output(["git", "-C", str(root), *args])
 
 
 def commit(root, value):
-    """Require a complete, immutable commit identifier in the checkout."""
+    """commit resolves a full lowercase identifier to the same commit object.
+
+    Callers must provide an object already present in the checkout. Invalid
+    identifiers raise ValueError, while unavailable objects retain Git's
+    command failure so the CLI rejects an incomplete local history.
+    """
     if not isinstance(value, str) or not SHA.fullmatch(value):
         raise ValueError(f"invalid commit SHA: {value!r}")
     actual = git(root, "rev-parse", "--verify", value + "^{commit}").decode().strip()
@@ -38,7 +59,12 @@ def commit(root, value):
 
 
 def delta(root, base, head):
-    """Return exact status/path pairs; renames become deletion and addition."""
+    """delta returns exact path statuses between two committed revisions.
+
+    Rename detection stays disabled so removing an old path and adding a new
+    path remain separately reviewable. Malformed status/path pairs raise
+    ValueError instead of silently dropping an incomplete record.
+    """
     raw = git(root, "diff", "--name-status", "--no-renames", "-z", base, head, "--")
     if not raw:
         return {}
@@ -49,7 +75,12 @@ def delta(root, base, head):
 
 
 def product_migrations(root, ref):
-    """Identify product-owned migration names from the committed tree."""
+    """product_migrations selects the committed product-owned SQL paths.
+
+    Selection uses the three exact legacy filenames and the future GetTok
+    filename convention. The full path remains the identity even when an
+    upstream migration shares its numeric prefix.
+    """
     names = git(root, "ls-tree", "-r", "--name-only", "-z", ref, "--", MIGRATIONS)
     return {
         path for path in names.decode().split("\0")
@@ -59,11 +90,18 @@ def product_migrations(root, ref):
 
 
 def validate(root, head, previous=None):
-    """Validate upstream ancestry, delta inventory, and published migrations.
+    """validate checks ancestry, path inventory, and migration immutability.
 
-    A previous product revision, when supplied by CI, freezes all its product
-    migrations. The original legacy migration files are always frozen against
-    the original product revision, including the first adoption of this guard.
+    The candidate's committed inventory supplies both immutable baseline
+    identifiers. Each baseline must be an ancestor of the candidate, and every
+    path status must match the inventory. A missing local Git object fails the
+    check; validation never fetches or repairs the checkout.
+
+    The original product revision always freezes the three published Identity
+    migrations. A nonzero previous revision supplied by CI also freezes its
+    product migrations and must remain an ancestor. An inventory update cannot
+    authorize changing these files or upstream SQL; collected violations raise
+    ValueError after all path and migration comparisons have run.
     """
     head = commit(root, head)
     inventory = json.loads(git(root, "show", f"{head}:{INVENTORY}"))
@@ -110,7 +148,12 @@ def validate(root, head, previous=None):
 
 
 def main():
-    """Check a committed candidate and print a concise boundary report."""
+    """main checks a candidate and returns the command-line exit status.
+
+    The default candidate is HEAD; --previous adds the last published product
+    revision to the ancestry and migration checks. Validation or Git failures
+    return one after a diagnostic, and successful checks report path counts.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--previous", help="exact previous product commit")
@@ -120,6 +163,8 @@ def main():
         head = git(root, "rev-parse", "--verify", args.head + "^{commit}").decode().strip()
         paths = validate(root, head, args.previous)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+        # Keep validation and Git read failures visible to CI through a nonzero
+        # exit status; no partial inventory count is reported as a successful check.
         print(f"GetTok fork check failed: {error}", file=sys.stderr)
         return 1
     additions = sum(status == "A" for status in paths.values())

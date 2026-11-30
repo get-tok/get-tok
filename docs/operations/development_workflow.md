@@ -403,7 +403,7 @@ make security
 
 两条 fork 专属规则：
 
-1. 上游新增 `backend/migrations/` 文件时，按上游提交顺序将数字前缀改写为本 fork 当前最大迁移 ID 依次加一，并更新所有精确引用原文件名之处，不可照搬原名。
+1. GetTok 同步上游时保留两侧已发布迁移的完整文件名和 SQL 内容，不因数字前缀相同而重编号。runner 以完整文件名和去首尾空白后的 SHA-256 记录历史；同步前核对依赖顺序，并验证空库和两侧已有数据库的升级。新建 GetTok 迁移使用创建时选定的递增前缀和 `NNN_gettok_<description>.sql` 命名；已发布文件不改名，具体边界见 [GetTok 上游维护规则](../../gettok/UPSTREAM.md#migration-safety)。
 2. 上游在 `README.md` 中新增的工程文档不直接并入 README，改归入 `docs/` 对应 Project Doc 或用户手册。
 
 同步完成后除核对 `git diff upstream/...` 外，还须检查迁移顺序、默认配置、i18n、生成文件、部署样例、文档链接和安全扫描，确保已有 fork 改动未被静默回退。

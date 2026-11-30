@@ -27,13 +27,15 @@ import (
 // representative product data before the merged history is applied twice.
 
 var (
-	// gettokIdentityMigrations names the three immutable published product files.
+	// gettokIdentityMigrations names the three immutable published product files
+	// omitted when constructing the upstream-only database history for upgrade tests.
 	gettokIdentityMigrations = []string{
 		"317_central_identity_sessions.sql",
 		"318_central_identity_closures.sql",
 		"319_central_identity_lifecycle_inbox.sql",
 	}
-	// gettokUpstreamMigrations names the independent upstream suffix files.
+	// gettokUpstreamMigrations names the four independent upstream suffix files
+	// omitted when reconstructing the published GetTok database history before upgrade.
 	gettokUpstreamMigrations = []string{
 		"317_usage_protocol_conversion.sql",
 		"318_ops_error_logs_client_status_code.sql",
@@ -150,7 +152,8 @@ func newGetTokMigrationDatabase(t *testing.T) *sql.DB {
 }
 
 // gettokMigrationHistory copies exact SQL bytes except the named missing
-// suffix. The runner receives the original full filenames in each history.
+// suffix. Callers provide complete filenames to omit, and the runner receives
+// every retained file under its original name without changing SQL content.
 func gettokMigrationHistory(t *testing.T, omit []string) fstest.MapFS {
 	t.Helper()
 	omitted := make(map[string]bool, len(omit))
