@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -74,6 +75,27 @@ import (
 // A separate new ordinary login receives a short disposable token before native
 // session deletion without notification. Workload ACTIVE observations continue,
 // while the original proof and cookie deadline remain fixed until the BFF denies it.
+//
+// The joint-browser entry shares the same BFF startup and embedded frontend.
+// Its separate runner owns one provider session across GetTok and ReviewRouter,
+// and supplies no cookie or identity projection. A private two-record child
+// protocol starts actual GetTok lifecycle intake only after the two callbacks
+// commit. Both original local sessions must then reject the producer's real
+// suspension before their unchanged expiry deadlines.
+
+// centralNativeBFF retains the real host and observers for native browser tests.
+// The test owns database and listener cleanup through t.Cleanup; returned fields
+// share the same migrated database, immutable configuration and local graph.
+type centralNativeBFF struct {
+	database *sql.DB                          // isolated migrated fixture database
+	client   *dbent.Client                    // same database entity reader
+	config   *config.Config                   // immutable TEST authority configuration
+	origin   *url.URL                         // real local BFF origin
+	issuer   *url.URL                         // common provider realm URL
+	central  *identityhttp.CentralHandler     // original real BFF composition
+	replica  *identityhttp.CentralHandler     // independent same-database BFF composition
+	guards   identityhttp.AuthRouteMiddleware // existing TEST HTTP guard composition
+}
 
 // centralNativeProviderReport carries a closed, credential-free provider control result.
 type centralNativeProviderReport struct {
@@ -180,92 +202,10 @@ func (o *centralNativeOutput) Write(data []byte) (int, error) {
 // integration,native_identity,embed after building the frontend and rejects
 // absent native dependencies instead of skipping qualification.
 func TestCentralNativeBFFCookieFlow(t *testing.T) {
-	t.Log(`{"nativeGetTokStage":"setup"}`)
-	require.True(t, web.HasEmbeddedFrontend(), "native browser qualification requires the embed build tag and real frontend dist")
-	origin := centralNativeLoopbackURL(t, "GETTOK_NATIVE_ORIGIN")
-	identityURL := centralNativeLoopbackURL(t, "GETTOK_NATIVE_IDENTITY_URL")
-	issuer := centralNativeLoopbackURL(t, "IDENTITY_TEST_ISSUER")
-	adminDSN := centralNativeRequired(t, "GETTOK_NATIVE_DATABASE_URL")
-	t.Setenv("TOKENROUTER_TEST_POSTGRES_DSN", adminDSN)
-	// The database fixture validates loopback and *_test before creating its own
-	// randomly named database. It never migrates or drops the supplied admin DB.
-	db := postgrescontainer.New(t)
-	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
-	repository := settingspostgres.NewSettingRepository(client)
-	for key, value := range map[string]string{
-		"registration_enabled": "true", "force_email_on_third_party_signup": "true",
-		"email_verify_enabled": "false", "invitation_code_enabled": "false",
-		"promo_code_enabled": "false", "login_agreement_enabled": "false",
-		"turnstile_enabled": "false", "tencent_captcha_enabled": "false", "aliyun_captcha_enabled": "false",
-		"backend_mode_enabled": "false", "site_name": "GetTok native qualification",
-		"default_balance": "17", "default_concurrency": "2",
-		"auth_source_default_oidc_balance": "17", "auth_source_default_oidc_concurrency": "2",
-		"auth_source_default_oidc_grant_on_signup": "true",
-	} {
-		require.NoError(t, repository.Set(t.Context(), key, value))
-	}
-	cfg := &config.Config{Timezone: "UTC", CentralIdentity: authconfig.CentralIdentityConfig{
-		Enabled: true, TestLoopback: true, Origin: origin.String(), APIURL: identityURL.String(), IssuerURL: issuer.String(),
-		AuthorityIncarnation: "keycloak-test-v1", ConsumerID: "gettok", ProviderName: "Agent Teams TEST",
-		ClientID: "gettok-test-bff", ClientSecret: centralNativeRequired(t, "IDENTITY_TEST_CLIENT_SECRET"),
-		WorkloadClientID: "gettok-test-workload", WorkloadClientSecret: centralNativeRequired(t, "IDENTITY_TEST_WORKLOAD_SECRET"),
-		ClosureEnabled: true, TerminalClientID: "gettok-test-terminal",
-		TerminalClientSecret:    centralNativeRequired(t, "IDENTITY_TEST_TERMINAL_SECRET"),
-		LifecycleBrokerURL:      centralNativeRequired(t, "GETTOK_NATIVE_NATS_URL"),
-		LifecycleBrokerUser:     centralNativeRequired(t, "GETTOK_NATIVE_NATS_USER"),
-		LifecycleBrokerPassword: centralNativeRequired(t, "GETTOK_NATIVE_NATS_PASSWORD"),
-		LifecycleStream:         centralNativeRequired(t, "GETTOK_NATIVE_NATS_STREAM"),
-		LifecycleDurable:        centralNativeRequired(t, "GETTOK_NATIVE_NATS_DURABLE"),
-	}}
-	cfg.UserDefaults.Balance, cfg.UserDefaults.Concurrency = 17, 2
-	cfg.Auth.JWT.Secret, cfg.Auth.JWT.AccessTokenTTLMinutes = strings.Repeat("native-only-", 4), 60
-	cfg.Site.FrontendURL = origin.String()
-	require.NoError(t, cfg.CentralIdentity.Validate())
-	usersRepository := identitypostgres.NewUserStore(client, db)
-	authSettings := newUserBindingSettings(repository, cfg)
-	graph := provideIdentityAuthGraph(client, usersRepository, nil, nil, cfg, authSettings, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	users := newUserProfileCore(t, usersRepository)
-	key := make([]byte, 32)
-	_, err := rand.Read(key)
-	require.NoError(t, err)
-	cipher, err := cryptoinfra.NewAESEncryptor(key)
-	require.NoError(t, err)
-	store := settings.New(repository)
-	backend := provideBackendMode(store)
-	central := provideCentralIdentity(cfg, db, graph, users, authSettings, backend, nil, cipher)
-	replica := provideCentralIdentity(cfg, db, graph, users, authSettings, backend, nil, cipher)
-	public := provideSitePublic(store, provideOAuthSettings(store, cfg), cfg, timezone.NewCalendar(time.UTC))
-	runtime := identityHTTPSettings{identityAuthSettings: authSettings, BackendMode: backend, public: public}
-	publicHTTP := provideSitePublicHTTP(public, BuildInfo{Version: "native-identity-test"})
-	frontend, err := web.NewFrontendServer(public)
-	require.NoError(t, err)
-	engine := gin.New()
-	require.NoError(t, engine.SetTrustedProxies(nil))
-	engine.Use(gin.Recovery(), middleware.Locale(func() string { return "en" }), middleware.SecurityHeaders(httpconfig.CSPConfig{Enabled: true}, nil), frontend.Middleware())
-	v1 := engine.Group("/api/v1")
-	// The native fixture selects disabled anonymous challenge/rate policy only;
-	// every Identity, provider, ownership and cookie operation is the real adapter.
-	pass := func(c *gin.Context) { c.Next() }
-	guards := identityhttp.AuthRouteMiddleware{Audit: pass, BackendAuth: identityhttp.BackendModeAuthGuard(backend), Limit: func(string, int, time.Duration) gin.HandlerFunc { return pass }}
-	identityhttp.RegisterCentralAuthenticationRoutes(v1, central, guards)
-	v1.GET("/settings/public", publicHTTP.GetPublicSettings)
-	sessions := identityhttp.NewSessionHandler(graph.Core, users, runtime, nil, nil, nil, identityhttp.SessionHTTPOptions{BackendMode: runtime.ReadBackendMode})
-	legacy := identityhttp.JWTAuth(graph.Core, users, users, authSettings, nil)
-	v1.GET("/auth/me", central.Wrap(legacy, false), identityhttp.BackendModeUserGuard(backend), sessions.GetCurrentUser)
-	v1.POST("/auth/logout", central.Logout)
-	listener, err := net.Listen("tcp", origin.Host)
-	require.NoError(t, err)
-	server := &http.Server{Handler: engine, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
-	served := make(chan error, 1)
-	// Stop the listener before fixture database cleanup and observe the serving
-	// goroutine's final result, so successful assertions cannot hide an abandoned server.
-	go func() { served <- server.Serve(listener) }()
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		require.NoError(t, server.Shutdown(ctx))
-		require.ErrorIs(t, <-served, http.ErrServerClosed)
-	})
+	fixture := centralNativeStartBFF(t)
+	db, client, cfg := fixture.database, fixture.client, fixture.config
+	origin, issuer := fixture.origin, fixture.issuer
+	central, replica, guards := fixture.central, fixture.replica, fixture.guards
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	httpClient := &http.Client{Jar: jar, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -356,6 +296,229 @@ func TestCentralNativeBFFCookieFlow(t *testing.T) {
 	require.Equal(t, first.User.Balance, preservedBalance)
 	centralNativeClosure(t, db, central.Flow, cfg.CentralIdentity, next)
 	t.Log("native GetTok BFF, browser, Keycloak, Identity HTTP, ownership, suspension and terminal closure checks passed")
+}
+
+// TestCentralJointBrowserSSO serves the same real BFF to the cross-product
+// browser owner. Both actual callbacks complete before lifecycle intake starts,
+// and the child must prove shared provider SSO without another credential entry.
+func TestCentralJointBrowserSSO(t *testing.T) {
+	fixture := centralNativeStartBFF(t)
+	centralNativeJointBrowser(t, fixture)
+}
+
+// centralNativeStartBFF builds the real native host with a freshly migrated
+// database and embedded frontend. Its callers provide the existing disposable
+// authority and broker configuration, and cannot replace authentication handlers.
+//
+// Both native scenarios share this startup so cookie, registration, SPA and
+// resource cleanup behavior remain the same. Test cleanup stops the listener
+// before the database fixture releases storage; a second real BFF composition
+// remains available to the original concurrent-logout assertions.
+func centralNativeStartBFF(t *testing.T) centralNativeBFF {
+	t.Helper()
+	t.Log(`{"nativeGetTokStage":"setup"}`)
+	require.True(t, web.HasEmbeddedFrontend(), "native browser qualification requires the embed build tag and real frontend dist")
+	origin := centralNativeLoopbackURL(t, "GETTOK_NATIVE_ORIGIN")
+	identityURL := centralNativeLoopbackURL(t, "GETTOK_NATIVE_IDENTITY_URL")
+	issuer := centralNativeLoopbackURL(t, "IDENTITY_TEST_ISSUER")
+	adminDSN := centralNativeRequired(t, "GETTOK_NATIVE_DATABASE_URL")
+	t.Setenv("TOKENROUTER_TEST_POSTGRES_DSN", adminDSN)
+	// The database fixture validates loopback and *_test before creating its own
+	// randomly named database. It never migrates or drops the supplied admin DB.
+	db := postgrescontainer.New(t)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	repository := settingspostgres.NewSettingRepository(client)
+	for key, value := range map[string]string{
+		"registration_enabled": "true", "force_email_on_third_party_signup": "true",
+		"email_verify_enabled": "false", "invitation_code_enabled": "false",
+		"promo_code_enabled": "false", "login_agreement_enabled": "false",
+		"turnstile_enabled": "false", "tencent_captcha_enabled": "false", "aliyun_captcha_enabled": "false",
+		"backend_mode_enabled": "false", "site_name": "GetTok native qualification",
+		"default_balance": "17", "default_concurrency": "2",
+		"auth_source_default_oidc_balance": "17", "auth_source_default_oidc_concurrency": "2",
+		"auth_source_default_oidc_grant_on_signup": "true",
+	} {
+		require.NoError(t, repository.Set(t.Context(), key, value))
+	}
+	cfg := &config.Config{Timezone: "UTC", CentralIdentity: authconfig.CentralIdentityConfig{
+		Enabled: true, TestLoopback: true, Origin: origin.String(), APIURL: identityURL.String(), IssuerURL: issuer.String(),
+		AuthorityIncarnation: "keycloak-test-v1", ConsumerID: "gettok", ProviderName: "Agent Teams TEST",
+		ClientID: "gettok-test-bff", ClientSecret: centralNativeRequired(t, "IDENTITY_TEST_CLIENT_SECRET"),
+		WorkloadClientID: "gettok-test-workload", WorkloadClientSecret: centralNativeRequired(t, "IDENTITY_TEST_WORKLOAD_SECRET"),
+		ClosureEnabled: true, TerminalClientID: "gettok-test-terminal",
+		TerminalClientSecret:    centralNativeRequired(t, "IDENTITY_TEST_TERMINAL_SECRET"),
+		LifecycleBrokerURL:      centralNativeRequired(t, "GETTOK_NATIVE_NATS_URL"),
+		LifecycleBrokerUser:     centralNativeRequired(t, "GETTOK_NATIVE_NATS_USER"),
+		LifecycleBrokerPassword: centralNativeRequired(t, "GETTOK_NATIVE_NATS_PASSWORD"),
+		LifecycleStream:         centralNativeRequired(t, "GETTOK_NATIVE_NATS_STREAM"),
+		LifecycleDurable:        centralNativeRequired(t, "GETTOK_NATIVE_NATS_DURABLE"),
+	}}
+	cfg.UserDefaults.Balance, cfg.UserDefaults.Concurrency = 17, 2
+	cfg.Auth.JWT.Secret, cfg.Auth.JWT.AccessTokenTTLMinutes = strings.Repeat("native-only-", 4), 60
+	cfg.Site.FrontendURL = origin.String()
+	require.NoError(t, cfg.CentralIdentity.Validate())
+	usersRepository := identitypostgres.NewUserStore(client, db)
+	authSettings := newUserBindingSettings(repository, cfg)
+	graph := provideIdentityAuthGraph(client, usersRepository, nil, nil, cfg, authSettings, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	users := newUserProfileCore(t, usersRepository)
+	key := make([]byte, 32)
+	_, err := rand.Read(key)
+	require.NoError(t, err)
+	cipher, err := cryptoinfra.NewAESEncryptor(key)
+	require.NoError(t, err)
+	store := settings.New(repository)
+	backend := provideBackendMode(store)
+	central := provideCentralIdentity(cfg, db, graph, users, authSettings, backend, nil, cipher)
+	replica := provideCentralIdentity(cfg, db, graph, users, authSettings, backend, nil, cipher)
+	public := provideSitePublic(store, provideOAuthSettings(store, cfg), cfg, timezone.NewCalendar(time.UTC))
+	runtime := identityHTTPSettings{identityAuthSettings: authSettings, BackendMode: backend, public: public}
+	publicHTTP := provideSitePublicHTTP(public, BuildInfo{Version: "native-identity-test"})
+	frontend, err := web.NewFrontendServer(public)
+	require.NoError(t, err)
+	engine := gin.New()
+	require.NoError(t, engine.SetTrustedProxies(nil))
+	engine.Use(gin.Recovery(), middleware.Locale(func() string { return "en" }), middleware.SecurityHeaders(httpconfig.CSPConfig{Enabled: true}, nil), frontend.Middleware())
+	v1 := engine.Group("/api/v1")
+	// The native fixture selects disabled anonymous challenge/rate policy only;
+	// every Identity, provider, ownership and cookie operation is the real adapter.
+	pass := func(c *gin.Context) { c.Next() }
+	guards := identityhttp.AuthRouteMiddleware{Audit: pass, BackendAuth: identityhttp.BackendModeAuthGuard(backend), Limit: func(string, int, time.Duration) gin.HandlerFunc { return pass }}
+	identityhttp.RegisterCentralAuthenticationRoutes(v1, central, guards)
+	v1.GET("/settings/public", publicHTTP.GetPublicSettings)
+	sessions := identityhttp.NewSessionHandler(graph.Core, users, runtime, nil, nil, nil, identityhttp.SessionHTTPOptions{BackendMode: runtime.ReadBackendMode})
+	legacy := identityhttp.JWTAuth(graph.Core, users, users, authSettings, nil)
+	v1.GET("/auth/me", central.Wrap(legacy, false), identityhttp.BackendModeUserGuard(backend), sessions.GetCurrentUser)
+	v1.POST("/auth/logout", central.Logout)
+	listener, err := net.Listen("tcp", origin.Host)
+	require.NoError(t, err)
+	server := &http.Server{Handler: engine, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	served := make(chan error, 1)
+	// Stop the listener before fixture database cleanup and observe the serving
+	// goroutine's final result, so successful assertions cannot hide an abandoned server.
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, server.Shutdown(ctx))
+		require.ErrorIs(t, <-served, http.ErrServerClosed)
+	})
+	return centralNativeBFF{
+		database: db, client: client, config: cfg, origin: origin, issuer: issuer,
+		central: central, replica: replica, guards: guards,
+	}
+}
+
+// centralNativeJointBrowser joins one reviewed browser child and real lifecycle
+// intake without publishing private URLs, database names or session evidence.
+// The child signals completed admission over its private stdout pipe; only then
+// does this host start its existing production event subscriber and acknowledge
+// readiness on stdin. This ordering keeps a prebinding event from deciding the
+// positive browser case before the genuine callback commits.
+//
+// The browser uses the same context for both applications, controls the existing
+// producer lifecycle command, and reports only closed result fields. A failed
+// intake cancels the child, while cleanup joins both processes before fixture
+// database disposal. The original native browser and lifecycle command owner
+// remains unchanged for its separate qualification.
+func centralNativeJointBrowser(t *testing.T, fixture centralNativeBFF) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	t.Cleanup(cancel)
+	var argv []string
+	require.True(t, json.Unmarshal([]byte(centralNativeRequired(t, "GETTOK_NATIVE_JOINT_BROWSER_COMMAND")), &argv) == nil, "joint browser command must be valid private configuration")
+	require.NotEmpty(t, argv)
+	require.True(t, filepath.IsAbs(argv[0]), "joint browser executable must have an absolute path")
+	var databaseName string
+	require.True(t, fixture.database.QueryRowContext(ctx, "SELECT current_database()").Scan(&databaseName) == nil, "joint browser database owner must be readable")
+	require.NotEmpty(t, databaseName)
+	command := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	command.Env = append(os.Environ(), "GETTOK_JOINT_DATABASE_NAME="+databaseName)
+	command.Cancel = func() error { return command.Process.Signal(os.Interrupt) }
+	command.WaitDelay = 5 * time.Second
+	stdout, err := command.StdoutPipe()
+	require.True(t, err == nil, "joint browser private IO must succeed")
+	stdin, err := command.StdinPipe()
+	require.True(t, err == nil, "joint browser private IO must succeed")
+	var diagnostic centralNativeOutput
+	command.Stderr = &diagnostic
+	require.True(t, command.Start() == nil, "joint browser child must start")
+	waited := false
+	// A failed protocol assertion still interrupts and joins the real browser
+	// child before t.Cleanup can close its BFF listener or database.
+	t.Cleanup(func() {
+		cancel()
+		if !waited {
+			_ = command.Wait()
+		}
+	})
+	lines := bufio.NewScanner(stdout)
+	lines.Buffer(make([]byte, 1024), 8192)
+	require.True(t, lines.Scan(), "joint browser must complete both real admissions")
+	require.True(t, lines.Err() == nil, "joint browser private protocol must remain readable")
+	require.True(t, lines.Text() == "{\"jointBrowser\":\"admitted\"}", "joint browser must emit the closed admission record")
+
+	cfg := fixture.config.CentralIdentity
+	composition := centralNativeEventClient(t, ctx, fixture.central.Flow, cfg, provider.CentralEventBrokerOptions{
+		ServerURL: cfg.LifecycleBrokerURL, User: cfg.LifecycleBrokerUser, Password: cfg.LifecycleBrokerPassword,
+		Stream: cfg.LifecycleStream, Durable: cfg.LifecycleDurable, ConsumerID: cfg.ConsumerID,
+		AuthorityIncarnation: cfg.AuthorityIncarnation, TestLoopback: cfg.TestLoopback,
+	})
+	consumed := make(chan error, 1)
+	// Intake uses the production subscriber after both callbacks have committed.
+	// Its first real failure cancels the browser instead of hiding behind a later
+	// timeout; normal scenario shutdown cancels and joins the bounded pull.
+	go func() {
+		for {
+			_, consumeErr := composition.subscriber.ConsumeNext(ctx)
+			if consumeErr != nil {
+				if ctx.Err() != nil {
+					consumed <- nil
+				} else {
+					consumed <- consumeErr
+					cancel()
+				}
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		centralNativeCloseEvents(t, composition)
+		select {
+		case consumeErr := <-consumed:
+			require.True(t, consumeErr == nil, "joint lifecycle intake must settle without a private transport failure")
+		case <-time.After(5 * time.Second):
+			t.Fatal("joint lifecycle intake did not settle during cleanup")
+		}
+	})
+	_, err = io.WriteString(stdin, "{\"jointHost\":\"intake-ready\"}\n")
+	require.True(t, err == nil, "joint browser private IO must succeed")
+	require.True(t, stdin.Close() == nil, "joint browser intake barrier must close")
+	require.True(t, lines.Scan(), "joint browser must report completed cross-product assertions")
+	require.True(t, lines.Err() == nil, "joint browser private protocol must remain readable")
+	var report map[string]any
+	require.True(t, json.Unmarshal(lines.Bytes(), &report) == nil, "joint browser must emit valid result JSON")
+	require.True(t, len(report) == 9, "joint browser result must contain exactly nine fields")
+	stage, validStage := report["jointBrowser"].(string)
+	require.True(t, validStage && stage == "passed", "joint browser must report the closed passed stage")
+	entries, validEntries := report["credentialEntries"].(float64)
+	require.True(t, validEntries && entries == 1, "joint browser must use exactly one credential entry")
+	for _, property := range []string{
+		"twoApplications", "sameAccount", "separateLocalSessions",
+		"localLogoutIsolation", "lifecycleDenialBeforeExpiry",
+		"noExternalRequests", "noPageErrors",
+	} {
+		qualified, valid := report[property].(bool)
+		require.True(t, valid && qualified, "joint browser must qualify "+property)
+	}
+	require.False(t, lines.Scan(), "joint browser must emit exactly two closed protocol records")
+	require.True(t, lines.Err() == nil, "joint browser private protocol must remain readable")
+	err = command.Wait()
+	waited = true
+	require.True(t, err == nil, "joint browser failed; private diagnostics are withheld")
+	require.False(t, diagnostic.exceeded, "joint browser diagnostics must remain bounded")
+	require.True(t, ctx.Err() == nil, "joint browser must finish within its original deadline")
+	t.Log("{\"nativeGetTokJointBrowser\":\"passed\"}")
 }
 
 // centralNativeProviderLogout qualifies a lost native-session notification
