@@ -12,7 +12,7 @@ Identity 负责中央账户状态和 admission；Keycloak 负责本次用户认�
 
 Keycloak broker alias 的存在和真实 provider 回调需要单独验证。GetTok 默认显示 `providers: [github, google]`；显式配置其他 alias 会替换这个列表，`gitlab` 仍可显式启用。该列表不会创建 Keycloak identity provider、GitHub App、Google OAuth client 或 GitLab application。只有对应 broker 已配置并启用的 alias 才应对用户显示。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
 
-Google Console、组织和生产回调配置由 Identity 的 [Google sign-in handoff](https://github.com/agent-teams-ai/identity/blob/06822fbeb6957ee7d749dc9e236a565af904f29a/docs/operations/google-sign-in-handoff.md) 统一维护。Google OAuth client secret 只属于 Keycloak broker，GetTok 仍使用自己独立的 human client 并发送允许的 `google` hint。浏览器按钮使用 [Google 官方资源](https://developers.google.com/identity/branding-guidelines) 中未改动的渐变 G 和 HTML configurator 的字体回退；官方主文说明的 Google Sans 要求与该 configurator 尚有差异，因此源码和本地 fixture 不代表 Google 品牌审核或真实 provider 验收已完成。
+Google Console、组织和生产回调配置由 Identity 的 [Google sign-in handoff](https://github.com/agent-teams-ai/identity/blob/main/docs/operations/google-sign-in-handoff.md) 统一维护。Google OAuth client secret 只属于 Keycloak broker，GetTok 仍使用自己独立的 human client 并发送允许的 `google` hint。浏览器按钮使用 [Google 官方资源](https://developers.google.com/identity/branding-guidelines) 中未改动的渐变 G 和 HTML configurator 的字体回退；官方主文说明的 Google Sans 要求与该 configurator 尚有差异，因此源码和本地 fixture 不代表 Google 品牌审核或真实 provider 验收已完成。
 
 ## 升级与迁移 317
 
