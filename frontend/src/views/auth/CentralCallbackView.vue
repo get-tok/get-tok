@@ -46,6 +46,7 @@ const allowedErrors = [
   'account_not_linked',
   'account_conflict',
   'temporarily_unavailable',
+  'email_verification_required',
   'access_denied',
   'authentication_failed',
 ] as const

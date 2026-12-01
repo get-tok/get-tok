@@ -189,28 +189,37 @@ func TestCentralRegistrationRetriesExactBinding(t *testing.T) {
 	}
 }
 
-// TestCentralRegistrationPreservesDefaultsOutage distinguishes a failed policy
-// read from an established verified-email requirement. Both remain failures, with
-// the unavailable category reserved for the failed read.
+// TestCentralRegistrationPreservesDefaultsOutage completes a new-account callback
+// with missing or unverified email and distinguishes those refusals from a failed
+// policy read. Each failure must preserve its recovery category before local
+// account or session persistence, without becoming a continuity-proof error.
 func TestCentralRegistrationPreservesDefaultsOutage(t *testing.T) {
+	unverified := false
 	for _, row := range []struct {
-		name  string // isolated signup policy outcome
-		err   error  // repository read failure result
-		force bool   // successful read requires verified email
-		want  error  // expected stable callback category
+		name     string // isolated signup policy outcome
+		err      error  // repository read failure result
+		force    bool   // successful read requires verified email
+		email    string // signed central email claim
+		verified *bool  // signed central verification claim
+		want     error  // expected stable callback category
 	}{
-		{"read failure", errors.New("fixture settings outage"), false, ErrCentralUnavailable},
-		{"verified email required", nil, true, ErrCentralProofRequired},
+		{name: "read failure", err: errors.New("fixture settings outage"), want: ErrCentralUnavailable},
+		{name: "verified email missing", force: true, want: ErrEmailVerifyRequired},
+		{name: "central email unverified", force: true, email: "new@example.test", verified: &unverified, want: ErrEmailVerifyRequired},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			flow := &CentralFlow{
-				Auth: &AuthService{AuthDependencies: &AuthDependencies{Settings: &centralRegistrationSettings{}}},
-				SignupDefaults: func(context.Context) (*AuthSourceDefaultSettings, error) {
-					return &AuthSourceDefaultSettings{ForceEmailOnThirdPartySignup: row.force}, row.err
-				},
+			flow, probe, state, browser, _ := centralLoginFixture(t, CentralIntentRegister)
+			probe.claims.Email, probe.claims.EmailVerified = row.email, row.verified
+			flow.Auth = &AuthService{AuthDependencies: &AuthDependencies{Settings: &centralRegistrationSettings{}}}
+			flow.SignupDefaults = func(context.Context) (*AuthSourceDefaultSettings, error) {
+				return &AuthSourceDefaultSettings{ForceEmailOnThirdPartySignup: row.force}, row.err
 			}
-			_, _, _, err := flow.prepareRegistration(t.Context(), CentralLoginIntent{}, &OIDCVerifiedClaims{}, &OIDCUserInfoClaims{}, CentralAccountReference{})
+			result, err := flow.Finish(t.Context(), state, browser, "single-use-provider-code")
 			require.ErrorIs(t, err, row.want)
+			require.NotErrorIs(t, err, ErrCentralProofRequired)
+			require.True(t, probe.checkedBinding)
+			require.Nil(t, probe.completion)
+			require.Empty(t, result.Secret)
 		})
 	}
 }

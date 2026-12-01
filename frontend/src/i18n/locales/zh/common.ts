@@ -240,6 +240,7 @@ export default {
           '此身份尚未关联 GetTok 账户。您可以创建新账户，或使用原来的方式登录。系统不会自动关联已有账户。',
         account_conflict: '关联已有账户前需要验证所有权。请使用原来的方式登录，以继续访问该账户。',
         temporarily_unavailable: '登录暂时不可用，请稍后重试。',
+        email_verification_required: '请先验证 Agent Teams AI 账户的电子邮箱，然后重新登录。',
         access_denied: '登录已取消或访问被拒绝。',
         authentication_failed: '无法完成登录，请重新发起登录。',
       },
