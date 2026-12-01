@@ -67,7 +67,11 @@ func TestProvideConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, cfg.CentralIdentity.Enabled)
 	require.Equal(t, []string{"github"}, cfg.CentralIdentity.Providers)
-	fixture.SetValue("central_identity.providers", []string{"gitlab"})
+	// Central provider overrides use version 2 YAML. Loading that file exercises
+	// the deployment contract without relying on the fixture's legacy migration inputs.
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("config_version: 2\ncentral_identity:\n  providers: [gitlab]\n"), 0o600))
+	fixture.Setenv("CONFIG_FILE", path)
 	configured, err := fixture.LoadForBootstrap()
 	require.NoError(t, err)
 	require.False(t, configured.CentralIdentity.Enabled)
