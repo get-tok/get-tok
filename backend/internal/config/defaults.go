@@ -16,7 +16,7 @@ func defaultConfig() Config {
 	// these labels and provider choices apply only after that deliberate activation.
 	cfg.CentralIdentity.ConsumerID = "gettok"
 	cfg.CentralIdentity.ProviderName = "Agent Teams"
-	cfg.CentralIdentity.Providers = []string{"github", "gitlab"}
+	cfg.CentralIdentity.Providers = []string{"github"}
 	cfg.Gateway.OpenAI.ProxyStreamCircuit.Enabled = true
 	cfg.Provider.Antigravity.FallbackCooldownSeconds = 60
 	cfg.Provider.Antigravity.ForwardEndpoint = "auto"

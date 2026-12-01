@@ -124,7 +124,7 @@ database:
 | `lifecycle_broker_password` | 空字符串；独立 broker 凭据，不使用 human、status 或 terminal secret 作为缺省值 |
 | `lifecycle_stream` | 空字符串；预先创建的 file-backed stream 名，必须与固定 recipient subject 一致 |
 | `lifecycle_durable` | 空字符串；预先创建的 durable consumer 名，使用精确 filter、explicit ACK 和有限投递及在途上限 |
-| `provider_name`、`providers` | 显示名默认 `Agent Teams`；broker alias 默认 `github`、`gitlab`，最多 8 个，必须唯一且只含小写字母、数字、`_`、`-` |
+| `provider_name`、`providers` | 显示名默认 `Agent Teams`；broker alias 默认只有 `github`；显式列表最多 8 个，必须唯一且只含小写字母、数字、`_`、`-` |
 | `test_loopback` | `false`；显式开启后，所有端点必须是 loopback，才允许 HTTP 和单独命名的非 Secure TEST cookie |
 | `test_binding_profile` | 空字符串；仅 loopback TEST 可选择 `test-password-totp-v1`，生产迁移没有可用别名 |
 

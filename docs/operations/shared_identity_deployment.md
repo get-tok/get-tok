@@ -10,7 +10,7 @@ Identity 负责中央账户状态和 admission；Keycloak 负责本次用户认�
 
 固定的 `security.secret_encryption_key`（通过版本 2 YAML 显式引用环境变量）由现有 AES-GCM adapter 加密一次性 browser intent，与数据库一起备份。轮换前停止新 login starts，等待最长 5 分钟的旧事务结束，再按既有 secret 运维程序切换。已经提交的 opaque sessions 不保存 upstream token，不能把换密钥当成全部退出。
 
-Keycloak broker alias 的存在和真实 provider 回调需要单独验证。`providers: [github, gitlab]` 只是 GetTok 的允许列表；它不会创建 Keycloak identity provider、GitHub App 或 GitLab application。用户可直接选择已配置的 GitHub/GitLab broker，无需经过 Google。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
+Keycloak broker alias 的存在和真实 provider 回调需要单独验证。GetTok 默认只显示 `providers: [github]`；显式配置其他 alias 会替换这个列表。该列表不会创建 Keycloak identity provider、GitHub App 或 GitLab application。用户可直接选择已配置的 broker，无需经过 Google。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
 
 ## 升级与迁移 317
 
