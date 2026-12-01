@@ -202,7 +202,7 @@ func (o *centralNativeOutput) Write(data []byte) (int, error) {
 // integration,native_identity,embed after building the frontend and rejects
 // absent native dependencies instead of skipping qualification.
 func TestCentralNativeBFFCookieFlow(t *testing.T) {
-	fixture := centralNativeStartBFF(t)
+	fixture := centralNativeStartBFF(t, nil)
 	db, client, cfg := fixture.database, fixture.client, fixture.config
 	origin, issuer := fixture.origin, fixture.issuer
 	central, replica, guards := fixture.central, fixture.replica, fixture.guards
@@ -300,21 +300,31 @@ func TestCentralNativeBFFCookieFlow(t *testing.T) {
 
 // TestCentralJointBrowserSSO serves the same real BFF to the cross-product
 // browser owner. Both actual callbacks complete before lifecycle intake starts,
-// and the child must prove shared provider SSO without another credential entry.
+// and the child must prove shared provider SSO without another upstream authentication.
+// GETTOK_NATIVE_JOINT_PROVIDER selects only the GitHub broker fixture; an empty
+// value retains the existing generic Keycloak authentication scenario.
 func TestCentralJointBrowserSSO(t *testing.T) {
-	fixture := centralNativeStartBFF(t)
+	provider := os.Getenv("GETTOK_NATIVE_JOINT_PROVIDER")
+	require.True(t, provider == "" || provider == "github", "joint TEST provider must be empty or github")
+	var providers []string
+	if provider != "" {
+		providers = []string{provider}
+	}
+	fixture := centralNativeStartBFF(t, providers)
 	centralNativeJointBrowser(t, fixture)
 }
 
 // centralNativeStartBFF builds the real native host with a freshly migrated
 // database and embedded frontend. Its callers provide the existing disposable
 // authority and broker configuration, and cannot replace authentication handlers.
+// The ordinary native scenario passes no advertised aliases; the joint scenario
+// supplies its bounded provider selection to the production central configuration.
 //
 // Both native scenarios share this startup so cookie, registration, SPA and
 // resource cleanup behavior remain the same. Test cleanup stops the listener
 // before the database fixture releases storage; a second real BFF composition
 // remains available to the original concurrent-logout assertions.
-func centralNativeStartBFF(t *testing.T) centralNativeBFF {
+func centralNativeStartBFF(t *testing.T, providers []string) centralNativeBFF {
 	t.Helper()
 	t.Log(`{"nativeGetTokStage":"setup"}`)
 	require.True(t, web.HasEmbeddedFrontend(), "native browser qualification requires the embed build tag and real frontend dist")
@@ -353,6 +363,7 @@ func centralNativeStartBFF(t *testing.T) centralNativeBFF {
 		LifecycleStream:         centralNativeRequired(t, "GETTOK_NATIVE_NATS_STREAM"),
 		LifecycleDurable:        centralNativeRequired(t, "GETTOK_NATIVE_NATS_DURABLE"),
 	}}
+	cfg.CentralIdentity.Providers = providers
 	cfg.UserDefaults.Balance, cfg.UserDefaults.Concurrency = 17, 2
 	cfg.Auth.JWT.Secret, cfg.Auth.JWT.AccessTokenTTLMinutes = strings.Repeat("native-only-", 4), 60
 	cfg.Site.FrontendURL = origin.String()
@@ -501,8 +512,15 @@ func centralNativeJointBrowser(t *testing.T, fixture centralNativeBFF) {
 	require.True(t, len(report) == 9, "joint browser result must contain exactly nine fields")
 	stage, validStage := report["jointBrowser"].(string)
 	require.True(t, validStage && stage == "passed", "joint browser must report the closed passed stage")
-	entries, validEntries := report["credentialEntries"].(float64)
-	require.True(t, validEntries && entries == 1, "joint browser must use exactly one credential entry")
+	// The broker fixture authorizes without a password form. Its native exchange
+	// witness replaces the credential-entry count while the generic case retains
+	// its original browser credential assertion.
+	entryField := "credentialEntries"
+	if len(cfg.Providers) == 1 && cfg.Providers[0] == "github" {
+		entryField = "brokerAuthentications"
+	}
+	entries, validEntries := report[entryField].(float64)
+	require.True(t, validEntries && entries == 1, "joint browser must complete exactly one upstream authentication")
 	for _, property := range []string{
 		"twoApplications", "sameAccount", "separateLocalSessions",
 		"localLogoutIsolation", "lifecycleDenialBeforeExpiry",
