@@ -10,7 +10,7 @@ Identity 负责中央账户状态和 admission；Keycloak 负责本次用户认�
 
 固定的 `security.secret_encryption_key`（通过版本 2 YAML 显式引用环境变量）由现有 AES-GCM adapter 加密一次性 browser intent，与数据库一起备份。轮换前停止新 login starts，等待最长 5 分钟的旧事务结束，再按既有 secret 运维程序切换。已经提交的 opaque sessions 不保存 upstream token，不能把换密钥当成全部退出。
 
-Keycloak broker alias 的存在和真实 provider 回调需要单独验证。`providers: [github, gitlab]` 只是 GetTok 的允许列表；它不会创建 Keycloak identity provider、GitHub App 或 GitLab application。用户可直接选择已配置的 GitHub/GitLab broker，无需经过 Google。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
+Keycloak broker alias 的存在和真实 provider 回调需要单独验证。GetTok 默认只显示 `providers: [github]`；显式配置其他 alias 会替换这个列表。该列表不会创建 Keycloak identity provider、GitHub App 或 GitLab application。用户可直接选择已配置的 broker，无需经过 Google。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
 
 ## 升级与迁移 317
 
@@ -61,7 +61,7 @@ Identity、Keycloak 或网络故障时，不使用旧的 ACTIVE 观察继续放�
 
 完整链路包括未绑定 login 拒绝、显式注册、真实浏览器点击进入 Keycloak、callback、刷新页面、CSRF 拒绝、本地 logout，以及 production Identity lifecycle suspend 后原 cookie 被拒绝。Go 测试只输出有界 stage/result JSON；浏览器和 lifecycle 子进程有超时和退出处理。这个链路通过与否以对应 exact commit 的实际执行结果为准，编译、fixture 代码或 provider-only 测试不能替代 joined E2E 的结果。
 
-跨产品浏览器 TEST 使用同一文件中的 `TestCentralJointBrowserSSO`，与原 native 链路共用真实 BFF、迁移后的数据库和生产 SPA startup。ReviewRouter 的实际 Web/worker 27 项检查通过并停止各自进程后，联合阶段重新建立隔离的 Keycloak、Identity 和两个产品环境。一个 Chromium context 只输入一次 provider 凭据，随后通过另一产品的真实入口完成 SSO；两端保留各自的 opaque cookie 和本地 owner，并映射到同一中央账户。场景分别检查本地退出的隔离性，再用已有 producer lifecycle owner 执行 suspend，要求两端原 session 在各自原截止时间之前被拒绝。intake 仅在两个 callback 已提交后启动，浏览器 child 的结果和失败只保留固定字段。该入口要求匹配双方 exact commit 的实际联合执行；源码、格式化或编译结果不代表共同浏览器 SSO 已通过，也不覆盖外部 GitHub/GitLab brokerage 或生产激活。
+跨产品浏览器 TEST 使用同一文件中的 `TestCentralJointBrowserSSO`，与原 native 链路共用真实 BFF、迁移后的数据库和生产 SPA startup。`GETTOK_NATIVE_JOINT_PROVIDER` 缺省为空，保留普通 Keycloak 登录；值为 `github` 时只显示 GitHub 入口，其他值会使 TEST setup 失败。该选择由联合 runner 配合独立的本地 broker fixture 提供，不会启用真实 GitHub 凭据。ReviewRouter 的实际 Web/worker 27 项检查通过并停止各自进程后，联合阶段重新建立隔离的 Keycloak、Identity 和两个产品环境。一个 Chromium context 只完成一次上游认证，随后通过另一产品的真实入口完成 SSO；两端保留各自的 opaque cookie 和本地 owner，并映射到同一中央账户。场景分别检查本地退出的隔离性，再用已有 producer lifecycle owner 执行 suspend，要求两端原 session 在各自原截止时间之前被拒绝。intake 仅在两个 callback 已提交后启动，浏览器 child 的结果和失败只保留固定字段。该入口要求匹配双方 exact commit 的实际联合执行；源码、格式化或编译结果不代表共同浏览器 SSO 已通过，也不覆盖外部 GitHub/GitLab brokerage 或生产激活。
 
 关闭场景先保留已有 suspend 断言，再恢复账户并通过空 provider cookie jar 完成新的真实认证。它确认新 cookie 在关闭前返回 200 且仍在原有效期内，随后执行真实 Identity close、terminal pending → 本地事务 → repair report，并检查该 cookie 返回 401。相同链路检查关闭 tuple、session 撤销、owner 和余额不变、repair page、精确重试，以及延迟的关闭前 `CompleteLogin` 不能插入新 session。此场景同样必须在固定 producer 和 consumer 提交上实际通过，不能把之前的 suspend 拒绝算作关闭证据。
 

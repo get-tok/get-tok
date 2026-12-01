@@ -59,12 +59,23 @@ func TestNormalizeStringSlice(t *testing.T) {
 
 // TestProvideConfig supplies the standard reset fixture and invokes bootstrap
 // configuration loading. The call must succeed, exercising the entry point used
-// before database-backed JWT secret selection.
+// before database-backed JWT secret selection. Shared authentication stays disabled
+// with GitHub as its default entry; an explicit provider selection remains authoritative.
 func TestProvideConfig(t *testing.T) {
 	fixture := newConfigFixture(t)
-	if _, err := fixture.LoadForBootstrap(); err != nil {
-		t.Fatalf("fixture.LoadForBootstrap() error: %v", err)
-	}
+	cfg, err := fixture.LoadForBootstrap()
+	require.NoError(t, err)
+	require.False(t, cfg.CentralIdentity.Enabled)
+	require.Equal(t, []string{"github"}, cfg.CentralIdentity.Providers)
+	// Central provider overrides use version 2 YAML. Loading that file exercises
+	// the deployment contract without relying on the fixture's legacy migration inputs.
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("config_version: 2\ncentral_identity:\n  providers: [gitlab]\n"), 0o600))
+	fixture.Setenv("CONFIG_FILE", path)
+	configured, err := fixture.LoadForBootstrap()
+	require.NoError(t, err)
+	require.False(t, configured.CentralIdentity.Enabled)
+	require.Equal(t, []string{"gitlab"}, configured.CentralIdentity.Providers)
 }
 
 // TestValidateConfig_AutoScaleDisabledIgnoreAutoScaleFields disables
