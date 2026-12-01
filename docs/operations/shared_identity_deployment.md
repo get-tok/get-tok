@@ -1,6 +1,6 @@
 # 共享身份部署与恢复
 
-本文记录 GetTok 共享身份接入的启动、升级、临时数据和故障恢复约束。账户规则见[身份与租户](../domains/identity_and_tenancy.md#shared_identity_sessions)，字段定义见[共享身份配置](../interfaces/configuration.md#shared_identity_configuration)，浏览器接口见[HTTP 接口](../interfaces/http_api.md#shared_identity_browser)。当前 ordinary TEST 接入不能作为独立连续性、真实 GitHub/GitLab brokerage 或生产恢复策略已经通过验证的证据。
+本文记录 GetTok 共享身份接入的启动、升级、临时数据和故障恢复约束。账户规则见[身份与租户](../domains/identity_and_tenancy.md#shared_identity_sessions)，字段定义见[共享身份配置](../interfaces/configuration.md#shared_identity_configuration)，浏览器接口见[HTTP 接口](../interfaces/http_api.md#shared_identity_browser)。当前 ordinary TEST 接入不能作为独立连续性、真实 GitHub/Google/GitLab brokerage 或生产恢复策略已经通过验证的证据。
 
 ## 部署边界
 
@@ -10,7 +10,9 @@ Identity 负责中央账户状态和 admission；Keycloak 负责本次用户认�
 
 固定的 `security.secret_encryption_key`（通过版本 2 YAML 显式引用环境变量）由现有 AES-GCM adapter 加密一次性 browser intent，与数据库一起备份。轮换前停止新 login starts，等待最长 5 分钟的旧事务结束，再按既有 secret 运维程序切换。已经提交的 opaque sessions 不保存 upstream token，不能把换密钥当成全部退出。
 
-Keycloak broker alias 的存在和真实 provider 回调需要单独验证。GetTok 默认只显示 `providers: [github]`；显式配置其他 alias 会替换这个列表。该列表不会创建 Keycloak identity provider、GitHub App 或 GitLab application。用户可直接选择已配置的 broker，无需经过 Google。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
+Keycloak broker alias 的存在和真实 provider 回调需要单独验证。GetTok 默认显示 `providers: [github, google]`；显式配置其他 alias 会替换这个列表，`gitlab` 仍可显式启用。该列表不会创建 Keycloak identity provider、GitHub App、Google OAuth client 或 GitLab application。只有对应 broker 已配置并启用的 alias 才应对用户显示。真实 provider 凭据和生产域名应由对应环境提供，不能用 fixture client secret 替代。
+
+Google Console、组织和生产回调配置由 Identity 的 [Google sign-in handoff](https://github.com/agent-teams-ai/identity/blob/06822fbeb6957ee7d749dc9e236a565af904f29a/docs/operations/google-sign-in-handoff.md) 统一维护。Google OAuth client secret 只属于 Keycloak broker，GetTok 仍使用自己独立的 human client 并发送允许的 `google` hint。浏览器按钮使用 [Google 官方资源](https://developers.google.com/identity/branding-guidelines) 中未改动的渐变 G 和 HTML configurator 的字体回退；官方主文说明的 Google Sans 要求与该 configurator 尚有差异，因此源码和本地 fixture 不代表 Google 品牌审核或真实 provider 验收已完成。
 
 ## 升级与迁移 317
 

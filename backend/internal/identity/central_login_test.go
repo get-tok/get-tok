@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -11,18 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// central_login_test.go checks callback decisions before local session persistence.
-// Provider and storage probes supply explicit verified facts, while the production
-// Finish method chooses the local deadline and decides whether registration needs
-// creation artifacts. Real PostgreSQL tests separately verify atomic ownership and
-// the equality of persisted timestamp and JSON representations.
+// central_login_test.go checks provider selection and callback decisions before
+// local session persistence. Begin must retain the configured broker allowlist
+// and browser transaction protections. Provider and storage probes supply explicit
+// verified facts while Finish chooses the local deadline and creation artifacts.
+// Real PostgreSQL tests separately verify atomic ownership and the equality of
+// persisted timestamp and JSON representations.
 
-// centralLoginProbe retains the observations used by one callback completion test.
+// centralLoginProbe retains observations from one login initiation or callback test.
 type centralLoginProbe struct {
 	CentralSessionStore                              // unused storage operations remain unavailable
 	OIDCOAuthClient                                  // unused provider operations remain unavailable
 	CentralIdentityAuthority                         // unused authority operations remain unavailable
-	SecretEncryptor                                  // unused encryption operation remains unavailable
 	transaction              CentralLoginTransaction // prepared browser transaction facts
 	claims                   OIDCVerifiedClaims      // independently supplied signed claims
 	resolution               CentralResolution       // independently supplied authority observations
@@ -31,11 +32,71 @@ type centralLoginProbe struct {
 	commitErr                error                   // final authoritative commit rejection
 	checkedBinding           bool                    // whether callback checked ownership
 	completion               *CentralLoginCompletion // attempted immutable persistence input
+
+	saved *CentralLoginTransaction // captured newly initiated browser transaction
 }
 
 // centralRegistrationSettings requires invitations for every new account in these tests.
 type centralRegistrationSettings struct {
 	AuthSettings // unrelated policy reads remain unavailable
+}
+
+// TestCentralBeginKeepsConfiguredProviderSelection starts login with default and
+// explicit broker lists. Accepted hints must retain the fixed OIDC destination
+// and transaction protections, while unadvertised aliases fail before storage.
+func TestCentralBeginKeepsConfiguredProviderSelection(t *testing.T) {
+	for _, row := range []struct {
+		name      string   // isolated broker selection scenario
+		providers []string // configured broker alias allowlist
+		provider  string   // browser-selected broker alias
+		rejected  bool     // expected refusal before persistence
+	}{
+		{"github", []string{"github", "google"}, "github", false},
+		{"google", []string{"github", "google"}, "google", false},
+		{"provider chooser", []string{"github", "google"}, "", false},
+		{"gitlab override", []string{"gitlab"}, "gitlab", false},
+		{"google absent from override", []string{"gitlab"}, "google", true},
+		{"unknown provider", []string{"github", "google"}, "unconfigured", true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			flow, probe, _, _, _ := centralLoginFixture(t, CentralIntentLogin)
+			flow.Options.Providers = row.providers
+			flow.Options.OIDC.AuthorizeURL = "https://identity.example.test/realms/test/protocol/openid-connect/auth"
+			flow.Options.OIDC.RedirectURL = "https://gettok.example.test/api/v1/auth/central/callback"
+
+			result, err := flow.Begin(t.Context(), CentralIntentLogin, row.provider, "", nil)
+			if row.rejected {
+				require.ErrorIs(t, err, ErrCentralEvidenceInvalid)
+				require.Nil(t, probe.saved)
+				require.Empty(t, result.AuthorizationURL)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, probe.saved)
+			authorize, err := url.Parse(result.AuthorizationURL)
+			require.NoError(t, err)
+			require.Equal(t, "https", authorize.Scheme)
+			require.Equal(t, "identity.example.test", authorize.Host)
+			require.Equal(t, "/realms/test/protocol/openid-connect/auth", authorize.Path)
+			query := authorize.Query()
+			if row.provider == "" {
+				require.NotContains(t, query, "kc_idp_hint")
+			} else {
+				require.Equal(t, []string{row.provider}, query["kc_idp_hint"])
+			}
+			require.Equal(t, flow.Options.OIDC.ClientID, query.Get("client_id"))
+			require.Equal(t, flow.Options.OIDC.RedirectURL, query.Get("redirect_uri"))
+			require.Equal(t, "code", query.Get("response_type"))
+			require.Equal(t, "openid email profile", query.Get("scope"))
+			require.Equal(t, "S256", query.Get("code_challenge_method"))
+			require.NotEmpty(t, query.Get("code_challenge"))
+			require.NotEmpty(t, query.Get("nonce"))
+			require.Len(t, query.Get("state"), 64)
+			require.Len(t, result.BrowserSecret, 64)
+			require.Equal(t, CentralSecretDigest(query.Get("state")), probe.saved.StateDigest)
+			require.Equal(t, CentralSecretDigest(result.BrowserSecret), probe.saved.BrowserDigest)
+		})
+	}
 }
 
 // TestCentralFinishFloorsOnlyLocalExpiry supplies sub-microsecond authority and
@@ -173,6 +234,15 @@ func centralLoginFixture(t *testing.T, intent string) (*CentralFlow, *centralLog
 	}
 	flow := &CentralFlow{Options: CentralLoginOptions{Policy: policy, OIDC: OIDCOAuthOptions{IssuerURL: issuer, ClientID: transactionIntent.ClientID}}, Store: probe, Provider: probe, Authority: probe, Cipher: probe, Now: func() time.Time { return now }}
 	return flow, probe, state, browser, now
+}
+
+// Encrypt exposes the initiated intent without claiming a cryptographic storage check.
+func (p *centralLoginProbe) Encrypt(value string) (string, error) { return value, nil }
+
+// SaveLogin captures an initiated transaction without modeling durable database persistence.
+func (p *centralLoginProbe) SaveLogin(_ context.Context, transaction CentralLoginTransaction) error {
+	p.saved = &transaction
+	return nil
 }
 
 // ConsumeLogin supplies the prepared transaction without modeling database consumption.

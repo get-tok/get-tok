@@ -68,6 +68,39 @@ func (p *centralHTTPAuthorityProbe) GetAccountStatus(context.Context, identity.C
 	return p.status, nil
 }
 
+// TestCentralConfigKeepsConfiguredProviderChoices reads public capabilities for
+// default, overridden, and disabled flows. The response must preserve configured
+// choices and display labels without advertising absent providers or endpoint data.
+func TestCentralConfigKeepsConfiguredProviderChoices(t *testing.T) {
+	for _, row := range []struct {
+		name      string   // isolated capability configuration scenario
+		providers []string // configured broker alias allowlist
+		want      string   // exact public capability JSON
+	}{
+		{"defaults", []string{"github", "google"}, `{"enabled":true,"provider_name":"Agent Teams","providers":[{"id":"github","label":"GitHub"},{"id":"google","label":"Google"}],"legacy_binding_enabled":false}`},
+		{"explicit override", []string{"gitlab", "company"}, `{"enabled":true,"provider_name":"Agent Teams","providers":[{"id":"gitlab","label":"GitLab"},{"id":"company","label":"company"}],"legacy_binding_enabled":false}`},
+		{"disabled", nil, `{"enabled":false,"provider_name":"Agent Teams","providers":[],"legacy_binding_enabled":false}`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			handler := &CentralHandler{Options: CentralHTTPOptions{ProviderName: "Agent Teams"}}
+			if row.providers != nil {
+				handler.Flow = &identity.CentralFlow{Options: identity.CentralLoginOptions{Providers: row.providers}}
+			}
+			engine := gin.New()
+			engine.GET("/api/v1/auth/central/config", handler.Config)
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/auth/central/config", nil))
+			require.Equal(t, http.StatusOK, response.Code)
+			require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+			var envelope struct {
+				Data json.RawMessage `json:"data"` // advertised public capability payload
+			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &envelope))
+			require.JSONEq(t, row.want, string(envelope.Data))
+		})
+	}
+}
+
 // TestCentralProtectedReadsRequireSessionProof rejects a legacy tab whose shared
 // storage was cleared while another tab acquired a new HttpOnly cookie. A valid
 // cookie alone must not load a replacement owner's profile into the stale view.

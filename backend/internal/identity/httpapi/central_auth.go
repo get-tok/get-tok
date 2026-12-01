@@ -106,6 +106,9 @@ func (h *CentralHandler) Config(c *gin.Context) {
 			if alias == "github" {
 				label = "GitHub"
 			}
+			if alias == "google" {
+				label = "Google"
+			}
 			if alias == "gitlab" {
 				label = "GitLab"
 			}
