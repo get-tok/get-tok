@@ -8,8 +8,19 @@
         {{ errorKey ? t(`auth.central.errors.${errorKey}`) : t('auth.central.completing') }}
       </p>
       <div v-if="errorKey" class="space-y-3">
-        <router-link to="/login" class="btn btn-primary w-full">
-          {{ t('auth.central.returnToLogin') }}
+        <!-- Email verification blocks first signup before local ownership exists, so
+             recovery returns to explicit registration after the upstream email is verified. -->
+        <router-link
+          :to="errorKey === 'email_verification_required' ? '/register' : '/login'"
+          class="btn btn-primary w-full"
+        >
+          {{
+            t(
+              errorKey === 'email_verification_required'
+                ? 'auth.central.returnToRegistration'
+                : 'auth.central.returnToLogin',
+            )
+          }}
         </router-link>
         <router-link
           v-if="errorKey === 'account_not_linked'"
