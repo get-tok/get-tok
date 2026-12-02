@@ -301,11 +301,11 @@ func TestCentralNativeBFFCookieFlow(t *testing.T) {
 // TestCentralJointBrowserSSO serves the same real BFF to the cross-product
 // browser owner. Both actual callbacks complete before lifecycle intake starts,
 // and the child must prove shared provider SSO without another upstream authentication.
-// GETTOK_NATIVE_JOINT_PROVIDER selects only the GitHub broker fixture; an empty
-// value retains the existing generic Keycloak authentication scenario.
+// GETTOK_NATIVE_JOINT_PROVIDER selects the GitHub or Google broker fixture;
+// an empty value retains the generic Keycloak authentication scenario.
 func TestCentralJointBrowserSSO(t *testing.T) {
 	provider := os.Getenv("GETTOK_NATIVE_JOINT_PROVIDER")
-	require.True(t, provider == "" || provider == "github", "joint TEST provider must be empty or github")
+	require.True(t, provider == "" || provider == "github" || provider == "google", "joint TEST provider must be empty, github or google")
 	var providers []string
 	if provider != "" {
 		providers = []string{provider}
@@ -516,7 +516,7 @@ func centralNativeJointBrowser(t *testing.T, fixture centralNativeBFF) {
 	// witness replaces the credential-entry count while the generic case retains
 	// its original browser credential assertion.
 	entryField := "credentialEntries"
-	if len(cfg.Providers) == 1 && cfg.Providers[0] == "github" {
+	if len(cfg.Providers) == 1 && (cfg.Providers[0] == "github" || cfg.Providers[0] == "google") {
 		entryField = "brokerAuthentications"
 	}
 	entries, validEntries := report[entryField].(float64)

@@ -60,13 +60,13 @@ func TestNormalizeStringSlice(t *testing.T) {
 // TestProvideConfig supplies the standard reset fixture and invokes bootstrap
 // configuration loading. The call must succeed, exercising the entry point used
 // before database-backed JWT secret selection. Shared authentication stays disabled
-// with GitHub as its default entry; an explicit provider selection remains authoritative.
+// with GitHub and Google entries; an explicit provider selection remains authoritative.
 func TestProvideConfig(t *testing.T) {
 	fixture := newConfigFixture(t)
 	cfg, err := fixture.LoadForBootstrap()
 	require.NoError(t, err)
 	require.False(t, cfg.CentralIdentity.Enabled)
-	require.Equal(t, []string{"github"}, cfg.CentralIdentity.Providers)
+	require.Equal(t, []string{"github", "google"}, cfg.CentralIdentity.Providers)
 	// Central provider overrides use version 2 YAML. Loading that file exercises
 	// the deployment contract without relying on the fixture's legacy migration inputs.
 	path := filepath.Join(t.TempDir(), "config.yaml")

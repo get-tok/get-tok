@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -66,6 +67,66 @@ func (p *centralHTTPStoreProbe) RevokeUserSessions(_ context.Context, userID int
 // GetAccountStatus returns the independently authenticated observation for the fixture.
 func (p *centralHTTPAuthorityProbe) GetAccountStatus(context.Context, identity.CentralAccountReference) (identity.CentralStatusEvidence, error) {
 	return p.status, nil
+}
+
+// TestCentralConfigKeepsConfiguredProviderChoices reads public capabilities for
+// default, overridden, and disabled flows. The response must preserve configured
+// choices and display labels without advertising absent providers or endpoint data.
+func TestCentralConfigKeepsConfiguredProviderChoices(t *testing.T) {
+	for _, row := range []struct {
+		name      string   // isolated capability configuration scenario
+		providers []string // configured broker alias allowlist
+		want      string   // exact public capability JSON
+	}{
+		{"defaults", []string{"github", "google"}, `{"enabled":true,"provider_name":"Agent Teams","providers":[{"id":"github","label":"GitHub"},{"id":"google","label":"Google"}],"legacy_binding_enabled":false}`},
+		{"explicit override", []string{"gitlab", "company"}, `{"enabled":true,"provider_name":"Agent Teams","providers":[{"id":"gitlab","label":"GitLab"},{"id":"company","label":"company"}],"legacy_binding_enabled":false}`},
+		{"disabled", nil, `{"enabled":false,"provider_name":"Agent Teams","providers":[],"legacy_binding_enabled":false}`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			handler := &CentralHandler{Options: CentralHTTPOptions{ProviderName: "Agent Teams"}}
+			if row.providers != nil {
+				handler.Flow = &identity.CentralFlow{Options: identity.CentralLoginOptions{Providers: row.providers}}
+			}
+			engine := gin.New()
+			engine.GET("/api/v1/auth/central/config", handler.Config)
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/auth/central/config", nil))
+			require.Equal(t, http.StatusOK, response.Code)
+			require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+			var envelope struct {
+				Data json.RawMessage `json:"data"` // advertised public capability payload
+			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &envelope))
+			require.JSONEq(t, row.want, string(envelope.Data))
+		})
+	}
+}
+
+// TestCentralCallbackDistinguishesEmailVerification preserves the public recovery
+// for a new-account email requirement. Continuity, binding and inactive-account
+// refusals must retain access denial instead of incorrectly asking for email verification.
+func TestCentralCallbackDistinguishesEmailVerification(t *testing.T) {
+	for _, row := range []struct {
+		name   string // isolated callback refusal scenario
+		err    error  // internal authentication failure category
+		reason string // exact public recovery reason
+	}{
+		{"registration email", fmt.Errorf("central registration: %w", identity.ErrEmailVerifyRequired), "email_verification_required"},
+		{"continuity proof", identity.ErrCentralProofRequired, "access_denied"},
+		{"binding disabled", identity.ErrCentralBindingDisabled, "access_denied"},
+		{"inactive account", identity.ErrCentralAccountInactive, "access_denied"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			handler := &CentralHandler{}
+			engine := gin.New()
+			engine.GET("/api/v1/auth/central/callback", func(c *gin.Context) { handler.callbackError(c, row.err) })
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/auth/central/callback", nil))
+			require.Equal(t, http.StatusFound, response.Code)
+			require.Equal(t, "/auth/central/callback?error="+row.reason, response.Header().Get("Location"))
+			require.Empty(t, response.Header().Values("Set-Cookie"))
+		})
+	}
 }
 
 // TestCentralProtectedReadsRequireSessionProof rejects a legacy tab whose shared

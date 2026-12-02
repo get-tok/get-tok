@@ -467,10 +467,11 @@ func (f *CentralFlow) VerifyLegacyOwner(ctx context.Context, userID int64, passw
 // account intent without looking up ownership by email. Verified provider
 // email follows the ordinary email rules; absent verified email requires the
 // configured policy to allow a synthetic address derived from the central
-// account reference. Invitation rules and signup defaults remain local. This
-// method prepares account data only; the store must commit account creation
-// with the central binding and session, and an existing mailbox remains a
-// conflict.
+// account reference. A required but unverified email returns the existing email
+// verification error so the callback can offer the matching recovery. Invitation
+// rules and signup defaults remain local. This method prepares account data only;
+// the store must commit account creation with the central binding and session,
+// and an existing mailbox remains a conflict.
 func (f *CentralFlow) prepareRegistration(ctx context.Context, intent CentralLoginIntent, claims *OIDCVerifiedClaims, info *OIDCUserInfoClaims, account CentralAccountReference) (*User, *AuthRegistrationArtifacts, AuthSignupGrantPlan, error) {
 	if f.Auth.Settings == nil || !f.Auth.Settings.IsRegistrationEnabled(ctx) {
 		return nil, nil, AuthSignupGrantPlan{}, ErrRegDisabled
@@ -492,7 +493,7 @@ func (f *CentralFlow) prepareRegistration(ctx context.Context, intent CentralLog
 			return nil, nil, AuthSignupGrantPlan{}, ErrCentralUnavailable
 		}
 		if defaults != nil && defaults.ForceEmailOnThirdPartySignup {
-			return nil, nil, AuthSignupGrantPlan{}, ErrCentralProofRequired
+			return nil, nil, AuthSignupGrantPlan{}, ErrEmailVerifyRequired
 		}
 		encoded, err := json.Marshal(account)
 		if err != nil {

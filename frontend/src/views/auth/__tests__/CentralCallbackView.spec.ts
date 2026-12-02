@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
 import CentralCallbackView from '@/views/auth/CentralCallbackView.vue'
+import english from '@/i18n/locales/en/common'
 
 // CentralCallbackView.spec.ts checks the credential-free callback boundary and its
 // fixed recovery choices. The production view handles route input and navigation while
@@ -25,10 +27,6 @@ vi.mock('vue-router', async (importOriginal) => ({
   useRoute: () => controls.route,
   useRouter: () => ({ replace: controls.replace }),
 }))
-vi.mock('vue-i18n', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('vue-i18n')>()),
-  useI18n: () => ({ t: (key: string) => key }),
-}))
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ restoreCentralSession: controls.restore, isAdmin: false }),
 }))
@@ -47,13 +45,15 @@ afterEach(() => {
   wrapper?.unmount()
 })
 
-// render mounts the actual callback with presentation-only layout and link substitutes.
+// render mounts the actual callback and English messages with presentation-only
+// layout and link substitutes. Link destinations remain observable for recovery checks.
 async function render() {
   wrapper = mount(CentralCallbackView, {
     global: {
+      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: english } })],
       stubs: {
         AuthLayout: { template: '<div><slot /></div>' },
-        RouterLink: { template: '<a><slot /></a>' },
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
       },
     },
   })
@@ -82,7 +82,7 @@ describe('central authentication callback', () => {
       expect(controls.restore).not.toHaveBeenCalled()
       expect(controls.replace).not.toHaveBeenCalled()
       expect(window.location.search).toBe('?error=authentication_failed')
-      expect(view.text()).toContain('auth.central.errors.authentication_failed')
+      expect(view.text()).toContain('Sign-in could not be completed. Start a new sign-in attempt.')
     },
   )
 
@@ -99,7 +99,7 @@ describe('central authentication callback', () => {
     expect(controls.restore).not.toHaveBeenCalled()
     expect(controls.replace).not.toHaveBeenCalled()
     expect(window.location.search).toBe('?error=authentication_failed')
-    expect(view.text()).toContain('auth.central.errors.authentication_failed')
+    expect(view.text()).toContain('Sign-in could not be completed. Start a new sign-in attempt.')
   })
 
   // A pending restoration rejects after the callback has already unmounted.
@@ -133,15 +133,36 @@ describe('central authentication callback', () => {
     expect(window.location.search).toBe('?error=authentication_failed')
   })
 
+  // Email verification and other access refusals keep distinct recovery messages.
+  // Neither callback may restore a session or offer a new local account as a workaround.
+  it.each([
+    {
+      error: 'email_verification_required',
+      message:
+        'Verify the email address on your Agent Teams AI account, then try signing in again.',
+    },
+    { error: 'access_denied', message: 'Sign-in was cancelled or access was denied.' },
+  ])('shows the matching recovery message for $error', async ({ error, message }) => {
+    controls.route.query = { error }
+    const view = await render()
+    expect(view.get('[role="status"]').text()).toBe(message)
+    expect(view.get('a').text()).toBe('Return to sign-in')
+    expect(view.get('a').attributes('href')).toBe('/login')
+    expect(view.findAll('a')).toHaveLength(1)
+    expect(controls.restore).not.toHaveBeenCalled()
+    expect(controls.replace).not.toHaveBeenCalled()
+    expect(window.location.search).toBe(`?error=${error}`)
+  })
+
   // An unbound identity requires an explicit product decision from the user.
   // The callback offers registration and existing-account login without creating or merging automatically.
   it('shows explicit recovery choices for an unlinked account', async () => {
     controls.route.query = { error: 'account_not_linked' }
     const view = await render()
     expect(controls.restore).not.toHaveBeenCalled()
-    expect(view.text()).toContain('auth.central.errors.account_not_linked')
-    expect(view.text()).toContain('auth.createAccount')
-    expect(view.text()).toContain('auth.central.returnToLogin')
+    expect(view.text()).toContain('No GetTok account is linked to this identity.')
+    expect(view.text()).toContain('Create Account')
+    expect(view.text()).toContain('Return to sign-in')
     expect(window.location.search).toBe('?error=account_not_linked')
 
     // Reload from the sanitized public error without retaining the earlier route object.
@@ -151,6 +172,6 @@ describe('central authentication callback', () => {
     const reloaded = await render()
     expect(controls.restore).not.toHaveBeenCalled()
     expect(controls.replace).not.toHaveBeenCalled()
-    expect(reloaded.text()).toContain('auth.central.errors.account_not_linked')
+    expect(reloaded.text()).toContain('No GetTok account is linked to this identity.')
   })
 })

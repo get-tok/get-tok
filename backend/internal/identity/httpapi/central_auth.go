@@ -106,6 +106,9 @@ func (h *CentralHandler) Config(c *gin.Context) {
 			if alias == "github" {
 				label = "GitHub"
 			}
+			if alias == "google" {
+				label = "Google"
+			}
 			if alias == "gitlab" {
 				label = "GitLab"
 			}
@@ -504,9 +507,10 @@ func (h *CentralHandler) cookie(c *gin.Context, login bool, value string, expire
 }
 
 // callbackError maps authentication failures to a fixed frontend destination
-// and a finite public reason. It never copies upstream diagnostics or accepts
-// a browser-selected return destination that could receive callback
-// credentials.
+// and a finite public reason. Email verification recovery applies only to the
+// registration email error; continuity and ownership proof refusals retain their
+// access-denied category. It never copies upstream diagnostics or accepts a
+// browser-selected return destination that could receive callback credentials.
 func (h *CentralHandler) callbackError(c *gin.Context, err error) {
 	reason := "authentication_failed"
 	switch {
@@ -516,6 +520,8 @@ func (h *CentralHandler) callbackError(c *gin.Context, err error) {
 		reason = "account_conflict"
 	case errors.Is(err, identity.ErrCentralUnavailable):
 		reason = "temporarily_unavailable"
+	case errors.Is(err, identity.ErrEmailVerifyRequired):
+		reason = "email_verification_required"
 	case errors.Is(err, identity.ErrCentralAccountInactive), errors.Is(err, identity.ErrCentralProofRequired), errors.Is(err, identity.ErrCentralBindingDisabled):
 		reason = "access_denied"
 	}

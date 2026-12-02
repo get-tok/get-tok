@@ -241,6 +241,8 @@ export default {
         account_conflict:
           'An existing account needs verified ownership before linking. Sign in using your existing method to keep access to that account.',
         temporarily_unavailable: 'Sign-in is temporarily unavailable. Please try again.',
+        email_verification_required:
+          'Verify the email address on your Agent Teams AI account, then try signing in again.',
         access_denied: 'Sign-in was cancelled or access was denied.',
         authentication_failed: 'Sign-in could not be completed. Start a new sign-in attempt.',
       },

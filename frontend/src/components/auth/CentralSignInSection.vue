@@ -5,15 +5,28 @@
         v-for="provider in entries"
         :key="provider.id"
         type="button"
-        class="btn btn-secondary w-full"
+        class="btn w-full"
+        :class="provider.id === 'google' ? 'central-google-button' : 'btn-secondary'"
         :disabled="disabled"
         @click="emit('start', provider.id || undefined)"
       >
-        {{
-          t(intent === 'register' ? 'auth.central.register' : 'auth.central.signIn', {
-            provider: provider.label,
-          })
-        }}
+        <template v-if="provider.id === 'google'">
+          <img
+            :src="googleSignInMark"
+            alt=""
+            width="200"
+            height="204"
+            class="h-5 w-auto shrink-0"
+          />
+          <span>{{ t('auth.emailOAuth.signIn', { providerName: provider.label }) }}</span>
+        </template>
+        <template v-else>
+          {{
+            t(intent === 'register' ? 'auth.central.register' : 'auth.central.signIn', {
+              provider: provider.label,
+            })
+          }}
+        </template>
       </button>
     </template>
     <div v-else role="status" class="space-y-2 text-sm text-gray-500 dark:text-dark-400">
@@ -29,11 +42,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { centralAuthAPI, type CentralConfiguration } from '@/api/centralAuth'
+import googleSignInMark from '@/assets/google-sign-in-g.png'
 
 // CentralSignInSection.vue presents the providers advertised by the central login
 // backend and emits the user's selection to the parent form. The parent owns consent,
 // captcha, registration intent, and navigation. Configuration failure offers a retry
 // without inventing a provider or silently selecting a different authentication method.
+// Google's entry uses the unchanged official gradient mark and the existing localized
+// continuation label for both intents; the emitted alias remains the backend's value.
 
 // Props keep the form's busy and consent state authoritative for every provider.
 // The intent changes only presentation; the parent supplies the actual start request.
@@ -79,3 +95,22 @@ async function load(): Promise<void> {
 
 onMounted(load)
 </script>
+
+<style scoped>
+/* Google supplies this light surface, spacing, and font fallback in its HTML
+   button configurator. Keep the imported gradient mark unchanged and preserve
+   its intrinsic aspect ratio; other provider buttons retain the product theme.
+   https://developers.google.com/identity/branding-guidelines */
+.central-google-button {
+  background-color: #fff;
+  border: 1px solid #747775;
+  color: #1f1f1f;
+  font-family: Roboto, Arial, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  min-height: 40px;
+  padding: 8px 12px;
+  gap: 10px; /* check-ui-allow: Google's official button spacing separates its mark from the action text. */
+}
+</style>
