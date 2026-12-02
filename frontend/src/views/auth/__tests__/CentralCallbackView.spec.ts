@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import CentralCallbackView from '@/views/auth/CentralCallbackView.vue'
 import english from '@/i18n/locales/en/common'
 
@@ -21,6 +22,7 @@ const controls = vi.hoisted(() => ({
   route: { query: {} as Record<string, string | string[] | null>, hash: '' }, // Callback URL inputs.
   restore: vi.fn(), // Server-owned session restoration spy.
   replace: vi.fn(), // Protected page navigation spy.
+  start: vi.fn(), // Explicit authentication start spy.
 }))
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),
@@ -29,6 +31,9 @@ vi.mock('vue-router', async (importOriginal) => ({
 }))
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ restoreCentralSession: controls.restore, isAdmin: false }),
+}))
+vi.mock('@/api/centralAuth', () => ({
+  centralAuthAPI: { start: controls.start },
 }))
 
 // A mounted wrapper is retained only until its test finishes. The next case starts
@@ -45,15 +50,19 @@ afterEach(() => {
   wrapper?.unmount()
 })
 
-// render mounts the actual callback and English messages with presentation-only
-// layout and link substitutes. Link destinations remain observable for recovery checks.
-async function render() {
+// render mounts the actual callback and English messages with a presentation-only
+// layout. Supplying a router keeps real links for navigation checks; other cases
+// inspect fixed destinations through the existing link substitute.
+async function render(router?: Router) {
   wrapper = mount(CentralCallbackView, {
     global: {
-      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: english } })],
+      plugins: [
+        createI18n({ legacy: false, locale: 'en', messages: { en: english } }),
+        ...(router ? [router] : []),
+      ],
       stubs: {
         AuthLayout: { template: '<div><slot /></div>' },
-        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+        RouterLink: router ? false : { props: ['to'], template: '<a :href="to"><slot /></a>' },
       },
     },
   })
@@ -133,26 +142,54 @@ describe('central authentication callback', () => {
     expect(window.location.search).toBe('?error=authentication_failed')
   })
 
-  // Email verification and other access refusals keep distinct recovery messages.
-  // Neither callback may restore a session or offer a new local account as a workaround.
+  // An unverified first signup needs explicit registration after upstream verification.
+  // Recovery preserves that intent without starting authentication or restoring a session;
+  // other access refusals retain ordinary sign-in recovery.
   it.each([
     {
       error: 'email_verification_required',
       message:
-        'Verify the email address on your Agent Teams AI account, then try signing in again.',
+        'Verify the email address on your Agent Teams AI account, then continue registration in GetTok.',
+      destination: '/register',
+      label: 'Continue registration',
     },
-    { error: 'access_denied', message: 'Sign-in was cancelled or access was denied.' },
-  ])('shows the matching recovery message for $error', async ({ error, message }) => {
-    controls.route.query = { error }
-    const view = await render()
-    expect(view.get('[role="status"]').text()).toBe(message)
-    expect(view.get('a').text()).toBe('Return to sign-in')
-    expect(view.get('a').attributes('href')).toBe('/login')
-    expect(view.findAll('a')).toHaveLength(1)
-    expect(controls.restore).not.toHaveBeenCalled()
-    expect(controls.replace).not.toHaveBeenCalled()
-    expect(window.location.search).toBe(`?error=${error}`)
-  })
+    {
+      error: 'access_denied',
+      message: 'Sign-in was cancelled or access was denied.',
+      destination: '/login',
+      label: 'Return to sign-in',
+    },
+  ])(
+    'keeps explicit recovery intent for $error',
+    async ({ error, message, destination, label }) => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: ['/auth/central/callback', '/login', '/register'].map((path) => ({
+          path,
+          component: { template: '<div />' },
+        })),
+      })
+      await router.push('/auth/central/callback')
+      await router.isReady()
+      controls.route.query = { error }
+      const view = await render(router)
+      expect(view.get('a').attributes('href')).toBe(destination)
+      expect(view.get('[role="status"]').text()).toBe(message)
+      expect(view.get('a').text()).toBe(label)
+      expect(view.findAll('a')).toHaveLength(1)
+      expect(controls.restore).not.toHaveBeenCalled()
+      expect(controls.replace).not.toHaveBeenCalled()
+      expect(controls.start).not.toHaveBeenCalled()
+      expect(window.location.search).toBe(`?error=${error}`)
+
+      await view.get('a').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe(destination)
+      expect(controls.restore).not.toHaveBeenCalled()
+      expect(controls.replace).not.toHaveBeenCalled()
+      expect(controls.start).not.toHaveBeenCalled()
+    },
+  )
 
   // An unbound identity requires an explicit product decision from the user.
   // The callback offers registration and existing-account login without creating or merging automatically.

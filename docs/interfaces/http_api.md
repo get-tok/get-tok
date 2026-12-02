@@ -35,7 +35,7 @@
 | `GET /api/v1/auth/central/session` | `user`、`csrf_token`、RFC3339 `expires_at`、`auth_mode: central` | 读取当前中央状态；bootstrap 可不带 CSRF，已带的 CSRF 必须匹配 |
 | `POST /api/v1/auth/central/logout` | opaque cookie、`X-CSRF-Token` | 精确 Origin；在本地数据库撤销当前浏览器 session，不依赖 Keycloak 可用性 |
 
-回调只跳转到 `/auth/central/callback`。失败时 `error` 限于 `account_not_linked`、`account_conflict`、`temporarily_unavailable`、`email_verification_required`、`access_denied`、`authentication_failed`；授权码和 token 不进入前端 callback query 或 fragment。`email_verification_required` 仅表示新账户注册要求已验证邮箱，但中央身份尚未提供；界面提示先验证 Agent Teams AI 账户邮箱，再重新登录。连续性或旧账户所有权证明不足仍为 `access_denied`。`login` 不建号，`register` 不按相同邮箱接管旧账户，既有账户迁移见[身份领域](../domains/identity_and_tenancy.md#shared_identity_sessions)。
+回调只跳转到 `/auth/central/callback`。失败时 `error` 限于 `account_not_linked`、`account_conflict`、`temporarily_unavailable`、`email_verification_required`、`access_denied`、`authentication_failed`；授权码和 token 不进入前端 callback query 或 fragment。`email_verification_required` 仅表示新账户注册要求已验证邮箱，但中央身份尚未提供；界面提示先验证 Agent Teams AI 账户邮箱，再通过 `/register` 显式重新发起注册；此时尚未创建本地账户，普通 `login` 不能完成首次注册。连续性或旧账户所有权证明不足仍为 `access_denied`。`login` 不建号，`register` 不按相同邮箱接管旧账户，既有账户迁移见[身份领域](../domains/identity_and_tenancy.md#shared_identity_sessions)。
 
 启用已验证邮箱注册策略的部署须配置可用的 Keycloak 邮箱验证流程及 SMTP 邮件发送，使重新登录得到已验证邮箱。GetTok 回调不发送验证邮件，也不改变中央邮箱的验证状态。
 

@@ -235,6 +235,7 @@ export default {
       unavailable: 'Shared account sign-in is temporarily unavailable.',
       retry: 'Try again',
       returnToLogin: 'Return to sign-in',
+      returnToRegistration: 'Continue registration',
       errors: {
         account_not_linked:
           'No GetTok account is linked to this identity. Create a new account, or sign in using your existing method. Existing accounts are not linked automatically.',
@@ -242,7 +243,7 @@ export default {
           'An existing account needs verified ownership before linking. Sign in using your existing method to keep access to that account.',
         temporarily_unavailable: 'Sign-in is temporarily unavailable. Please try again.',
         email_verification_required:
-          'Verify the email address on your Agent Teams AI account, then try signing in again.',
+          'Verify the email address on your Agent Teams AI account, then continue registration in GetTok.',
         access_denied: 'Sign-in was cancelled or access was denied.',
         authentication_failed: 'Sign-in could not be completed. Start a new sign-in attempt.',
       },
