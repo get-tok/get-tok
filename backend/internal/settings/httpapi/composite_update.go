@@ -72,10 +72,10 @@ var (
 	// navigation targets before the handler accepts them as a page destination.
 	markdownMenuSlugPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
-	// settingKeyByJSONName records non-pointer top-level request JSON names built
-	// once from struct tags so added fields participate automatically.
+	// settingKeyByJSONName records request JSON names requiring raw presence,
+	// including non-pointer fields and the two OIDC security pointer fields.
 	//
-	// UpdateSettings merges pointer fields with stored values, so they are excluded here.
+	// Other pointer fields merge stored values before preparation and are excluded.
 	// Some pointer fields are rewritten on every save to normalize invalid security settings;
 	// see TestUpdateSettingsMalformedForwardedClientIPHeadersRemainFailClosedWhenOmitted.
 	settingKeyByJSONName = buildSettingKeyByJSONName()
@@ -151,10 +151,10 @@ func (h *Handler) ensureActorTotpForStepUp(c *gin.Context) bool {
 	return true
 }
 
-// buildSettingKeyByJSONName collects tagged non-pointer request JSON names used
-// by participant omission filtering. It skips pointers because UpdateSettings
-// handles those fields through separate prior-value merging, and ignores fields
-// with no usable JSON name.
+// buildSettingKeyByJSONName collects request JSON names requiring raw presence
+// during participant preparation. Non-pointer fields and OIDC security switches
+// retain their stored representation when omitted; other pointer fields use
+// separate prior-value merging. Fields without a usable JSON name are ignored.
 func buildSettingKeyByJSONName() map[string]struct{} {
 	t := reflect.TypeFor[UpdateSettingsRequest]()
 	out := make(map[string]struct{}, t.NumField())
@@ -168,6 +168,10 @@ func buildSettingKeyByJSONName() map[string]struct{} {
 		}
 		out[name] = struct{}{}
 	}
+	// OIDC write defaults differ from read defaults when storage omits a switch.
+	// Require submitted presence so unrelated saves preserve missing keys and saved text.
+	out["oidc_connect_use_pkce"] = struct{}{}
+	out["oidc_connect_validate_id_token"] = struct{}{}
 	return out
 }
 
@@ -189,10 +193,10 @@ func SettingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
 // from current-value reads through response construction.
 //
 // Pointer fields use specific prior-value/default selection, while omitted
-// non-pointer fields are removed before participant preparation. Normalization
-// updates the combined Snapshot in place before registered owners prepare their
-// persisted keys, and changed credential probes and step-up transitions occur
-// before persistence.
+// non-pointer fields and OIDC security switches are removed before preparation.
+// Normalization updates the combined Snapshot in place before registered owners
+// prepare their persisted keys. Changed credential probes and step-up transitions
+// occur before persistence.
 //
 // Commit success precedes audit and final reads. Runtime application errors carry
 // persisted=true from the session; response read failures can also follow saved
@@ -1823,9 +1827,9 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		httpx.ErrorFrom(c, err)
 		return
 	}
-	// Remove absent non-pointer names before owners prepare their fields. Pointer
-	// names still carry request serialization here; the module replacements below
-	// supply their merged values and preserve field-specific presence rules.
+	// Remove absent presence-filtered names before owners prepare their fields.
+	// Remaining pointer names still carry request serialization here; the module
+	// replacements below supply their merged values and preserve field-specific rules.
 	for name := range settingKeyByJSONName {
 		if _, sent := sentFields[name]; !sent {
 			delete(fields, name)
@@ -1842,7 +1846,8 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	fields["usage_ranking_show_actual_cost"], _ = json.Marshal(settings.UsageRankingShowActualCost)
 	fields["allow_user_view_error_requests"], _ = json.Marshal(settings.AllowUserViewErrorRequests)
 	// Replace identity inputs after security checks and source-grant merging so
-	// that owner receives normalized policy values; still skip omitted non-pointer identity names.
+	// that owner receives normalized policy values. Omitted non-pointer identity
+	// names and OIDC security switches remain outside the participant input.
 	identityRaw, err := json.Marshal(settings.IdentityAdminSettings())
 	if err != nil {
 		httpx.ErrorFrom(c, err)
@@ -2239,17 +2244,17 @@ func mergeNormalizedSettingsFields(fields runtimesettings.Fields, normalized any
 }
 
 // mergePresentSettingsFields merges encoded participant values into the pending
-// settings update while preserving omitted scalar fields. The original request
-// presence controls non-pointer names, so normalization cannot turn an unrelated
-// partial update into an overwrite with a default, false, or empty value.
+// settings update while preserving omitted presence-filtered fields. The original
+// request controls non-pointer names and OIDC security switches, so normalization
+// cannot turn an unrelated update into a default, false, or empty overwrite.
 //
-// Pointer-backed names already carry their owner's resolved values and are copied
-// even when the raw request omits them. Omitted scalar names leave any existing
+// Other pointer-backed names carry their owner's resolved values and are copied
+// even when the raw request omits them. Omitted filtered names leave any existing
 // destination value untouched. Assigned RawMessage values share their backing
 // bytes with normalized; this function performs no encoding, validation, or commit.
 func mergePresentSettingsFields(fields, normalized runtimesettings.Fields, sentFields map[string]json.RawMessage) {
 	for name, value := range normalized {
-		if _, nonPointer := settingKeyByJSONName[name]; nonPointer {
+		if _, requiresPresence := settingKeyByJSONName[name]; requiresPresence {
 			if _, sent := sentFields[name]; !sent {
 				continue
 			}

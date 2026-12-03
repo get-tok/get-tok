@@ -18,7 +18,7 @@ import (
 // administrator settings updates.
 // Combined settings requests retain field presence alongside their decoded Go
 // values. The handler reads a raw JSON map before binding this struct, filters
-// omitted non-pointer fields after normalization, and merges many pointer fields
+// omitted non-pointer and OIDC security fields, and merges many pointer fields
 // with the prior Snapshot. A false, zero, empty text, or empty collection can
 // therefore carry a submitted update when its owning field permits that value.
 //
@@ -152,9 +152,10 @@ type UpdateSettingsRequest struct {
 	OIDCConnectFrontendRedirectURL string `json:"oidc_connect_frontend_redirect_url"` // OIDC frontend authorization completion destination
 	OIDCConnectTokenAuthMethod     string `json:"oidc_connect_token_auth_method"`     // token endpoint client authentication method
 	// OIDCConnectUsePKCE and OIDCConnectValidateIDToken use presence-aware security
-	// write defaults before enabled-provider validation. The enabled handler branch
-	// applies nonnil overrides, including false; the other branch retains those
-	// compatibility defaults even when pointer values were submitted.
+	// write defaults before enabled-provider validation. Omitted switches retain
+	// their stored representation. The enabled handler applies nonnil overrides,
+	// including false; the disabled branch uses compatibility write defaults for
+	// submitted switches.
 	OIDCConnectUsePKCE            *bool  `json:"oidc_connect_use_pkce"`             // authorization proof-key enablement switch
 	OIDCConnectValidateIDToken    *bool  `json:"oidc_connect_validate_id_token"`    // signed identity token validation switch
 	OIDCConnectAllowedSigningAlgs string `json:"oidc_connect_allowed_signing_algs"` // accepted comma-separated token algorithms

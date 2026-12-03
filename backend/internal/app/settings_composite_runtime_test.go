@@ -941,8 +941,8 @@ func TestSettingHandler_UpdateSettings_PersistsExplicitFalseOIDCCompatibilityFla
 
 // TestSettingHandler_UpdateSettings_DoesNotSolidifyImplicitOIDCSecurityDefaultsOnLegacyUpgrade
 // updates enabled OIDC with stored security flags absent and implicit
-// configuration defaults. It checks the compatibility path saves false values
-// for PKCE and ID-token validation.
+// configuration defaults. It checks both keys remain absent after saving and
+// readback retains the effective compatibility defaults for both switches.
 func TestSettingHandler_UpdateSettings_DoesNotSolidifyImplicitOIDCSecurityDefaultsOnLegacyUpgrade(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
@@ -1007,8 +1007,14 @@ func TestSettingHandler_UpdateSettings_DoesNotSolidifyImplicitOIDCSecurityDefaul
 	handler.UpdateSettings(c)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "false", repo.values[identity.SettingKeyOIDCConnectUsePKCE])
-	require.Equal(t, "false", repo.values[identity.SettingKeyOIDCConnectValidateIDToken])
+	require.NotContains(t, repo.values, identity.SettingKeyOIDCConnectUsePKCE)
+	require.NotContains(t, repo.values, identity.SettingKeyOIDCConnectValidateIDToken)
+	var resp response.Response
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	data, ok := resp.Data.(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, true, data["oidc_connect_use_pkce"])
+	require.Equal(t, true, data["oidc_connect_validate_id_token"])
 }
 
 // TestSettingHandler_UpdateSettings_RejectsInvalidPaymentVisibleMethodSource
@@ -1529,6 +1535,60 @@ func TestUpdateSettingsPartialPayloadKeepsUnsentKeys(t *testing.T) {
 	require.Equal(t, "smtp.example.com", repo.values[notification.SettingKeySMTPHost])
 	require.Equal(t, "noreply@example.com", repo.values[notification.SettingKeySMTPFrom])
 	require.Equal(t, "true", repo.values[identity.SettingKeyTurnstileEnabled])
+}
+
+// TestUpdateSettingsRegistrationPreservesOmittedOIDCSecurity saves only the
+// registration and invitation gates while legacy OIDC is disabled. Missing keys
+// stay absent, stored text stays unchanged, and HTTP readback preserves each switch.
+func TestUpdateSettingsRegistrationPreservesOmittedOIDCSecurity(t *testing.T) {
+	cases := []struct {
+		name           string            // stored security scenario
+		values         map[string]string // prior OIDC security values
+		wantPKCE       bool              // expected effective PKCE switch
+		wantValidation bool              // expected effective token validation
+	}{
+		{name: "absent", wantPKCE: true, wantValidation: true},
+		{name: "enabled", values: map[string]string{
+			identity.SettingKeyOIDCConnectUsePKCE:         "true",
+			identity.SettingKeyOIDCConnectValidateIDToken: "true",
+		}, wantPKCE: true, wantValidation: true},
+		{name: "disabled", values: map[string]string{
+			identity.SettingKeyOIDCConnectUsePKCE:         "false",
+			identity.SettingKeyOIDCConnectValidateIDToken: "false",
+		}},
+		{name: "mixed", values: map[string]string{
+			identity.SettingKeyOIDCConnectUsePKCE:         "true",
+			identity.SettingKeyOIDCConnectValidateIDToken: "false",
+		}, wantPKCE: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, repo := newStepUpSwitchTestHandler(t, maps.Clone(tc.values))
+			rec := doUpdateSettings(t, handler, map[string]any{
+				"registration_enabled":    true,
+				"invitation_code_enabled": true,
+			}, nil)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, "true", repo.values[identity.SettingKeyRegistrationEnabled])
+			require.Equal(t, "true", repo.values[promotion.SettingKeyInvitationCodeEnabled])
+			for _, key := range []string{identity.SettingKeyOIDCConnectUsePKCE, identity.SettingKeyOIDCConnectValidateIDToken} {
+				require.NotContains(t, repo.lastUpdates, key)
+				want, existed := tc.values[key]
+				if existed {
+					require.Equal(t, want, repo.values[key])
+				} else {
+					require.NotContains(t, repo.values, key)
+				}
+			}
+			var resp response.Response
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			data, ok := resp.Data.(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, false, data["oidc_connect_enabled"])
+			require.Equal(t, tc.wantPKCE, data["oidc_connect_use_pkce"])
+			require.Equal(t, tc.wantValidation, data["oidc_connect_validate_id_token"])
+		})
+	}
 }
 
 // TestUpdateSettingsFullPayloadStillClearsSentEmptyFields sends an empty
