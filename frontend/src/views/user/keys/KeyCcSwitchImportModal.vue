@@ -131,7 +131,7 @@ watch(
 const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
   const baseUrl = props.publicSettings?.api_base_url || window.location.origin
   const usageScript = buildCcSwitchUsageScript(baseUrl, balanceUnitName.value)
-  const providerName = (props.publicSettings?.site_name || 'tokenrouter').trim() || 'tokenrouter'
+  const providerName = (props.publicSettings?.site_name || 'GetTok').trim() || 'GetTok'
   const deeplink = buildCcSwitchImportDeeplink({
     baseUrl,
     model: ccModel.value,

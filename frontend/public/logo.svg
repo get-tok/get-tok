@@ -5,40 +5,19 @@
   aria-labelledby="title desc"
 >
   <!--
-    logo.svg renders the TokenRouter brand mark on a dark carrier.
-    Paired concentric arcs keep the channel six grid units wide through each
-    turn. Rotating the upper shape by 180 degrees gives both openings matching
-    geometry and preserves the mark's rotational symmetry.
+    logo.svg renders the GetTok letter mark on the bundled dark carrier.
+    The single open G has a horizontal terminal and stays legible at favicon
+    size without relying on an installed font.
   -->
-  <title id="title">TokenRouter</title>
-  <desc id="desc">Two cyan shapes frame a constant-width route with rounded internal turns.</desc>
+  <title id="title">GetTok</title>
+  <desc id="desc">A cyan letter G on a dark rounded square.</desc>
   <rect width="32" height="32" rx="7" fill="#0B1220" />
-  <g fill="#00D2FF">
-    <path d="
-        M7 2
-        H25
-        A5 5 0 0 1 30 7
-        H25.727922
-        A12 12 0 0 0 17.242641 10.514719
-        L10.514719 17.242641
-        A6 6 0 0 1 6.272078 19
-        H2
-        V7
-        A5 5 0 0 1 7 2
-        Z
-      " />
-    <path transform="rotate(180 16 16)" d="
-        M7 2
-        H25
-        A5 5 0 0 1 30 7
-        H25.727922
-        A12 12 0 0 0 17.242641 10.514719
-        L10.514719 17.242641
-        A6 6 0 0 1 6.272078 19
-        H2
-        V7
-        A5 5 0 0 1 7 2
-        Z
-      " />
-  </g>
+  <path
+    d="M24 10a10 10 0 1 0 0 12v-6h-8"
+    fill="none"
+    stroke="#00D2FF"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
 </svg>

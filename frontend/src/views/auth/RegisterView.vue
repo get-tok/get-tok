@@ -725,10 +725,10 @@ onUnmounted(() => {
 })
 
 // resolveLocalizedSiteName returns the configured trimmed site name for success
-// messages. Missing or blank settings use TokenRouter, including the period before
+// messages. Missing or blank settings use GetTok, including the period before
 // the public-settings request has completed.
 function resolveLocalizedSiteName(settings: PublicSettings | null): string {
-  return settings?.site_name?.trim() || 'TokenRouter'
+  return settings?.site_name?.trim() || 'GetTok'
 }
 
 // applyLoginAgreementSettings derives the active consent gate from public

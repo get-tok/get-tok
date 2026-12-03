@@ -73,7 +73,7 @@ const appStore = useAppStore()
 
 // Branding values use configured public settings; the logo passes URL sanitization and
 // the subtitle honors an explicit empty override when one is present.
-const siteName = computed(() => appStore.siteName || 'TokenRouter')
+const siteName = computed(() => appStore.siteName || 'GetTok')
 const siteLogo = computed(() =>
   sanitizeUrl(appStore.siteLogo || '', { allowRelative: true, allowDataUrl: true }),
 )

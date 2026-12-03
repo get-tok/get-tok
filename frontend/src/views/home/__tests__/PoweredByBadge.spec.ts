@@ -23,11 +23,11 @@ function mountBadge(locale: 'en' | 'zh') {
 
 describe('PoweredByBadge', () => {
   // A visitor follows the footer credit from the public homepage. The link must
-  // open the TokenRouter repository in a new tab without exposing window.opener.
-  it('links to the TokenRouter repository in a new tab', () => {
+  // open the GetTok repository in a new tab without exposing window.opener.
+  it('links to the GetTok repository in a new tab', () => {
     const link = mountBadge('en').get('a')
 
-    expect(link.attributes('href')).toBe('https://github.com/TokenFlux/TokenRouter')
+    expect(link.attributes('href')).toBe('https://github.com/get-tok/get-tok')
     expect(link.attributes('target')).toBe('_blank')
     expect(link.attributes('rel')).toBe('noopener noreferrer')
   })
@@ -35,12 +35,12 @@ describe('PoweredByBadge', () => {
   // English and Chinese place the product name at different positions in the
   // sentence. Each locale must render its own wording around the same bold name.
   it.each([
-    ['en', 'Powered by TokenRouter'],
-    ['zh', '基于 TokenRouter 构建'],
+    ['en', 'Powered by GetTok'],
+    ['zh', '基于 GetTok 构建'],
   ] as const)('renders the %s credit with a bold product name', (locale, text) => {
     const wrapper = mountBadge(locale)
 
     expect(wrapper.text()).toBe(text)
-    expect(wrapper.get('.font-semibold').text()).toBe('TokenRouter')
+    expect(wrapper.get('.font-semibold').text()).toBe('GetTok')
   })
 })

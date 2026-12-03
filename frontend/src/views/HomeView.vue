@@ -492,7 +492,7 @@
                   v-if="step.key === 'api-key'"
                   class="home-step-sample flex h-6 min-w-0 flex-1 items-center bg-gray-950/5 px-2 text-xs leading-[1.35] tracking-wide text-gray-950/[0.69] dark:bg-dark-50/5 dark:text-dark-50/[0.69]"
                 >
-                  <span class="truncate">TOKENFLUX_API_KEY</span>
+                  <span class="truncate">GETTOK_API_KEY</span>
                 </span>
               </div>
 
@@ -752,7 +752,7 @@ const appStore = useAppStore()
 
 // Branding reads injected or cached public settings, filtering logo and documentation
 // URLs while retaining explicitly configured title and subtitle overrides, including empty text.
-const siteName = computed(() => appStore.siteName || 'TokenRouter')
+const siteName = computed(() => appStore.siteName || 'GetTok')
 const siteLogo = computed(() =>
   sanitizeUrl(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo || '', {
     allowRelative: true,
