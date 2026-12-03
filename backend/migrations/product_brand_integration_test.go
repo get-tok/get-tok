@@ -74,4 +74,40 @@ func TestProductBrandMigration(t *testing.T) {
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=$1`, key).Scan(&got))
 		require.Equal(t, want, got, key)
 	}
+
+	// Reapply the GetTok migration to both original and localized defaults.
+	// Custom titles and translations, unrelated settings and review status stay intact.
+	gettokMigration, err := migrations.FS.ReadFile("321_gettok_product_brand.sql")
+	require.NoError(t, err)
+	group := `{"site_name":{"source":"TokenRouter","source_locale":"en","revision":3,"source_revision":2,"translations":{"zh-Hans":{"value":"Sub2API","source_revision":2}}},"site_title":{"source":"My TokenRouter","source_locale":"en","revision":4,"source_revision":3,"translations":{"zh-Hans":{"value":"Custom title","source_revision":3}}},"footer_text":{"source":"TokenRouter","revision":1}}`
+	for key, value := range map[string]string{"site_texts": group, "PRODUCT_NAME_PREFIX": " TokenRouter ", "site_share_title": "TOKENROUTER"} {
+		_, err = db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, key, value)
+		require.NoError(t, err)
+	}
+	for range 2 {
+		_, err = db.ExecContext(ctx, string(gettokMigration))
+		require.NoError(t, err)
+	}
+	for key, want := range map[string]string{
+		"site_name": "GetTok", "site_name_zh": "GetTok", "site_name_en": "GetTok",
+		"smtp_from_name": "GetTok", "payment_product_name_prefix": "GetTok",
+		"PRODUCT_NAME_PREFIX": "GetTok", "site_share_title": "GetTok",
+		"site_title_zh": "自定义站点", "site_title_en": "My Sub2API", "unrelated_setting": "Sub2API",
+	} {
+		var got string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=$1`, key).Scan(&got))
+		require.Equal(t, want, got, key)
+	}
+	var localized string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='site_texts'`).Scan(&localized))
+	require.JSONEq(t, `{"site_name":{"source":"GetTok","source_locale":"en","revision":4,"source_revision":2,"translations":{"zh-Hans":{"value":"GetTok","source_revision":2}}},"site_title":{"source":"My TokenRouter","source_locale":"en","revision":4,"source_revision":3,"translations":{"zh-Hans":{"value":"Custom title","source_revision":3}}},"footer_text":{"source":"TokenRouter","revision":1}}`, localized)
+
+	// An invalid grouped value is left available for administrator repair and
+	// does not prevent an otherwise valid legacy default from being migrated.
+	_, err = db.ExecContext(ctx, `UPDATE settings SET value='not JSON' WHERE key='site_texts'`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, string(gettokMigration))
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='site_texts'`).Scan(&localized))
+	require.Equal(t, "not JSON", localized)
 }

@@ -41,7 +41,7 @@ import (
 const (
 	// Branding values identify current site copy and link bases used by
 	// rendering and unsubscribe URLs, with a built-in site name for missing copy.
-	defaultSiteName       = "TokenRouter"
+	defaultSiteName       = "GetTok"
 	SettingKeySiteName    = "site_name"
 	SettingKeyFrontendURL = "frontend_url"
 
@@ -1325,7 +1325,7 @@ func (s *NotificationEmailService) runtimeVariables(ctx context.Context, event, 
 
 // siteName resolves the grouped site branding for the language carried by ctx.
 // A decoded grouped field is authoritative, including empty copy. Missing or
-// malformed group data permits the legacy site_name value, then TokenRouter
+// malformed group data permits the legacy site_name value, then GetTok
 // when that legacy value is empty or unavailable.
 func (s *NotificationEmailService) siteName(ctx context.Context) string {
 	return locale.ReadGroupedText(ctx, s.settingRepo, "site_texts", "site_name", defaultSiteName)

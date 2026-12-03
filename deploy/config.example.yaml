@@ -191,7 +191,7 @@ auth:
   # scheme or port, and set RP origins to the complete origins used by browsers.
   webauthn:
     enabled: false
-    rp_display_name: "TokenRouter"
+    rp_display_name: "GetTok"
     # Example: "tokenrouter.example.com"
     rp_id: ""
     # Example: ["https://tokenrouter.example.com"]

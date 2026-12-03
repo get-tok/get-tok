@@ -32,7 +32,7 @@ func RunCLI() error {
 
 	fmt.Println()
 	fmt.Println("╔═══════════════════════════════════════════╗")
-	fmt.Println("║     TokenRouter Installation Wizard       ║")
+	fmt.Println("║     GetTok Installation Wizard            ║")
 	fmt.Println("╚═══════════════════════════════════════════╝")
 	fmt.Println()
 

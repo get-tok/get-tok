@@ -53,7 +53,7 @@ type LocalizedTexts = locale.TextUpdates
 
 // ParseLocalizedTexts returns editable content from saved groups and legacy source values.
 // Each missing siteTextKeys field receives an original content block, with
-// TokenRouter used for an empty legacy site_name. Saved blocks remain present,
+// GetTok used for an empty legacy site_name. Saved blocks remain present,
 // including explicitly empty content and any other keys already stored in the
 // group.
 //
@@ -66,7 +66,7 @@ func ParseLocalizedTexts(values map[string]string) LocalizedTexts {
 		if _, exists := result[key]; !exists {
 			value := values[key]
 			if key == "site_name" && value == "" {
-				value = "TokenRouter"
+				value = "GetTok"
 			}
 			result[key] = locale.Update[string]{Content: locale.Original(value)}
 		}

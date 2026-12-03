@@ -140,3 +140,37 @@ func (homeTextSource) PublicVersion() string { return "home-copy-test" }
 
 // LoadSiteShareImage leaves this text-only fixture without an uploaded cover.
 func (homeTextSource) LoadSiteShareImage(context.Context) (string, error) { return "", nil }
+
+// TestGetTokSiteBrandDefaults checks empty and customized source settings.
+// The public API, editor and injected HTML settings must expose the same
+// GetTok default or preserve the configured operator name in both languages.
+func TestGetTokSiteBrandDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name   string            // named brand scenario
+		values map[string]string // stored site settings
+		want   string            // expected resolved name
+	}{
+		{name: "default", values: map[string]string{}, want: "GetTok"},
+		{name: "custom", values: map[string]string{SettingKeySiteName: "Custom Gateway"}, want: "Custom Gateway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, ParseLocalizedTexts(tc.values)["site_name"].Source)
+			service := NewPublicService(homeTextSource(tc.values), timezone.NewCalendar(time.UTC), "UTC")
+			for _, language := range []string{"en", "zh-Hans"} {
+				ctx := locale.WithLanguage(context.Background(), language)
+				public, err := service.GetPublicSettings(ctx)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, public.SiteName)
+				injected, err := service.GetPublicSettingsForInjection(ctx)
+				require.NoError(t, err)
+				encoded, err := json.Marshal(injected)
+				require.NoError(t, err)
+				var settings struct {
+					SiteName string `json:"site_name"` // injected branding name
+				}
+				require.NoError(t, json.Unmarshal(encoded, &settings))
+				require.Equal(t, tc.want, settings.SiteName)
+			}
+		})
+	}
+}
