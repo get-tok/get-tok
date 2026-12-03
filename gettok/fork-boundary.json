@@ -97,6 +97,7 @@
     "backend/internal/identity/session_service.go": "M",
     "backend/internal/identity/session_service_external_test.go": "M",
     "backend/internal/identity/user.go": "M",
+    "backend/internal/payment/provider/airwallex_test.go": "M",
     "backend/internal/pkg/locale/error_messages.json": "M",
     "backend/internal/plugin/grant.go": "M",
     "backend/internal/plugin/grant_test.go": "M",

@@ -20,12 +20,17 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
-// Airwallex request fixtures replace a validated service base with a private
-// TLS loopback endpoint and its trusted client before operations run. They
+// airwallex_test.go exercises requests against private TLS fixtures that replace
+// the validated service endpoint and trusted client before operations run. Tests
 // inspect submitted decimal money, account headers and returned intent or
 // refund observations using fixed JSON responses. Callback fixtures construct
 // HMAC headers locally and check parsed identity, money and timestamp-age
 // rejection; they do not call a vendor service.
+//
+// Authentication-error fixtures distinguish an endpoint's reusable token state
+// from one test's credential identity. A warm-cache case guards that distinction
+// while listener ownership and narrow cleanup keep other parallel fixtures'
+// token observations intact.
 
 // TestNewAirwallexValidatesConfig rejects an unapproved host and a country
 // label containing a digit. A valid demo fixture then reports the adapter
@@ -348,6 +353,22 @@ func TestAirwallexAuthErrorIncludesCredentialGuidance(t *testing.T) {
 	defer server.Close()
 
 	prov := mustTestAirwallexProvider(t, server)
+	// Seed the ordinary fixture identity beyond the two-minute refresh skew,
+	// modeling a previous fixture whose loopback address is allocated again here.
+	sharedCacheKey := prov.tokenCacheKey()
+	airwallexAccessTokens.Store(sharedCacheKey, &airwallexTokenState{
+		token:     "fixture",
+		expiresAt: time.Now().Add(time.Hour),
+	})
+	// Select a separate credential-derived identity before the first request so
+	// the negative case exercises login despite that cached token at its endpoint.
+	prov.config["apiKey"] = t.Name()
+	// This later defer clears both keys before the earlier server.Close releases
+	// the address, preventing a subsequent listener from inheriting the seeded token.
+	defer func() {
+		airwallexAccessTokens.Delete(sharedCacheKey)
+		airwallexAccessTokens.Delete(prov.tokenCacheKey())
+	}()
 	_, err := prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID: "sub2_order",
 		Amount:  "12.34",
