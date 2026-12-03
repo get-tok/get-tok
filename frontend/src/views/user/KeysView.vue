@@ -86,7 +86,12 @@
                 </MotionTransition>
               </div>
               <ScopeDropdown v-if="teamFeatureEnabled" v-model="scope" @change="onScopeChange" />
-              <button @click="openCreateModal" class="btn btn-primary" data-tour="keys-create-btn">
+              <button
+                v-if="!centralProofRequired"
+                @click="openCreateModal"
+                class="btn btn-primary"
+                data-tour="keys-create-btn"
+              >
                 <Icon name="plus" size="sm" class="mr-2" />
                 {{ t('keys.createKey') }}
               </button>
@@ -105,7 +110,13 @@
       </template>
 
       <template #table>
+        <EmptyState
+          v-if="centralProofRequired"
+          role="alert"
+          :title="t('keys.centralProofRequired')"
+        />
         <DataTable
+          v-else
           column-order-storage-key="user-keys-column-order"
           :columns="columns"
           :data="apiKeys"
@@ -580,7 +591,7 @@
 
       <template #pagination>
         <Pagination
-          v-if="pagination.total > 0"
+          v-if="!centralProofRequired && pagination.total > 0"
           :page="pagination.page"
           :total="pagination.total"
           :page-size="pagination.page_size"
@@ -1512,6 +1523,7 @@ import type { PublicSettings } from '@/api/settings.types'
 import type { Column } from '@/components/common/table/types'
 import type { BatchApiKeyUsageStats } from '@/api/usage'
 import { formatDateTime } from '@/utils/format'
+import { extractApiErrorCode } from '@/utils/apiError'
 import {
   KEY_REDIRECT_RULES,
   firstModelMappingIssue,
@@ -1679,6 +1691,9 @@ const formGroupsLoading = ref(false)
 const loading = ref(true)
 const usageLoading = ref(false)
 const submitting = ref(false)
+// centralProofRequired retains a known account-verification refusal during read retries.
+// Only a successful current list response restores the key-management controls.
+const centralProofRequired = ref(false)
 // now and resetTimer update reset countdown labels each minute, while usageStats and
 // userGroupRates retain usage observations and account-specific group multipliers.
 const now = ref(new Date())
@@ -2196,6 +2211,11 @@ const isAbortError = (error: unknown) => {
 // both phases together. A successful list publishes rows and pagination before usage
 // finishes, allowing the table to become interactive while cells populate. Cancellation
 // remains silent, and only the owning controller clears loading during completion.
+//
+// A central proof refusal explains the social sign-in restriction without implying that
+// another provider login satisfies additional account verification. Other request failures
+// retain the page's generic loading error. Known proof refusals stay visible while retries
+// are pending, and only a current successful response restores the list and creation controls.
 const loadApiKeys = async () => {
   // Cancel the prior list and its usage batch before assigning a new owner,
   // preventing those requests from publishing after the filter or page changes.
@@ -2237,6 +2257,7 @@ const loadApiKeys = async () => {
     // An aborted list can still settle after replacement; reject its rows before
     // publishing pagination or starting a usage request for that obsolete page.
     if (signal.aborted) return
+    centralProofRequired.value = false
     apiKeys.value = response.items
     pagination.value.total = response.total
     pagination.value.pages = response.pages
@@ -2246,10 +2267,15 @@ const loadApiKeys = async () => {
   } catch (error) {
     // Replacing a request cancels its transport intentionally, so keep that
     // completion quiet instead of presenting it as a failed key-list load.
-    if (isAbortError(error)) {
+    if (signal.aborted || isAbortError(error)) {
       return
     }
-    appStore.showError(t('keys.failedToLoad'))
+    // Preserve the stronger-proof refusal as an account-verification explanation;
+    // another social login cannot grant the independent assurance required for key management.
+    const proofRequired = extractApiErrorCode(error) === 'CENTRAL_PROOF_REQUIRED'
+    if (proofRequired) centralProofRequired.value = true
+    const messageKey = proofRequired ? 'keys.centralProofRequired' : 'keys.failedToLoad'
+    appStore.showError(t(messageKey))
   } finally {
     // Only this controller's completion can clear the shared list spinner;
     // a superseding load still needs its own visible loading state.

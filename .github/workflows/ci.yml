@@ -189,7 +189,8 @@ jobs:
           key: ${{ steps.go.outputs.cache-key }}
 
   scripts:
-    runs-on: macos-15
+    # Keep the macOS 15 shell checks on Intel because ARM jobs could not get runners.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - run: make test-scripts
