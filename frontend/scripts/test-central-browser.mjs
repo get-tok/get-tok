@@ -165,9 +165,9 @@ try {
   await credit.waitFor({ state: 'visible' })
   assert.equal((await credit.innerText()).trim(), 'Powered by GetTok')
   assert.equal(await credit.locator('img').getAttribute('src'), '/logo.svg')
-  await footer.getByText('GetTok native qualification', { exact: true }).waitFor({
-    state: 'visible',
-  })
+  await footer
+    .getByText('GetTok native qualification', { exact: true })
+    .waitFor({ state: 'visible' })
   const mark = await context.request.get(`${origin}/logo.svg`)
   assert.equal(mark.status(), 200)
   assert.ok((await mark.text()).includes('<title id="title">GetTok</title>'))
@@ -178,9 +178,9 @@ try {
   await page
     .getByRole('button', { name: 'Sign in with Agent Teams TEST', exact: true })
     .waitFor({ state: 'visible' })
-  await page.getByRole('heading', { name: 'GetTok native qualification', exact: true }).waitFor({
-    state: 'visible',
-  })
+  await page
+    .getByRole('heading', { name: 'GetTok native qualification', exact: true })
+    .waitFor({ state: 'visible' })
   assert.ok((await page.title()).endsWith('GetTok native qualification'))
   assert.equal(await page.locator('link[rel="icon"]').getAttribute('href'), '/logo.svg')
   await page.screenshot({ path: join(screenshots, 'gettok-central-login.png'), fullPage: true })

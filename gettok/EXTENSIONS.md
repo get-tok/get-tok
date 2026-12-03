@@ -53,9 +53,9 @@ approved provider contract before adding an adapter.
 
 GetTok is the product name in the web shell, default site settings, translated
 copy, email sender fallback, browser metadata, passkey and TOTP enrollment
-labels, and newly generated payment subjects. The
-bundled G mark and footer link identify this fork; configurable site names and
-logos still take precedence for the operator-facing shell.
+labels, and newly generated payment subjects. The bundled G mark and footer
+link identify this fork; configurable site names and logos still take
+precedence for the operator-facing shell.
 
 The `321_gettok_product_brand.sql` upgrade replaces exact old product defaults
 in the named settings and grouped localized display fields. It preserves custom
