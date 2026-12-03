@@ -118,6 +118,7 @@
     "backend/internal/plugin/httpapi/proxy_test.go": "M",
     "backend/internal/plugin/httpapi/public.go": "M",
     "backend/internal/plugin/httpapi/routes_public.go": "M",
+    "backend/internal/server/api_scenario_test.go": "M",
     "backend/internal/server/middleware/recovery.go": "M",
     "backend/internal/server/middleware/recovery_test.go": "M",
     "backend/internal/settings/httpapi/composite_update.go": "M",
