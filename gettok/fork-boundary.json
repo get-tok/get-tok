@@ -2,6 +2,7 @@
   "upstream": "9e84a29657efa8f75500dc45b6e71010db089b8d",
   "product_origin": "e1a791f55c7450ca2b439188a5be906bcd80fc83",
   "paths": {
+    ".github/workflows/ci.yml": "M",
     ".github/workflows/gettok-fork.yml": "A",
     ".github/workflows/shared-identity-e2e.yml": "A",
     "backend/ent/migrate/schema.go": "M",
