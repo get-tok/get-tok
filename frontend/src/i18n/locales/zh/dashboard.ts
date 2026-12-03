@@ -250,6 +250,7 @@ export default {
     teamOwnerLocked: '管理员锁定',
     teamOwnerDisabledHint: '该密钥已被团队管理员禁用，只有团队管理员可以重新启用。',
     failedToLoad: '加载 API 密钥失败',
+    centralProofRequired: '当前社交登录不支持管理 API 密钥。此操作需要额外的账户验证。',
     failedToSave: '保存 API 密钥失败',
     apiKeyLimitReached:
       '无法创建 API 密钥：当前已有 {current} 个，上限为 {limit} 个。删除不再使用的密钥后可继续创建。',

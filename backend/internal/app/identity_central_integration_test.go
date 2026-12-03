@@ -12,9 +12,11 @@ import (
 	"errors"
 	"html"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -22,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,6 +72,8 @@ import (
 // using the same real PostgreSQL fixture. Its actual Identity status response
 // is held until the first BFF commits logout and a loopback proxy loses that
 // successful response. Both listeners run in this one Go test process.
+// Browser negatives replay the consumed callback and close an owned TEST proxy.
+// The real authority stays running; recovery retains the original cookie expiry.
 // Terminal reporting also loses a real successful response after an independent
 // public repair read confirms the committed outcome and PostgreSQL retains the
 // local fence. A newly composed terminal client then recovers that same state.
@@ -95,6 +100,23 @@ type centralNativeBFF struct {
 	central  *identityhttp.CentralHandler     // original real BFF composition
 	replica  *identityhttp.CentralHandler     // independent same-database BFF composition
 	guards   identityhttp.AuthRouteMiddleware // existing TEST HTTP guard composition
+}
+
+// centralNativeIdentityProxy owns finite TEST authority-network interruption.
+// Its mutex serializes transitions and cleanup; requests cannot select the target.
+// Closing this listener leaves the real upstream server and its state intact.
+// server and served retain one listener generation until its termination is
+// observed; server becomes nil only after that observation. phase changes under
+// the same mutex, including pending states that prevent uncertain action replay.
+type centralNativeIdentityProxy struct {
+	mu        sync.Mutex      // serializes transitions and cleanup
+	origin    string          // exact TEST control origin
+	address   string          // retained loopback listener address
+	proxy     http.Handler    // actual authority forwarding handler
+	transport *http.Transport // owned upstream connection pool
+	server    *http.Server    // owned listener server, nil while disconnected
+	served    chan error      // current Serve completion channel
+	phase     string          // finite controller transition state
 }
 
 // centralNativeProviderReport carries a closed, credential-free provider control result.
@@ -272,7 +294,11 @@ func TestCentralNativeBFFCookieFlow(t *testing.T) {
 	require.NotEqual(t, first.CSRFToken, next.CSRFToken)
 	t.Log(`{"nativeGetTokStage":"owner-preserved"}`)
 	t.Log(`{"nativeGetTokStage":"browser-start"}`)
+	beforeBrowser := centralNativeBrowserCensus(t, db)
 	centralNativeCommand(t, "GETTOK_NATIVE_BROWSER_COMMAND")
+	afterBrowser := centralNativeBrowserCensus(t, db)
+	require.Equal(t, beforeBrowser[:2], afterBrowser[:2], "browser negatives must preserve owner and binding counts")
+	require.Equal(t, beforeBrowser[2]+1, afterBrowser[2], "one browser login must issue exactly one session")
 	t.Log(`{"nativeGetTokStage":"browser-completed"}`)
 	// The browser owns another session. Its logout must not revoke this client.
 	response, _ = centralNativeRequest(t, httpClient, http.MethodGet, origin.String()+"/api/v1/auth/me", "", "", next.CSRFToken)
@@ -296,6 +322,19 @@ func TestCentralNativeBFFCookieFlow(t *testing.T) {
 	require.Equal(t, first.User.Balance, preservedBalance)
 	centralNativeClosure(t, db, central.Flow, cfg.CentralIdentity, next)
 	t.Log("native GetTok BFF, browser, Keycloak, Identity HTTP, ownership, suspension and terminal closure checks passed")
+}
+
+// centralNativeBrowserCensus reads owner, binding and session counts from real storage.
+// Snapshots around the sole browser command distinguish its one legitimate login
+// from additional ownership or issuance during callback replay and network refusal.
+func centralNativeBrowserCensus(t *testing.T, db *sql.DB) [3]int {
+	t.Helper()
+	var result [3]int
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM users),
+ (SELECT count(*) FROM central_identity_bindings),
+ (SELECT count(*) FROM central_identity_sessions)`).Scan(&result[0], &result[1], &result[2]))
+	return result
 }
 
 // TestCentralJointBrowserSSO serves the same real BFF to the cross-product
@@ -331,6 +370,7 @@ func centralNativeStartBFF(t *testing.T, providers []string) centralNativeBFF {
 	origin := centralNativeLoopbackURL(t, "GETTOK_NATIVE_ORIGIN")
 	identityURL := centralNativeLoopbackURL(t, "GETTOK_NATIVE_IDENTITY_URL")
 	issuer := centralNativeLoopbackURL(t, "IDENTITY_TEST_ISSUER")
+	identityNetwork := newCentralNativeIdentityProxy(t, identityURL, origin.String())
 	adminDSN := centralNativeRequired(t, "GETTOK_NATIVE_DATABASE_URL")
 	t.Setenv("TOKENROUTER_TEST_POSTGRES_DSN", adminDSN)
 	// The database fixture validates loopback and *_test before creating its own
@@ -351,7 +391,7 @@ func centralNativeStartBFF(t *testing.T, providers []string) centralNativeBFF {
 		require.NoError(t, repository.Set(t.Context(), key, value))
 	}
 	cfg := &config.Config{Timezone: "UTC", CentralIdentity: authconfig.CentralIdentityConfig{
-		Enabled: true, TestLoopback: true, Origin: origin.String(), APIURL: identityURL.String(), IssuerURL: issuer.String(),
+		Enabled: true, TestLoopback: true, Origin: origin.String(), APIURL: "http://" + identityNetwork.address, IssuerURL: issuer.String(),
 		AuthorityIncarnation: "keycloak-test-v1", ConsumerID: "gettok", ProviderName: "Agent Teams TEST",
 		ClientID: "gettok-test-bff", ClientSecret: centralNativeRequired(t, "IDENTITY_TEST_CLIENT_SECRET"),
 		WorkloadClientID: "gettok-test-workload", WorkloadClientSecret: centralNativeRequired(t, "IDENTITY_TEST_WORKLOAD_SECRET"),
@@ -387,6 +427,7 @@ func centralNativeStartBFF(t *testing.T, providers []string) centralNativeBFF {
 	frontend, err := web.NewFrontendServer(public)
 	require.NoError(t, err)
 	engine := gin.New()
+	engine.POST("/__native/identity-network/:action", identityNetwork.control)
 	require.NoError(t, engine.SetTrustedProxies(nil))
 	engine.Use(gin.Recovery(), middleware.Locale(func() string { return "en" }), middleware.SecurityHeaders(httpconfig.CSPConfig{Enabled: true}, nil), frontend.Middleware())
 	v1 := engine.Group("/api/v1")
@@ -417,6 +458,120 @@ func centralNativeStartBFF(t *testing.T, providers []string) centralNativeBFF {
 		database: db, client: client, config: cfg, origin: origin, issuer: issuer,
 		central: central, replica: replica, guards: guards,
 	}
+}
+
+// newCentralNativeIdentityProxy starts a forwarder to the validated real TEST authority.
+// Cleanup closes only this listener and its connections. No production endpoint,
+// authority process or persisted authority state is selected by browser input.
+// Ordinary requests keep their real generated Connect exchange with the configured
+// authority. The fixture validates both URLs before construction and retains this
+// resource until the BFF listener has stopped. Its private upstream pool is released
+// with the proxy, leaving no independent connection owner after fixture cleanup.
+func newCentralNativeIdentityProxy(t *testing.T, target *url.URL, origin string) *centralNativeIdentityProxy {
+	t.Helper()
+	transport := &http.Transport{ResponseHeaderTimeout: 5 * time.Second}
+	forward := httputil.NewSingleHostReverseProxy(target)
+	forward.Transport = transport
+	// Proxy transport errors can contain request diagnostics. Preserve HTTP failure
+	// behavior while keeping their arbitrary text out of the native test report.
+	forward.ErrorLog = log.New(io.Discard, "", 0)
+	proxy := &centralNativeIdentityProxy{origin: origin, address: "127.0.0.1:0", proxy: forward, transport: transport, phase: "connected"}
+	require.NoError(t, proxy.start())
+	t.Cleanup(func() {
+		proxy.mu.Lock()
+		defer proxy.mu.Unlock()
+		require.True(t, proxy.disconnect() == nil, "owned TEST authority proxy must close completely")
+		transport.CloseIdleConnections()
+	})
+	return proxy
+}
+
+// control admits one disconnect followed by one same-address restoration.
+// Only the fixed TEST Origin, no-cookie, bodyless requests qualify. Pending
+// states precede effects, so failures and duplicate calls cannot silently replay
+// an uncertain transition; a successful response follows complete socket shutdown
+// or listener binding. The target and authentication response are never replaced.
+// The same mutex prevents cleanup from consuming the serving result while a
+// control transition waits for it. Failure leaves its pending phase intact so
+// subsequent requests cannot manufacture a successful recovery acknowledgement.
+func (p *centralNativeIdentityProxy) control(c *gin.Context) {
+	if c.GetHeader("Origin") != p.origin || c.GetHeader("Cookie") != "" || c.Request.ContentLength != 0 || c.Request.URL.RawQuery != "" {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var err error
+	switch {
+	case c.Param("action") == "disconnect" && p.phase == "connected":
+		p.phase = "disconnect-requested"
+		err = p.disconnect()
+		if err == nil {
+			p.phase = "disconnected"
+		}
+	case c.Param("action") == "restore" && p.phase == "disconnected":
+		p.phase = "restore-requested"
+		err = p.start()
+		if err == nil {
+			p.phase = "restored"
+		}
+	default:
+		c.Status(http.StatusConflict)
+		return
+	}
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"phase": p.phase})
+}
+
+// start binds the retained proxy address and owns its serving goroutine.
+// The caller holds mu after construction. Binding fails directly, without an
+// alternate address or retry disguising a failed recovery transition.
+// A successful bind reserves the same TCP address before acknowledgement, while
+// the server owns subsequent request acceptance. Each start allocates a separate
+// completion channel; disconnect must consume that listener's result before a
+// restored generation can replace the server and observation fields.
+func (p *centralNativeIdentityProxy) start() error {
+	listener, err := net.Listen("tcp", p.address)
+	if err != nil {
+		return err
+	}
+	p.address = listener.Addr().String()
+	p.server = &http.Server{Handler: p.proxy, ReadHeaderTimeout: 5 * time.Second}
+	p.served = make(chan error, 1)
+	server, served := p.server, p.served
+	// Each listener publishes to its own buffered completion channel, preventing
+	// recovery from replacing the shutdown observer before Serve has actually ended.
+	go func() { served <- server.Serve(listener) }()
+	return nil
+}
+
+// disconnect closes owned active connections and observes listener termination.
+// The caller holds mu; nil means already disconnected. Acknowledgement follows
+// Serve completion, so an old connection cannot supply successful authentication
+// during the intended network outage. Cleanup waits at most five seconds.
+// Immediate Close also terminates existing keepalive connections instead of
+// allowing them to bypass the disconnected listener. The caller owns the finite
+// phase change; this method clears only an observed terminated server and its
+// upstream idle connections, without stopping or resetting the real authority.
+func (p *centralNativeIdentityProxy) disconnect() error {
+	if p.server == nil {
+		return nil
+	}
+	err := p.server.Close()
+	select {
+	case served := <-p.served:
+		p.server = nil
+		if !errors.Is(served, http.ErrServerClosed) {
+			err = errors.Join(err, served)
+		}
+	case <-time.After(5 * time.Second):
+		return errors.New("owned TEST proxy serving did not stop")
+	}
+	p.transport.CloseIdleConnections()
+	return err
 }
 
 // centralNativeJointBrowser joins one reviewed browser child and real lifecycle
@@ -1602,7 +1757,7 @@ func centralNativeCommandContext(t *testing.T, ctx context.Context, name string,
 				// Reconstruct only known phases so a modified child cannot put provider
 				// errors, callback queries, or credential text into the test output.
 				switch failure.Phase {
-				case "launch", "rendered-login", "provider-and-callback", "protected-profile-and-csrf", "reload-restoration", "confirmed-logout":
+				case "launch", "rendered-login", "provider-and-callback", "callback-replay", "identity-network-unavailable", "identity-network-recovery", "protected-profile-and-csrf", "reload-restoration", "confirmed-logout":
 					t.Logf(`{"nativeGetTokBrowser":"failed","phase":%q}`, failure.Phase)
 				}
 			}
@@ -1614,7 +1769,7 @@ func centralNativeCommandContext(t *testing.T, ctx context.Context, name string,
 	require.NoError(t, json.Unmarshal(bytes.TrimSpace(output.data), &report))
 	if name == "GETTOK_NATIVE_BROWSER_COMMAND" {
 		require.Equal(t, "passed", report["nativeGetTokBrowser"])
-		for _, property := range []string{"renderedLogin", "callbackWithoutCredentials", "cookieHttpOnly", "memoryOnlySession", "csrfRejected", "reloadPreservesDeadline", "logoutRevoked"} {
+		for _, property := range []string{"renderedLogin", "callbackWithoutCredentials", "callbackReplayRejected", "identityNetworkUnavailableDenied", "identityNetworkRecoveryPreservesDeadline", "cookieHttpOnly", "memoryOnlySession", "csrfRejected", "reloadPreservesDeadline", "logoutRevoked"} {
 			require.Equal(t, true, report[property], "native browser must qualify "+property)
 		}
 		require.Equal(t, "not-admitted", report["independentContinuity"])

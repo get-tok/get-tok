@@ -264,6 +264,8 @@ export default {
     teamOwnerDisabledHint:
       'This key was disabled by the team administrator. Only the team administrator can enable it again.',
     failedToLoad: 'Failed to load API keys',
+    centralProofRequired:
+      'API key management is unavailable with your current social sign-in. Additional account verification is required.',
     failedToSave: 'Failed to save API key',
     apiKeyLimitReached:
       'Cannot create API key: you have {current} keys and your limit is {limit}. Delete an unused key before creating another.',

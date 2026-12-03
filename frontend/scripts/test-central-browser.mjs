@@ -14,6 +14,9 @@ import { chromium, request } from 'playwright'
 // the frontend callback, memory-only authentication, restoration after reload, CSRF
 // rejection, and confirmed logout. An isolated request context replays the captured
 // cookie and matching proof to distinguish server revocation from browser cookie deletion.
+// Callback replay retains its original request only in closure memory. An owned
+// Go-fixture proxy interruption checks network failure and recovery while the
+// real authority stays running and the original cookie deadline remains fixed.
 // Reports contain bounded outcomes and browser versions, never authorization codes,
 // cookie values, CSRF proofs, passwords, or provider tokens.
 
@@ -31,6 +34,10 @@ const issuer = required('IDENTITY_TEST_ISSUER') // Real Keycloak fixture issuer.
 const password = required('IDENTITY_TEST_USER_PASSWORD') // Disposable upstream user credential.
 assert.equal(origin, 'http://127.0.0.1:18182')
 assert.equal(issuer, 'http://127.0.0.1:18080/realms/identity-test')
+assert.ok(
+  !process.env.DEBUG && !process.env.PWDEBUG,
+  'Native credential diagnostics must be disabled',
+)
 const expectedNode = (
   await readFile(new URL('../../.node-version', import.meta.url), 'utf8')
 ).trim()
@@ -97,6 +104,23 @@ async function verifyStorage(page, session, cookie) {
   assert.equal(visible.fragment, '')
 }
 
+// controlIdentityNetwork requests one finite transition from the owning Go fixture.
+// Node fetch carries no browser cookie jar. The fixed loopback route accepts no
+// target input, and acknowledgement follows actual listener shutdown or restoration.
+async function controlIdentityNetwork(action) {
+  assert.ok(action === 'disconnect' || action === 'restore', 'Unknown native network action')
+  const response = await fetch(`${origin}/__native/identity-network/${action}`, {
+    method: 'POST',
+    headers: { Origin: origin },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  })
+  assert.ok(response.status === 200, 'Owned network transition did not complete')
+  const report = await response.json()
+  const expected = action === 'disconnect' ? 'disconnected' : 'restored'
+  assert.ok(report.phase === expected, 'Owned network transition was not acknowledged')
+}
+
 try {
   browser = await chromium.launch({
     headless: true,
@@ -107,6 +131,20 @@ try {
   page.setDefaultTimeout(15_000)
   const pageErrors = [] // Unhandled page exceptions, without their potentially sensitive text.
   const frontendCallbacks = [] // Actual document destinations observed before SPA cleanup.
+  let callbackRequests = 0 // Main-frame backend callback count, without URL output.
+  let legacyRefreshRequests = 0 // Browser fallback attempts during network refusal.
+  page.on('request', (value) => {
+    const destination = new URL(value.url())
+    if (destination.origin !== origin) return
+    if (
+      destination.pathname === '/api/v1/auth/central/callback' &&
+      value.isNavigationRequest() &&
+      value.frame() === page.mainFrame()
+    ) {
+      callbackRequests += 1
+    }
+    if (destination.pathname === '/api/v1/auth/refresh') legacyRefreshRequests += 1
+  })
   page.on('pageerror', () => {
     pageErrors.push('page-error')
   })
@@ -142,6 +180,21 @@ try {
       new URL(response.url()).pathname === '/api/v1/auth/central/session' &&
       response.status() === 200,
   )
+  // Capture the real navigation before redirection; its URL and opaque binding
+  // remain in memory, outside reports, screenshots, traces and assertion-value diffs.
+  // Capture rejection becomes a fixed later assertion, preventing an unhandled
+  // Playwright error from exposing request diagnostics while another phase fails.
+  const originalCallback = page
+    .waitForRequest((value) => {
+      const destination = new URL(value.url())
+      return (
+        destination.origin === origin &&
+        destination.pathname === '/api/v1/auth/central/callback' &&
+        value.isNavigationRequest() &&
+        value.frame() === page.mainFrame()
+      )
+    })
+    .catch(() => null)
   await page.locator('#kc-login').click()
   const response = await bootstrapped
   const envelope = await response.json()
@@ -165,6 +218,100 @@ try {
   await verifyStorage(page, session, cookie)
   await page.getByRole('button', { name: 'User menu', exact: true }).waitFor({ state: 'visible' })
   await page.screenshot({ path: join(screenshots, 'gettok-central-session.png'), fullPage: true })
+
+  phase = 'callback-replay'
+  assert.ok(callbackRequests === 1, 'Exactly one actual callback must be captured')
+  const callback = await originalCallback
+  assert.ok(callback, 'Original browser callback capture must complete')
+  const originalCookie = (await callback.allHeaders()).cookie
+  assert.ok(Boolean(originalCookie), 'Original transaction binding must be present')
+  const callbackReplay = await request.newContext({ timeout: 15_000, maxRedirects: 0 })
+  try {
+    const repeated = await callbackReplay.get(callback.url(), {
+      headers: { Cookie: originalCookie },
+    })
+    assert.ok(repeated.status() === 302, 'Consumed callback must redirect to a fixed failure')
+    assert.ok(
+      repeated.headers().location === '/auth/central/callback?error=authentication_failed',
+      'Consumed callback must expose only its fixed failure destination',
+    )
+    assert.ok(
+      !repeated
+        .headersArray()
+        .some(
+          (value) =>
+            value.name.toLowerCase() === 'set-cookie' && value.value.startsWith(`${cookie.name}=`),
+        ),
+      'Replay must not issue a product session',
+    )
+  } finally {
+    // Keep replay response-cookie changes separate from the actual browser jar,
+    // then dispose its owned context before checking the browser's original session.
+    await callbackReplay.dispose()
+  }
+  const retained = await context.request.get(`${origin}/api/v1/auth/central/session`)
+  assert.ok(retained.status() === 200, 'Original browser session must survive callback replay')
+  const retainedSession = (await retained.json()).data
+  assert.equal(retainedSession.user.id, session.user.id)
+  assert.equal(retainedSession.expires_at, session.expires_at)
+
+  phase = 'identity-network-unavailable'
+  const originalDeadline = Date.parse(session.expires_at)
+  // Keep proof outside the five-second clock uncertainty margin, preventing
+  // natural expiry from supplying the expected authority-network failure category.
+  assert.ok(
+    Date.now() + 5000 < originalDeadline,
+    'Original session must be live before network refusal',
+  )
+  const fallbackBefore = legacyRefreshRequests
+  await controlIdentityNetwork('disconnect')
+  for (const path of ['/api/v1/auth/central/session', '/api/v1/auth/me']) {
+    const denied = await context.request.get(`${origin}${path}`, {
+      headers: { 'X-CSRF-Token': session.csrf_token },
+      maxRedirects: 0,
+    })
+    assert.ok(denied.status() === 503, 'Identity network failure must remain unavailable')
+    assert.ok(
+      (await denied.json()).code === 'CENTRAL_UNAVAILABLE',
+      'Expected fixed unavailable code',
+    )
+    assert.ok(
+      !denied.headersArray().some((value) => value.name.toLowerCase() === 'set-cookie'),
+      'Unavailable authority must not change browser credentials',
+    )
+  }
+  // Capture errors remain inside the bounded phase diagnostic. A separate fixed
+  // assertion still requires the actual response rather than treating missing evidence as success.
+  const unavailable = page
+    .waitForResponse(
+      (value) =>
+        new URL(value.url()).pathname === '/api/v1/auth/central/session' && value.status() === 503,
+    )
+    .catch(() => null)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  assert.ok(await unavailable, 'Actual browser restoration must observe authority unavailability')
+  await page.waitForURL(
+    (url) =>
+      url.origin === origin &&
+      url.pathname === '/login' &&
+      url.search === '?error=temporarily_unavailable',
+  )
+  assert.equal(legacyRefreshRequests, fallbackBefore)
+  assert.ok(Date.now() + 5000 < originalDeadline, 'Expiry must not substitute for network refusal')
+
+  phase = 'identity-network-recovery'
+  await controlIdentityNetwork('restore')
+  const recovered = await context.request.get(`${origin}/api/v1/auth/central/session`)
+  assert.ok(
+    recovered.status() === 200,
+    'Same browser cookie must recover after network restoration',
+  )
+  const recoveredSession = (await recovered.json()).data
+  assert.equal(recoveredSession.user.id, session.user.id)
+  assert.equal(recoveredSession.expires_at, session.expires_at)
+  await page.goto(`${origin}/dashboard`, { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: 'User menu', exact: true }).waitFor({ state: 'visible' })
+  await verifyStorage(page, recoveredSession, cookie)
 
   phase = 'protected-profile-and-csrf'
   const profile = await context.request.get(`${origin}/api/v1/auth/me`, {
@@ -265,6 +412,9 @@ try {
       playwright: installed.version,
       renderedLogin: true,
       callbackWithoutCredentials: true,
+      callbackReplayRejected: true,
+      identityNetworkUnavailableDenied: true,
+      identityNetworkRecoveryPreservesDeadline: true,
       cookieHttpOnly: true,
       memoryOnlySession: true,
       csrfRejected: true,

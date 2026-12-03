@@ -70,6 +70,8 @@ const messages: Record<string, string> = {
   'keys.enable': 'Enable',
   'keys.importToTf': 'Import to TF CLI',
   'keys.apiKeyLimitReached': 'API key limit reached',
+  'keys.failedToLoad': enDashboard.keys.failedToLoad,
+  'keys.centralProofRequired': enDashboard.keys.centralProofRequired,
   'keys.created': 'Created',
   'keys.expiresAt': 'Expires',
   'keys.expirationDateHint': enDashboard.keys.expirationDateHint,
@@ -391,7 +393,6 @@ const mountView = async (settle = true) => {
         Pagination: PaginationStub,
         BaseDialog: BaseDialogStub,
         ConfirmDialog: true,
-        EmptyState: true,
         Select: SelectStub,
         Toggle: ToggleStub,
         SearchInput: SearchInputStub,
@@ -473,6 +474,93 @@ describe('user KeysView column settings', () => {
     isCurrentStep.mockReturnValue(false)
     createKey.mockResolvedValue(createApiKey())
     updateKey.mockResolvedValue(createApiKey())
+  })
+
+  // A denied key-list request uses either supported API rejection shape. The actual
+  // page must explain additional account verification instead of showing a generic load error.
+  it.each([
+    { status: 403, code: 'CENTRAL_PROOF_REQUIRED' },
+    { response: { data: { code: 'CENTRAL_PROOF_REQUIRED' } } },
+  ])('explains central proof requirements for key management: %j', async (error) => {
+    listKeys.mockRejectedValueOnce(error)
+    const wrapper = await mountView()
+
+    expect(showError).toHaveBeenCalledExactlyOnceWith(enDashboard.keys.centralProofRequired)
+    expect(showError).not.toHaveBeenCalledWith(enDashboard.keys.failedToLoad)
+    expect(wrapper.get('[role="alert"]').text()).toContain(enDashboard.keys.centralProofRequired)
+    expect(wrapper.find('[data-tour="keys-create-btn"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // A known refusal remains visible while a later read is pending. Only its successful
+  // response removes the persistent explanation and restores the create control.
+  it('retains proof guidance during a retry and restores controls after success', async () => {
+    listKeys.mockRejectedValueOnce({ status: 403, code: 'CENTRAL_PROOF_REQUIRED' })
+    const wrapper = await mountView()
+    let resolveRetry!: (response: unknown) => void
+    listKeys.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRetry = resolve
+      }),
+    )
+
+    await wrapper.get('button[title="Refresh"]').trigger('click')
+    expect(wrapper.get('[role="alert"]').text()).toContain(enDashboard.keys.centralProofRequired)
+    expect(wrapper.find('[data-tour="keys-create-btn"]').exists()).toBe(false)
+
+    resolveRetry({ items: [createApiKey()], total: 1, page: 1, page_size: 20, pages: 1 })
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[data-tour="keys-create-btn"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  // A previously loaded list must not hide a later stronger-proof refusal. The alert
+  // replaces stale rows and their creation controls even when cached records remain.
+  it('shows persistent proof guidance after a previously successful list', async () => {
+    const wrapper = await mountView()
+    listKeys.mockRejectedValueOnce({ status: 403, code: 'CENTRAL_PROOF_REQUIRED' })
+    await wrapper.get('button[title="Refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain(enDashboard.keys.centralProofRequired)
+    expect(wrapper.find('[data-test="columns"]').exists()).toBe(false)
+    expect(wrapper.find('[data-tour="keys-create-btn"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // An unavailable service is not a stronger-proof refusal. The same mounted page
+  // keeps its ordinary loading error for failures outside the explicit central code.
+  it('retains the generic key-loading error for other failures', async () => {
+    listKeys.mockRejectedValueOnce({ status: 503, code: 'CENTRAL_UNAVAILABLE' })
+    const wrapper = await mountView()
+
+    expect(showError).toHaveBeenCalledExactlyOnceWith(enDashboard.keys.failedToLoad)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[data-tour="keys-create-btn"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  // A superseded request can reject with a non-cancellation error after replacement.
+  // Its proof code must not replace the newer successful list with stale guidance.
+  it('ignores a late proof refusal from a superseded list request', async () => {
+    const wrapper = await mountView()
+    let rejectPrevious!: (error: unknown) => void
+    listKeys.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectPrevious = reject
+      }),
+    )
+    await wrapper.get('button[title="Refresh"]').trigger('click')
+    await wrapper.get('[data-test="sort-expires-at"]').trigger('click')
+    await flushPromises()
+
+    rejectPrevious({ status: 403, code: 'CENTRAL_PROOF_REQUIRED' })
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[data-tour="keys-create-btn"]').exists()).toBe(true)
+    expect(showError).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   // The usage endpoint returns different daily and thirty-day charged costs. The test
