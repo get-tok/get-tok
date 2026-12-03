@@ -52,7 +52,8 @@ approved provider contract before adding an adapter.
 ### Product branding
 
 GetTok is the product name in the web shell, default site settings, translated
-copy, email sender fallback, browser metadata and passkey display name. The
+copy, email sender fallback, browser metadata, passkey and TOTP enrollment
+labels, and newly generated payment subjects. The
 bundled G mark and footer link identify this fork; configurable site names and
 logos still take precedence for the operator-facing shell.
 

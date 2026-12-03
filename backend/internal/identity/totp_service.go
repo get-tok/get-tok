@@ -39,7 +39,7 @@ const (
 	totpLoginTTL = 5 * time.Minute // second-factor login cache lifetime
 
 	maxTotpAttempts = 5             // maximum readable invalid-proof count
-	totpIssuer      = "TokenRouter" // enrollment issuer display text
+	totpIssuer      = "GetTok" // enrollment issuer display text
 
 	// StepUpGrantTTL is the validity window for sensitive-operation TOTP grants.
 	StepUpGrantTTL = 15 * time.Minute

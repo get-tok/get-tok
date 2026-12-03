@@ -28,7 +28,7 @@ import (
 const (
 	// Default alert branding is used when the stored site label is empty or
 	// unreadable, keeping rendered messages identified to recipients.
-	defaultSiteName = "TokenRouter"
+	defaultSiteName = "GetTok"
 
 	// Alert setting keys locate provider recipient lists, global switches,
 	// balance thresholds, recharge links and site branding for post-charge
@@ -327,7 +327,7 @@ func (s *BalanceNotifyService) GetProviderQuotaNotifyEmails(ctx context.Context)
 }
 
 // GetSiteName reads the configured alert branding from the required settings
-// store. Missing or unreadable text uses TokenRouter; a supplied nonempty
+// store. Missing or unreadable text uses GetTok; a supplied nonempty
 // value is returned as stored, including surrounding whitespace.
 func (s *BalanceNotifyService) GetSiteName(ctx context.Context) string {
 	name, err := s.settingRepo.GetValue(ctx, SettingKeySiteName)

@@ -207,7 +207,7 @@ func TestBuildProviderCreatePaymentRequestCopiesExpiresAt(t *testing.T) {
 		&InstanceSelection{SupportedTypes: "stripe"},
 		"sub2_123",
 		"10.00",
-		"TokenRouter Balance",
+		"GetTok Balance",
 		expiresAt,
 	)
 
@@ -477,8 +477,11 @@ func TestBuildPaymentSubjectAppliesAffixToSubscriptionPlanDefaultName(t *testing
 	plan := &billing.SubscriptionPlan{Name: "Team Monthly"}
 
 	got := svc.BuildPaymentSubject(plan, 0, cfg, nil)
-	if got != "PRE TokenRouter Subscription Team Monthly SUF" {
-		t.Fatalf("buildPaymentSubject() = %q, want %q", got, "PRE TokenRouter Subscription Team Monthly SUF")
+	if got != "PRE GetTok Subscription Team Monthly SUF" {
+		t.Fatalf("buildPaymentSubject() = %q, want %q", got, "PRE GetTok Subscription Team Monthly SUF")
+	}
+	if got := PaymentSubject(plan, 0, nil, nil, "zh-Hans"); got != "GetTok 订阅 Team Monthly" {
+		t.Fatalf("localized payment subject = %q", got)
 	}
 }
 
