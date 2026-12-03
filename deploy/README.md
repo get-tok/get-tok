@@ -1,6 +1,6 @@
-# TokenRouter deployment files
+# GetTok source and upstream deployment files
 
-Choose an entry point for your deployment. See the [deployment guide](https://github.com/TokenFlux/TokenRouter/blob/main/docs/guides/deployment/index.md) for installation, upgrades, and backups, and [DOCKER.md](DOCKER.md) for container configuration.
+Use docker-compose.dev.yml to build the GetTok fork from this checkout. The inherited release installers and production image references download upstream TokenRouter, not GetTok. Choose an upstream entry point only when deploying upstream. See the [deployment guide](https://github.com/TokenFlux/TokenRouter/blob/main/docs/guides/deployment/index.md) for installation, upgrades, and backups, and [DOCKER.md](DOCKER.md) for container configuration.
 
 | Deployment | Entry point | Description |
 | --- | --- | --- |

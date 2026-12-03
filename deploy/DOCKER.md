@@ -1,4 +1,6 @@
-# TokenRouter Docker images
+# Upstream TokenRouter Docker images
+
+The inherited release images are published by upstream TokenRouter, not GetTok. To build the GetTok fork, use docker-compose.dev.yml from the GetTok checkout as described in the product README.
 
 TokenRouter publishes multi-architecture images to GitHub Container Registry:
 

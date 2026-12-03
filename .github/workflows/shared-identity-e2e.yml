@@ -183,6 +183,7 @@ jobs:
         with:
           name: shared-identity-browser
           path: |
+            native-screenshots/gettok-home-branding.png
             native-screenshots/gettok-central-login.png
             native-screenshots/gettok-central-session.png
           if-no-files-found: ignore

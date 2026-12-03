@@ -71,6 +71,8 @@ describe('客户端配置', () => {
   it('Codex 默认使用 auth.json，显式认证与 WS 可独立打开', () => {
     const original = buildClientConfig({ ...base, client: 'codex', protocol: 'openai_responses' })
     expect(JSON.parse(original[1].content)).toEqual({ OPENAI_API_KEY: 'secret' })
+    expect(original[0].content).toContain('model_provider = "tokenrouter"')
+    expect(original[0].content).toContain('name = "GetTok"')
     const direct = buildClientConfig({
       ...base,
       client: 'codex',
@@ -97,6 +99,7 @@ describe('客户端配置', () => {
     })
     const config = JSON.parse(file.content)
     expect(config.provider.tokenrouter.npm).toBe('@ai-sdk/google')
+    expect(config.provider.tokenrouter.name).toBe('GetTok')
     expect(config.provider.tokenrouter.options.baseURL).toBe('https://api.example.com/v1beta')
     expect(Object.keys(config.provider.tokenrouter.models)).toEqual(['custom-model'])
   })
