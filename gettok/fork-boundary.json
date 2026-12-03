@@ -185,6 +185,7 @@
     "frontend/src/components/layout/AppHeader.vue": "M",
     "frontend/src/components/layout/AuthLayout.vue": "M",
     "frontend/src/components/user/dashboard/__tests__/UserDashboardUsageChart.spec.ts": "M",
+    "frontend/src/i18n/__tests__/openaiFastPolicyLocales.spec.ts": "M",
     "frontend/src/i18n/locales/en/admin/overview.ts": "M",
     "frontend/src/i18n/locales/en/admin/providers.ts": "M",
     "frontend/src/i18n/locales/en/admin/settings.ts": "M",
