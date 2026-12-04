@@ -30,14 +30,14 @@ type fakeUsageSink struct {
 	events []UsageEvent
 }
 
-func (s *fakeUsageSink) IngestUsage(_ context.Context, event UsageEvent) (*IngestResult, error) {
-	s.events = append(s.events, event)
-	return s.result, s.err
-}
-
 type fakeDeliveryError struct {
 	retryable bool
 	unknown   bool
+}
+
+func (s *fakeUsageSink) IngestUsage(_ context.Context, event UsageEvent) (*IngestResult, error) {
+	s.events = append(s.events, event)
+	return s.result, s.err
 }
 
 func (e fakeDeliveryError) Error() string { return "fake delivery error" }
@@ -77,11 +77,13 @@ func (s *fakeOutboxStore) MarkHeld(_ context.Context, item OutboxItem, _ string)
 
 func validOutboxItem(id string, attempts int) OutboxItem {
 	return OutboxItem{
-		ID: id,
+		ID:       id,
 		Attempts: attempts,
 		Event: UsageEvent{
-			EventID: "evt-stable", EventName: "ai_tokens",
-			ExternalCustomerID: "customer-1", Timestamp: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+			EventID:            "evt-stable",
+			EventName:          "ai_tokens",
+			ExternalCustomerID: "customer-1",
+			Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
 		},
 	}
 }
