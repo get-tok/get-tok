@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-const maxUsageEventIDLength = 128
-
-// UsageEventSchemaVersion identifies the durable shared billing usage envelope.
-const UsageEventSchemaVersion = 1
+const (
+	maxUsageEventIDLength = 128
+	// UsageEventSchemaVersion identifies the durable shared billing usage envelope.
+	UsageEventSchemaVersion = 1
+)
 
 var (
 	ErrInvalidCustomerRef = errors.New("sharedbilling: invalid customer reference")
