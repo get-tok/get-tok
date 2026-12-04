@@ -50,16 +50,7 @@ func TestTruncateReasonLimitsStoredText(t *testing.T) {
 }
 
 func TestInsertTxWritesImmutableEvent(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		mock.ExpectClose()
-		if err := db.Close(); err != nil {
-			t.Errorf("close mock database: %v", err)
-		}
-	})
+	db, mock := newMockDB(t)
 
 	store, err := NewStore(db)
 	if err != nil {
@@ -101,16 +92,7 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 		{name: "different payload", existingHash: strings.Repeat("0", 64), wantConflict: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				mock.ExpectClose()
-				if err := db.Close(); err != nil {
-					t.Errorf("close mock database: %v", err)
-				}
-			})
+			db, mock := newMockDB(t)
 			store, err := NewStore(db)
 			if err != nil {
 				t.Fatal(err)
@@ -149,24 +131,12 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
 		})
 	}
 }
 
 func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		mock.ExpectClose()
-		if err := db.Close(); err != nil {
-			t.Errorf("close mock database: %v", err)
-		}
-	})
+	db, mock := newMockDB(t)
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -191,16 +161,7 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 }
 
 func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		mock.ExpectClose()
-		if err := db.Close(); err != nil {
-			t.Errorf("close mock database: %v", err)
-		}
-	})
+	db, mock := newMockDB(t)
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -213,20 +174,10 @@ func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
 	if err := store.MarkDelivered(context.Background(), item); !errors.Is(err, sharedbilling.ErrOutboxLeaseLost) {
 		t.Fatalf("MarkDelivered error = %v, want ErrOutboxLeaseLost", err)
 	}
-
 }
 
 func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		mock.ExpectClose()
-		if err := db.Close(); err != nil {
-			t.Errorf("close mock database: %v", err)
-		}
-	})
+	db, mock := newMockDB(t)
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatal(err)
