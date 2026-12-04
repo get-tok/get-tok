@@ -257,3 +257,21 @@ func TestIngestUsageMarksOversizedAcceptedResponseAsUnknown(t *testing.T) {
 		t.Fatalf("error = %#v, want unknown request outcome", err)
 	}
 }
+
+func TestIngestUsageTreatsMismatchedAcceptedEventIDAsUnknown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"message":"accepted","event_id":"evt-different"}`))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		EventID: "evt-expected", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+		Timestamp: time.Now().UTC(),
+	})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusAccepted || !apiErr.OutcomeUnknown {
+		t.Fatalf("error = %#v, want HTTP 202 with unknown event identity", err)
+	}
+}
