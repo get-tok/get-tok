@@ -52,16 +52,15 @@ func NewClient(cfg Config) (*Client, error) {
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 5 * time.Second}
-	} else {
-		// Never forward the x-api-key header to a redirect target. A copied client
-		// preserves the caller's transport, timeout and cookie jar while disabling
-		// redirects for this credential-bearing API client.
-		cloned := *httpClient
-		cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-		httpClient = &cloned
 	}
+	// Never forward the x-api-key header to a redirect target. A copied client
+	// preserves the caller's transport, timeout and cookie jar while disabling
+	// redirects for this credential-bearing API client.
+	cloned := *httpClient
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	httpClient = &cloned
 	return &Client{
 		baseURL:       strings.TrimRight(base.String(), "/"),
 		apiKey:        cfg.APIKey,
