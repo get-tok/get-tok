@@ -130,6 +130,11 @@ func TestIngestUsageSendsStableEventAndConfirmsAcceptance(t *testing.T) {
 		if body.EventID != "evt-stable" || body.ExternalCustomerID != "customer-1" || body.EventName != "ai_tokens" {
 			t.Fatalf("unexpected event: %+v", body)
 		}
+		if body.Properties["billing_account_ref"] != "billing-account-42" ||
+			body.Properties["product_id"] != "gettok" ||
+			body.Properties["resource_id"] != "tokens" {
+			t.Fatalf("server-resolved identity dimensions missing from provider event: %#v", body.Properties)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"message":"Event accepted for processing","event_id":"evt-stable"}`))
@@ -154,6 +159,34 @@ func TestIngestUsageSendsStableEventAndConfirmsAcceptance(t *testing.T) {
 	}
 	if !got.Accepted || got.EventID != "evt-stable" || requests != 1 {
 		t.Fatalf("unexpected ingest result: %+v, requests=%d", got, requests)
+	}
+}
+
+func TestIngestUsageRejectsCallerOverrideOfReservedIdentityProperties(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		SchemaVersion: sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID: "gettok",
+		ResourceID: "tokens",
+		EventID: "evt-reserved",
+		EventName: "ai_tokens",
+		ExternalCustomerID: "customer-1",
+		Timestamp: time.Now().UTC(),
+		Properties: map[string]any{"product_id": "attacker-product"},
+	})
+	if !errors.Is(err, sharedbilling.ErrInvalidUsageEvent) {
+		t.Fatalf("error = %v, want ErrInvalidUsageEvent", err)
+	}
+	if requests != 0 {
+		t.Fatalf("reserved property override reached Flexprice: %d requests", requests)
 	}
 }
 
