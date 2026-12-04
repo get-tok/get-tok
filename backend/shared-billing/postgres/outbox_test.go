@@ -135,6 +135,59 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 	}
 }
 
+func TestInsertTxCanonicalizesTimestampForExactReplay(t *testing.T) {
+	db, mock := newMockDB(t)
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	event := validEvent()
+	event.Timestamp = time.Date(2026, 12, 4, 12, 0, 0, 0, time.FixedZone("UTC+2", 2*60*60))
+	canonical := event
+	canonical.Timestamp = canonical.Timestamp.UTC()
+	fingerprint := eventFingerprint(t, canonical)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO shared_billing_usage_outbox")).
+		WithArgs(event.EventID, sqlmock.AnyArg(), fingerprint).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	mock.ExpectCommit()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertTx(context.Background(), tx, event); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A replay reconstructed in UTC represents the same instant and must
+	// retain the exact durable fingerprint rather than conflict on timezone.
+	replay := event
+	replay.Timestamp = replay.Timestamp.UTC()
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO shared_billing_usage_outbox")).
+		WithArgs(replay.EventID, sqlmock.AnyArg(), fingerprint).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT payload_fingerprint")).
+		WithArgs(replay.EventID).
+		WillReturnRows(sqlmock.NewRows([]string{"payload_fingerprint"}).AddRow(fingerprint))
+	mock.ExpectCommit()
+	replayTx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertTx(context.Background(), replayTx, replay); err != nil {
+		t.Fatal(err)
+	}
+	if err := replayTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	db, mock := newMockDB(t)
 	store, err := NewStore(db)
