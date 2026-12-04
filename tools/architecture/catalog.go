@@ -94,7 +94,7 @@ golang.org/x/crypto/curve25519 golang.org/x/crypto/nacl/box golang.org/x/net/htt
 google.golang.org/api/option`},
 		"pure": {Production: `golang.org/x/text/language github.com/tidwall/gjson github.com/tidwall/sjson golang.org/x/mod/semver
 golang.org/x/net/http/httpguts golang.org/x/sync/singleflight`, Tests: "github.com/stretchr/testify/assert github.com/stretchr/testify/require"},
-		"sharedbilling": {Production: "github.com/get-tok/get-tok/backend/shared-billing", Tests: "github.com/get-tok/get-tok/backend/shared-billing"},
+		"sharedbilling": {Production: "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/...", Tests: "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/..."},
 		"redis": {Production: "github.com/redis/go-redis/v9", Tests: `github.com/alicebob/miniredis/v2 github.com/stretchr/testify/assert
 github.com/stretchr/testify/require github.com/stretchr/testify/suite
 github.com/testcontainers/testcontainers-go/modules/redis`},
