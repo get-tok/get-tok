@@ -221,4 +221,3 @@ func eventFingerprint(t *testing.T, event sharedbilling.UsageEvent) string {
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
 }
-
