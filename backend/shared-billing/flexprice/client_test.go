@@ -139,6 +139,9 @@ func TestIngestUsageSendsStableEventAndConfirmsAcceptance(t *testing.T) {
 	client := newTestClient(t, server)
 	got, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-stable",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
@@ -165,6 +168,9 @@ func TestIngestUsageMarksServerFailureOutcomeUnknownAndDoesNotRetry(t *testing.T
 	client := newTestClient(t, server)
 	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-same-on-retry",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
@@ -219,6 +225,9 @@ func TestIngestUsageRejectsOversizedPayloadBeforeNetworkCall(t *testing.T) {
 	client := newTestClient(t, server)
 	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-large",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
@@ -243,6 +252,9 @@ func TestIngestUsageMarksMalformedAcceptedResponseAsUnknown(t *testing.T) {
 	client := newTestClient(t, server)
 	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-malformed-response",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
@@ -264,6 +276,9 @@ func TestIngestUsageMarksOversizedAcceptedResponseAsUnknown(t *testing.T) {
 	client := newTestClient(t, server)
 	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-oversized-response",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
@@ -285,6 +300,9 @@ func TestIngestUsageTreatsMismatchedAcceptedEventIDAsUnknown(t *testing.T) {
 	client := newTestClient(t, server)
 	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-expected",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
@@ -317,6 +335,9 @@ func TestIngestUsageClassifiesRateLimitAndPermanentClientFailure(t *testing.T) {
 			client := newTestClient(t, server)
 			_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
 				SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+				BillingAccountRef: "billing-account-42",
+				ProductID:         "gettok",
+				ResourceID:        "tokens",
 				EventID:            "evt-classification",
 				EventName:          "ai_tokens",
 				ExternalCustomerID: "customer-1",
