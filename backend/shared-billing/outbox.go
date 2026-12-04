@@ -87,6 +87,12 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 	var failures []error
 	for _, item := range items {
 		processed++
+		if item.Attempts > cfg.MaxAttempts {
+			if holdErr := d.Store.MarkHeld(ctx, item, "maximum delivery attempts exhausted"); holdErr != nil {
+				failures = append(failures, fmt.Errorf("hold exhausted usage event %s: %w", item.ID, holdErr))
+			}
+			continue
+		}
 		if err := item.Event.Validate(); err != nil {
 			if holdErr := d.Store.MarkHeld(ctx, item, err.Error()); holdErr != nil {
 				failures = append(failures, fmt.Errorf("hold invalid usage event %s: %w", item.ID, holdErr))
