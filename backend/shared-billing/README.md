@@ -56,10 +56,12 @@ The default Redis deduplication TTL is 24 hours, but the default enablement diff
 The PostgreSQL adapter returns both the immutable row creation timestamp
 and the database claim timestamp to the dispatcher. Their difference enforces
 the provider replay horizon without depending on worker-host clock
-synchronization. Other `OutboxStore` implementations may omit the claim
-timestamp and use their local clock as a fallback. This allows the host to
-enforce the provider's deduplication horizon even after a long worker outage.
-A zero `MaxDeliveryAge` disables this protection; a host using a provider with
+synchronization. Other `OutboxStore` implementations must provide equivalent
+same-clock timestamps; when `MaxDeliveryAge` is enabled, missing or invalid
+timestamps move the event to `held` for reconciliation rather than using a
+worker-local clock. This allows the host to enforce the provider's
+deduplication horizon even after a long worker outage. A zero
+`MaxDeliveryAge` disables this protection; a host using a provider with
 bounded deduplication must configure it explicitly.
 
 The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle. No transaction-bound callback is currently wired from GetTok completion into this outbox: the upstream-owned settlement/completion files are protected by the fork-boundary inventory and were restored after an attempted seam failed that check. The host also has no authoritative Commerce billing-account mapping. Therefore no live completion currently inserts or delivers a shared-billing event; the adapter and migration are qualified independently, not an end-to-end host transaction.
