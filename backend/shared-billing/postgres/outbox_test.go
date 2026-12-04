@@ -36,6 +36,7 @@ func TestInsertTxWritesImmutableEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		mock.ExpectClose()
 		if err := db.Close(); err != nil {
 			t.Errorf("close mock database: %v", err)
 		}
@@ -89,6 +90,7 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
+				mock.ExpectClose()
 				if err := db.Close(); err != nil {
 					t.Errorf("close mock database: %v", err)
 				}
@@ -144,6 +146,7 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		mock.ExpectClose()
 		if err := db.Close(); err != nil {
 			t.Errorf("close mock database: %v", err)
 		}
@@ -180,6 +183,7 @@ func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		mock.ExpectClose()
 		if err := db.Close(); err != nil {
 			t.Errorf("close mock database: %v", err)
 		}
@@ -208,6 +212,7 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		mock.ExpectClose()
 		if err := db.Close(); err != nil {
 			t.Errorf("close mock database: %v", err)
 		}
