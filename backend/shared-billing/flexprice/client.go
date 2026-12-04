@@ -99,14 +99,16 @@ func (e *RequestError) Error() string {
 
 func (e *RequestError) Unwrap() error { return e.Err }
 
-// DeliveryDisposition reports whether the provider response is retryable or ambiguous.\nfunc (e *APIError) DeliveryDisposition() (retryable bool, outcomeUnknown bool) {
+// DeliveryDisposition reports whether the provider response is retryable or ambiguous.
+func (e *APIError) DeliveryDisposition() (retryable bool, outcomeUnknown bool) {
 	if e == nil {
 		return false, false
 	}
 	return e.Retryable, e.OutcomeUnknown
 }
 
-// DeliveryDisposition reports that a transport failure may have reached the provider.\nfunc (e *RequestError) DeliveryDisposition() (retryable bool, outcomeUnknown bool) {
+// DeliveryDisposition reports that a transport failure may have reached the provider.
+func (e *RequestError) DeliveryDisposition() (retryable bool, outcomeUnknown bool) {
 	if e == nil {
 		return false, false
 	}
