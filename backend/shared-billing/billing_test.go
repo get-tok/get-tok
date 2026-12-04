@@ -38,7 +38,12 @@ func TestUsageEventJSONUsesVersionedStableFieldNames(t *testing.T) {
 	if err := json.Unmarshal(payload, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded != event && decoded.EventID != event.EventID {
+	if decoded.SchemaVersion != event.SchemaVersion ||
+		decoded.EventID != event.EventID ||
+		decoded.EventName != event.EventName ||
+		decoded.ExternalCustomerID != event.ExternalCustomerID ||
+		!decoded.Timestamp.Equal(event.Timestamp) ||
+		decoded.Properties["input_tokens"] != float64(10) {
 		t.Fatalf("durable event did not round-trip: %+v", decoded)
 	}
 }
