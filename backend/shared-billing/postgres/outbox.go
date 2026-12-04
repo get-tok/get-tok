@@ -125,8 +125,8 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 				AND (lease_until IS NULL OR lease_until <= NOW())
 			)
 			ORDER BY next_attempt_at ASC, id ASC
-			FOR UPDATE SKIP LOCKED
 			LIMIT $1
+			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE shared_billing_usage_outbox AS outbox
 		SET
