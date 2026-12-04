@@ -70,13 +70,19 @@ type EntitlementsSnapshot struct {
 // UsageEvent is an immutable commercial usage fact delivered at least once.
 type UsageEvent struct {
 	// SchemaVersion selects the immutable durable payload contract.
-	SchemaVersion      int            `json:"schema_version"`
-	EventID            string         `json:"event_id"`
-	EventName          string         `json:"event_name"`
-	ExternalCustomerID string         `json:"external_customer_id"`
-	Timestamp          time.Time      `json:"timestamp"`
-	Source             string         `json:"source,omitempty"`
-	Properties         map[string]any `json:"properties,omitempty"`
+	SchemaVersion int `json:"schema_version"`
+	// BillingAccountRef is the opaque, server-resolved Commerce payer reference.
+	BillingAccountRef string `json:"billing_account_ref"`
+	// ProductID scopes the event to one product; it is never inferred from email.
+	ProductID string `json:"product_id"`
+	// ResourceID identifies the metered resource within the product.
+	ResourceID string `json:"resource_id"`
+	EventID string `json:"event_id"`
+	EventName string `json:"event_name"`
+	ExternalCustomerID string `json:"external_customer_id"`
+	Timestamp time.Time `json:"timestamp"`
+	Source string `json:"source,omitempty"`
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 // IngestResult confirms provider acceptance, not downstream aggregation or invoicing.
@@ -111,6 +117,15 @@ func (e UsageEvent) Validate() error {
 		e.EventID != strings.TrimSpace(e.EventID) ||
 		len(e.EventID) > maxUsageEventIDLength ||
 		strings.ContainsRune(e.EventID, '\x00') ||
+		strings.TrimSpace(e.BillingAccountRef) == "" ||
+		e.BillingAccountRef != strings.TrimSpace(e.BillingAccountRef) ||
+		strings.ContainsRune(e.BillingAccountRef, '\x00') ||
+		strings.TrimSpace(e.ProductID) == "" ||
+		e.ProductID != strings.TrimSpace(e.ProductID) ||
+		strings.ContainsRune(e.ProductID, '\x00') ||
+		strings.TrimSpace(e.ResourceID) == "" ||
+		e.ResourceID != strings.TrimSpace(e.ResourceID) ||
+		strings.ContainsRune(e.ResourceID, '\x00') ||
 		strings.TrimSpace(e.EventName) == "" ||
 		e.EventName != strings.TrimSpace(e.EventName) ||
 		strings.ContainsRune(e.EventName, '\x00') ||
