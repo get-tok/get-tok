@@ -83,7 +83,7 @@ func validOutboxItem(id string, attempts int) OutboxItem {
 		ID:       id,
 		Attempts: attempts,
 		Event: UsageEvent{
-			SchemaVersion: UsageEventSchemaVersion,
+			SchemaVersion:      UsageEventSchemaVersion,
 			EventID:            "evt-stable",
 			EventName:          "ai_tokens",
 			ExternalCustomerID: "customer-1",
