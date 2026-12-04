@@ -109,6 +109,9 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if claimed[0].CreatedAt.IsZero() {
 		t.Fatal("claimed outbox row did not include its creation timestamp")
 	}
+	if claimed[0].ClaimedAt.IsZero() || claimed[0].ClaimedAt.Before(claimed[0].CreatedAt) {
+		t.Fatalf("claimed outbox row has invalid database claim timestamp: created=%s claimed=%s", claimed[0].CreatedAt, claimed[0].ClaimedAt)
+	}
 	if claimed[0].Event.ExternalCustomerID != first.ExternalCustomerID {
 		t.Fatalf("external customer ID = %q, want %q", claimed[0].Event.ExternalCustomerID, first.ExternalCustomerID)
 	}
