@@ -281,11 +281,38 @@ func (c *Client) GetEntitlements(ctx context.Context, customer sharedbilling.Cus
 	return result, nil
 }
 
+// flexpriceUsageProperties adds reserved, server-resolved identity dimensions
+// without mutating caller-owned properties.
+func flexpriceUsageProperties(event sharedbilling.UsageEvent) (map[string]any, error) {
+	const (
+		billingAccountKey = "billing_account_ref"
+		productKey        = "product_id"
+		resourceKey       = "resource_id"
+	)
+	properties := make(map[string]any, len(event.Properties)+3)
+	for key, value := range event.Properties {
+		switch key {
+		case billingAccountKey, productKey, resourceKey:
+			return nil, fmt.Errorf("%w: property %q is reserved for server-resolved identity", sharedbilling.ErrInvalidUsageEvent, key)
+		default:
+			properties[key] = value
+		}
+	}
+	properties[billingAccountKey] = event.BillingAccountRef
+	properties[productKey] = event.ProductID
+	properties[resourceKey] = event.ResourceID
+	return properties, nil
+}
+
 // IngestUsage sends a stable usage event. The caller owns retry scheduling and
 // must reuse EventID after timeouts/5xx responses because Flexprice may already
 // have accepted the event before the response was lost.
 func (c *Client) IngestUsage(ctx context.Context, event sharedbilling.UsageEvent) (*sharedbilling.IngestResult, error) {
 	if err := event.Validate(); err != nil {
+		return nil, err
+	}
+	properties, err := flexpriceUsageProperties(event)
+	if err != nil {
 		return nil, err
 	}
 	body := ingestEventRequest{
@@ -294,7 +321,7 @@ func (c *Client) IngestUsage(ctx context.Context, event sharedbilling.UsageEvent
 		ExternalCustomerID: event.ExternalCustomerID,
 		Timestamp:          event.Timestamp.UTC(),
 		Source:             event.Source,
-		Properties:         event.Properties,
+		Properties:         properties,
 	}
 	var response ingestEventResponse
 	if err := c.do(ctx, http.MethodPost, "/events", nil, body, &response, true, nil); err != nil {
