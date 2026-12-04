@@ -1,0 +1,47 @@
+# Shared Billing Go Module
+
+This directory is a separately versioned Go module. It contains provider-neutral billing contracts and a Flexprice public-API adapter. It has no database access, no Paddle SDK dependency, and no imports from TokenRouter internals.
+
+## Scope
+
+- Read customer wallet balances and entitlement/grant projections.
+- Ingest immutable usage events through the Flexprice public API.
+- Preserve stable event identity across retries.
+- Expose typed transport/API errors and stale-balance evidence.
+- Keep commercial pricing, admission policy and task reservation decisions outside this transport module.
+
+## Flexprice API contract used
+
+The adapter uses the public API paths verified against the inspected Flexprice source:
+
+- \`GET /v1/customers/wallets?lookup_key=...&include_real_time_balance=true\`
+- \`GET /v1/customers/external/{external_id}/entitlements?refresh_grants=true\`
+- \`POST /v1/events\`
+
+Authentication uses \`x-api-key\`; an optional \`X-Environment-ID\` scopes the environment. The base URL must include \`/v1\`.
+
+## Safety properties
+
+- Wallet balance and entitlement reads are observations, **not atomic reservations**.
+- Wallet data is fresh only when Flexprice explicitly returns \`is_cached_fallback=false\`. Missing or true means stale.
+- Grant refresh is opt-in because it makes the entitlement read slower; it still does not reserve funds.
+- Usage ingestion is asynchronous. HTTP 202 means accepted for processing, not aggregated or invoiced.
+- The caller supplies a deterministic \`EventID\`. A timeout, 503 or ambiguous response must be retried only with the exact same event ID and payload.
+- The client deliberately performs one HTTP attempt and never retries financial or usage mutations itself.
+- No fallback to a local GetTok commercial wallet is implemented here.
+
+## Stable usage identity
+
+\`sharedbilling.StableUsageEventID(accountID, productID, requestID, resourceID)\` derives a stable 47-character event ID. The caller must include the billing account, product, request and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
+
+## Not yet decided
+
+This module does not choose:
+
+- whether Flexprice or GetTok owns customer-facing model pricing;
+- the parallel-spend policy (bounded exposure vs an atomic reservation);
+- shared-wallet and payer scope;
+- stale/unavailable Flexprice behavior;
+- refund/chargeback credit policy.
+
+Do not wire the read projection as strict per-request spend authorization until the owner selects and qualifies the reservation/exposure policy. The module is transport and contract infrastructure, not a second billing engine.
