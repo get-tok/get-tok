@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -234,4 +233,3 @@ func eventFingerprint(t *testing.T, event sharedbilling.UsageEvent) string {
 	return hex.EncodeToString(sum[:])
 }
 
-var _ *sql.DB
