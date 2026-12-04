@@ -157,6 +157,7 @@
     "backend/shared-billing/go.mod": "A",
     "backend/shared-billing/outbox_test.go": "A",
     "backend/shared-billing/outbox.go": "A",
+    "backend/shared-billing/postgres/doc.go": "A",
     "backend/shared-billing/README.md": "A",
     "backend/shared-billing/stable_id_test.go": "A",
     "backend/shared-billing/stable_id.go": "A",
