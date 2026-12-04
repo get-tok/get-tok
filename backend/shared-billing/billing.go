@@ -76,12 +76,12 @@ type UsageEvent struct {
 	// ProductID scopes the event to one product; it is never inferred from email.
 	ProductID string `json:"product_id"`
 	// ResourceID identifies the metered resource within the product.
-	ResourceID         string `json:"resource_id"`
-	EventID            string `json:"event_id"`
-	EventName          string `json:"event_name"`
-	ExternalCustomerID string `json:"external_customer_id"`
-	Timestamp          time.Time `json:"timestamp"`
-	Source             string `json:"source,omitempty"`
+	ResourceID         string         `json:"resource_id"`
+	EventID            string         `json:"event_id"`
+	EventName          string         `json:"event_name"`
+	ExternalCustomerID string         `json:"external_customer_id"`
+	Timestamp          time.Time      `json:"timestamp"`
+	Source             string         `json:"source,omitempty"`
 	Properties         map[string]any `json:"properties,omitempty"`
 }
 
