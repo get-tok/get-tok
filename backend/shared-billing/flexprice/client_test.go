@@ -162,6 +162,76 @@ func TestIngestUsageSendsStableEventAndConfirmsAcceptance(t *testing.T) {
 	}
 }
 
+func TestIngestUsageKeepsProductAndAccountScopesDistinct(t *testing.T) {
+	expected := map[string]struct {
+		account  string
+		product  string
+		customer string
+	}{
+		"evt-product-a": {account: "account-a", product: "product-a", customer: "customer-a"},
+		"evt-product-b": {account: "account-b", product: "product-b", customer: "customer-b"},
+	}
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var body ingestEventRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		want, ok := expected[body.EventID]
+		if !ok {
+			t.Fatalf("unexpected event ID %q", body.EventID)
+		}
+		if body.ExternalCustomerID != want.customer ||
+			body.Properties["billing_account_ref"] != want.account ||
+			body.Properties["product_id"] != want.product {
+			t.Fatalf("event %q crossed account/product scope: customer=%q properties=%#v", body.EventID, body.ExternalCustomerID, body.Properties)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		if err := json.NewEncoder(w).Encode(map[string]string{"event_id": body.EventID}); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	events := []sharedbilling.UsageEvent{
+		{
+			SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+			BillingAccountRef:  "account-a",
+			ProductID:          "product-a",
+			ResourceID:         "tokens",
+			EventID:            "evt-product-a",
+			EventName:          "ai_tokens",
+			ExternalCustomerID: "customer-a",
+			Timestamp:          time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
+		},
+		{
+			SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+			BillingAccountRef:  "account-b",
+			ProductID:          "product-b",
+			ResourceID:         "tokens",
+			EventID:            "evt-product-b",
+			EventName:          "ai_tokens",
+			ExternalCustomerID: "customer-b",
+			Timestamp:          time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
+		},
+	}
+	for _, event := range events {
+		got, err := client.IngestUsage(context.Background(), event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || !got.Accepted || got.EventID != event.EventID {
+			t.Fatalf("unexpected result for %q: %+v", event.EventID, got)
+		}
+	}
+	if requests != len(expected) {
+		t.Fatalf("request count = %d, want %d", requests, len(expected))
+	}
+}
+
 func TestIngestUsageRejectsCallerOverrideOfReservedIdentityProperties(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
