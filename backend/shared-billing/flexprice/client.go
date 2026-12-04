@@ -19,7 +19,9 @@ import (
 
 const maxResponseBytes = 4 << 20
 
-var _ sharedbilling.BillingClient = (*Client)(nil)
+var (
+	_ sharedbilling.BillingClient = (*Client)(nil)
+)
 
 var _ sharedbilling.BillingClient = (*Client)(nil)
 
