@@ -148,8 +148,10 @@
     "backend/migrations/321_gettok_product_brand.sql": "A",
     "backend/migrations/product_brand_integration_test.go": "M",
     "backend/shared-billing/billing.go": "A",
+    "backend/shared-billing/doc.go": "A",
     "backend/shared-billing/flexprice/client_test.go": "A",
     "backend/shared-billing/flexprice/client.go": "A",
+    "backend/shared-billing/flexprice/doc.go": "A",
     "backend/shared-billing/flexprice/types.go": "A",
     "backend/shared-billing/go.mod": "A",
     "backend/shared-billing/README.md": "A",
@@ -256,6 +258,7 @@
     "plugin-sdk/go/go.sum": "M",
     "README_ZH.md": "M",
     "README.md": "M",
-    "tools/architecture/catalog.go": "M"
+    "tools/architecture/catalog.go": "M",
+    "tools/architecture/policy.go": "M"
   }
 }
