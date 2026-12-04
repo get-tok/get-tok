@@ -200,3 +200,25 @@ func TestClientDoesNotFollowRedirectWithAPIKey(t *testing.T) {
 		t.Fatalf("redirect target received %d requests", targetRequests)
 	}
 }
+
+
+func TestIngestUsageRejectsOversizedPayloadBeforeNetworkCall(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		EventID: "evt-large", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+		Timestamp: time.Now().UTC(), Properties: map[string]any{"dimension": strings.Repeat("x", 2<<20)},
+	})
+	if err == nil {
+		t.Fatal("expected oversized event to be rejected")
+	}
+	if requests != 0 {
+		t.Fatalf("oversized event reached Flexprice: %d requests", requests)
+	}
+}
