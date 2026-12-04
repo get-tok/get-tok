@@ -10,6 +10,9 @@ import (
 func TestUsageEventJSONUsesVersionedStableFieldNames(t *testing.T) {
 	event := UsageEvent{
 		SchemaVersion:      UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-stable",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
@@ -51,6 +54,9 @@ func TestUsageEventJSONUsesVersionedStableFieldNames(t *testing.T) {
 func TestUsageEventValidateRejectsUnsupportedSchemaVersion(t *testing.T) {
 	event := UsageEvent{
 		SchemaVersion:      UsageEventSchemaVersion + 1,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-future",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
@@ -65,6 +71,9 @@ func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 	base := func(eventID string) UsageEvent {
 		return UsageEvent{
 			SchemaVersion:      UsageEventSchemaVersion,
+			BillingAccountRef: "billing-account-42",
+			ProductID:         "gettok",
+			ResourceID:        "tokens",
 			EventID:            eventID,
 			EventName:          "ai_tokens",
 			ExternalCustomerID: "customer-42",
@@ -97,6 +106,9 @@ func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testing.T) {
 	base := UsageEvent{
 		SchemaVersion:      UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-valid",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
