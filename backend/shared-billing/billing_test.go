@@ -124,6 +124,12 @@ func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testin
 		{name: "event name NUL byte", mutate: func(e *UsageEvent) { e.EventName = "ai\x00tokens" }},
 		{name: "customer ID surrounding whitespace", mutate: func(e *UsageEvent) { e.ExternalCustomerID = " customer-42 " }},
 		{name: "customer ID NUL byte", mutate: func(e *UsageEvent) { e.ExternalCustomerID = "customer\x0042" }},
+		{name: "billing account surrounding whitespace", mutate: func(e *UsageEvent) { e.BillingAccountRef = " billing-account-42 " }},
+		{name: "billing account NUL byte", mutate: func(e *UsageEvent) { e.BillingAccountRef = "billing-account\x0042" }},
+		{name: "product ID surrounding whitespace", mutate: func(e *UsageEvent) { e.ProductID = " gettok " }},
+		{name: "product ID NUL byte", mutate: func(e *UsageEvent) { e.ProductID = "get\x00tok" }},
+		{name: "resource ID surrounding whitespace", mutate: func(e *UsageEvent) { e.ResourceID = " tokens " }},
+		{name: "resource ID NUL byte", mutate: func(e *UsageEvent) { e.ResourceID = "to\x00kens" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
