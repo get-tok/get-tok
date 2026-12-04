@@ -148,8 +148,8 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	}
 	mock.ExpectQuery(regexp.QuoteMeta("WITH candidates AS")).
 		WithArgs(int64(10), time.Second.Microseconds()).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "event_id", "payload", "attempts"}).
-			AddRow(int64(42), event.EventID, payload, 3))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "event_id", "payload", "attempts", "created_at"}).
+			AddRow(int64(42), event.EventID, payload, 3, time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)))
 
 	items, err := store.Claim(context.Background(), 10, time.Second)
 	if err != nil {
