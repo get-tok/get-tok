@@ -61,10 +61,6 @@ type SettlementStore struct {
 	// below. An absent writer fails that transaction; actions with no crossing
 	// can succeed with nil.
 	providerOutbox ProviderQuotaOutbox // provider threshold event writer
-	// sharedBillingUsageOutbox appends an optional shadow usage event on the
-	// same completion transaction. It must no-op for unmapped/legacy scopes and
-	// must never perform provider I/O or change financial authority.
-	sharedBillingUsageOutbox SharedBillingUsageOutbox
 	// taskProjections contains the constructor-copied registrations read by every
 	// task attempt. Keep the stored map immutable after publication; each factory
 	// receives that attempt's new transaction and task reference.
@@ -75,12 +71,6 @@ type SettlementStore struct {
 // billing transaction when a quota crosses its limit. The caller commits or
 // recovers that transaction; callback failures fail the funding attempt.
 type ProviderQuotaOutbox func(context.Context, *sql.Tx, int64) error
-
-// SharedBillingUsageOutbox appends an immutable shadow event using the exact
-// transaction that commits local completion evidence. Implementations resolve
-// Commerce account/product mappings from trusted server-side state, return nil
-// without writing for unmapped or legacy scopes, and never call the provider.
-type SharedBillingUsageOutbox func(context.Context, *sql.Tx, *billing.UsageBillingCommand, *billing.UsageBillingApplyResult) error
 
 // taskAllowanceOperation selects which task stage adjusts held Key and member
 // usage.
@@ -162,21 +152,6 @@ func NewSettlementStore(sqlDB *sql.DB, calendar timezone.Calendar, outbox Provid
 	return &SettlementStore{db: sqlDB, calendar: calendar, providerOutbox: outbox, taskProjections: projections}
 }
 
-// NewSettlementStoreWithSharedBillingUsageOutbox enables the optional
-// transaction-bound shadow event writer without changing existing constructors.
-// Configure the writer before publishing the store to request handlers.
-func NewSettlementStoreWithSharedBillingUsageOutbox(
-	sqlDB *sql.DB,
-	calendar timezone.Calendar,
-	providerOutbox ProviderQuotaOutbox,
-	sharedBillingUsageOutbox SharedBillingUsageOutbox,
-	factories ...TaskProjectionFactories,
-) *SettlementStore {
-	store := NewSettlementStore(sqlDB, calendar, providerOutbox, factories...)
-	store.sharedBillingUsageOutbox = sharedBillingUsageOutbox
-	return store
-}
-
 // Apply normalizes an exclusively owned usage command and applies its funding
 // effects in a store-owned SQL transaction. Nil commands return an empty
 // result; a missing database or normalized empty action key fails.
@@ -245,11 +220,6 @@ func (r *SettlementStore) applyOnce(ctx context.Context, cmd *billing.UsageBilli
 	result := &billing.UsageBillingApplyResult{Applied: true}
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
 		return nil, err
-	}
-	if r.sharedBillingUsageOutbox != nil {
-		if err := r.sharedBillingUsageOutbox(ctx, tx, cmd, result); err != nil {
-			return nil, fmt.Errorf("append shared billing usage outbox: %w", err)
-		}
 	}
 
 	// Commit the claim with all completed funding and auxiliary writes. Clear the
