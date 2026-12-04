@@ -56,8 +56,8 @@ func TestGetWalletBalancesUsesFreshnessAndServerResolvedLookupKey(t *testing.T) 
 		if r.Header.Get("X-Environment-ID") != "env-test" {
 			t.Fatal("missing environment header")
 		}
-		if r.Header.Get("x-max-live") != "2" {
-			t.Fatalf("x-max-live = %q", r.Header.Get("x-max-live"))
+		if r.URL.Query().Get("from_cache") != "" || r.Header.Get("x-max-live") != "" {
+			t.Fatal("live wallet observation unexpectedly requested a bounded cache read")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[{"id":"wallet-1","currency":"USD","real_time_balance":"12.50","real_time_credit_balance":"12.50","balance_updated_at":"2026-12-04T10:00:00Z","is_cached_fallback":false},{"id":"wallet-2","currency":"USD","real_time_balance":"5.00","is_cached_fallback":true},{"id":"wallet-3","currency":"USD","real_time_balance":"1.00"}]`))
@@ -65,7 +65,7 @@ func TestGetWalletBalancesUsesFreshnessAndServerResolvedLookupKey(t *testing.T) 
 	defer server.Close()
 
 	client := newTestClient(t, server)
-	got, err := client.GetWalletBalances(context.Background(), sharedbilling.CustomerRef{WalletLookupKey: "billing-account-1"}, 2)
+	got, err := client.GetWalletBalances(context.Background(), sharedbilling.CustomerRef{WalletLookupKey: "billing-account-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestClientDoesNotFollowRedirectWithAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.GetWalletBalances(context.Background(), sharedbilling.CustomerRef{WalletLookupKey: "lookup"}, 0)
+	_, err = client.GetWalletBalances(context.Background(), sharedbilling.CustomerRef{WalletLookupKey: "lookup"})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTemporaryRedirect {
 		t.Fatalf("error = %#v, want HTTP 307 APIError", err)
