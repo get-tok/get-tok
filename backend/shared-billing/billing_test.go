@@ -37,3 +37,52 @@ func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testing.T) {
+	base := UsageEvent{
+		EventID:            "evt-valid",
+		EventName:          "ai_tokens",
+		ExternalCustomerID: "customer-42",
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+	}
+	tests := []struct {
+		name   string
+		mutate func(*UsageEvent)
+	}{
+		{name: "event ID leading whitespace", mutate: func(e *UsageEvent) { e.EventID = " evt-valid" }},
+		{name: "event ID trailing whitespace", mutate: func(e *UsageEvent) { e.EventID = "evt-valid " }},
+		{name: "event name surrounding whitespace", mutate: func(e *UsageEvent) { e.EventName = " ai_tokens " }},
+		{name: "event name NUL byte", mutate: func(e *UsageEvent) { e.EventName = "ai\x00tokens" }},
+		{name: "customer ID surrounding whitespace", mutate: func(e *UsageEvent) { e.ExternalCustomerID = " customer-42 " }},
+		{name: "customer ID NUL byte", mutate: func(e *UsageEvent) { e.ExternalCustomerID = "customer\x0042" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := base
+			tt.mutate(&event)
+			if err := event.Validate(); err == nil {
+				t.Fatal("expected malformed identifier to be rejected")
+			}
+		})
+	}
+}
+
+func TestCustomerRefValidationRejectsMalformedProviderIdentifiers(t *testing.T) {
+	tests := []struct {
+		name string
+		ref  CustomerRef
+		check func(CustomerRef) error
+	}{
+		{name: "external ID surrounding whitespace", ref: CustomerRef{ExternalID: " customer-1 "}, check: func(r CustomerRef) error { return r.ValidateExternalID() }},
+		{name: "external ID NUL byte", ref: CustomerRef{ExternalID: "customer\x001"}, check: func(r CustomerRef) error { return r.ValidateExternalID() }},
+		{name: "wallet key surrounding whitespace", ref: CustomerRef{WalletLookupKey: " wallet-1 "}, check: func(r CustomerRef) error { return r.ValidateWalletLookupKey() }},
+		{name: "wallet key NUL byte", ref: CustomerRef{WalletLookupKey: "wallet\x001"}, check: func(r CustomerRef) error { return r.ValidateWalletLookupKey() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.check(tt.ref); err == nil {
+				t.Fatal("expected malformed provider identifier to be rejected")
+			}
+		})
+	}
+}
