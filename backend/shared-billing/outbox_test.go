@@ -172,3 +172,25 @@ func TestDispatcherReturnsStoreFailures(t *testing.T) {
 		t.Fatal("expected claim failure")
 	}
 }
+
+func TestDispatcherHoldsLeaseClaimedBeyondMaxAttemptsWithoutSending(t *testing.T) {
+	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-1", 11)}}
+	sink := &fakeUsageSink{}
+	dispatcher := &Dispatcher{
+		Store: store,
+		Sink:  sink,
+		Config: DispatcherConfig{MaxAttempts: 10},
+	}
+
+	processed, err := dispatcher.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || len(sink.events) != 0 {
+		t.Fatalf("exhausted lease was sent: processed=%d sent=%d", processed, len(sink.events))
+	}
+	if len(store.held) != 1 || store.held[0] != "row-1" {
+		t.Fatalf("exhausted lease was not held: %v", store.held)
+	}
+}
+
