@@ -10,6 +10,8 @@ import (
 // ErrUsageEventNotAccepted indicates that the sink did not confirm acceptance of the exact event ID.
 var ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
 
+// ErrOutboxLeaseLost indicates that a newer worker lease superseded this item.\nvar ErrOutboxLeaseLost = errors.New("sharedbilling: usage outbox lease was lost")
+
 // OutboxItem is a leased immutable usage event. Attempts is the number of
 // delivery attempts including the current lease.
 type OutboxItem struct {
@@ -23,9 +25,9 @@ type OutboxItem struct {
 // the same row at once. Expired leases must become eligible again.
 type OutboxStore interface {
 	Claim(context.Context, int, time.Duration) ([]OutboxItem, error)
-	MarkDelivered(context.Context, string) error
-	ScheduleRetry(context.Context, string, time.Duration, string) error
-	MarkHeld(context.Context, string, string) error
+	MarkDelivered(context.Context, OutboxItem) error
+	ScheduleRetry(context.Context, OutboxItem, time.Duration, string) error
+	MarkHeld(context.Context, OutboxItem, string) error
 }
 
 // ClassifiedDeliveryError lets a provider adapter communicate whether an
@@ -83,7 +85,7 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 	for _, item := range items {
 		processed++
 		if err := item.Event.Validate(); err != nil {
-			if holdErr := d.Store.MarkHeld(ctx, item.ID, err.Error()); holdErr != nil {
+			if holdErr := d.Store.MarkHeld(ctx, item, err.Error()); holdErr != nil {
 				failures = append(failures, fmt.Errorf("hold invalid usage event %s: %w", item.ID, holdErr))
 			}
 			continue
@@ -94,7 +96,7 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 			if result == nil || !result.Accepted || result.EventID != item.Event.EventID {
 				deliveryErr = ErrUsageEventNotAccepted
 			} else {
-				if err := d.Store.MarkDelivered(ctx, item.ID); err != nil {
+				if err := d.Store.MarkDelivered(ctx, item); err != nil {
 					failures = append(failures, fmt.Errorf("mark usage event %s delivered: %w", item.ID, err))
 				}
 				continue
@@ -108,12 +110,12 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 		}
 		if (retryable || outcomeUnknown) && item.Attempts < cfg.MaxAttempts {
 			delay := retryDelay(cfg.InitialBackoff, cfg.MaxBackoff, item.Attempts)
-			if err := d.Store.ScheduleRetry(ctx, item.ID, delay, deliveryErr.Error()); err != nil {
+			if err := d.Store.ScheduleRetry(ctx, item, delay, deliveryErr.Error()); err != nil {
 				failures = append(failures, fmt.Errorf("schedule usage event %s retry: %w", item.ID, err))
 			}
 			continue
 		}
-		if err := d.Store.MarkHeld(ctx, item.ID, deliveryErr.Error()); err != nil {
+		if err := d.Store.MarkHeld(ctx, item, deliveryErr.Error()); err != nil {
 			failures = append(failures, fmt.Errorf("hold usage event %s: %w", item.ID, err))
 		}
 	}
