@@ -176,21 +176,24 @@ func TestIngestUsageKeepsProductAndAccountScopesDistinct(t *testing.T) {
 		requests++
 		var body ingestEventRequest
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatal(err)
+			t.Errorf("decode usage event: %v", err)
+			return
 		}
 		want, ok := expected[body.EventID]
 		if !ok {
-			t.Fatalf("unexpected event ID %q", body.EventID)
+			t.Errorf("unexpected event ID %q", body.EventID)
+			return
 		}
 		if body.ExternalCustomerID != want.customer ||
 			body.Properties["billing_account_ref"] != want.account ||
 			body.Properties["product_id"] != want.product {
-			t.Fatalf("event %q crossed account/product scope: customer=%q properties=%#v", body.EventID, body.ExternalCustomerID, body.Properties)
+			t.Errorf("event %q crossed account/product scope: customer=%q properties=%#v", body.EventID, body.ExternalCustomerID, body.Properties)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		if err := json.NewEncoder(w).Encode(map[string]string{"event_id": body.EventID}); err != nil {
-			t.Fatal(err)
+			t.Errorf("encode accepted event response: %v", err)
 		}
 	}))
 	defer server.Close()
