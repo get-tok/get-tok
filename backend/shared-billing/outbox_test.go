@@ -84,6 +84,9 @@ func validOutboxItem(id string, attempts int) OutboxItem {
 		Attempts: attempts,
 		Event: UsageEvent{
 			SchemaVersion:      UsageEventSchemaVersion,
+			BillingAccountRef: "billing-account-42",
+			ProductID:         "gettok",
+			ResourceID:        "tokens",
 			EventID:            "evt-stable",
 			EventName:          "ai_tokens",
 			ExternalCustomerID: "customer-1",
