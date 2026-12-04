@@ -126,6 +126,7 @@ test-frontend-tools:
 # PostgreSQL and Redis containers used by integration fixture suites.
 test-integration:
 	cd backend && go test -tags=integration -p=4 $(INTEGRATION_PKGS)
+	cd backend/shared-billing && GOWORK=off go test -tags=integration ./...
 
 # test-embed checks the server variant that embeds compiled frontend assets.
 # A missing build aborts before tests because the placeholder cannot represent
