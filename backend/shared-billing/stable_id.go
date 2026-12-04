@@ -1,0 +1,27 @@
+package sharedbilling
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"strings"
+)
+
+// StableUsageEventID derives a deterministic provider event identity from
+// immutable billing dimensions. The same execution retried by another worker
+// produces the same ID; different products/accounts/resources do not collide
+// merely because they share a request ID.
+func StableUsageEventID(accountID, productID, requestID, resourceID string) (string, error) {
+	parts := []string{accountID, productID, requestID, resourceID}
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return "", errors.New("sharedbilling: account, product, request and resource IDs are required")
+		}
+	}
+	h := sha256.New()
+	for _, part := range parts {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return "evt_" + base64.RawURLEncoding.EncodeToString(h.Sum(nil)), nil
+}
