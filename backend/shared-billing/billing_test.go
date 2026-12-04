@@ -9,15 +9,15 @@ import (
 
 func TestUsageEventJSONUsesVersionedStableFieldNames(t *testing.T) {
 	event := UsageEvent{
-		SchemaVersion     : UsageEventSchemaVersion,
-		BillingAccountRef : "billing-account-42",
-		ProductID         : "gettok",
-		ResourceID        : "tokens",
-		EventID           : "evt-stable",
-		EventName         : "ai_tokens",
+		SchemaVersion:      UsageEventSchemaVersion,
+		BillingAccountRef:  "billing-account-42",
+		ProductID:          "gettok",
+		ResourceID:         "tokens",
+		EventID:            "evt-stable",
+		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
-		Timestamp         : time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
-		Properties        : map[string]any{"input_tokens": 10},
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Properties:         map[string]any{"input_tokens": 10},
 	}
 	payload, err := json.Marshal(event)
 	if err != nil {
@@ -53,14 +53,14 @@ func TestUsageEventJSONUsesVersionedStableFieldNames(t *testing.T) {
 
 func TestUsageEventValidateRejectsUnsupportedSchemaVersion(t *testing.T) {
 	event := UsageEvent{
-		SchemaVersion     : UsageEventSchemaVersion + 1,
-		BillingAccountRef : "billing-account-42",
-		ProductID         : "gettok",
-		ResourceID        : "tokens",
-		EventID           : "evt-future",
-		EventName         : "ai_tokens",
+		SchemaVersion:      UsageEventSchemaVersion + 1,
+		BillingAccountRef:  "billing-account-42",
+		ProductID:          "gettok",
+		ResourceID:         "tokens",
+		EventID:            "evt-future",
+		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
-		Timestamp         : time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
 	}
 	if err := event.Validate(); err == nil {
 		t.Fatal("expected unsupported usage event schema version to be rejected")
@@ -70,15 +70,15 @@ func TestUsageEventValidateRejectsUnsupportedSchemaVersion(t *testing.T) {
 func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 	base := func(eventID string) UsageEvent {
 		return UsageEvent{
-			SchemaVersion     : UsageEventSchemaVersion,
-			BillingAccountRef : "billing-account-42",
-			ProductID         : "gettok",
-			ResourceID        : "tokens",
-			EventID           : eventID,
-			EventName         : "ai_tokens",
+			SchemaVersion:      UsageEventSchemaVersion,
+			BillingAccountRef:  "billing-account-42",
+			ProductID:          "gettok",
+			ResourceID:         "tokens",
+			EventID:            eventID,
+			EventName:          "ai_tokens",
 			ExternalCustomerID: "customer-42",
-			Timestamp         : time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
-			Source            : "test",
+			Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+			Source:             "test",
 		}
 	}
 
@@ -105,14 +105,14 @@ func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 
 func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testing.T) {
 	base := UsageEvent{
-		SchemaVersion     : UsageEventSchemaVersion,
-		BillingAccountRef : "billing-account-42",
-		ProductID         : "gettok",
-		ResourceID        : "tokens",
-		EventID           : "evt-valid",
-		EventName         : "ai_tokens",
+		SchemaVersion:      UsageEventSchemaVersion,
+		BillingAccountRef:  "billing-account-42",
+		ProductID:          "gettok",
+		ResourceID:         "tokens",
+		EventID:            "evt-valid",
+		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
-		Timestamp         : time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
 	}
 	tests := []struct {
 		name   string
