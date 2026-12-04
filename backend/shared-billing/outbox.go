@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-var ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
+// ErrUsageEventNotAccepted indicates that the sink did not confirm acceptance of the exact event ID.\nvar ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
 
 // OutboxItem is a leased immutable usage event. Attempts is the number of
 // delivery attempts including the current lease.
@@ -51,7 +51,7 @@ type Dispatcher struct {
 	Config DispatcherConfig
 }
 
-func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
+// RunOnce claims and attempts one bounded batch of eligible usage events.\nfunc (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 	if d == nil || d.Store == nil || d.Sink == nil {
 		return 0, errors.New("sharedbilling: dispatcher requires an outbox store and usage sink")
 	}
