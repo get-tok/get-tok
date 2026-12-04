@@ -171,6 +171,27 @@ func TestDispatcherHoldsInvalidEventsWithoutSending(t *testing.T) {
 	}
 }
 
+func TestDispatcherHoldsEventsBeyondProviderDeduplicationHorizon(t *testing.T) {
+	item := validOutboxItem("row-expired-dedup-window", 2)
+	item.CreatedAt = time.Now().Add(-2 * time.Hour)
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
+	dispatcher := &Dispatcher{
+		Store: store,
+		Sink:  sink,
+		Config: DispatcherConfig{
+			MaxDeliveryAge: time.Hour,
+		},
+	}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || store.held[0] != item.ID || len(sink.events) != 0 || len(store.delivered) != 0 {
+		t.Fatalf("expired event was replayed instead of held: held=%v sent=%d delivered=%v", store.held, len(sink.events), store.delivered)
+	}
+}
+
 func TestDispatcherHoldsUnsupportedEventSchemaWithoutSending(t *testing.T) {
 	item := validOutboxItem("row-future-schema", 1)
 	item.Event.SchemaVersion = UsageEventSchemaVersion + 1
