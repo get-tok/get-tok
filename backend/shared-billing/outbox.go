@@ -18,9 +18,10 @@ var (
 // OutboxItem is a leased immutable usage event. Attempts is the number of
 // delivery attempts including the current lease.
 type OutboxItem struct {
-	ID       string
-	Event    UsageEvent
-	Attempts int
+	ID        string
+	Event     UsageEvent
+	Attempts  int
+	CreatedAt time.Time
 }
 
 // OutboxStore is implemented by the product's durable database layer.
@@ -47,6 +48,9 @@ type DispatcherConfig struct {
 	MaxAttempts    int
 	InitialBackoff time.Duration
 	MaxBackoff     time.Duration
+	// MaxDeliveryAge must be below the provider's deduplication horizon. Older
+	// rows are held for reconciliation rather than replayed with duplicate risk.
+	MaxDeliveryAge time.Duration
 }
 
 // Dispatcher delivers outbox items at least once. It never creates a new
@@ -96,6 +100,12 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 		if err := item.Event.Validate(); err != nil {
 			if holdErr := d.Store.MarkHeld(ctx, item, err.Error()); holdErr != nil {
 				failures = append(failures, fmt.Errorf("hold invalid usage event %s: %w", item.ID, holdErr))
+			}
+			continue
+		}
+		if cfg.MaxDeliveryAge > 0 && !item.CreatedAt.IsZero() && time.Since(item.CreatedAt) > cfg.MaxDeliveryAge {
+			if holdErr := d.Store.MarkHeld(ctx, item, "maximum provider deduplication-safe delivery age exceeded; reconcile before replay"); holdErr != nil {
+				failures = append(failures, fmt.Errorf("hold expired usage event %s: %w", item.ID, holdErr))
 			}
 			continue
 		}
