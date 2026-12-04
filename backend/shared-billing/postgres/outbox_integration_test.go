@@ -101,6 +101,12 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if len(claimed) != 1 || claimed[0].Event.EventID != first.EventID || claimed[0].Attempts != 1 {
 		t.Fatalf("unexpected first claim: %+v", claimed)
 	}
+	if claimed[0].Event.ExternalCustomerID != first.ExternalCustomerID {
+		t.Fatalf("external customer ID = %q, want %q", claimed[0].Event.ExternalCustomerID, first.ExternalCustomerID)
+	}
+	if got, ok := claimed[0].Event.Properties["input_tokens"].(float64); !ok || got != 10 {
+		t.Fatalf("persisted usage properties = %#v, want input_tokens=10", claimed[0].Event.Properties)
+	}
 	if err := store.MarkDelivered(ctx, claimed[0]); err != nil {
 		t.Fatalf("mark delivered: %v", err)
 	}
