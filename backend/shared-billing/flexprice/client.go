@@ -17,8 +17,10 @@ import (
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
 
-const maxRequestBytes = 1 << 20
-const maxResponseBytes = 4 << 20
+const (
+	maxRequestBytes  = 1 << 20
+	maxResponseBytes = 4 << 20
+)
 
 var (
 	_ sharedbilling.BillingClient = (*Client)(nil)
