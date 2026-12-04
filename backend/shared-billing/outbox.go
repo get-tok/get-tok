@@ -29,8 +29,8 @@ type OutboxItem struct {
 
 // OutboxStore is implemented by the product's durable database layer.
 // Claim must atomically lease eligible rows so concurrent workers cannot own
-// the same row at once, and must return the durable row creation time. Expired
-// leases must become eligible again.
+// the same row at once, and must return creation and claim timestamps from the
+// same clock. Expired leases must become eligible again.
 type OutboxStore interface {
 	Claim(context.Context, int, time.Duration) ([]OutboxItem, error)
 	MarkDelivered(context.Context, OutboxItem) error
@@ -111,22 +111,26 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		age := time.Duration(0)
-		if !item.CreatedAt.IsZero() && !item.ClaimedAt.IsZero() {
-			age = item.ClaimedAt.Sub(item.CreatedAt)
-			if age < 0 {
-				age = 0
+		if cfg.MaxDeliveryAge > 0 {
+			if item.CreatedAt.IsZero() || item.ClaimedAt.IsZero() {
+				if holdErr := d.Store.MarkHeld(ctx, item, "cannot establish replay age from durable timestamps; reconcile before replay"); holdErr != nil {
+					failures = append(failures, fmt.Errorf("hold usage event %s without replay timestamps: %w", item.ID, holdErr))
+				}
+				continue
 			}
-		} else if !item.CreatedAt.IsZero() {
-			// Non-PostgreSQL OutboxStore implementations may not supply a
-			// database claim timestamp; retain the documented local fallback.
-			age = time.Since(item.CreatedAt)
-		}
-		if cfg.MaxDeliveryAge > 0 && age > cfg.MaxDeliveryAge {
+			age := item.ClaimedAt.Sub(item.CreatedAt)
+			if age < 0 {
+				if holdErr := d.Store.MarkHeld(ctx, item, "invalid replay timestamps; reconcile before replay"); holdErr != nil {
+					failures = append(failures, fmt.Errorf("hold usage event %s with invalid replay timestamps: %w", item.ID, holdErr))
+				}
+				continue
+			}
+			if age > cfg.MaxDeliveryAge {
 			if holdErr := d.Store.MarkHeld(ctx, item, "maximum configured delivery age exceeded; reconcile before replay"); holdErr != nil {
 				failures = append(failures, fmt.Errorf("hold expired usage event %s: %w", item.ID, holdErr))
 			}
-			continue
+				continue
+			}
 		}
 
 		result, deliveryErr := d.Sink.IngestUsage(ctx, item.Event)
