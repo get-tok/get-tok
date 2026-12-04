@@ -20,10 +20,9 @@ const (
 	maxOutboxPayload  = 1 << 20
 )
 
-var (
-	ErrPayloadConflict = errors.New("sharedbilling postgres: event ID already exists with a different payload")
-	_                  sharedbilling.OutboxStore = (*Store)(nil)
-)
+var ErrPayloadConflict = errors.New("sharedbilling postgres: event ID already exists with a different payload")
+
+var _ sharedbilling.OutboxStore = (*Store)(nil)
 
 // Store persists shared billing usage events in the host application's PostgreSQL database.
 type Store struct {
