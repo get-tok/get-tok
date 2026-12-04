@@ -84,9 +84,9 @@ func TestInsertTxWritesImmutableEvent(t *testing.T) {
 
 func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		existingHash  string
-		wantConflict  bool
+		name         string
+		existingHash string
+		wantConflict bool
 	}{
 		{name: "same payload", existingHash: eventFingerprint(t, validEvent())},
 		{name: "different payload", existingHash: strings.Repeat("0", 64), wantConflict: true},
