@@ -93,7 +93,7 @@ type IngestResult struct {
 
 // CustomerStateReader exposes provider read projections without exposing provider DTOs.
 type CustomerStateReader interface {
-	GetWalletBalances(context.Context, CustomerRef, int64) ([]WalletBalance, error)
+	GetWalletBalances(context.Context, CustomerRef) ([]WalletBalance, error)
 	GetEntitlements(context.Context, CustomerRef, bool) (*EntitlementsSnapshot, error)
 }
 
