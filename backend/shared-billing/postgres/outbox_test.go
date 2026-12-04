@@ -205,6 +205,9 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 func validEvent() sharedbilling.UsageEvent {
 	return sharedbilling.UsageEvent{
 		SchemaVersion: sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef: "billing-account-42",
+		ProductID:         "gettok",
+		ResourceID:        "tokens",
 		EventID:            "evt-stable",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
