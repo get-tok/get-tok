@@ -165,10 +165,17 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if readErr != nil {
+		if mutationMayHaveBeenAccepted {
+			return &RequestError{Err: readErr, OutcomeUnknown: true}
+		}
 		return fmt.Errorf("flexprice: read response: %w", readErr)
 	}
 	if len(data) > maxResponseBytes {
-		return errors.New("flexprice: response exceeds size limit")
+		err := errors.New("flexprice: response exceeds size limit")
+		if mutationMayHaveBeenAccepted {
+			return &RequestError{Err: err, OutcomeUnknown: true}
+		}
+		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
@@ -179,6 +186,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
+		if mutationMayHaveBeenAccepted {
+			return &RequestError{Err: err, OutcomeUnknown: true}
+		}
 		return fmt.Errorf("flexprice: decode response: %w", err)
 	}
 	return nil
