@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+func TestUsageEventValidateRejectsUnsupportedSchemaVersion(t *testing.T) {
+	event := UsageEvent{
+		SchemaVersion:      UsageEventSchemaVersion + 1,
+		EventID:            "evt-future",
+		EventName:          "ai_tokens",
+		ExternalCustomerID: "customer-42",
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+	}
+	if err := event.Validate(); err == nil {
+		t.Fatal("expected unsupported usage event schema version to be rejected")
+	}
+}
+
 func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 	base := func(eventID string) UsageEvent {
 		return UsageEvent{
