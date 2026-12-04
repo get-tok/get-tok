@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,24 @@ import (
 
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
+
+func newMockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectClose()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close mock database: %v", err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("mock expectations: %v", err)
+		}
+	})
+	return db, mock
+}
 
 func TestNewStoreRequiresDatabase(t *testing.T) {
 	if _, err := NewStore(nil); err == nil {
@@ -68,9 +87,6 @@ func TestInsertTxWritesImmutableEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -172,9 +188,6 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	if len(items) != 1 || items[0].ID != "42" || items[0].Attempts != 3 || items[0].Event.EventID != event.EventID {
 		t.Fatalf("unexpected claimed item: %+v", items)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
@@ -201,9 +214,6 @@ func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
 		t.Fatalf("MarkDelivered error = %v, want ErrOutboxLeaseLost", err)
 	}
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
@@ -236,9 +246,6 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 		WithArgs(int64(42), int64(4), reason).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := store.MarkHeld(context.Background(), item, reason); err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }
