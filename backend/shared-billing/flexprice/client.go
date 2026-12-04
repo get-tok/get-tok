@@ -22,9 +22,7 @@ const (
 	maxResponseBytes = 4 << 20
 )
 
-var (
-	_ sharedbilling.BillingClient = (*Client)(nil)
-)
+var _ sharedbilling.BillingClient = (*Client)(nil)
 
 // Config contains server-side Flexprice connection settings.
 type Config struct {
