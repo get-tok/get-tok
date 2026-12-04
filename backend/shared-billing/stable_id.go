@@ -22,6 +22,10 @@ func StableUsageEventID(accountID, productID, requestID, eventName, resourceID s
 		}
 	}
 	h := sha256.New()
+	_, _ = h.Write([]byte("gettok-shared-billing-usage"))
+	var version [8]byte
+	binary.BigEndian.PutUint64(version[:], uint64(UsageEventSchemaVersion))
+	_, _ = h.Write(version[:])
 	var length [8]byte
 	for _, part := range parts {
 		binary.BigEndian.PutUint64(length[:], uint64(len(part)))
