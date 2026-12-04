@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -198,19 +197,15 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 // Flexprice lookup key. A balance is fresh only when Flexprice explicitly says
 // is_cached_fallback=false; an omitted flag is treated as stale per API contract.
 // maxLiveSeconds is sent in the x-max-live header, not as a query parameter.
-func (c *Client) GetWalletBalances(ctx context.Context, customer sharedbilling.CustomerRef, maxLiveSeconds int64) ([]sharedbilling.WalletBalance, error) {
+func (c *Client) GetWalletBalances(ctx context.Context, customer sharedbilling.CustomerRef) ([]sharedbilling.WalletBalance, error) {
 	if err := customer.ValidateWalletLookupKey(); err != nil {
 		return nil, err
 	}
 	query := url.Values{}
 	query.Set("lookup_key", customer.WalletLookupKey)
 	query.Set("include_real_time_balance", "true")
-	headers := make(http.Header)
-	if maxLiveSeconds > 0 {
-		headers.Set("x-max-live", strconv.FormatInt(maxLiveSeconds, 10))
-	}
 	var raw []walletResponse
-	if err := c.do(ctx, http.MethodGet, "/customers/wallets", query, nil, &raw, false, headers); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/customers/wallets", query, nil, &raw, false, nil); err != nil {
 		return nil, err
 	}
 	result := make([]sharedbilling.WalletBalance, 0, len(raw))
