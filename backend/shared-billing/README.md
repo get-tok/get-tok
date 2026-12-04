@@ -50,13 +50,15 @@ The dispatcher does not own a database, scheduler, customer mapping or pricing p
 
 ## Stable usage identity
 
-`sharedbilling.StableUsageEventID(accountID, productID, requestID, eventName, resourceID)` derives a stable 47-character event ID. The caller must include the billing account, product, request, meter event name and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
+`sharedbilling.StableUsageEventID(accountID, productID, requestID, eventName, resourceID)` derives a stable 47-character event ID using length-prefixed dimensions and the current schema version. Identifiers must be canonical (nonempty, no surrounding whitespace or NUL). The caller must include the server-resolved billing account, product, request, meter event name and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
+
+The durable outbox envelope carries an explicit `schema_version` and stable JSON field names. The module rejects unsupported versions rather than silently decoding a future payload with changed semantics. Increment the schema version and event-ID domain prefix together when a new incompatible payload contract is introduced.
 
 ## Not yet decided
 
 This module does not choose:
 
-- whether Flexprice or GetTok owns customer-facing model pricing;
+- exact provider-side rating compatibility with GetTok Commerce-owned customer pricing;
 - the parallel-spend policy (bounded exposure vs an atomic reservation);
 - shared-wallet and payer scope;
 - stale/unavailable Flexprice behavior;
