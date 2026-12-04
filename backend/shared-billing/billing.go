@@ -100,7 +100,17 @@ type BillingClient interface {
 // Validate checks only the provider-neutral event envelope. Product-specific
 // property schemas are owned by the configured meter contract, not this package.
 func (e UsageEvent) Validate() error {
-	if strings.TrimSpace(e.EventID) == "" || len(e.EventID) > maxUsageEventIDLength || strings.ContainsRune(e.EventID, '\x00') || strings.TrimSpace(e.EventName) == "" || strings.TrimSpace(e.ExternalCustomerID) == "" || e.Timestamp.IsZero() {
+	if strings.TrimSpace(e.EventID) == "" ||
+		e.EventID != strings.TrimSpace(e.EventID) ||
+		len(e.EventID) > maxUsageEventIDLength ||
+		strings.ContainsRune(e.EventID, '\x00') ||
+		strings.TrimSpace(e.EventName) == "" ||
+		e.EventName != strings.TrimSpace(e.EventName) ||
+		strings.ContainsRune(e.EventName, '\x00') ||
+		strings.TrimSpace(e.ExternalCustomerID) == "" ||
+		e.ExternalCustomerID != strings.TrimSpace(e.ExternalCustomerID) ||
+		strings.ContainsRune(e.ExternalCustomerID, '\x00') ||
+		e.Timestamp.IsZero() {
 		return ErrInvalidUsageEvent
 	}
 	return nil
@@ -108,7 +118,9 @@ func (e UsageEvent) Validate() error {
 
 // ValidateExternalID checks the server-resolved external customer mapping.
 func (r CustomerRef) ValidateExternalID() error {
-	if strings.TrimSpace(r.ExternalID) == "" {
+	if strings.TrimSpace(r.ExternalID) == "" ||
+		r.ExternalID != strings.TrimSpace(r.ExternalID) ||
+		strings.ContainsRune(r.ExternalID, '\x00') {
 		return ErrInvalidCustomerRef
 	}
 	return nil
@@ -116,7 +128,9 @@ func (r CustomerRef) ValidateExternalID() error {
 
 // ValidateWalletLookupKey checks the server-resolved wallet lookup mapping.
 func (r CustomerRef) ValidateWalletLookupKey() error {
-	if strings.TrimSpace(r.WalletLookupKey) == "" {
+	if strings.TrimSpace(r.WalletLookupKey) == "" ||
+		r.WalletLookupKey != strings.TrimSpace(r.WalletLookupKey) ||
+		strings.ContainsRune(r.WalletLookupKey, '\x00') {
 		return ErrInvalidCustomerRef
 	}
 	return nil
