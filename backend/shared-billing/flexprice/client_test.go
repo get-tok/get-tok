@@ -142,9 +142,9 @@ func TestIngestUsageSendsStableEventAndConfirmsAcceptance(t *testing.T) {
 		EventID:            "evt-stable",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
-		Timestamp: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
-		Source:    "api",
-		Properties: map[string]any{"input_tokens": 10, "output_tokens": 5},
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Source:             "api",
+		Properties:         map[string]any{"input_tokens": 10, "output_tokens": 5},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestIngestUsageMarksServerFailureOutcomeUnknownAndDoesNotRetry(t *testing.T
 		EventID:            "evt-same-on-retry",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
-		Timestamp: time.Now().UTC(),
+		Timestamp:          time.Now().UTC(),
 	})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || !apiErr.OutcomeUnknown || !apiErr.Retryable {
@@ -222,7 +222,8 @@ func TestIngestUsageRejectsOversizedPayloadBeforeNetworkCall(t *testing.T) {
 		EventID:            "evt-large",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
-		Timestamp: time.Now().UTC(), Properties: map[string]any{"dimension": strings.Repeat("x", 2<<20)},
+		Timestamp:          time.Now().UTC(),
+			Properties:         map[string]any{"dimension": strings.Repeat("x", 2<<20)},
 	})
 	if err == nil {
 		t.Fatal("expected oversized event to be rejected")
@@ -245,7 +246,7 @@ func TestIngestUsageMarksMalformedAcceptedResponseAsUnknown(t *testing.T) {
 		EventID:            "evt-malformed-response",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
-		Timestamp: time.Now().UTC(),
+		Timestamp:          time.Now().UTC(),
 	})
 	var requestErr *RequestError
 	if !errors.As(err, &requestErr) || !requestErr.OutcomeUnknown {
@@ -266,7 +267,7 @@ func TestIngestUsageMarksOversizedAcceptedResponseAsUnknown(t *testing.T) {
 		EventID:            "evt-oversized-response",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
-		Timestamp: time.Now().UTC(),
+		Timestamp:          time.Now().UTC(),
 	})
 	var requestErr *RequestError
 	if !errors.As(err, &requestErr) || !requestErr.OutcomeUnknown {
@@ -287,7 +288,7 @@ func TestIngestUsageTreatsMismatchedAcceptedEventIDAsUnknown(t *testing.T) {
 		EventID:            "evt-expected",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
-		Timestamp: time.Now().UTC(),
+		Timestamp:          time.Now().UTC(),
 	})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusAccepted || !apiErr.OutcomeUnknown {
@@ -319,7 +320,7 @@ func TestIngestUsageClassifiesRateLimitAndPermanentClientFailure(t *testing.T) {
 				EventID:            "evt-classification",
 				EventName:          "ai_tokens",
 				ExternalCustomerID: "customer-1",
-				Timestamp: time.Now().UTC(),
+				Timestamp:          time.Now().UTC(),
 			})
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {
