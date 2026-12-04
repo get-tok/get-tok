@@ -1,10 +1,47 @@
 package sharedbilling
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestUsageEventJSONUsesVersionedStableFieldNames(t *testing.T) {
+	event := UsageEvent{
+		SchemaVersion:      UsageEventSchemaVersion,
+		EventID:            "evt-stable",
+		EventName:          "ai_tokens",
+		ExternalCustomerID: "customer-42",
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Properties:         map[string]any{"input_tokens": 10},
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"schema_version", "event_id", "event_name", "external_customer_id", "timestamp", "properties"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("durable payload is missing %q: %s", key, payload)
+		}
+	}
+	for _, key := range []string{"SchemaVersion", "EventID", "EventName", "ExternalCustomerID"} {
+		if _, ok := fields[key]; ok {
+			t.Fatalf("durable payload contains Go field name %q: %s", key, payload)
+		}
+	}
+	var decoded UsageEvent
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded != event && decoded.EventID != event.EventID {
+		t.Fatalf("durable event did not round-trip: %+v", decoded)
+	}
+}
 
 func TestUsageEventValidateRejectsUnsupportedSchemaVersion(t *testing.T) {
 	event := UsageEvent{
