@@ -441,6 +441,8 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"shared-billing/flexprice/client_test.go":             "encoding/json net/http net/http/httptest time",
 		"shared-billing/flexprice/types.go":                   "time",
 		"shared-billing/stable_id.go":                         "crypto/sha256 encoding/base64",
+		"shared-billing/postgres/outbox.go":                  "crypto/sha256 database/sql encoding/hex encoding/json errors fmt strconv strings time",
+		"shared-billing/postgres/outbox_test.go":             "strings testing",
 	}
 
 	ioFileExceptions = map[string]string{
