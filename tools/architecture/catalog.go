@@ -113,7 +113,7 @@ github.com/stretchr/testify/suite`},
 
 	moduleDependencies = map[string]dependencySet{
 		// The nested shared billing Go module has no imports from the TokenRouter root module.
-		"shared-billing": {Production: "", Tests: ""},
+		"shared-billing":  {Production: "", Tests: ""},
 		"internal/bstats": {Production: "internal/bstats/... internal/settings", Tests: ""},
 		"internal/plugin": {Production: `internal/plugin/... internal/pkg/apperror internal/server/... internal/identity/httpapi/authctx ent/... plugin-sdk/go/...`, Tests: `internal/testutil/postgrescontainer internal/infra/crypto internal/identity migrations`},
 		"internal/mcp": {Production: `internal/mcp/... internal/identity internal/identity/provider internal/identity/httpapi internal/identity/httpapi/authctx
@@ -437,13 +437,13 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/gateway/clientmeta/claude_validator_test.go": "net/http net/http/httptest os",
 		"internal/upstream/usagecontract/request.go":           "net/http",
 		"shared-billing/billing.go":                            "time",
-		"shared-billing/flexprice/client.go":                  "encoding/json io net net/http net/url strconv time",
-		"shared-billing/flexprice/client_test.go":             "encoding/json net/http net/http/httptest time",
-		"shared-billing/flexprice/types.go":                   "time",
-		"shared-billing/stable_id.go":                         "crypto/sha256 encoding/base64",
-		"shared-billing/postgres/outbox.go":                  "crypto/sha256 database/sql encoding/hex encoding/json errors fmt strconv strings time",
-		"shared-billing/postgres/outbox_test.go":             "context crypto/sha256 database/sql encoding/hex encoding/json errors regexp strings testing time",
-		"shared-billing/postgres/outbox_integration_test.go": "database/sql os strings testing time",
+		"shared-billing/flexprice/client.go":                   "encoding/json io net net/http net/url strconv time",
+		"shared-billing/flexprice/client_test.go":              "encoding/json net/http net/http/httptest time",
+		"shared-billing/flexprice/types.go":                    "time",
+		"shared-billing/stable_id.go":                          "crypto/sha256 encoding/base64",
+		"shared-billing/postgres/outbox.go":                    "crypto/sha256 database/sql encoding/hex encoding/json errors fmt strconv strings time",
+		"shared-billing/postgres/outbox_test.go":               "context crypto/sha256 database/sql encoding/hex encoding/json errors regexp strings testing time",
+		"shared-billing/postgres/outbox_integration_test.go":   "database/sql os strings testing time",
 	}
 
 	ioFileExceptions = map[string]string{
