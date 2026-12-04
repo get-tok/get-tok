@@ -156,6 +156,7 @@
     "backend/shared-billing/flexprice/doc.go": "A",
     "backend/shared-billing/flexprice/types.go": "A",
     "backend/shared-billing/go.mod": "A",
+    "backend/shared-billing/go.sum": "A",
     "backend/shared-billing/outbox_test.go": "A",
     "backend/shared-billing/outbox.go": "A",
     "backend/shared-billing/postgres/doc.go": "A",
