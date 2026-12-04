@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-const (
-	maxUsageEventIDLength = 128
-	UsageEventSchemaVersion = 1
-)
+const maxUsageEventIDLength = 128
+
+// UsageEventSchemaVersion identifies the durable shared billing usage envelope.
+const UsageEventSchemaVersion = 1
 
 var (
 	ErrInvalidCustomerRef = errors.New("sharedbilling: invalid customer reference")
@@ -68,7 +68,8 @@ type EntitlementsSnapshot struct {
 
 // UsageEvent is an immutable commercial usage fact delivered at least once.
 type UsageEvent struct {
-	SchemaVersion      int            `json:"schema_version"`
+	// SchemaVersion selects the immutable durable payload contract.
+	SchemaVersion int `json:"schema_version"`
 	EventID            string         `json:"event_id"`
 	EventName          string         `json:"event_name"`
 	ExternalCustomerID string         `json:"external_customer_id"`
