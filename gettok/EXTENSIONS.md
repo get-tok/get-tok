@@ -6,7 +6,7 @@ state, account IDs, and native provider lifecycle.
 
 | Requirement | Preferred extension | Boundary |
 | --- | --- | --- |
-| Site branding, theme, documentation link, standard providers | Existing admin/site settings and deployment configuration | Keep Go module, native Vue shell and upstream defaults intact |
+| Site branding, theme, documentation link, standard providers | Existing admin/site settings and deployment configuration | Keep Go module and native Vue shell intact; GetTok supplies product display defaults |
 | Independent user or admin page | TokenRouter Web SDK with declared manifest page/menu | Public SDK components and HostApi; no imports of private Vue components |
 | Scheduled reports, independently scoped API | Go SDK HTTPPlugin/TaskPlugin | Use declared permissions, Caller and scoped KV |
 | Wallet/subscription contribution | Go SDK Wallet/Subscriptions capability | Stable idempotency keys; preserve native financial ledger and limits |
@@ -43,10 +43,32 @@ approved provider contract before adding an adapter.
   overlap with later upstream files; the runner's full filenames are unique.
   Revisit numbering before reaching the three-digit limit. Do not add a
   second migrator or reuse previously published names.
-- For branding use current site settings instead of changing dozens of
-  components. For central browser sessions use the native BFF; external
+- Use site settings for operator-specific branding. The GetTok product defaults,
+  bundled mark, footer and public links are the small reviewed fork exception.
+  For central browser sessions use the native BFF; external
   embedded pages cannot assume a bearer token is available. Never pass
   opaque cookies, CSRF proofs or provider credentials in a URL.
+
+### Product branding
+
+GetTok is the product name in the web shell, default site settings, translated
+copy, email sender fallback, browser metadata, passkey and TOTP enrollment
+labels, and newly generated payment subjects. The bundled G mark and footer
+link identify this fork; configurable site names and logos still take
+precedence for the operator-facing shell.
+
+The `321_gettok_product_brand.sql` upgrade replaces exact old product defaults
+in the named settings and grouped localized display fields. It preserves custom
+text, review status, existing migration history, and financial records.
+Changed localized fields advance the edit revision. Reapplying the migration
+does not change an already converted field.
+
+Keep source attribution, licenses, original SDK/import paths, API routes,
+client provider IDs, environment variables, database/service names, cache keys
+and upstream-provider names intact. The upstream release installer and images
+are not GetTok distribution artifacts; build the fork from source until a
+separate product release is published. Do not relabel upstream telemetry or
+legal notices as GetTok services.
 
 ### Central authentication at the plugin boundary
 

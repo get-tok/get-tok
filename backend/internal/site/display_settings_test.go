@@ -34,10 +34,10 @@ func TestDisplaySettingsPreserveNameAndMenuValues(t *testing.T) {
 		wantName string // expected branding text
 		wantMenu string // expected raw menu
 	}{
-		{name: "empty", wantName: "TokenRouter"},
+		{name: "empty", wantName: "GetTok"},
 		{name: "whitespace", value: "  ", wantName: "  ", wantMenu: "  "},
 		{name: "stored", value: "display", wantName: "display", wantMenu: "display"},
-		{name: "read failure", value: "ignored", err: errors.New("read failed"), wantName: "TokenRouter", wantMenu: "[]"},
+		{name: "read failure", value: "ignored", err: errors.New("read failed"), wantName: "GetTok", wantMenu: "[]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &displayValues{values: map[string]string{SettingKeySiteName: tc.value, SettingKeyCustomMenuItems: tc.value}, err: tc.err}

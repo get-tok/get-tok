@@ -1673,10 +1673,10 @@ func (s *UserService) ToggleNotifyEmail(ctx context.Context, userID int64, email
 
 // SendNotifyVerifyEmail assembles the sender notice with a runtime site name
 // when readable and nonempty. Missing reader, read failure or empty branding
-// uses TokenRouter; email, code and locale are passed to the configured sender
+// uses GetTok; email, code and locale are passed to the configured sender
 // as supplied.
 func (s *UserService) SendNotifyVerifyEmail(ctx context.Context, sender NotifyVerificationSender, userID int64, email, code, locale string) error {
-	siteName := "TokenRouter"
+	siteName := "GetTok"
 	// Branding falls back to the built-in site name when the optional reader
 	// has no nonempty value, keeping the prepared verification notice renderable.
 	if s.settingRepo != nil {

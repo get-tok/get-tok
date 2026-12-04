@@ -232,7 +232,7 @@
               <!-- Administrator actions expose the repository and guide replay. -->
               <div v-if="authStore.isAdmin" class="menu-section">
                 <a
-                  href="https://github.com/TokenFlux/TokenRouter"
+                  href="https://github.com/get-tok/get-tok"
                   target="_blank"
                   rel="noopener noreferrer"
                   @click="closeDropdown"

@@ -268,7 +268,7 @@ func (s *AuthService) SendVerifyCode(ctx context.Context, email string, locale .
 		return errors.New("email service not configured")
 	}
 
-	siteName := "TokenRouter"
+	siteName := "GetTok"
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}
@@ -311,7 +311,7 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 		return nil, errors.New("email queue service not configured")
 	}
 
-	siteName := "TokenRouter"
+	siteName := "GetTok"
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}
@@ -1206,7 +1206,7 @@ func (s *AuthService) AuthPreparePasswordReset(ctx context.Context, email, front
 		return "", "", false
 	}
 
-	siteName := "TokenRouter"
+	siteName := "GetTok"
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}

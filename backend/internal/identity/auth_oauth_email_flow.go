@@ -66,7 +66,7 @@ func (s *AuthService) SendPendingOAuthVerifyCode(ctx context.Context, email stri
 		return nil, err
 	}
 
-	siteName := "TokenRouter"
+	siteName := "GetTok"
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}

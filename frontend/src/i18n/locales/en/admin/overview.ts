@@ -232,7 +232,7 @@ export default {
         title: 'Create an R2 Bucket',
         line1:
           'Log in to the Cloudflare Dashboard (dash.cloudflare.com), select "R2 Object Storage" from the sidebar',
-        line2: 'Click "Create bucket", enter a name (e.g. tokenrouter-backups), choose a region',
+        line2: 'Click "Create bucket", enter a name (e.g. gettok-backups), choose a region',
         line3: 'Click create to finish',
       },
       step2: {
@@ -1070,10 +1070,10 @@ export default {
     openaiLive: {
       title: 'OpenAI Live',
       allow: 'Allow Live access',
-      hint: 'When enabled, API keys in this group can create and control Live voice sessions. Disabled by default. The TokenRouter server must run on Apple Silicon macOS with the official ChatGPT app installed; client platforms are unrestricted.',
+      hint: 'When enabled, API keys in this group can create and control Live voice sessions. Disabled by default. The GetTok server must run on Apple Silicon macOS with the official ChatGPT app installed; client platforms are unrestricted.',
       unsupportedTitle: 'Current server does not support Live',
       unsupportedMessage:
-        'This TokenRouter server cannot generate the required Live attestation. Live will not work even if enabled. Continue anyway?',
+        'This GetTok server cannot generate the required Live attestation. Live will not work even if enabled. Continue anyway?',
       enableAnyway: 'Enable anyway',
     },
     openaiFast: {

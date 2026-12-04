@@ -37,11 +37,11 @@ func NewDisplaySettings(store interface {
 	return &DisplaySettings{store: store, frontend: frontend}
 }
 
-// GetSiteName resolves branding for the context language with TokenRouter as default.
+// GetSiteName resolves branding for the context language with GetTok as default.
 // The grouped localized setting takes precedence over the legacy site_name
 // value according to locale.ReadGroupedText, which also handles failed reads.
 func (s *DisplaySettings) GetSiteName(ctx context.Context) string {
-	return locale.ReadGroupedText(ctx, s.store, SettingKeySiteTexts, SettingKeySiteName, "TokenRouter")
+	return locale.ReadGroupedText(ctx, s.store, SettingKeySiteTexts, SettingKeySiteName, "GetTok")
 }
 
 // GetFrontendURL returns the stored frontend URL or the deployment callback result.

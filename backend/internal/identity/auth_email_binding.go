@@ -201,7 +201,7 @@ func (s *AuthService) SendEmailIdentityBindCode(ctx context.Context, userID int6
 		return err
 	}
 
-	siteName := "TokenRouter"
+	siteName := "GetTok"
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}

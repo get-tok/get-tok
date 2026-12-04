@@ -156,11 +156,33 @@ try {
     }
   })
 
+  // The fixture's configured operator name must remain distinct from the fixed
+  // product footer and bundled logo. Read the actual embedded homepage first.
+  phase = 'product-branding'
+  await page.goto(`${origin}/home`, { waitUntil: 'domcontentloaded' })
+  const footer = page.locator('footer')
+  const credit = footer.locator('a[href="https://github.com/get-tok/get-tok"]')
+  await credit.waitFor({ state: 'visible' })
+  assert.equal((await credit.innerText()).trim(), 'Powered by GetTok')
+  assert.equal(await credit.locator('img').getAttribute('src'), '/logo.svg')
+  await footer
+    .getByText('GetTok native qualification', { exact: true })
+    .waitFor({ state: 'visible' })
+  const mark = await context.request.get(`${origin}/logo.svg`)
+  assert.equal(mark.status(), 200)
+  assert.ok((await mark.text()).includes('<title id="title">GetTok</title>'))
+  await page.screenshot({ path: join(screenshots, 'gettok-home-branding.png'), fullPage: true })
+
   phase = 'rendered-login'
   await page.goto(`${origin}/login`, { waitUntil: 'domcontentloaded' })
   await page
     .getByRole('button', { name: 'Sign in with Agent Teams TEST', exact: true })
     .waitFor({ state: 'visible' })
+  await page
+    .getByRole('heading', { name: 'GetTok native qualification', exact: true })
+    .waitFor({ state: 'visible' })
+  assert.ok((await page.title()).endsWith('GetTok native qualification'))
+  assert.equal(await page.locator('link[rel="icon"]').getAttribute('href'), '/logo.svg')
   await page.screenshot({ path: join(screenshots, 'gettok-central-login.png'), fullPage: true })
   await page.getByRole('button', { name: 'Sign in with Agent Teams TEST', exact: true }).click()
   await page.locator('#username').waitFor({ state: 'visible' })
@@ -411,6 +433,7 @@ try {
       browser: browser.version(),
       playwright: installed.version,
       renderedLogin: true,
+      productBranding: true,
       callbackWithoutCredentials: true,
       callbackReplayRejected: true,
       identityNetworkUnavailableDenied: true,

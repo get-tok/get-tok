@@ -644,9 +644,9 @@ func PaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentCon
 		// Combine the supplied plan name with the selected display-language label
 		// before configured affixes are applied.
 		if productName == "" {
-			productName = "TokenRouter Subscription " + plan.Name
+			productName = "GetTok Subscription " + plan.Name
 			if locale.Normalize(language) == "zh-Hans" {
-				productName = "TokenRouter 订阅 " + plan.Name
+				productName = "GetTok 订阅 " + plan.Name
 			}
 		}
 		return ApplyPaymentProductNameAffix(productName, cfg)
@@ -659,7 +659,7 @@ func PaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentCon
 	if HasPaymentProductNameAffix(cfg) {
 		return ApplyPaymentProductNameAffix(amountStr, cfg)
 	}
-	return "TokenRouter " + amountStr + " " + currency
+	return "GetTok " + amountStr + " " + currency
 }
 
 // HasPaymentProductNameAffix reports whether nonnil configuration has a

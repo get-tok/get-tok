@@ -79,7 +79,7 @@ func defaultConfig() Config {
 	// Passkeys are disabled by default; enabling requires a relying-party domain
 	// and trusted browser origins.
 	cfg.Auth.WebAuthn.Enabled = false
-	cfg.Auth.WebAuthn.RPDisplayName = "TokenRouter"
+	cfg.Auth.WebAuthn.RPDisplayName = "GetTok"
 	cfg.Auth.WebAuthn.RPID = ""
 	cfg.Auth.WebAuthn.RPOrigins = []string{}
 

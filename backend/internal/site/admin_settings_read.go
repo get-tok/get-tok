@@ -45,7 +45,7 @@ type AdminReadSettings struct {
 	// en here, while any nonempty stored spelling remains available to the editor.
 	DefaultLocale string `json:"default_locale"` // default display language
 	// SiteName is the legacy source branding name. An empty stored value uses
-	// TokenRouter, while localized edits remain separately available through SiteTexts.
+	// GetTok, while localized edits remain separately available through SiteTexts.
 	SiteName string // legacy branding name
 	// SiteSubtitle is the legacy source subtitle; an empty stored value uses
 	// the built-in subtitle independently of the editable grouped localization content.
@@ -78,7 +78,7 @@ func ReadAdminSettings(settings map[string]string) *AdminReadSettings {
 	result.LoginAgreementMode = NormalizeLoginAgreementMode(settings[SettingKeyLoginAgreementMode])
 	result.LoginAgreementUpdatedAt = loginAgreementUpdatedAt
 	result.LoginAgreementDocuments = loginAgreementDocuments
-	result.SiteName = settingvalues.StringOrDefault(settings, SettingKeySiteName, "TokenRouter")
+	result.SiteName = settingvalues.StringOrDefault(settings, SettingKeySiteName, "GetTok")
 	result.SiteLogo = settings[SettingKeySiteLogo]
 	result.SiteShareImage = settings[SettingKeySiteShareImage]
 	result.SiteSubtitle = settingvalues.StringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform")
