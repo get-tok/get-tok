@@ -8,10 +8,12 @@ import (
 )
 
 // ErrUsageEventNotAccepted indicates that the sink did not confirm acceptance of the exact event ID.
-var ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
-
-// ErrOutboxLeaseLost indicates that a newer worker lease superseded this item.
-var ErrOutboxLeaseLost = errors.New("sharedbilling: usage outbox lease was lost")
+var (
+	// ErrUsageEventNotAccepted indicates that the sink did not confirm acceptance of the exact event ID.
+	ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
+	// ErrOutboxLeaseLost indicates that a newer worker lease superseded this item.
+	ErrOutboxLeaseLost = errors.New("sharedbilling: usage outbox lease was lost")
+)
 
 // OutboxItem is a leased immutable usage event. Attempts is the number of
 // delivery attempts including the current lease.
