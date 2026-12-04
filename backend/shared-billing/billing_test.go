@@ -64,7 +64,7 @@ func TestUsageEventValidateRejectsUnsupportedSchemaVersion(t *testing.T) {
 func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 	base := func(eventID string) UsageEvent {
 		return UsageEvent{
-			SchemaVersion: UsageEventSchemaVersion,
+			SchemaVersion:      UsageEventSchemaVersion,
 			EventID:            eventID,
 			EventName:          "ai_tokens",
 			ExternalCustomerID: "customer-42",
@@ -96,7 +96,7 @@ func TestUsageEventValidateEnforcesEventIDStorageContract(t *testing.T) {
 
 func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testing.T) {
 	base := UsageEvent{
-		SchemaVersion: UsageEventSchemaVersion,
+		SchemaVersion:      UsageEventSchemaVersion,
 		EventID:            "evt-valid",
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-42",
