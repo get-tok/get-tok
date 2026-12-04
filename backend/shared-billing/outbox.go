@@ -18,9 +18,9 @@ var (
 // OutboxItem is a leased immutable usage event. Attempts is the number of
 // delivery attempts including the current lease.
 type OutboxItem struct {
-	ID        string
-	Event     UsageEvent
-	Attempts  int
+	ID       string
+	Event    UsageEvent
+	Attempts int
 	// CreatedAt is the database insertion time used to enforce provider replay horizons.
 	CreatedAt time.Time
 }
