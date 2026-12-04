@@ -615,3 +615,16 @@ func TestRecordPersistsProtocolConversionAndLeavesPassthroughNil(t *testing.T) {
 	require.Len(t, logs3.rows, 1)
 	require.Equal(t, input3.Result.ProtocolConversion, logs3.rows[0].ProtocolConversion)
 }
+
+// TestRecordCarriesOriginalUsageTimestampIntoSettlementCommand ensures the
+// transaction-bound shadow writer can reuse the completion's original timestamp
+// rather than substituting dispatcher or delivery time.
+func TestRecordCarriesOriginalUsageTimestampIntoSettlementCommand(t *testing.T) {
+	recorder, funds, logs, input, _ := recordFixture()
+	require.NoError(t, recorder.RecordAnthropic(t.Context(), input, nil))
+	require.Len(t, logs.rows, 1)
+	require.NotNil(t, funds.command)
+	require.False(t, logs.rows[0].CreatedAt.IsZero())
+	require.Equal(t, logs.rows[0].CreatedAt.UTC(), funds.command.UsageTimestamp)
+}
+
