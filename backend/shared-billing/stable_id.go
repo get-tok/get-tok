@@ -15,8 +15,10 @@ import (
 func StableUsageEventID(accountID, productID, requestID, eventName, resourceID string) (string, error) {
 	parts := []string{accountID, productID, requestID, eventName, resourceID}
 	for _, part := range parts {
-		if strings.TrimSpace(part) == "" {
-			return "", errors.New("sharedbilling: account, product, request, event name and resource IDs are required")
+		if strings.TrimSpace(part) == "" ||
+			part != strings.TrimSpace(part) ||
+			strings.ContainsRune(part, '\x00') {
+			return "", errors.New("sharedbilling: account, product, request, event name and resource IDs must be nonempty canonical identifiers")
 		}
 	}
 	h := sha256.New()
