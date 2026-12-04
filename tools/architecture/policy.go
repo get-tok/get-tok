@@ -108,6 +108,8 @@ func locate(filename string) location {
 		l.role = "pure"
 	case l.module == "cmd", l.module == "internal/app", l.module == "internal/setup":
 		l.role = "assembly"
+	case l.module == "shared-billing":
+		l.role = "sharedbilling"
 	case l.module == "ent", l.module == "migrations":
 		l.role = "schema"
 	case l.module == "internal/infra":
@@ -281,6 +283,13 @@ func rulesFor(filename, standardLibrary string) []*dependencyRule {
 		if within(l.dir, "internal/pkg/ipmatch") || within(l.dir, "internal/egress/urlpolicy") {
 			allowed = append(allowed, "net")
 		}
+		rules = append(rules, &dependencyRule{ShouldOnlyDependsOn: &dependencies{Standard: expressions(allowed, false)}})
+	}
+	if l.role == "sharedbilling" {
+		// The nested module is provider-neutral; only its HTTP adapter receives
+		// the narrowly declared net/http permissions in pureFileStandard.
+		allowed := strings.Fields(pureStandard)
+		allowed = append(allowed, strings.Fields(pureFileStandard[filename])...)
 		rules = append(rules, &dependencyRule{ShouldOnlyDependsOn: &dependencies{Standard: expressions(allowed, false)}})
 	}
 
