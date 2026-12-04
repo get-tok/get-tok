@@ -106,6 +106,9 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if claimed[0].Event.SchemaVersion != sharedbilling.UsageEventSchemaVersion {
 		t.Fatalf("schema version = %d, want %d", claimed[0].Event.SchemaVersion, sharedbilling.UsageEventSchemaVersion)
 	}
+	if claimed[0].CreatedAt.IsZero() {
+		t.Fatal("claimed outbox row did not include its creation timestamp")
+	}
 	if claimed[0].Event.ExternalCustomerID != first.ExternalCustomerID {
 		t.Fatalf("external customer ID = %q, want %q", claimed[0].Event.ExternalCustomerID, first.ExternalCustomerID)
 	}
