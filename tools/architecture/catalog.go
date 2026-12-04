@@ -436,8 +436,11 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/pkg/requestcontext/context_test.go":          "testing/synctest",
 		"internal/gateway/clientmeta/claude_validator_test.go": "net/http net/http/httptest os",
 		"internal/upstream/usagecontract/request.go":           "net/http",
-		"shared-billing/flexprice/client.go":                  "net net/http",
-		"shared-billing/flexprice/client_test.go":             "net/http net/http/httptest",
+		"shared-billing/billing.go":                            "time",
+		"shared-billing/flexprice/client.go":                  "encoding/json io net net/http net/url strconv time",
+		"shared-billing/flexprice/client_test.go":             "encoding/json net/http net/http/httptest time",
+		"shared-billing/flexprice/types.go":                   "time",
+		"shared-billing/stable_id.go":                         "crypto/sha256 encoding/base64",
 	}
 
 	ioFileExceptions = map[string]string{
