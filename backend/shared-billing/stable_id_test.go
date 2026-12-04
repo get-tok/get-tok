@@ -7,7 +7,7 @@ func TestStableUsageEventIDIsDeterministicAndScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := StableUsageEventID("account-a", "product-a", "request-1", "tokens")
+	retry, err := StableUsageEventID("account-a", "product-a", "request-1", "ai_tokens", "tokens")
 	if err != nil {
 		t.Fatal(err)
 	}
