@@ -1,5 +1,3 @@
-// Package flexprice implements the sharedbilling contracts using Flexprice's
-// documented public HTTP API. It never imports Flexprice internals or Paddle SDK types.
 package flexprice
 
 import (
