@@ -223,7 +223,7 @@ func TestIngestUsageRejectsOversizedPayloadBeforeNetworkCall(t *testing.T) {
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "customer-1",
 		Timestamp:          time.Now().UTC(),
-			Properties:         map[string]any{"dimension": strings.Repeat("x", 2<<20)},
+		Properties:         map[string]any{"dimension": strings.Repeat("x", 2<<20)},
 	})
 	if err == nil {
 		t.Fatal("expected oversized event to be rejected")
