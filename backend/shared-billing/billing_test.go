@@ -69,8 +69,8 @@ func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testin
 
 func TestCustomerRefValidationRejectsMalformedProviderIdentifiers(t *testing.T) {
 	tests := []struct {
-		name string
-		ref  CustomerRef
+		name  string
+		ref   CustomerRef
 		check func(CustomerRef) error
 	}{
 		{name: "external ID surrounding whitespace", ref: CustomerRef{ExternalID: " customer-1 "}, check: func(r CustomerRef) error { return r.ValidateExternalID() }},
