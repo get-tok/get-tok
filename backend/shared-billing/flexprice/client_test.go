@@ -171,3 +171,33 @@ func TestIngestUsageMarksServerFailureOutcomeUnknownAndDoesNotRetry(t *testing.T
 		t.Fatalf("client performed %d attempts, want exactly one", requests)
 	}
 }
+
+
+func TestClientDoesNotFollowRedirectWithAPIKey(t *testing.T) {
+	targetRequests := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetRequests++
+		if r.Header.Get("x-api-key") != "" {
+			t.Error("API key was forwarded to redirect target")
+		}
+	}))
+	defer target.Close()
+
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/v1/customers/wallets", http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+
+	client, err := NewClient(Config{BaseURL: source.URL + "/v1", APIKey: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.GetWalletBalances(context.Background(), sharedbilling.CustomerRef{WalletLookupKey: "lookup"}, 0)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("error = %#v, want HTTP 307 APIError", err)
+	}
+	if targetRequests != 0 {
+		t.Fatalf("redirect target received %d requests", targetRequests)
+	}
+}
