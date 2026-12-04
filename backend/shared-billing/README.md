@@ -44,15 +44,21 @@ The dispatcher:
 - marks confirmed 202 acceptance as delivered;
 - retries only classified transient or ambiguous provider failures, preserving the exact event ID;
 - moves permanent failures and exhausted retries to a held state;
-- can hold events older than a configured `MaxDeliveryAge` before replay. Set this below the provider's documented deduplication TTL; reconcile held rows rather than blindly replaying after that horizon;
+- can hold events older than a configured `MaxDeliveryAge` before replay. This is a local replay-hold policy, not proof of a provider idempotency guarantee. Configure it only after qualifying the exact provider version/deployment; reconcile held rows rather than blindly replaying beyond the approved horizon;
 - leaves rows recoverable after worker crashes or failed state updates by relying on lease expiry.
+
+### Flexprice replay boundary (audited source, not sandbox qualification)
+
+At the audited Flexprice source revision, POST /v1/events returns HTTP 202 after publishing to the event pipeline. This is publisher acceptance, not a durable per-event processing receipt.
+
+The default Redis deduplication TTL is 24 hours, but the default enablement differs: single-event meter usage has Redis deduplication disabled by default, while bulk meter usage enables it by default. The raw event and derived meter-usage ClickHouse tables use ReplacingMergeTree(ingested_at); invoice-creation billing uses FINAL, while analytics/other reads may not. Thus 24 hours is not a universal provider idempotency guarantee. Replay qualification must preserve the exact event ID and original timestamp and verify the actual deployment configuration, ClickHouse aggregation, entitlements and invoice result before selecting MaxDeliveryAge.
 
 The PostgreSQL adapter returns the immutable row creation timestamp to the dispatcher.
 This allows the host to enforce the provider's deduplication horizon even after
 a long worker outage. A zero `MaxDeliveryAge` disables this protection; a
 host using a provider with bounded deduplication must configure it explicitly.
 
-The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle.
+The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle. The current GetTok host has not yet inserted events through `InsertTx` from `SettlementStore.Apply`; the adapter and migration are qualified independently, not an end-to-end host transaction.
 
 ## Stable usage identity
 
