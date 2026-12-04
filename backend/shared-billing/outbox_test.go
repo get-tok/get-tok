@@ -171,6 +171,21 @@ func TestDispatcherHoldsInvalidEventsWithoutSending(t *testing.T) {
 	}
 }
 
+func TestDispatcherHoldsUnsupportedEventSchemaWithoutSending(t *testing.T) {
+	item := validOutboxItem("row-future-schema", 1)
+	item.Event.SchemaVersion = UsageEventSchemaVersion + 1
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{}
+	dispatcher := &Dispatcher{Store: store, Sink: sink}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || store.held[0] != item.ID || len(sink.events) != 0 {
+		t.Fatalf("unsupported schema was not held safely: held=%v sent=%d", store.held, len(sink.events))
+	}
+}
+
 func TestDispatcherReturnsStoreFailures(t *testing.T) {
 	store := &fakeOutboxStore{claimErr: errors.New("database unavailable")}
 	dispatcher := &Dispatcher{Store: store, Sink: &fakeUsageSink{}}
