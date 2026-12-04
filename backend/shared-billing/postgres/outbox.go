@@ -70,7 +70,7 @@ func (s *Store) InsertTx(ctx context.Context, tx *sql.Tx, event sharedbilling.Us
 		VALUES ($1, $2::jsonb, $3, 'pending', 0, NOW())
 		ON CONFLICT (event_id) DO NOTHING
 		RETURNING id
-	`, event.EventID, payload, fingerprint).Scan(&id)
+	`, event.EventID, string(payload), fingerprint).Scan(&id)
 	if err == nil {
 		return nil
 	}
