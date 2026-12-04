@@ -58,7 +58,7 @@ func TestUsageEventValidateRejectsMalformedEventAndCustomerIdentifiers(t *testin
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			event := base
+			event := base("evt-valid")
 			tt.mutate(&event)
 			if err := event.Validate(); err == nil {
 				t.Fatal("expected malformed identifier to be rejected")
