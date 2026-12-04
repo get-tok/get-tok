@@ -19,6 +19,8 @@ import (
 
 const maxResponseBytes = 4 << 20
 
+var _ sharedbilling.BillingClient = (*Client)(nil)
+
 // Config contains server-side Flexprice connection settings.
 type Config struct {
 	// BaseURL is the full API base, including /v1, with no trailing slash.
@@ -35,6 +37,39 @@ type Client struct {
 	environmentID string
 	httpClient    *http.Client
 }
+
+
+type APIError struct {
+	StatusCode     int
+	Retryable      bool
+	OutcomeUnknown bool
+}
+
+type RequestError struct {
+	Err            error
+	OutcomeUnknown bool
+}
+
+
+
+func (e *APIError) Error() string {
+	if e == nil {
+		return "flexprice: API error"
+	}
+	return fmt.Sprintf("flexprice: API returned HTTP %d", e.StatusCode)
+}
+
+// RequestError represents a transport failure. For POST /events, the request
+// may have reached Flexprice even when the response was lost.
+
+
+
+func (e *RequestError) Error() string {
+	return "flexprice: request failed"
+}
+func (e *RequestError) Unwrap() error { return e.Err }
+
+
 
 func NewClient(cfg Config) (*Client, error) {
 	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"))
@@ -67,33 +102,6 @@ func NewClient(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// APIError describes a non-successful Flexprice response. OutcomeUnknown is
-// true for event ingestion responses where the provider may already have
-// accepted the event; callers must retry only with the same EventID.
-type APIError struct {
-	StatusCode     int
-	Retryable      bool
-	OutcomeUnknown bool
-}
-
-func (e *APIError) Error() string {
-	if e == nil {
-		return "flexprice: API error"
-	}
-	return fmt.Sprintf("flexprice: API returned HTTP %d", e.StatusCode)
-}
-
-// RequestError represents a transport failure. For POST /events, the request
-// may have reached Flexprice even when the response was lost.
-type RequestError struct {
-	Err            error
-	OutcomeUnknown bool
-}
-
-func (e *RequestError) Error() string {
-	return "flexprice: request failed"
-}
-func (e *RequestError) Unwrap() error { return e.Err }
 
 // do performs one HTTP attempt. It intentionally does not retry: callers own
 // retry scheduling and stable event identity, especially for POST /events.
@@ -137,7 +145,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		return &RequestError{Err: err, OutcomeUnknown: unknown}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if readErr != nil {
@@ -271,5 +279,3 @@ func (c *Client) IngestUsage(ctx context.Context, event sharedbilling.UsageEvent
 	}
 	return &sharedbilling.IngestResult{EventID: event.EventID, Accepted: true}, nil
 }
-
-var _ sharedbilling.BillingClient = (*Client)(nil)
