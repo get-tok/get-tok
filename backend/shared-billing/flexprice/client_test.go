@@ -349,10 +349,10 @@ func TestIngestUsageTreatsMismatchedAcceptedEventIDAsUnknown(t *testing.T) {
 
 func TestIngestUsageClassifiesRateLimitAndPermanentClientFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		status       int
-		wantRetry    bool
-		wantUnknown  bool
+		name        string
+		status      int
+		wantRetry   bool
+		wantUnknown bool
 	}{
 		{name: "rate limited", status: http.StatusTooManyRequests, wantRetry: true},
 		{name: "permanent client error", status: http.StatusBadRequest},
