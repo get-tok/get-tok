@@ -1,0 +1,154 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/lib/pq"
+	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
+)
+
+func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("SHARED_BILLING_TEST_POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("SHARED_BILLING_TEST_POSTGRES_DSN is not configured")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(8)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS shared_billing_usage_outbox")
+		_ = db.Close()
+	})
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	migration, err := os.ReadFile("../../migrations/322_gettok_shared_billing_usage_outbox.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := strings.SplitN(string(migration), "-- +goose Down", 2)[0]
+	up = strings.TrimSpace(strings.TrimPrefix(up, "-- +goose Up"))
+	if _, err := db.ExecContext(ctx, up); err != nil {
+		t.Fatalf("apply shared billing outbox migration: %v", err)
+	}
+
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := integrationEvent("evt-postgres-first")
+	insertEventTx(t, ctx, db, store, first)
+
+	// A replay with the exact immutable body is idempotent; a conflicting body
+	// for the same event ID is rejected without changing the original payload.
+	insertEventTx(t, ctx, db, store, first)
+	conflict := first
+	conflict.Properties = map[string]any{"input_tokens": 999}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertTx(ctx, tx, conflict); !errors.Is(err, ErrPayloadConflict) {
+		_ = tx.Rollback()
+		t.Fatalf("conflicting replay error = %v, want ErrPayloadConflict", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	claimed, err := store.Claim(ctx, 10, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 1 || claimed[0].Event.EventID != first.EventID || claimed[0].Attempts != 1 {
+		t.Fatalf("unexpected first claim: %+v", claimed)
+	}
+	if err := store.MarkDelivered(ctx, claimed[0]); err != nil {
+		t.Fatalf("mark delivered: %v", err)
+	}
+
+	second := integrationEvent("evt-postgres-lease")
+	insertEventTx(t, ctx, db, store, second)
+	oldLease, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldLease) != 1 || oldLease[0].Event.EventID != second.EventID {
+		t.Fatalf("unexpected second claim: %+v", oldLease)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE shared_billing_usage_outbox SET lease_until = NOW() - INTERVAL '1 second' WHERE event_id = $1", second.EventID); err != nil {
+		t.Fatal(err)
+	}
+	newLease, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(newLease) != 1 || newLease[0].Attempts != oldLease[0].Attempts+1 {
+		t.Fatalf("expired lease was not reclaimed with a new fence: old=%+v new=%+v", oldLease, newLease)
+	}
+	if err := store.MarkDelivered(ctx, oldLease[0]); !errors.Is(err, sharedbilling.ErrOutboxLeaseLost) {
+		t.Fatalf("stale worker update = %v, want ErrOutboxLeaseLost", err)
+	}
+	if err := store.ScheduleRetry(ctx, newLease[0], 0, "retry after lease recovery"); err != nil {
+		t.Fatalf("schedule retry: %v", err)
+	}
+	retryLease, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(retryLease) != 1 || retryLease[0].Attempts != newLease[0].Attempts+1 {
+		t.Fatalf("retry row was not reclaimed: %+v", retryLease)
+	}
+	if err := store.MarkHeld(ctx, retryLease[0], "integration test complete"); err != nil {
+		t.Fatalf("mark held: %v", err)
+	}
+
+	var delivered, held int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FILTER (WHERE status = 'delivered'), COUNT(*) FILTER (WHERE status = 'held') FROM shared_billing_usage_outbox").Scan(&delivered, &held); err != nil {
+		t.Fatal(err)
+	}
+	if delivered != 1 || held != 1 {
+		t.Fatalf("final states delivered=%d held=%d, want 1 each", delivered, held)
+	}
+}
+
+func insertEventTx(t *testing.T, ctx context.Context, db *sql.DB, store *Store, event sharedbilling.UsageEvent) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertTx(ctx, tx, event); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func integrationEvent(id string) sharedbilling.UsageEvent {
+	return sharedbilling.UsageEvent{
+		EventID:            id,
+		EventName:          "ai_tokens",
+		ExternalCustomerID: "billing-user-42",
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		Source:             "integration-test",
+		Properties:         map[string]any{"input_tokens": 10, "output_tokens": 5},
+	}
+}
