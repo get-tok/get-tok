@@ -101,6 +101,20 @@ func (e *RequestError) Error() string {
 
 func (e *RequestError) Unwrap() error { return e.Err }
 
+func (e *APIError) DeliveryDisposition() (retryable bool, outcomeUnknown bool) {
+	if e == nil {
+		return false, false
+	}
+	return e.Retryable, e.OutcomeUnknown
+}
+
+func (e *RequestError) DeliveryDisposition() (retryable bool, outcomeUnknown bool) {
+	if e == nil {
+		return false, false
+	}
+	return e.OutcomeUnknown, e.OutcomeUnknown
+}
+
 // do performs one HTTP attempt. It intentionally does not retry: callers own
 // retry scheduling and stable event identity, especially for POST /events.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, out any, mutationMayHaveBeenAccepted bool, extraHeaders http.Header) error {
