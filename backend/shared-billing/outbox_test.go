@@ -24,6 +24,27 @@ type retryCall struct {
 	reason string
 }
 
+type fakeUsageSink struct {
+	result *IngestResult
+	err    error
+	events []UsageEvent
+}
+
+func (s *fakeUsageSink) IngestUsage(_ context.Context, event UsageEvent) (*IngestResult, error) {
+	s.events = append(s.events, event)
+	return s.result, s.err
+}
+
+type fakeDeliveryError struct {
+	retryable bool
+	unknown   bool
+}
+
+func (e fakeDeliveryError) Error() string { return "fake delivery error" }
+func (e fakeDeliveryError) DeliveryDisposition() (bool, bool) {
+	return e.retryable, e.unknown
+}
+
 func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duration) ([]OutboxItem, error) {
 	s.claimLimit = limit
 	s.lease = lease
@@ -52,27 +73,6 @@ func (s *fakeOutboxStore) MarkHeld(_ context.Context, item OutboxItem, _ string)
 	}
 	s.held = append(s.held, item.ID)
 	return nil
-}
-
-type fakeUsageSink struct {
-	result *IngestResult
-	err    error
-	events []UsageEvent
-}
-
-func (s *fakeUsageSink) IngestUsage(_ context.Context, event UsageEvent) (*IngestResult, error) {
-	s.events = append(s.events, event)
-	return s.result, s.err
-}
-
-type fakeDeliveryError struct {
-	retryable bool
-	unknown   bool
-}
-
-func (e fakeDeliveryError) Error() string { return "fake delivery error" }
-func (e fakeDeliveryError) DeliveryDisposition() (bool, bool) {
-	return e.retryable, e.unknown
 }
 
 func validOutboxItem(id string, attempts int) OutboxItem {
