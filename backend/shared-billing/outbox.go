@@ -1,0 +1,139 @@
+package sharedbilling
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+var ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
+
+// OutboxItem is a leased immutable usage event. Attempts is the number of
+// delivery attempts including the current lease.
+type OutboxItem struct {
+	ID       string
+	Event    UsageEvent
+	Attempts int
+}
+
+// OutboxStore is implemented by the product's durable database layer.
+// Claim must atomically lease eligible rows so concurrent workers cannot own
+// the same row at once. Expired leases must become eligible again.
+type OutboxStore interface {
+	Claim(context.Context, int, time.Duration) ([]OutboxItem, error)
+	MarkDelivered(context.Context, string) error
+	ScheduleRetry(context.Context, string, time.Duration, string) error
+	MarkHeld(context.Context, string, string) error
+}
+
+// ClassifiedDeliveryError lets a provider adapter communicate whether an
+// error is retryable and whether the provider may already have accepted it.
+type ClassifiedDeliveryError interface {
+	error
+	DeliveryDisposition() (retryable bool, outcomeUnknown bool)
+}
+
+// DispatcherConfig controls bounded outbox delivery.
+type DispatcherConfig struct {
+	BatchSize      int
+	LeaseDuration  time.Duration
+	MaxAttempts    int
+	InitialBackoff time.Duration
+	MaxBackoff     time.Duration
+}
+
+// Dispatcher delivers outbox items at least once. It never creates a new
+// event identity and never retries inside the provider HTTP client.
+type Dispatcher struct {
+	Store  OutboxStore
+	Sink   UsageSink
+	Config DispatcherConfig
+}
+
+func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
+	if d == nil || d.Store == nil || d.Sink == nil {
+		return 0, errors.New("sharedbilling: dispatcher requires an outbox store and usage sink")
+	}
+	cfg := d.Config
+	if cfg.BatchSize <= 0 {
+		cfg.BatchSize = 50
+	}
+	if cfg.LeaseDuration <= 0 {
+		cfg.LeaseDuration = 30 * time.Second
+	}
+	if cfg.MaxAttempts <= 0 {
+		cfg.MaxAttempts = 10
+	}
+	if cfg.InitialBackoff <= 0 {
+		cfg.InitialBackoff = time.Second
+	}
+	if cfg.MaxBackoff <= 0 {
+		cfg.MaxBackoff = 5 * time.Minute
+	}
+
+	items, err := d.Store.Claim(ctx, cfg.BatchSize, cfg.LeaseDuration)
+	if err != nil {
+		return 0, fmt.Errorf("sharedbilling: claim usage outbox: %w", err)
+	}
+	processed := 0
+	var failures []error
+	for _, item := range items {
+		processed++
+		if err := item.Event.Validate(); err != nil {
+			if holdErr := d.Store.MarkHeld(ctx, item.ID, err.Error()); holdErr != nil {
+				failures = append(failures, fmt.Errorf("hold invalid usage event %s: %w", item.ID, holdErr))
+			}
+			continue
+		}
+
+		result, deliveryErr := d.Sink.IngestUsage(ctx, item.Event)
+		if deliveryErr == nil {
+			if result == nil || !result.Accepted || result.EventID != item.Event.EventID {
+				deliveryErr = ErrUsageEventNotAccepted
+			} else {
+				if err := d.Store.MarkDelivered(ctx, item.ID); err != nil {
+					failures = append(failures, fmt.Errorf("mark usage event %s delivered: %w", item.ID, err))
+				}
+				continue
+			}
+		}
+
+		var classified ClassifiedDeliveryError
+		retryable, outcomeUnknown := false, false
+		if errors.As(deliveryErr, &classified) {
+			retryable, outcomeUnknown = classified.DeliveryDisposition()
+		}
+		if (retryable || outcomeUnknown) && item.Attempts < cfg.MaxAttempts {
+			delay := retryDelay(cfg.InitialBackoff, cfg.MaxBackoff, item.Attempts)
+			if err := d.Store.ScheduleRetry(ctx, item.ID, delay, deliveryErr.Error()); err != nil {
+				failures = append(failures, fmt.Errorf("schedule usage event %s retry: %w", item.ID, err))
+			}
+			continue
+		}
+		if err := d.Store.MarkHeld(ctx, item.ID, deliveryErr.Error()); err != nil {
+			failures = append(failures, fmt.Errorf("hold usage event %s: %w", item.ID, err))
+		}
+	}
+	return processed, errors.Join(failures...)
+}
+
+func retryDelay(initial, maximum time.Duration, attempts int) time.Duration {
+	if attempts <= 1 {
+		if initial > maximum {
+			return maximum
+		}
+		return initial
+	}
+	delay := initial
+	for i := 1; i < attempts; i++ {
+		if delay >= maximum/2 {
+			return maximum
+		}
+		delay *= 2
+	}
+	if delay > maximum {
+		return maximum
+	}
+	return delay
+}
