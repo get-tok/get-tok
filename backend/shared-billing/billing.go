@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-const maxUsageEventIDLength = 128
+const (
+	maxUsageEventIDLength = 128
+	UsageEventSchemaVersion = 1
+)
 
 var (
 	ErrInvalidCustomerRef = errors.New("sharedbilling: invalid customer reference")
@@ -65,12 +68,13 @@ type EntitlementsSnapshot struct {
 
 // UsageEvent is an immutable commercial usage fact delivered at least once.
 type UsageEvent struct {
-	EventID            string
-	EventName          string
-	ExternalCustomerID string
-	Timestamp          time.Time
-	Source             string
-	Properties         map[string]any
+	SchemaVersion      int            `json:"schema_version"`
+	EventID            string         `json:"event_id"`
+	EventName          string         `json:"event_name"`
+	ExternalCustomerID string         `json:"external_customer_id"`
+	Timestamp          time.Time      `json:"timestamp"`
+	Source             string         `json:"source,omitempty"`
+	Properties         map[string]any `json:"properties,omitempty"`
 }
 
 // IngestResult confirms provider acceptance, not downstream aggregation or invoicing.
@@ -100,7 +104,8 @@ type BillingClient interface {
 // Validate checks only the provider-neutral event envelope. Product-specific
 // property schemas are owned by the configured meter contract, not this package.
 func (e UsageEvent) Validate() error {
-	if strings.TrimSpace(e.EventID) == "" ||
+	if e.SchemaVersion != UsageEventSchemaVersion ||
+		strings.TrimSpace(e.EventID) == "" ||
 		e.EventID != strings.TrimSpace(e.EventID) ||
 		len(e.EventID) > maxUsageEventIDLength ||
 		strings.ContainsRune(e.EventID, '\x00') ||
