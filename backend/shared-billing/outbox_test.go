@@ -61,6 +61,7 @@ func (s *fakeOutboxStore) MarkDelivered(_ context.Context, item OutboxItem) erro
 	s.delivered = append(s.delivered, item.ID)
 	return nil
 }
+
 func (s *fakeOutboxStore) ScheduleRetry(_ context.Context, item OutboxItem, delay time.Duration, reason string) error {
 	if s.updateErr != nil {
 		return s.updateErr
@@ -68,6 +69,7 @@ func (s *fakeOutboxStore) ScheduleRetry(_ context.Context, item OutboxItem, dela
 	s.retries = append(s.retries, retryCall{id: item.ID, delay: delay, reason: reason})
 	return nil
 }
+
 func (s *fakeOutboxStore) MarkHeld(_ context.Context, item OutboxItem, _ string) error {
 	if s.updateErr != nil {
 		return s.updateErr
