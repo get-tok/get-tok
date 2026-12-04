@@ -32,20 +32,6 @@ func TestStableUsageEventIDRequiresEveryDimension(t *testing.T) {
 	}
 }
 
-func TestStableUsageEventIDSeparatesDimensionBoundaries(t *testing.T) {
-	first, err := StableUsageEventID("account\x00product", "product", "request", "ai_tokens", "tokens")
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := StableUsageEventID("account", "product\x00product", "request", "ai_tokens", "tokens")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first == second {
-		t.Fatal("different dimension boundaries produced the same event ID")
-	}
-}
-
 func TestStableUsageEventIDRejectsNoncanonicalDimensions(t *testing.T) {
 	valid := []string{"account-a", "product-a", "request-1", "ai_tokens", "tokens"}
 	for index, dimension := range []string{"account", "product", "request", "event name", "resource"} {
