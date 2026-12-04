@@ -5,6 +5,7 @@ package sharedbilling
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -99,7 +100,7 @@ type BillingClient interface {
 // Validate checks only the provider-neutral event envelope. Product-specific
 // property schemas are owned by the configured meter contract, not this package.
 func (e UsageEvent) Validate() error {
-	if e.EventID == "" || e.EventName == "" || e.ExternalCustomerID == "" || e.Timestamp.IsZero() {
+	if strings.TrimSpace(e.EventID) == "" || strings.TrimSpace(e.EventName) == "" || strings.TrimSpace(e.ExternalCustomerID) == "" || e.Timestamp.IsZero() {
 		return ErrInvalidUsageEvent
 	}
 	return nil
@@ -107,7 +108,7 @@ func (e UsageEvent) Validate() error {
 
 // ValidateExternalID checks the server-resolved external customer mapping.
 func (r CustomerRef) ValidateExternalID() error {
-	if r.ExternalID == "" {
+	if strings.TrimSpace(r.ExternalID) == "" {
 		return ErrInvalidCustomerRef
 	}
 	return nil
@@ -115,7 +116,7 @@ func (r CustomerRef) ValidateExternalID() error {
 
 // ValidateWalletLookupKey checks the server-resolved wallet lookup mapping.
 func (r CustomerRef) ValidateWalletLookupKey() error {
-	if r.WalletLookupKey == "" {
+	if strings.TrimSpace(r.WalletLookupKey) == "" {
 		return ErrInvalidCustomerRef
 	}
 	return nil
