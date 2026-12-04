@@ -52,6 +52,9 @@ func (s *Store) InsertTx(ctx context.Context, tx *sql.Tx, event sharedbilling.Us
 	if err := event.Validate(); err != nil {
 		return err
 	}
+	// Normalize the durable event timestamp so equivalent instants serialized
+	// from different worker time zones retain the same immutable fingerprint.
+	event.Timestamp = event.Timestamp.UTC()
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("sharedbilling postgres: encode usage event: %w", err)
