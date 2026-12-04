@@ -32,25 +32,25 @@ func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duratio
 	}
 	return s.items, nil
 }
-func (s *fakeOutboxStore) MarkDelivered(_ context.Context, id string) error {
+func (s *fakeOutboxStore) MarkDelivered(_ context.Context, item OutboxItem) error {
 	if s.updateErr != nil {
 		return s.updateErr
 	}
-	s.delivered = append(s.delivered, id)
+	s.delivered = append(s.delivered, item.ID)
 	return nil
 }
-func (s *fakeOutboxStore) ScheduleRetry(_ context.Context, id string, delay time.Duration, reason string) error {
+func (s *fakeOutboxStore) ScheduleRetry(_ context.Context, item OutboxItem, delay time.Duration, reason string) error {
 	if s.updateErr != nil {
 		return s.updateErr
 	}
-	s.retries = append(s.retries, retryCall{id: id, delay: delay, reason: reason})
+	s.retries = append(s.retries, retryCall{id: item.ID, delay: delay, reason: reason})
 	return nil
 }
-func (s *fakeOutboxStore) MarkHeld(_ context.Context, id, _ string) error {
+func (s *fakeOutboxStore) MarkHeld(_ context.Context, item OutboxItem, _ string) error {
 	if s.updateErr != nil {
 		return s.updateErr
 	}
-	s.held = append(s.held, id)
+	s.held = append(s.held, item.ID)
 	return nil
 }
 
