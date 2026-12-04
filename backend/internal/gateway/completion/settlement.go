@@ -113,7 +113,6 @@ func BuildCommand(requestID string, usageLog *UsageLog, p *usageBillingParams) *
 		cmd.GroupID = &groupID
 	}
 	if usageLog != nil {
-		cmd.UsageTimestamp = usageLog.CreatedAt.UTC()
 		cmd.Model = usageLog.Model
 		cmd.BillingType = usageLog.BillingType
 		cmd.InputTokens = usageLog.InputTokens
