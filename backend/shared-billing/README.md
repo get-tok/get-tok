@@ -58,7 +58,7 @@ This allows the host to enforce the provider's deduplication horizon even after
 a long worker outage. A zero `MaxDeliveryAge` disables this protection; a
 host using a provider with bounded deduplication must configure it explicitly.
 
-The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle. The current GetTok host has not yet inserted events through `InsertTx` from `SettlementStore.Apply`; the adapter and migration are qualified independently, not an end-to-end host transaction.
+The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle. The GetTok settlement store now exposes the optional `NewSettlementStoreWithSharedBillingUsageOutbox` transaction-bound callback seam, but the application composition does not configure it: no authoritative Commerce billing-account mapping is present in the host yet. Therefore no live completion currently inserts or delivers a shared-billing event; the adapter and migration are qualified independently, not an end-to-end host transaction.
 
 ## Stable usage identity
 
