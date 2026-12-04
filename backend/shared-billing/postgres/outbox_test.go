@@ -145,7 +145,7 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	mock.ExpectQuery(regexp.QuoteMeta("WITH candidates AS")).
-		WithArgs(10, int64(time.Second.Microseconds())).
+		WithArgs(int64(10), int64(time.Second.Microseconds())).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "event_id", "payload", "attempts"}).
 			AddRow(int64(42), event.EventID, payload, 3))
 
@@ -174,7 +174,7 @@ func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
 	item := sharedbilling.OutboxItem{ID: "42", Attempts: 2}
 
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
-		WithArgs(int64(42), 2).
+		WithArgs(int64(42), int64(2)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	if err := store.MarkDelivered(context.Background(), item); !errors.Is(err, sharedbilling.ErrOutboxLeaseLost) {
 		t.Fatalf("MarkDelivered error = %v, want ErrOutboxLeaseLost", err)
@@ -200,14 +200,14 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 	delay := 3 * time.Second
 
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
-		WithArgs(int64(42), 4, delay.Microseconds(), reason).
+		WithArgs(int64(42), int64(4), delay.Microseconds(), reason).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := store.ScheduleRetry(context.Background(), item, delay, reason); err != nil {
 		t.Fatal(err)
 	}
 
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
-		WithArgs(int64(42), 4, reason).
+		WithArgs(int64(42), int64(4), reason).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := store.MarkHeld(context.Background(), item, reason); err != nil {
 		t.Fatal(err)
