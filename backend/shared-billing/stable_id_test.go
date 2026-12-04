@@ -45,3 +45,23 @@ func TestStableUsageEventIDSeparatesDimensionBoundaries(t *testing.T) {
 		t.Fatal("different dimension boundaries produced the same event ID")
 	}
 }
+
+func TestStableUsageEventIDRejectsNoncanonicalDimensions(t *testing.T) {
+	valid := []string{"account-a", "product-a", "request-1", "ai_tokens", "tokens"}
+	for index, dimension := range []string{"account", "product", "request", "event name", "resource"} {
+		t.Run(dimension+" whitespace", func(t *testing.T) {
+			parts := append([]string(nil), valid...)
+			parts[index] = " " + parts[index]
+			if _, err := StableUsageEventID(parts[0], parts[1], parts[2], parts[3], parts[4]); err == nil {
+				t.Fatal("expected surrounding whitespace to be rejected")
+			}
+		})
+		t.Run(dimension+" NUL", func(t *testing.T) {
+			parts := append([]string(nil), valid...)
+			parts[index] += "\x00suffix"
+			if _, err := StableUsageEventID(parts[0], parts[1], parts[2], parts[3], parts[4]); err == nil {
+				t.Fatal("expected NUL byte to be rejected")
+			}
+		})
+	}
+}
