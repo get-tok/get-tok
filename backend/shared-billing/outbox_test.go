@@ -53,6 +53,7 @@ func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duratio
 	}
 	return s.items, nil
 }
+
 func (s *fakeOutboxStore) MarkDelivered(_ context.Context, item OutboxItem) error {
 	if s.updateErr != nil {
 		return s.updateErr
@@ -179,8 +180,8 @@ func TestDispatcherHoldsLeaseClaimedBeyondMaxAttemptsWithoutSending(t *testing.T
 	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-1", 11)}}
 	sink := &fakeUsageSink{}
 	dispatcher := &Dispatcher{
-		Store: store,
-		Sink:  sink,
+		Store:  store,
+		Sink:   sink,
 		Config: DispatcherConfig{MaxAttempts: 10},
 	}
 
@@ -195,4 +196,3 @@ func TestDispatcherHoldsLeaseClaimedBeyondMaxAttemptsWithoutSending(t *testing.T
 		t.Fatalf("exhausted lease was not held: %v", store.held)
 	}
 }
-
