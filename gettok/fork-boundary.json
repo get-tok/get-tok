@@ -150,6 +150,7 @@
     "backend/migrations/322_gettok_shared_billing_usage_outbox.sql": "A",
     "backend/migrations/product_brand_integration_test.go": "M",
     "backend/shared-billing/billing.go": "A",
+    "backend/shared-billing/billing_test.go": "A",
     "backend/shared-billing/doc.go": "A",
     "backend/shared-billing/flexprice/client_test.go": "A",
     "backend/shared-billing/flexprice/client.go": "A",
