@@ -60,14 +60,14 @@ func (s *Store) InsertTx(ctx context.Context, tx *sql.Tx, event sharedbilling.Us
 	fingerprint := hex.EncodeToString(sum[:])
 
 	var id int64
-	err = tx.QueryRowContext(ctx, \`
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO shared_billing_usage_outbox (
 			event_id, payload, payload_fingerprint, status, attempts, next_attempt_at
 		)
 		VALUES ($1, $2::jsonb, $3, 'pending', 0, NOW())
 		ON CONFLICT (event_id) DO NOTHING
 		RETURNING id
-	\`, event.EventID, payload, fingerprint).Scan(&id)
+	`, event.EventID, payload, fingerprint).Scan(&id)
 	if err == nil {
 		return nil
 	}
@@ -76,11 +76,11 @@ func (s *Store) InsertTx(ctx context.Context, tx *sql.Tx, event sharedbilling.Us
 	}
 
 	var existingFingerprint string
-	if err := tx.QueryRowContext(ctx, \`
+	if err := tx.QueryRowContext(ctx, `
 		SELECT payload_fingerprint
 		FROM shared_billing_usage_outbox
 		WHERE event_id = $1
-	\`, event.EventID).Scan(&existingFingerprint); err != nil {
+	`, event.EventID).Scan(&existingFingerprint); err != nil {
 		return fmt.Errorf("sharedbilling postgres: read existing usage outbox event: %w", err)
 	}
 	if existingFingerprint != fingerprint {
@@ -110,7 +110,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 		leaseMicros = 1
 	}
 
-	rows, err := s.db.QueryContext(ctx, \`
+	rows, err := s.db.QueryContext(ctx, `
 		WITH candidates AS (
 			SELECT id
 			FROM shared_billing_usage_outbox
@@ -134,7 +134,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 		FROM candidates
 		WHERE outbox.id = candidates.id
 		RETURNING outbox.id, outbox.payload, outbox.attempts
-	\`, limit, leaseMicros)
+	`, limit, leaseMicros)
 	if err != nil {
 		return nil, fmt.Errorf("sharedbilling postgres: claim usage outbox: %w", err)
 	}
@@ -167,12 +167,12 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 
 // MarkDelivered acknowledges only the exact lease attempt returned by Claim.
 func (s *Store) MarkDelivered(ctx context.Context, item sharedbilling.OutboxItem) error {
-	return s.updateLease(ctx, item, \`
+	return s.updateLease(ctx, item, `
 		UPDATE shared_billing_usage_outbox
 		SET status = 'delivered', delivered_at = NOW(), lease_until = NULL,
 		    last_error = NULL, updated_at = NOW()
 		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
-	\`, nil)
+	`, nil)
 }
 
 // ScheduleRetry releases the exact lease and schedules a bounded retry.
@@ -180,22 +180,22 @@ func (s *Store) ScheduleRetry(ctx context.Context, item sharedbilling.OutboxItem
 	if delay < 0 {
 		return errors.New("sharedbilling postgres: retry delay cannot be negative")
 	}
-	return s.updateLease(ctx, item, \`
+	return s.updateLease(ctx, item, `
 		UPDATE shared_billing_usage_outbox
 		SET status = 'retry',
 		    next_attempt_at = NOW() + ($3 * INTERVAL '1 microsecond'),
 		    lease_until = NULL, last_error = $4, updated_at = NOW()
 		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
-	\`, []any{delay.Microseconds(), truncateReason(reason)})
+	`, []any{delay.Microseconds(), truncateReason(reason)})
 }
 
 // MarkHeld moves a permanent or exhausted event out of automatic delivery.
 func (s *Store) MarkHeld(ctx context.Context, item sharedbilling.OutboxItem, reason string) error {
-	return s.updateLease(ctx, item, \`
+	return s.updateLease(ctx, item, `
 		UPDATE shared_billing_usage_outbox
 		SET status = 'held', lease_until = NULL, last_error = $3, updated_at = NOW()
 		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
-	\`, []any{truncateReason(reason)})
+	`, []any{truncateReason(reason)})
 }
 
 func (s *Store) updateLease(ctx context.Context, item sharedbilling.OutboxItem, query string, extra []any) error {
