@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const maxUsageEventIDLength = 128
+
 var (
 	ErrInvalidCustomerRef = errors.New("sharedbilling: invalid customer reference")
 	ErrInvalidUsageEvent  = errors.New("sharedbilling: invalid usage event")
@@ -98,7 +100,7 @@ type BillingClient interface {
 // Validate checks only the provider-neutral event envelope. Product-specific
 // property schemas are owned by the configured meter contract, not this package.
 func (e UsageEvent) Validate() error {
-	if strings.TrimSpace(e.EventID) == "" || strings.TrimSpace(e.EventName) == "" || strings.TrimSpace(e.ExternalCustomerID) == "" || e.Timestamp.IsZero() {
+	if strings.TrimSpace(e.EventID) == "" || len(e.EventID) > maxUsageEventIDLength || strings.ContainsRune(e.EventID, '\\x00') || strings.TrimSpace(e.EventName) == "" || strings.TrimSpace(e.ExternalCustomerID) == "" || e.Timestamp.IsZero() {
 		return ErrInvalidUsageEvent
 	}
 	return nil
