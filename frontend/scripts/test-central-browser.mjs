@@ -133,6 +133,7 @@ try {
   const frontendCallbacks = [] // Actual document destinations observed before SPA cleanup.
   let callbackRequests = 0 // Main-frame backend callback count, without URL output.
   let legacyRefreshRequests = 0 // Browser fallback attempts during network refusal.
+  let homeStatsRequests = 0 // Requests made while landing page counters are disabled.
   page.on('request', (value) => {
     const destination = new URL(value.url())
     if (destination.origin !== origin) return
@@ -144,6 +145,7 @@ try {
       callbackRequests += 1
     }
     if (destination.pathname === '/api/v1/auth/refresh') legacyRefreshRequests += 1
+    if (destination.pathname === '/api/v1/marketplace/stats') homeStatsRequests += 1
   })
   page.on('pageerror', () => {
     pageErrors.push('page-error')
@@ -171,6 +173,76 @@ try {
   const mark = await context.request.get(`${origin}/logo.svg`)
   assert.equal(mark.status(), 200)
   assert.ok((await mark.text()).includes('<title id="title">GetTok</title>'))
+  // The temporary counter switch removes the entire strip without requesting
+  // its aggregate endpoint. Keep the normal marketplace and hero visible.
+  for (const label of [
+    'Today Total Tokens',
+    'Historical Total Tokens',
+    'Registered Users',
+    'Supported Models',
+    'Stats are temporarily unavailable',
+  ]) {
+    assert.equal(await page.getByText(label, { exact: true }).count(), 0)
+  }
+  assert.equal(homeStatsRequests, 0)
+
+  // The actual decorative hero stays behind interactive content in both
+  // themes. The canvas may use WebGL2 or the CSS fallback on CI hardware.
+  phase = 'hero-light-tunnel'
+  const backdrop = page.getByTestId('home-hero-backdrop')
+  await backdrop.locator('canvas').waitFor({ state: 'visible' })
+  assert.equal(await backdrop.getAttribute('aria-hidden'), 'true')
+  assert.equal(
+    await backdrop.evaluate((element) => getComputedStyle(element).pointerEvents),
+    'none',
+  )
+  const initialPalette = await backdrop.getAttribute('data-palette')
+  assert.ok(initialPalette === 'light' || initialPalette === 'dark')
+  const otherPalette = initialPalette === 'light' ? 'dark' : 'light'
+  await page.getByTestId('theme-toggle').click()
+  await page
+    .locator(`[data-testid="home-hero-backdrop"][data-palette="${otherPalette}"]`)
+    .waitFor({ state: 'visible' })
+  await page.getByTestId('theme-toggle').click()
+  await page
+    .locator(`[data-testid="home-hero-backdrop"][data-palette="${initialPalette}"]`)
+    .waitFor({ state: 'visible' })
+  await page.locator('main a[href="/login"]').first().click({ trial: true })
+
+  // Compare real layout geometry rather than class names: the background must
+  // cover the viewport width, overscan both vertical edges of the hero, and
+  // leave the document free of horizontal overflow at each tested viewport.
+  const verifyFullBleed = async () => {
+    const geometry = await backdrop.evaluate((element) => {
+      const bounds = element.getBoundingClientRect()
+      const hero = element.closest('section').getBoundingClientRect()
+      return {
+        left: bounds.left,
+        right: bounds.right,
+        documentTop: bounds.top + window.scrollY,
+        bottomOverscan: bounds.bottom - hero.bottom,
+        viewportWidth: document.documentElement.clientWidth,
+        documentWidth: document.documentElement.scrollWidth,
+      }
+    })
+    assert.ok(Math.abs(geometry.left) <= 1, 'Hero backdrop must reach the left viewport edge')
+    assert.ok(
+      Math.abs(geometry.right - geometry.viewportWidth) <= 1,
+      'Hero backdrop must reach the right viewport edge',
+    )
+    assert.ok(geometry.documentTop < 0, 'Hero backdrop must extend above the viewport top')
+    assert.ok(geometry.bottomOverscan >= 64, 'Hero backdrop must extend below the hero content')
+    assert.ok(geometry.documentWidth <= geometry.viewportWidth, 'No horizontal page overflow')
+  }
+
+  await verifyFullBleed()
+  const originalViewport = page.viewportSize()
+  assert.ok(originalViewport)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await backdrop.locator('canvas').waitFor({ state: 'visible' })
+  await verifyFullBleed()
+  await page.locator('main h1').waitFor({ state: 'visible' })
+  await page.setViewportSize(originalViewport)
   await page.screenshot({ path: join(screenshots, 'gettok-home-branding.png'), fullPage: true })
 
   phase = 'rendered-login'
@@ -434,6 +506,8 @@ try {
       playwright: installed.version,
       renderedLogin: true,
       productBranding: true,
+      homeCountersHidden: true,
+      heroLightTunnel: true,
       callbackWithoutCredentials: true,
       callbackReplayRejected: true,
       identityNetworkUnavailableDenied: true,

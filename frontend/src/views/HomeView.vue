@@ -26,19 +26,27 @@
 
     <main
       v-content-reveal="motionRoute?.path"
-      class="relative z-10 flex-1 px-6 pb-16 pt-16 md:px-8 md:pb-20"
+      class="relative z-10 flex-1 px-6 pb-16 md:px-8 md:pb-20"
     >
-      <section class="mx-auto max-w-5xl text-center">
+      <!-- Cancel the main gutters only for the hero; retain the content padding and let the backdrop extend beyond it. -->
+      <section
+        class="relative isolate -mx-6 px-6 pb-14 pt-20 text-center md:-mx-8 md:px-8 md:pb-16 md:pt-24"
+      >
+        <HomeHeroBackdrop />
         <h1
-          class="mx-auto max-w-4xl text-4xl font-bold leading-[1.05] tracking-tight text-gray-950 dark:text-white sm:text-5xl md:text-6xl lg:text-7xl"
+          class="relative z-10 mx-auto max-w-4xl text-4xl font-bold leading-[1.05] tracking-tight text-gray-950 dark:text-white sm:text-5xl md:text-6xl lg:text-7xl"
         >
           {{ homeHeroTitle }}
         </h1>
-        <p class="mx-auto mt-6 max-w-2xl text-lg leading-8 text-gray-600 dark:text-dark-300">
+        <p
+          class="relative z-10 mx-auto mt-6 max-w-2xl text-lg leading-8 text-gray-600 dark:text-dark-300"
+        >
           {{ homeHeroSubtitle }}
         </p>
 
-        <div class="mt-8 grid grid-cols-1 gap-3 sm:mx-auto sm:w-fit sm:grid-cols-2 sm:gap-4">
+        <div
+          class="relative z-10 mt-8 grid grid-cols-1 gap-3 sm:mx-auto sm:w-fit sm:grid-cols-2 sm:gap-4"
+        >
           <router-link
             :to="isAuthenticated ? dashboardPath : '/login'"
             class="inline-flex min-h-11 min-w-[180px] items-center justify-center gap-2 rounded-control bg-primary-600 px-6 py-2 text-sm font-semibold text-white shadow-none transition hover:bg-primary-700"
@@ -72,7 +80,10 @@
         </div>
       </section>
 
-      <section class="mx-auto mt-12 grid max-w-4xl grid-cols-4 gap-2 sm:gap-4 md:mt-16 md:gap-6">
+      <section
+        v-if="showHomeStats"
+        class="mx-auto mt-12 grid max-w-4xl grid-cols-4 gap-2 sm:gap-4 md:mt-16 md:gap-6"
+      >
         <div v-for="card in homeStatsCards" :key="card.key" class="min-w-0 text-center">
           <!-- Scale the numbers on wider phones while leaving room for compact values with localized suffixes. -->
           <p
@@ -87,7 +98,10 @@
           </p>
         </div>
       </section>
-      <p v-if="homeStatsError" class="mt-4 text-center text-xs text-gray-500 dark:text-dark-400">
+      <p
+        v-if="showHomeStats && homeStatsError"
+        class="mt-4 text-center text-xs text-gray-500 dark:text-dark-400"
+      >
         {{ t('home.stats.unavailable') }}
       </p>
 
@@ -657,6 +671,7 @@ import { formatDate } from '@/utils/format'
 import { onboardingPaths } from './home/onboardingArtwork'
 import { modelAuthor } from './home/modelAuthor'
 import PoweredByBadge from './home/PoweredByBadge.vue'
+import HomeHeroBackdrop from './home/HomeHeroBackdrop.vue'
 import { sanitizeUrl } from '@/utils/url'
 import { hasAcceptedLoginAgreement } from '@/utils/loginAgreement'
 import { isGoogleOneTapEligible, isGoogleOneTapOriginSupported } from '@/utils/googleIdentity'
@@ -670,13 +685,13 @@ import {
 // HomeView.vue combines public branding, optional custom home content, and the
 // built-in marketplace landing page. Configured HTTP(S) content uses an iframe,
 // while configured HTML is inserted directly. The default page groups public
-// models by provider brand, resolves configured featured aliases, and displays
-// independently loaded usage totals with one initial animation per statistic.
+// models by provider brand and resolves configured featured aliases. The optional
+// usage counters retain their independently loaded data and initial count-up code.
 //
 // Page setup retains shared account and public-settings initialization. The
-// initial marketplace and statistics reads run together only for the default
-// page; locale changes separately refresh marketplace records. A tracked interval
-// rotates the marketplace action's brand icon, and tracked animation frames update
+// default page loads marketplace records and, when enabled, aggregate statistics;
+// locale changes separately refresh marketplace records. A tracked interval rotates
+// the marketplace action's brand icon, and tracked animation frames update enabled
 // statistics. Teardown clears those handles while in-flight API requests retain
 // their existing independent completion paths without cancellation or identity guards.
 
@@ -854,6 +869,11 @@ const footerColumns = computed(() => {
 
   return [{ title: t('home.footer.quickLinks'), links: quickLinks }]
 })
+
+// showHomeStats temporarily hides the public counter strip, its error message,
+// and its network and animation work. Restore this switch when the counters
+// should return to the landing page; the underlying API and other pages stay intact.
+const showHomeStats = false
 
 // Marketplace and aggregate statistics keep independent loading/error states so
 // one failed read can clear its content without discarding the other's result.
@@ -1321,11 +1341,14 @@ function startHomeStatAnimation(key: HomeStatsKey, target: number) {
   homeStatAnimationFrames.set(key, requestAnimationFrame(tick))
 }
 
-// Admit each statistic once when its first valid target arrives; later target
-// changes retain the existing started-key behavior instead of restarting its count-up.
+// While the counter strip is enabled, admit each statistic once when its first
+// valid target arrives; later changes retain the existing started-key behavior.
 watch(
   homeStatAnimationTargets,
   (targets) => {
+    if (!showHomeStats) {
+      return
+    }
     const statEntries = Object.entries(targets) as Array<[HomeStatsKey, number | null]>
     statEntries.forEach(([key, target]) => {
       if (target === null || homeAnimatedStatKeys.has(key)) {
@@ -1401,7 +1424,7 @@ async function fetchHomeStats() {
 
 // The route guard owns session restoration, including failures that leave public
 // browsing anonymous. Start the tracked icon rotation before awaiting public settings,
-// then request both default-page data sources only when custom home content is absent.
+// then request marketplace data and any enabled counters when custom home content is absent.
 onMounted(async () => {
   homeMarketplaceButtonIconTimer = window.setInterval(() => {
     if (homeMarketplaceButtonBrands.value.length <= 1) {
@@ -1421,7 +1444,11 @@ onMounted(async () => {
   }
 
   if (!homeContent.value) {
-    await Promise.all([fetchHomeMarketplace(), fetchHomeStats()])
+    if (showHomeStats) {
+      await Promise.all([fetchHomeMarketplace(), fetchHomeStats()])
+    } else {
+      await fetchHomeMarketplace()
+    }
   }
 })
 

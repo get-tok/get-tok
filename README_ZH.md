@@ -102,4 +102,6 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.dev.yml up --buil
 
 `plugin-sdk/` 目录使用 [MIT 许可证](plugin-sdk/LICENSE)。
 
+首页的 Vue Bits Light Tunnel 效果采用独立的 [MIT + Commons Clause 许可证](frontend/public/licenses/LICENSE.vue-bits-light-tunnel.txt)，不适用本项目的 LGPL。该组件仅作为 GetTok 应用的一部分提供，不单独分发。
+
 Copyright (c) 2026 Wesley Liddick & TokenFlux
