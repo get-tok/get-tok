@@ -68,6 +68,9 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 		return 0, errors.New("sharedbilling: dispatcher requires an outbox store and usage sink")
 	}
 	cfg := d.Config
+	if cfg.MaxDeliveryAge < 0 {
+		return 0, errors.New("sharedbilling: maximum delivery age cannot be negative")
+	}
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = 50
 	}
