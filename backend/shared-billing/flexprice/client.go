@@ -17,6 +17,7 @@ import (
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
 
+const maxRequestBytes = 1 << 20
 const maxResponseBytes = 4 << 20
 
 var (
@@ -127,6 +128,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			return fmt.Errorf("flexprice: encode request: %w", err)
+		}
+		if len(encoded) > maxRequestBytes {
+			return errors.New("flexprice: request exceeds size limit")
 		}
 		requestBody = bytes.NewReader(encoded)
 	}
