@@ -14,25 +14,25 @@ This directory is a separately versioned Go module. It contains provider-neutral
 
 The adapter uses the public API paths verified against the inspected Flexprice source:
 
-- \`GET /v1/customers/wallets?lookup_key=...&include_real_time_balance=true\`
-- \`GET /v1/customers/external/{external_id}/entitlements?refresh_grants=true\`
-- \`POST /v1/events\`
+- `GET /v1/customers/wallets?lookup_key=...&include_real_time_balance=true`
+- `GET /v1/customers/external/{external_id}/entitlements?refresh_grants=true`
+- `POST /v1/events`
 
-Authentication uses \`x-api-key\`; an optional \`X-Environment-ID\` scopes the environment. The base URL must include \`/v1\`.
+Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the environment. The base URL must include `/v1`.
 
 ## Safety properties
 
 - Wallet balance and entitlement reads are observations, **not atomic reservations**.
-- Wallet data is fresh only when Flexprice explicitly returns \`is_cached_fallback=false\`. Missing or true means stale.
+- Wallet data is fresh only when Flexprice explicitly returns `is_cached_fallback=false`. Missing or true means stale.
 - Grant refresh is opt-in because it makes the entitlement read slower; it still does not reserve funds.
 - Usage ingestion is asynchronous. HTTP 202 means accepted for processing, not aggregated or invoiced.
-- The caller supplies a deterministic \`EventID\`. A timeout, 503 or ambiguous response must be retried only with the exact same event ID and payload.
+- The caller supplies a deterministic `EventID`. A timeout, 503 or ambiguous response must be retried only with the exact same event ID and payload.
 - The client deliberately performs one HTTP attempt and never retries financial or usage mutations itself.
 - No fallback to a local GetTok commercial wallet is implemented here.
 
 ## Stable usage identity
 
-\`sharedbilling.StableUsageEventID(accountID, productID, requestID, eventName, resourceID)\` derives a stable 47-character event ID. The caller must include the billing account, product, request, meter event name and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
+`sharedbilling.StableUsageEventID(accountID, productID, requestID, eventName, resourceID)` derives a stable 47-character event ID. The caller must include the billing account, product, request, meter event name and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
 
 ## Not yet decided
 
