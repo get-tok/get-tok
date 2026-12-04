@@ -11,11 +11,11 @@ import (
 // immutable billing dimensions. The same execution retried by another worker
 // produces the same ID; different products/accounts/resources do not collide
 // merely because they share a request ID.
-func StableUsageEventID(accountID, productID, requestID, resourceID string) (string, error) {
-	parts := []string{accountID, productID, requestID, resourceID}
+func StableUsageEventID(accountID, productID, requestID, eventName, resourceID string) (string, error) {
+	parts := []string{accountID, productID, requestID, eventName, resourceID}
 	for _, part := range parts {
 		if strings.TrimSpace(part) == "" {
-			return "", errors.New("sharedbilling: account, product, request and resource IDs are required")
+			return "", errors.New("sharedbilling: account, product, request, event name and resource IDs are required")
 		}
 	}
 	h := sha256.New()
