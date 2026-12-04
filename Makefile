@@ -13,7 +13,8 @@ PNPM := pnpm --dir frontend
 GOLANGCI := cd backend && bash ../tools/golangci-lint.sh
 # INTEGRATION_PKGS selects packages carrying the integration build constraint;
 # test-integration runs these packages with Docker-backed service dependencies.
-INTEGRATION_PKGS = $(shell cd backend && grep -rlE '^//go:build integration$$' --include='*.go' . | xargs -n1 dirname | sort -u)
+# The nested shared-billing module has its own go.mod and is tested separately below.
+INTEGRATION_PKGS = $(shell cd backend && grep -rlE --include='*.go' --exclude-dir=shared-billing '^//go:build integration$' . | xargs -n1 dirname | sort -u)
 
 .PHONY: build build-frontend build-backend generate \
 	fmt fmt-check fmt-go fmt-go-check fmt-frontend fmt-frontend-check lint lint-go lint-frontend \
