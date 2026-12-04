@@ -40,7 +40,7 @@ type Client struct {
 
 func NewClient(cfg Config) (*Client, error) {
 	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"))
-	if err != nil || base == nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || base == nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return nil, errors.New("flexprice: BaseURL must be an absolute http(s) URL including /v1")
 	}
 	if !strings.HasSuffix(base.Path, "/v1") && base.Path != "/v1" {
@@ -52,6 +52,15 @@ func NewClient(cfg Config) (*Client, error) {
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 5 * time.Second}
+	} else {
+		// Never forward the x-api-key header to a redirect target. A copied client
+		// preserves the caller's transport, timeout and cookie jar while disabling
+		// redirects for this credential-bearing API client.
+		cloned := *httpClient
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		httpClient = &cloned
 	}
 	return &Client{
 		baseURL:       strings.TrimRight(base.String(), "/"),
@@ -68,7 +77,6 @@ type APIError struct {
 	StatusCode     int
 	Retryable      bool
 	OutcomeUnknown bool
-	Body           string
 }
 
 func (e *APIError) Error() string {
@@ -144,11 +152,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		unknown := mutationMayHaveBeenAccepted && resp.StatusCode >= 500
-		bodyText := strings.TrimSpace(string(data))
-		if len(bodyText) > 512 {
-			bodyText = bodyText[:512]
-		}
-		return &APIError{StatusCode: resp.StatusCode, Retryable: retryable, OutcomeUnknown: unknown, Body: bodyText}
+		return &APIError{StatusCode: resp.StatusCode, Retryable: retryable, OutcomeUnknown: unknown}
 	}
 	if out == nil || len(data) == 0 {
 		return nil
@@ -266,7 +270,7 @@ func (c *Client) IngestUsage(ctx context.Context, event sharedbilling.UsageEvent
 		return nil, err
 	}
 	if response.EventID == "" || response.EventID != event.EventID {
-		return nil, &APIError{StatusCode: http.StatusAccepted, OutcomeUnknown: true, Body: "accepted response did not confirm the requested event_id"}
+		return nil, &APIError{StatusCode: http.StatusAccepted, OutcomeUnknown: true}
 	}
 	return &sharedbilling.IngestResult{EventID: event.EventID, Accepted: true}, nil
 }
