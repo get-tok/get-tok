@@ -96,6 +96,11 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 			mock.ExpectQuery(regexp.QuoteMeta("SELECT payload_fingerprint")).
 				WithArgs(event.EventID).
 				WillReturnRows(sqlmock.NewRows([]string{"payload_fingerprint"}).AddRow(tc.existingHash))
+			if tc.wantConflict {
+				mock.ExpectRollback()
+			} else {
+				mock.ExpectCommit()
+			}
 
 			tx, err := db.Begin()
 			if err != nil {
