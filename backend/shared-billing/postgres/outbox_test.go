@@ -34,7 +34,11 @@ func TestInsertTxWritesImmutableEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close mock database: %v", err)
+		}
+	})
 
 	store, err := NewStore(db)
 	if err != nil {
@@ -83,7 +87,11 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
+			t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close mock database: %v", err)
+		}
+	})
 			store, err := NewStore(db)
 			if err != nil {
 				t.Fatal(err)
@@ -134,7 +142,11 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close mock database: %v", err)
+		}
+	})
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +178,11 @@ func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close mock database: %v", err)
+		}
+	})
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +206,11 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close mock database: %v", err)
+		}
+	})
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatal(err)
