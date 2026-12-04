@@ -31,3 +31,17 @@ func TestStableUsageEventIDRequiresEveryDimension(t *testing.T) {
 		t.Fatal("expected missing request ID to fail")
 	}
 }
+
+func TestStableUsageEventIDSeparatesDimensionBoundaries(t *testing.T) {
+	first, err := StableUsageEventID("account\x00product", "product", "request", "ai_tokens", "tokens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := StableUsageEventID("account", "product\x00product", "request", "ai_tokens", "tokens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("different dimension boundaries produced the same event ID")
+	}
+}
