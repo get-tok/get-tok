@@ -1,0 +1,122 @@
+// Package sharedbilling defines provider-neutral contracts for commercial billing.
+// It deliberately contains no Flexprice, Paddle, database, gateway or plugin types.
+package sharedbilling
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+var (
+	ErrInvalidCustomerRef = errors.New("sharedbilling: invalid customer reference")
+	ErrInvalidUsageEvent  = errors.New("sharedbilling: invalid usage event")
+)
+
+// CustomerRef is a server-resolved mapping. Values must never come directly from
+// an untrusted request header or body.
+type CustomerRef struct {
+	// ExternalID is the stable customer identifier registered with the billing provider.
+	ExternalID string
+	// WalletLookupKey is the provider-side lookup key used to resolve the customer's wallets.
+	WalletLookupKey string
+}
+
+// WalletBalance is a read-only balance observation, not a reservation or spend authorization.
+type WalletBalance struct {
+	WalletID         string
+	Currency         string
+	Balance          string
+	CreditBalance    string
+	BalanceUpdatedAt *time.Time
+	Fresh            bool
+}
+
+// GrantAllowance is one provider-reported allowance window.
+type GrantAllowance struct {
+	GrantID        string
+	Measure        string
+	Unlimited      bool
+	Quota          string
+	Usage          string
+	Remaining      *string
+	ValidFrom      time.Time
+	ValidTo        time.Time
+	Status         string
+	Active         bool
+	LastComputedAt *time.Time
+}
+
+// FeatureEntitlement is the provider-neutral view of one product feature allowance.
+type FeatureEntitlement struct {
+	FeatureID        string
+	FeatureLookupKey string
+	Enabled          bool
+	GrantAllowances  []GrantAllowance
+}
+
+// EntitlementsSnapshot is a read projection. It is not an atomic reservation.
+type EntitlementsSnapshot struct {
+	CustomerID string
+	Features   []FeatureEntitlement
+	ReadAt     time.Time
+}
+
+// UsageEvent is an immutable commercial usage fact delivered at least once.
+type UsageEvent struct {
+	EventID            string
+	EventName          string
+	ExternalCustomerID string
+	Timestamp          time.Time
+	Source             string
+	Properties         map[string]any
+}
+
+// IngestResult confirms provider acceptance, not downstream aggregation or invoicing.
+type IngestResult struct {
+	EventID  string
+	Accepted bool
+}
+
+// CustomerStateReader exposes provider read projections without exposing provider DTOs.
+type CustomerStateReader interface {
+	GetWalletBalances(context.Context, CustomerRef, int64) ([]WalletBalance, error)
+	GetEntitlements(context.Context, CustomerRef, bool) (*EntitlementsSnapshot, error)
+}
+
+// UsageSink accepts immutable usage events. Implementations must preserve EventID
+// across every retry; an ambiguous response must never cause a new event identity.
+type UsageSink interface {
+	IngestUsage(context.Context, UsageEvent) (*IngestResult, error)
+}
+
+// BillingClient is the narrow application-facing surface for commercial billing.
+type BillingClient interface {
+	CustomerStateReader
+	UsageSink
+}
+
+// Validate checks only the provider-neutral event envelope. Product-specific
+// property schemas are owned by the configured meter contract, not this package.
+func (e UsageEvent) Validate() error {
+	if e.EventID == "" || e.EventName == "" || e.ExternalCustomerID == "" || e.Timestamp.IsZero() {
+		return ErrInvalidUsageEvent
+	}
+	return nil
+}
+
+// ValidateExternalID checks the server-resolved external customer mapping.
+func (r CustomerRef) ValidateExternalID() error {
+	if r.ExternalID == "" {
+		return ErrInvalidCustomerRef
+	}
+	return nil
+}
+
+// ValidateWalletLookupKey checks the server-resolved wallet lookup mapping.
+func (r CustomerRef) ValidateWalletLookupKey() error {
+	if r.WalletLookupKey == "" {
+		return ErrInvalidCustomerRef
+	}
+	return nil
+}
