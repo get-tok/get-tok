@@ -32,7 +32,14 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 
 ## Outbox delivery
 
-The module also exposes a bounded at-least-once dispatcher over a product-owned `OutboxStore` interface. The database implementation remains in the host product so the completion transaction can persist usage facts atomically. The dispatcher:
+The module exposes a bounded at-least-once dispatcher and a PostgreSQL adapter:
+
+- `sharedbilling/postgres.NewStore(*sql.DB)` binds a host-managed pool;
+- `Store.InsertTx(ctx, tx, event)` inserts the immutable event inside the host completion transaction and rejects event-ID/payload conflicts;
+- `Store` implements `sharedbilling.OutboxStore`, using `FOR UPDATE SKIP LOCKED` claims and the attempt count as a fencing token;
+- migration `322_gettok_shared_billing_usage_outbox.sql` creates the host-owned table and ready/lease indexes. The host still owns migration execution and application lifecycle.
+
+The dispatcher:
 - claims leased batches so multiple workers do not own the same row concurrently, and uses the attempt count as a fencing token for state updates;
 - marks confirmed 202 acceptance as delivered;
 - retries only classified transient or ambiguous provider failures, preserving the exact event ID;
