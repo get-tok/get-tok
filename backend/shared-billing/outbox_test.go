@@ -185,7 +185,7 @@ func TestDispatcherRejectsNegativeMaxDeliveryAge(t *testing.T) {
 	}
 }
 
-func TestDispatcherHoldsEventsBeyondProviderDeduplicationHorizon(t *testing.T) {
+func TestDispatcherHoldsEventsBeyondConfiguredDeliveryAge(t *testing.T) {
 	item := validOutboxItem("row-expired-dedup-window", 2)
 	item.CreatedAt = time.Now().Add(-2 * time.Hour)
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
