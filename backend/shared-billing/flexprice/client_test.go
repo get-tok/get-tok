@@ -1,0 +1,173 @@
+package flexprice
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
+)
+
+func newTestClient(t *testing.T, server *httptest.Server) *Client {
+	t.Helper()
+	client, err := NewClient(Config{
+		BaseURL:       server.URL + "/v1",
+		APIKey:        "test-api-key",
+		EnvironmentID: "env-test",
+		HTTPClient:    server.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func TestNewClientRequiresVersionedAbsoluteURLAndKey(t *testing.T) {
+	for _, cfg := range []Config{
+		{BaseURL: "relative/v1", APIKey: "key"},
+		{BaseURL: "https://billing.example.com", APIKey: "key"},
+		{BaseURL: "https://billing.example.com/v1", APIKey: ""},
+	} {
+		if _, err := NewClient(cfg); err == nil {
+			t.Fatalf("NewClient(%+v) succeeded; want validation error", cfg)
+		}
+	}
+}
+
+func TestGetWalletBalancesUsesFreshnessAndServerResolvedLookupKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/customers/wallets" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+		if r.URL.Query().Get("lookup_key") != "billing-account-1" {
+			t.Fatalf("lookup_key = %q", r.URL.Query().Get("lookup_key"))
+		}
+		if r.URL.Query().Get("include_real_time_balance") != "true" {
+			t.Fatal("real-time balance was not requested")
+		}
+		if r.Header.Get("x-api-key") != "test-api-key" {
+			t.Fatal("missing API key header")
+		}
+		if r.Header.Get("X-Environment-ID") != "env-test" {
+			t.Fatal("missing environment header")
+		}
+		if r.Header.Get("x-max-live") != "2" {
+			t.Fatalf("x-max-live = %q", r.Header.Get("x-max-live"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":"wallet-1","currency":"USD","real_time_balance":"12.50","real_time_credit_balance":"12.50","balance_updated_at":"2026-12-04T10:00:00Z","is_cached_fallback":false},{"id":"wallet-2","currency":"USD","real_time_balance":"5.00","is_cached_fallback":true},{"id":"wallet-3","currency":"USD","real_time_balance":"1.00"}]`))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	got, err := client.GetWalletBalances(context.Background(), sharedbilling.CustomerRef{WalletLookupKey: "billing-account-1"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("wallet count = %d, want 3", len(got))
+	}
+	if !got[0].Fresh || got[0].Balance != "12.50" || got[0].WalletID != "wallet-1" {
+		t.Fatalf("unexpected live wallet: %+v", got[0])
+	}
+	if got[1].Fresh {
+		t.Fatal("cached fallback was treated as fresh")
+	}
+	if got[2].Fresh {
+		t.Fatal("missing is_cached_fallback was treated as fresh")
+	}
+}
+
+func TestGetEntitlementsRequestsGrantRefresh(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Fatalf("method = %s", r.Method)
+		}
+		if !strings.Contains(r.URL.EscapedPath(), "/customers/external/customer%2Fone/entitlements") {
+			t.Fatalf("escaped path = %q", r.URL.EscapedPath())
+		}
+		if r.URL.Query().Get("refresh_grants") != "true" {
+			t.Fatal("refresh_grants not enabled")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"customer_id":"customer-1","features":[{"feature":{"id":"feature-1","lookup_key":"tokens"},"entitlement":{"is_enabled":true,"grant_state":{"allowances":[{"grant_id":"grant-1","measure":"amount","quota":"100","usage":"25","remaining":"75","valid_from":"2026-12-01T00:00:00Z","valid_to":"2027-01-01T00:00:00Z","status":"active","is_active":true,"last_computed_at":"2026-12-04T10:00:00Z"}]}}}]}`))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	got, err := client.GetEntitlements(context.Background(), sharedbilling.CustomerRef{ExternalID: "customer/one"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CustomerID != "customer-1" || len(got.Features) != 1 || len(got.Features[0].GrantAllowances) != 1 {
+		t.Fatalf("unexpected entitlement response: %+v", got)
+	}
+	allowance := got.Features[0].GrantAllowances[0]
+	if allowance.Remaining == nil || *allowance.Remaining != "75" || !allowance.Active {
+		t.Fatalf("unexpected allowance: %+v", allowance)
+	}
+}
+
+func TestIngestUsageSendsStableEventAndConfirmsAcceptance(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/events" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+		}
+		if r.Header.Get("x-api-key") != "test-api-key" {
+			t.Fatal("missing API key")
+		}
+		var body ingestEventRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.EventID != "evt-stable" || body.ExternalCustomerID != "customer-1" || body.EventName != "ai_tokens" {
+			t.Fatalf("unexpected event: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"message":"Event accepted for processing","event_id":"evt-stable"}`))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	got, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		EventID: "evt-stable", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+		Timestamp: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), Source: "api",
+		Properties: map[string]any{"input_tokens": 10, "output_tokens": 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Accepted || got.EventID != "evt-stable" || requests != 1 {
+		t.Fatalf("unexpected ingest result: %+v, requests=%d", got, requests)
+	}
+}
+
+func TestIngestUsageMarksServerFailureOutcomeUnknownAndDoesNotRetry(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		EventID: "evt-same-on-retry", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+		Timestamp: time.Now().UTC(),
+	})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || !apiErr.OutcomeUnknown || !apiErr.Retryable {
+		t.Fatalf("error = %#v, want retryable unknown outcome", err)
+	}
+	if requests != 1 {
+		t.Fatalf("client performed %d attempts, want exactly one", requests)
+	}
+}
