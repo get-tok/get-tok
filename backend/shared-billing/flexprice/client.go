@@ -23,8 +23,6 @@ var (
 	_ sharedbilling.BillingClient = (*Client)(nil)
 )
 
-var _ sharedbilling.BillingClient = (*Client)(nil)
-
 // Config contains server-side Flexprice connection settings.
 type Config struct {
 	// BaseURL is the full API base, including /v1, with no trailing slash.
