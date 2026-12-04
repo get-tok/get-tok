@@ -3,7 +3,7 @@ package sharedbilling
 import "testing"
 
 func TestStableUsageEventIDIsDeterministicAndScoped(t *testing.T) {
-	first, err := StableUsageEventID("account-a", "product-a", "request-1", "tokens")
+	first, err := StableUsageEventID("account-a", "product-a", "request-1", "ai_tokens", "tokens")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -11,7 +11,7 @@ func TestStableUsageEventIDIsDeterministicAndScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherProduct, err := StableUsageEventID("account-a", "product-b", "request-1", "tokens")
+	otherProduct, err := StableUsageEventID("account-a", "product-b", "request-1", "ai_tokens", "tokens")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestStableUsageEventIDIsDeterministicAndScoped(t *testing.T) {
 }
 
 func TestStableUsageEventIDRequiresEveryDimension(t *testing.T) {
-	if _, err := StableUsageEventID("account-a", "product-a", "", "tokens"); err == nil {
+	if _, err := StableUsageEventID("account-a", "product-a", "", "ai_tokens", "tokens"); err == nil {
 		t.Fatal("expected missing request ID to fail")
 	}
 }
