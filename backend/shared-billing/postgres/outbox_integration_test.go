@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -148,12 +149,60 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 		t.Fatalf("mark held: %v", err)
 	}
 
+	// A row held by another transaction must be skipped, not block the worker
+	// or be returned alongside a concurrently claimed row.
+	lockedFirst := integrationEvent("evt-postgres-skip-locked-first")
+	lockedSecond := integrationEvent("evt-postgres-skip-locked-second")
+	insertEventTx(t, ctx, db, store, lockedFirst)
+	insertEventTx(t, ctx, db, store, lockedSecond)
+	lockTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lockedID int64
+	if err := lockTx.QueryRowContext(ctx, `
+		SELECT id
+		FROM shared_billing_usage_outbox
+		WHERE event_id IN ($1, $2)
+		ORDER BY next_attempt_at, id
+		LIMIT 1
+		FOR UPDATE
+	`, lockedFirst.EventID, lockedSecond.EventID).Scan(&lockedID); err != nil {
+		_ = lockTx.Rollback()
+		t.Fatal(err)
+	}
+	skippedClaim, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		_ = lockTx.Rollback()
+		t.Fatal(err)
+	}
+	if len(skippedClaim) != 1 || skippedClaim[0].ID == strconv.FormatInt(lockedID, 10) {
+		_ = lockTx.Rollback()
+		t.Fatalf("claim did not skip row locked by another transaction: locked=%d claimed=%+v", lockedID, skippedClaim)
+	}
+	if err := lockTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	reclaimedClaim, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reclaimedClaim) != 1 || reclaimedClaim[0].ID != strconv.FormatInt(lockedID, 10) {
+		t.Fatalf("released locked row was not claimable: locked=%d claimed=%+v", lockedID, reclaimedClaim)
+	}
+	if err := store.MarkHeld(ctx, skippedClaim[0], "skip locked integration complete"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkHeld(ctx, reclaimedClaim[0], "skip locked integration complete"); err != nil {
+		t.Fatal(err)
+	}
+
 	var delivered, held int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FILTER (WHERE status = 'delivered'), COUNT(*) FILTER (WHERE status = 'held') FROM shared_billing_usage_outbox").Scan(&delivered, &held); err != nil {
 		t.Fatal(err)
 	}
-	if delivered != 1 || held != 1 {
-		t.Fatalf("final states delivered=%d held=%d, want 1 each", delivered, held)
+	if delivered != 1 || held != 3 {
+		t.Fatalf("final states delivered=%d held=%d, want 1 delivered and 3 held", delivered, held)
 	}
 }
 
