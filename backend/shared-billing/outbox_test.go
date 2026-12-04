@@ -188,6 +188,7 @@ func TestDispatcherRejectsNegativeMaxDeliveryAge(t *testing.T) {
 func TestDispatcherHoldsEventsBeyondConfiguredDeliveryAge(t *testing.T) {
 	item := validOutboxItem("row-expired-dedup-window", 2)
 	item.CreatedAt = time.Now().Add(-2 * time.Hour)
+	item.ClaimedAt = time.Now()
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
@@ -227,6 +228,26 @@ func TestDispatcherUsesDatabaseTimestampsForReplayAge(t *testing.T) {
 	}
 	if len(store.held) != 1 || store.held[0] != item.ID || len(sink.events) != 0 {
 		t.Fatalf("database-expired event was replayed: held=%v sent=%d", store.held, len(sink.events))
+	}
+}
+
+func TestDispatcherHoldsEventsWithoutDurableReplayTimestamps(t *testing.T) {
+	item := validOutboxItem("row-missing-replay-timestamps", 1)
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
+	dispatcher := &Dispatcher{
+		Store: store,
+		Sink:  sink,
+		Config: DispatcherConfig{
+			MaxDeliveryAge: time.Hour,
+		},
+	}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || store.held[0] != item.ID || len(sink.events) != 0 {
+		t.Fatalf("event without durable replay timestamps was sent: held=%v sent=%d", store.held, len(sink.events))
 	}
 }
 
