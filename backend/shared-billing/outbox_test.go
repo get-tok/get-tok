@@ -206,6 +206,30 @@ func TestDispatcherHoldsEventsBeyondConfiguredDeliveryAge(t *testing.T) {
 	}
 }
 
+func TestDispatcherUsesDatabaseTimestampsForReplayAge(t *testing.T) {
+	item := validOutboxItem("row-database-clock", 1)
+	// Simulate a worker clock behind the database clock. The database-derived
+	// age must still hold an event that exceeded the configured replay horizon.
+	item.CreatedAt = time.Now().Add(time.Hour)
+	item.ClaimedAt = item.CreatedAt.Add(2 * time.Hour)
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
+	dispatcher := &Dispatcher{
+		Store: store,
+		Sink:  sink,
+		Config: DispatcherConfig{
+			MaxDeliveryAge: time.Hour,
+		},
+	}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || store.held[0] != item.ID || len(sink.events) != 0 {
+		t.Fatalf("database-expired event was replayed: held=%v sent=%d", store.held, len(sink.events))
+	}
+}
+
 func TestDispatcherHoldsUnsupportedEventSchemaWithoutSending(t *testing.T) {
 	item := validOutboxItem("row-future-schema", 1)
 	item.Event.SchemaVersion = UsageEventSchemaVersion + 1
