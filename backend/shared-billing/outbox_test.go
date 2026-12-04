@@ -1,0 +1,174 @@
+package sharedbilling
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+type fakeOutboxStore struct {
+	items      []OutboxItem
+	delivered  []string
+	retries    []retryCall
+	held       []string
+	claimErr   error
+	updateErr  error
+	claimLimit int
+	lease      time.Duration
+}
+
+type retryCall struct {
+	id     string
+	delay  time.Duration
+	reason string
+}
+
+func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duration) ([]OutboxItem, error) {
+	s.claimLimit = limit
+	s.lease = lease
+	if s.claimErr != nil {
+		return nil, s.claimErr
+	}
+	return s.items, nil
+}
+func (s *fakeOutboxStore) MarkDelivered(_ context.Context, id string) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	s.delivered = append(s.delivered, id)
+	return nil
+}
+func (s *fakeOutboxStore) ScheduleRetry(_ context.Context, id string, delay time.Duration, reason string) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	s.retries = append(s.retries, retryCall{id: id, delay: delay, reason: reason})
+	return nil
+}
+func (s *fakeOutboxStore) MarkHeld(_ context.Context, id, _ string) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	s.held = append(s.held, id)
+	return nil
+}
+
+type fakeUsageSink struct {
+	result *IngestResult
+	err    error
+	events []UsageEvent
+}
+
+func (s *fakeUsageSink) IngestUsage(_ context.Context, event UsageEvent) (*IngestResult, error) {
+	s.events = append(s.events, event)
+	return s.result, s.err
+}
+
+type fakeDeliveryError struct {
+	retryable bool
+	unknown   bool
+}
+
+func (e fakeDeliveryError) Error() string { return "fake delivery error" }
+func (e fakeDeliveryError) DeliveryDisposition() (bool, bool) {
+	return e.retryable, e.unknown
+}
+
+func validOutboxItem(id string, attempts int) OutboxItem {
+	return OutboxItem{
+		ID: id,
+		Attempts: attempts,
+		Event: UsageEvent{
+			EventID: "evt-stable", EventName: "ai_tokens",
+			ExternalCustomerID: "customer-1", Timestamp: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+		},
+	}
+}
+
+func TestDispatcherMarksAcceptedEventDelivered(t *testing.T) {
+	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-1", 1)}}
+	sink := &fakeUsageSink{result: &IngestResult{EventID: "evt-stable", Accepted: true}}
+	dispatcher := &Dispatcher{Store: store, Sink: sink}
+
+	processed, err := dispatcher.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || len(store.delivered) != 1 || store.delivered[0] != "row-1" {
+		t.Fatalf("unexpected dispatch result: processed=%d delivered=%v", processed, store.delivered)
+	}
+	if len(sink.events) != 1 || sink.events[0].EventID != "evt-stable" {
+		t.Fatalf("event identity changed: %+v", sink.events)
+	}
+	if store.claimLimit != 50 || store.lease != 30*time.Second {
+		t.Fatalf("unexpected defaults: limit=%d lease=%s", store.claimLimit, store.lease)
+	}
+}
+
+func TestDispatcherRetriesAmbiguousDeliveryWithSameEvent(t *testing.T) {
+	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-1", 2)}}
+	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
+	dispatcher := &Dispatcher{
+		Store: store, Sink: sink,
+		Config: DispatcherConfig{InitialBackoff: time.Second, MaxBackoff: 10 * time.Second},
+	}
+
+	processed, err := dispatcher.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || len(store.retries) != 1 || store.retries[0].delay != 2*time.Second {
+		t.Fatalf("unexpected retry schedule: %+v", store.retries)
+	}
+	if len(sink.events) != 1 || sink.events[0].EventID != "evt-stable" {
+		t.Fatalf("retry changed event identity: %+v", sink.events)
+	}
+}
+
+func TestDispatcherHoldsPermanentAndExhaustedFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		attempts int
+		err      error
+	}{
+		{name: "permanent", attempts: 1, err: fakeDeliveryError{}},
+		{name: "exhausted", attempts: 10, err: fakeDeliveryError{retryable: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-1", tc.attempts)}}
+			sink := &fakeUsageSink{err: tc.err}
+			dispatcher := &Dispatcher{Store: store, Sink: sink}
+
+			if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.held) != 1 || store.held[0] != "row-1" || len(store.retries) != 0 {
+				t.Fatalf("unexpected held/retry state: held=%v retries=%v", store.held, store.retries)
+			}
+		})
+	}
+}
+
+func TestDispatcherHoldsInvalidEventsWithoutSending(t *testing.T) {
+	item := validOutboxItem("row-1", 1)
+	item.Event.EventID = ""
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{}
+	dispatcher := &Dispatcher{Store: store, Sink: sink}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || len(sink.events) != 0 {
+		t.Fatalf("invalid event was sent: held=%v sent=%d", store.held, len(sink.events))
+	}
+}
+
+func TestDispatcherReturnsStoreFailures(t *testing.T) {
+	store := &fakeOutboxStore{claimErr: errors.New("database unavailable")}
+	dispatcher := &Dispatcher{Store: store, Sink: &fakeUsageSink{}}
+	if _, err := dispatcher.RunOnce(context.Background()); err == nil {
+		t.Fatal("expected claim failure")
+	}
+}
