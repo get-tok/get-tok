@@ -51,6 +51,29 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// The outbox insert participates in the caller's transaction: rollback of
+	// the completion transaction must also remove the pending usage event.
+	rolledBack := integrationEvent("evt-postgres-rollback")
+	rollbackTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertTx(ctx, rollbackTx, rolledBack); err != nil {
+		_ = rollbackTx.Rollback()
+		t.Fatal(err)
+	}
+	if err := rollbackTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var rolledBackCount int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM shared_billing_usage_outbox WHERE event_id = $1", rolledBack.EventID).Scan(&rolledBackCount); err != nil {
+		t.Fatal(err)
+	}
+	if rolledBackCount != 0 {
+		t.Fatalf("rolled-back completion left %d outbox rows", rolledBackCount)
+	}
+
 	first := integrationEvent("evt-postgres-first")
 	insertEventTx(t, ctx, db, store, first)
 
