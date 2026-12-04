@@ -27,7 +27,8 @@ type OutboxItem struct {
 
 // OutboxStore is implemented by the product's durable database layer.
 // Claim must atomically lease eligible rows so concurrent workers cannot own
-// the same row at once. Expired leases must become eligible again.
+// the same row at once, and must return the durable row creation time. Expired
+// leases must become eligible again.
 type OutboxStore interface {
 	Claim(context.Context, int, time.Duration) ([]OutboxItem, error)
 	MarkDelivered(context.Context, OutboxItem) error
