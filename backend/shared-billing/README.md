@@ -44,7 +44,13 @@ The dispatcher:
 - marks confirmed 202 acceptance as delivered;
 - retries only classified transient or ambiguous provider failures, preserving the exact event ID;
 - moves permanent failures and exhausted retries to a held state;
+- can hold events older than a configured `MaxDeliveryAge` before replay. Set this below the provider's documented deduplication TTL; reconcile held rows rather than blindly replaying after that horizon;
 - leaves rows recoverable after worker crashes or failed state updates by relying on lease expiry.
+
+The PostgreSQL adapter returns the immutable row creation timestamp to the dispatcher.
+This allows the host to enforce the provider's deduplication horizon even after
+a long worker outage. A zero `MaxDeliveryAge` disables this protection; a
+host using a provider with bounded deduplication must configure it explicitly.
 
 The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle.
 
