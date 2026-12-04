@@ -147,6 +147,7 @@
     "backend/migrations/318_central_identity_closures.sql": "A",
     "backend/migrations/319_central_identity_lifecycle_inbox.sql": "A",
     "backend/migrations/321_gettok_product_brand.sql": "A",
+    "backend/migrations/322_gettok_shared_billing_usage_outbox.sql": "A",
     "backend/migrations/product_brand_integration_test.go": "M",
     "backend/shared-billing/billing.go": "A",
     "backend/shared-billing/doc.go": "A",
