@@ -126,9 +126,9 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 				continue
 			}
 			if age > cfg.MaxDeliveryAge {
-			if holdErr := d.Store.MarkHeld(ctx, item, "maximum configured delivery age exceeded; reconcile before replay"); holdErr != nil {
-				failures = append(failures, fmt.Errorf("hold expired usage event %s: %w", item.ID, holdErr))
-			}
+				if holdErr := d.Store.MarkHeld(ctx, item, "maximum configured delivery age exceeded; reconcile before replay"); holdErr != nil {
+					failures = append(failures, fmt.Errorf("hold expired usage event %s: %w", item.ID, holdErr))
+				}
 				continue
 			}
 		}
