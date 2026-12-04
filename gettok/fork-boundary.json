@@ -169,6 +169,7 @@
     "frontend/index.html": "M",
     "frontend/package.json": "M",
     "frontend/pnpm-lock.yaml": "M",
+    "frontend/pnpm-workspace.yaml": "M",
     "frontend/public/licenses/LICENSE.vue-bits-light-tunnel.txt": "A",
     "frontend/public/logo.svg": "M",
     "frontend/scripts/test-central-browser.mjs": "A",
