@@ -53,10 +53,14 @@ At the audited Flexprice source revision, POST /v1/events returns HTTP 202 after
 
 The default Redis deduplication TTL is 24 hours, but the default enablement differs: single-event meter usage has Redis deduplication disabled by default, while bulk meter usage enables it by default. The raw event and derived meter-usage ClickHouse tables use ReplacingMergeTree(ingested_at); invoice-creation billing uses FINAL, while analytics/other reads may not. Thus 24 hours is not a universal provider idempotency guarantee. Replay qualification must preserve the exact event ID and original timestamp and verify the actual deployment configuration, ClickHouse aggregation, entitlements and invoice result before selecting MaxDeliveryAge.
 
-The PostgreSQL adapter returns the immutable row creation timestamp to the dispatcher.
-This allows the host to enforce the provider's deduplication horizon even after
-a long worker outage. A zero `MaxDeliveryAge` disables this protection; a
-host using a provider with bounded deduplication must configure it explicitly.
+The PostgreSQL adapter returns both the immutable row creation timestamp
+and the database claim timestamp to the dispatcher. Their difference enforces
+the provider replay horizon without depending on worker-host clock
+synchronization. Other `OutboxStore` implementations may omit the claim
+timestamp and use their local clock as a fallback. This allows the host to
+enforce the provider's deduplication horizon even after a long worker outage.
+A zero `MaxDeliveryAge` disables this protection; a host using a provider with
+bounded deduplication must configure it explicitly.
 
 The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle. No transaction-bound callback is currently wired from GetTok completion into this outbox: the upstream-owned settlement/completion files are protected by the fork-boundary inventory and were restored after an attempted seam failed that check. The host also has no authoritative Commerce billing-account mapping. Therefore no live completion currently inserts or delivers a shared-billing event; the adapter and migration are qualified independently, not an end-to-end host transaction.
 
