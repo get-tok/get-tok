@@ -3,6 +3,7 @@ package sharedbilling
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"strings"
 )
@@ -19,9 +20,11 @@ func StableUsageEventID(accountID, productID, requestID, eventName, resourceID s
 		}
 	}
 	h := sha256.New()
+	var length [8]byte
 	for _, part := range parts {
+		binary.BigEndian.PutUint64(length[:], uint64(len(part)))
+		_, _ = h.Write(length[:])
 		_, _ = h.Write([]byte(part))
-		_, _ = h.Write([]byte{0})
 	}
 	return "evt_" + base64.RawURLEncoding.EncodeToString(h.Sum(nil)), nil
 }
