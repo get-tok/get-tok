@@ -160,6 +160,7 @@
     "backend/shared-billing/outbox_test.go": "A",
     "backend/shared-billing/outbox.go": "A",
     "backend/shared-billing/postgres/doc.go": "A",
+    "backend/shared-billing/postgres/outbox_integration_test.go": "A",
     "backend/shared-billing/postgres/outbox_test.go": "A",
     "backend/shared-billing/postgres/outbox.go": "A",
     "backend/shared-billing/README.md": "A",
