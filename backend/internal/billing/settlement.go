@@ -70,6 +70,10 @@ type UsageBillingCommand struct {
 	// a nonnil command before starting financial transaction work.
 	RequestID string // financial operation key
 	APIKeyID  int64  // credential accounting identity
+	// UsageTimestamp preserves the original completion observation time for
+	// transaction-bound shadow usage evidence. It is intentionally excluded from
+	// the financial replay fingerprint.
+	UsageTimestamp time.Time // original usage observation time
 	// RequestFingerprint remains verbatim when nonblank. Normalize computes a
 	// missing digest before rounding monetary counters, using the captured raw
 	// amount facts.
