@@ -222,3 +222,39 @@ func TestIngestUsageRejectsOversizedPayloadBeforeNetworkCall(t *testing.T) {
 		t.Fatalf("oversized event reached Flexprice: %d requests", requests)
 	}
 }
+
+func TestIngestUsageMarksMalformedAcceptedResponseAsUnknown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("accepted-but-invalid-json"))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		EventID: "evt-malformed-response", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+		Timestamp: time.Now().UTC(),
+	})
+	var requestErr *RequestError
+	if !errors.As(err, &requestErr) || !requestErr.OutcomeUnknown {
+		t.Fatalf("error = %#v, want unknown request outcome", err)
+	}
+}
+
+func TestIngestUsageMarksOversizedAcceptedResponseAsUnknown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(strings.Repeat("x", maxResponseBytes+1)))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		EventID: "evt-oversized-response", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+		Timestamp: time.Now().UTC(),
+	})
+	var requestErr *RequestError
+	if !errors.As(err, &requestErr) || !requestErr.OutcomeUnknown {
+		t.Fatalf("error = %#v, want unknown request outcome", err)
+	}
+}
