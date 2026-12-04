@@ -1,5 +1,3 @@
-// Package sharedbilling defines provider-neutral contracts for commercial billing.
-// It deliberately contains no Flexprice, Paddle, database, gateway or plugin types.
 package sharedbilling
 
 import (
