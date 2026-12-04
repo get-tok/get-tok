@@ -50,8 +50,9 @@ type DispatcherConfig struct {
 	MaxAttempts    int
 	InitialBackoff time.Duration
 	MaxBackoff     time.Duration
-	// MaxDeliveryAge must be below the provider's deduplication horizon. Older
-	// rows are held for reconciliation rather than replayed with duplicate risk.
+	// MaxDeliveryAge is a host-approved replay-age bound, not a provider guarantee.
+	// Configure it only after qualifying the exact provider deployment; older
+	// rows are held for reconciliation rather than automatically replayed.
 	MaxDeliveryAge time.Duration
 }
 
@@ -109,7 +110,7 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 			continue
 		}
 		if cfg.MaxDeliveryAge > 0 && !item.CreatedAt.IsZero() && time.Since(item.CreatedAt) > cfg.MaxDeliveryAge {
-			if holdErr := d.Store.MarkHeld(ctx, item, "maximum provider deduplication-safe delivery age exceeded; reconcile before replay"); holdErr != nil {
+			if holdErr := d.Store.MarkHeld(ctx, item, "maximum configured delivery age exceeded; reconcile before replay"); holdErr != nil {
 				failures = append(failures, fmt.Errorf("hold expired usage event %s: %w", item.ID, holdErr))
 			}
 			continue
