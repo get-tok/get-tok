@@ -21,8 +21,10 @@ type OutboxItem struct {
 	ID       string
 	Event    UsageEvent
 	Attempts int
-	// CreatedAt is the database insertion time used to enforce provider replay horizons.
+	// CreatedAt and ClaimedAt are database timestamps. Their difference enforces
+	// provider replay horizons without relying on worker-host clock synchronization.
 	CreatedAt time.Time
+	ClaimedAt time.Time
 }
 
 // OutboxStore is implemented by the product's durable database layer.
@@ -109,7 +111,18 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		if cfg.MaxDeliveryAge > 0 && !item.CreatedAt.IsZero() && time.Since(item.CreatedAt) > cfg.MaxDeliveryAge {
+		age := time.Duration(0)
+		if !item.CreatedAt.IsZero() && !item.ClaimedAt.IsZero() {
+			age = item.ClaimedAt.Sub(item.CreatedAt)
+			if age < 0 {
+				age = 0
+			}
+		} else if !item.CreatedAt.IsZero() {
+			// Non-PostgreSQL OutboxStore implementations may not supply a
+			// database claim timestamp; retain the documented local fallback.
+			age = time.Since(item.CreatedAt)
+		}
+		if cfg.MaxDeliveryAge > 0 && age > cfg.MaxDeliveryAge {
 			if holdErr := d.Store.MarkHeld(ctx, item, "maximum configured delivery age exceeded; reconcile before replay"); holdErr != nil {
 				failures = append(failures, fmt.Errorf("hold expired usage event %s: %w", item.ID, holdErr))
 			}
