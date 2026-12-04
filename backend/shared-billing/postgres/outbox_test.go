@@ -23,8 +23,8 @@ func newMockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock.ExpectClose()
 	t.Cleanup(func() {
+		mock.ExpectClose()
 		if err := db.Close(); err != nil {
 			t.Errorf("close mock database: %v", err)
 		}
