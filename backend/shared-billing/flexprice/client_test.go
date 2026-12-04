@@ -201,7 +201,6 @@ func TestClientDoesNotFollowRedirectWithAPIKey(t *testing.T) {
 	}
 }
 
-
 func TestIngestUsageRejectsOversizedPayloadBeforeNetworkCall(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
