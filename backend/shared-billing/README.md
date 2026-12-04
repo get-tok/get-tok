@@ -32,7 +32,7 @@ Authentication uses \`x-api-key\`; an optional \`X-Environment-ID\` scopes the e
 
 ## Stable usage identity
 
-\`sharedbilling.StableUsageEventID(accountID, productID, requestID, resourceID)\` derives a stable 47-character event ID. The caller must include the billing account, product, request and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
+\`sharedbilling.StableUsageEventID(accountID, productID, requestID, eventName, resourceID)\` derives a stable 47-character event ID. The caller must include the billing account, product, request, meter event name and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
 
 ## Not yet decided
 
