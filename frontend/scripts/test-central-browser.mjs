@@ -185,6 +185,38 @@ try {
     assert.equal(await page.getByText(label, { exact: true }).count(), 0)
   }
   assert.equal(homeStatsRequests, 0)
+
+  // The actual decorative hero stays behind interactive content in both
+  // themes. The canvas may use WebGL2 or the CSS fallback on CI hardware.
+  phase = 'hero-light-tunnel'
+  const backdrop = page.getByTestId('home-hero-backdrop')
+  await backdrop.locator('canvas').waitFor({ state: 'visible' })
+  assert.equal(await backdrop.getAttribute('aria-hidden'), 'true')
+  assert.equal(
+    await backdrop.evaluate((element) => getComputedStyle(element).pointerEvents),
+    'none',
+  )
+  const initialPalette = await backdrop.getAttribute('data-palette')
+  assert.ok(initialPalette === 'light' || initialPalette === 'dark')
+  const otherPalette = initialPalette === 'light' ? 'dark' : 'light'
+  await page.getByTestId('theme-toggle').click()
+  await page
+    .locator(`[data-testid="home-hero-backdrop"][data-palette="${otherPalette}"]`)
+    .waitFor({ state: 'visible' })
+  await page.getByTestId('theme-toggle').click()
+  await page
+    .locator(`[data-testid="home-hero-backdrop"][data-palette="${initialPalette}"]`)
+    .waitFor({ state: 'visible' })
+  await page.locator('main a[href="/login"]').first().click({ trial: true })
+
+  const originalViewport = page.viewportSize()
+  assert.ok(originalViewport)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await backdrop.locator('canvas').waitFor({ state: 'visible' })
+  const mobileBackdrop = await backdrop.boundingBox()
+  assert.ok(mobileBackdrop && mobileBackdrop.width > 0 && mobileBackdrop.width <= 375)
+  await page.locator('main h1').waitFor({ state: 'visible' })
+  await page.setViewportSize(originalViewport)
   await page.screenshot({ path: join(screenshots, 'gettok-home-branding.png'), fullPage: true })
 
   phase = 'rendered-login'
@@ -448,6 +480,8 @@ try {
       playwright: installed.version,
       renderedLogin: true,
       productBranding: true,
+      homeCountersHidden: true,
+      heroLightTunnel: true,
       callbackWithoutCredentials: true,
       callbackReplayRejected: true,
       identityNetworkUnavailableDenied: true,

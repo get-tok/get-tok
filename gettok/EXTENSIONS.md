@@ -79,3 +79,7 @@ The upstream `usage.self` query currently includes owned-team usage, so central
 sessions require organizational assurance before obtaining a caller grant for
 an installation with this capability. Administrator-approved broad permissions
 are a separate trusted-plugin contract; do not treat them as user grants.
+
+### Homepage hero artwork
+
+The hero uses the upstream Vue Bits [Light Tunnel](https://vue-bits.dev/backgrounds/light-tunnel) component from [commit 2c2abc6](https://github.com/DavidHDev/vue-bits/tree/2c2abc6e78f3e98df22e62e99e04d1be8cbdcb16). Its separately licensed source stays in `frontend/src/views/home/vendor/LightTunnel.vue` and its original notice is shipped with the built frontend in `licenses/LICENSE.vue-bits-light-tunnel.txt`. Only a source and license header is added to the upstream component. The wrapper selects the shared theme, bounds pixel density and preserves a CSS fallback without WebGL2. The pinned implementation uses native WebGL2; no new npm dependencies are required. The temporary public counters remain disabled independently of the hero.

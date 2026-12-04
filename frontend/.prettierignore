@@ -16,3 +16,6 @@ src/assets/
 /public/
 **/LICENSE*
 **/NOTICE*
+
+# Keep this pinned third-party component in its upstream formatting for reproducible updates.
+/src/views/home/vendor/LightTunnel.vue

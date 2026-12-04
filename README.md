@@ -102,4 +102,6 @@ This project is distributed under the [GNU Lesser General Public License v3.0 or
 
 The `plugin-sdk/` directory uses the [MIT License](plugin-sdk/LICENSE).
 
+The vendored Vue Bits Light Tunnel hero effect is separately licensed under [MIT + Commons Clause](frontend/public/licenses/LICENSE.vue-bits-light-tunnel.txt), not the project's LGPL. It is included as part of the GetTok application; the component is not offered as a standalone library.
+
 Copyright (c) 2026 Wesley Liddick & TokenFlux
