@@ -69,7 +69,7 @@ type EntitlementsSnapshot struct {
 // UsageEvent is an immutable commercial usage fact delivered at least once.
 type UsageEvent struct {
 	// SchemaVersion selects the immutable durable payload contract.
-	SchemaVersion int `json:"schema_version"`
+	SchemaVersion      int            `json:"schema_version"`
 	EventID            string         `json:"event_id"`
 	EventName          string         `json:"event_name"`
 	ExternalCustomerID string         `json:"external_customer_id"`
