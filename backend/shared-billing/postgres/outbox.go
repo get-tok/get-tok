@@ -21,7 +21,7 @@ const (
 )
 
 var (
-	ErrPayloadConflict = errors.New("sharedbilling postgres: event ID already exists with a different payload")
+	ErrPayloadConflict                           = errors.New("sharedbilling postgres: event ID already exists with a different payload")
 	_                  sharedbilling.OutboxStore = (*Store)(nil)
 )
 
@@ -234,4 +234,3 @@ func truncateReason(reason string) string {
 	}
 	return string([]rune(reason)[:512])
 }
-
