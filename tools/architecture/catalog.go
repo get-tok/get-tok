@@ -112,6 +112,8 @@ github.com/stretchr/testify/suite`},
 	}
 
 	moduleDependencies = map[string]dependencySet{
+		// The nested shared billing Go module has no imports from the TokenRouter root module.
+		"shared-billing": {Production: "", Tests: ""},
 		"internal/bstats": {Production: "internal/bstats/... internal/settings", Tests: ""},
 		"internal/plugin": {Production: `internal/plugin/... internal/pkg/apperror internal/server/... internal/identity/httpapi/authctx ent/... plugin-sdk/go/...`, Tests: `internal/testutil/postgrescontainer internal/infra/crypto internal/identity migrations`},
 		"internal/mcp": {Production: `internal/mcp/... internal/identity internal/identity/provider internal/identity/httpapi internal/identity/httpapi/authctx
