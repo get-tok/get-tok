@@ -88,7 +88,7 @@ func TestGetEntitlementsRequestsGrantRefresh(t *testing.T) {
 		if r.Method != http.MethodGet {
 			t.Fatalf("method = %s", r.Method)
 		}
-		if !strings.Contains(r.URL.EscapedPath(), "/customers/external/customer%2Fone/entitlements") {
+		if !strings.Contains(r.URL.EscapedPath(), "/customers/external/customer%20one/entitlements") {
 			t.Fatalf("escaped path = %q", r.URL.EscapedPath())
 		}
 		if r.URL.Query().Get("refresh_grants") != "true" {
@@ -100,7 +100,7 @@ func TestGetEntitlementsRequestsGrantRefresh(t *testing.T) {
 	defer server.Close()
 
 	client := newTestClient(t, server)
-	got, err := client.GetEntitlements(context.Background(), sharedbilling.CustomerRef{ExternalID: "customer/one"}, true)
+	got, err := client.GetEntitlements(context.Background(), sharedbilling.CustomerRef{ExternalID: "customer one"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
