@@ -136,7 +136,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 			updated_at = NOW()
 		FROM candidates
 		WHERE outbox.id = candidates.id
-		RETURNING outbox.id, outbox.payload, outbox.attempts
+		RETURNING outbox.id, outbox.event_id, outbox.payload, outbox.attempts
 	`, limit, leaseMicros)
 	if err != nil {
 		return nil, fmt.Errorf("sharedbilling postgres: claim usage outbox: %w", err)
@@ -146,16 +146,17 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 	items := make([]sharedbilling.OutboxItem, 0, limit)
 	for rows.Next() {
 		var id int64
+		var eventID string
 		var payload []byte
 		var attempts int
-		if err := rows.Scan(&id, &payload, &attempts); err != nil {
+		if err := rows.Scan(&id, &eventID, &payload, &attempts); err != nil {
 			return nil, fmt.Errorf("sharedbilling postgres: scan claimed usage outbox: %w", err)
 		}
 		item := sharedbilling.OutboxItem{
 			ID:       strconv.FormatInt(id, 10),
 			Attempts: attempts,
 		}
-		if err := json.Unmarshal(payload, &item.Event); err != nil || item.Event.EventID == "" {
+		if err := json.Unmarshal(payload, &item.Event); err != nil || item.Event.EventID != eventID {
 			// Keep the row leased and let the dispatcher move this malformed
 			// payload to held. Returning an empty event preserves batch progress.
 			item.Event = sharedbilling.UsageEvent{}
