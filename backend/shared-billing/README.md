@@ -1,6 +1,6 @@
 # Shared Billing Go Module
 
-This directory is a separately versioned Go module. It contains provider-neutral billing contracts and a Flexprice public-API adapter. It has no database access, no Paddle SDK dependency, and no imports from TokenRouter internals.
+This directory is a separately versioned Go module. Its core contracts and Flexprice public-API client have no database access; the optional PostgreSQL outbox adapter uses a host-managed pool. The module has no Paddle SDK dependency and no imports from TokenRouter internals.
 
 ## Scope
 
@@ -46,7 +46,7 @@ The dispatcher:
 - moves permanent failures and exhausted retries to a held state;
 - leaves rows recoverable after worker crashes or failed state updates by relying on lease expiry.
 
-The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host must implement `OutboxStore` and wire the worker into its lifecycle.
+The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle.
 
 ## Stable usage identity
 
