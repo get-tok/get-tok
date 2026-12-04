@@ -20,7 +20,10 @@ const (
 	maxOutboxPayload  = 1 << 20
 )
 
-var ErrPayloadConflict = errors.New("sharedbilling postgres: event ID already exists with a different payload")
+var (
+	ErrPayloadConflict = errors.New("sharedbilling postgres: event ID already exists with a different payload")
+	_                  sharedbilling.OutboxStore = (*Store)(nil)
+)
 
 // Store persists shared billing usage events in the host application's PostgreSQL database.
 type Store struct {
@@ -152,7 +155,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 			ID:       strconv.FormatInt(id, 10),
 			Attempts: attempts,
 		}
-		if err := json.Unmarshal(payload, &item.Event); err != nil {
+		if err := json.Unmarshal(payload, &item.Event); err != nil || item.Event.EventID == "" {
 			// Keep the row leased and let the dispatcher move this malformed
 			// payload to held. Returning an empty event preserves batch progress.
 			item.Event = sharedbilling.UsageEvent{}
@@ -231,6 +234,3 @@ func truncateReason(reason string) string {
 	return string([]rune(reason)[:512])
 }
 
-var (
-	_ sharedbilling.OutboxStore = (*Store)(nil)
-)
