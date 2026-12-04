@@ -136,7 +136,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 			updated_at = NOW()
 		FROM candidates
 		WHERE outbox.id = candidates.id
-		RETURNING outbox.id, outbox.event_id, outbox.payload, outbox.attempts
+		RETURNING outbox.id, outbox.event_id, outbox.payload, outbox.attempts, outbox.created_at
 	`, limit, leaseMicros)
 	if err != nil {
 		return nil, fmt.Errorf("sharedbilling postgres: claim usage outbox: %w", err)
@@ -149,12 +149,14 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 		var eventID string
 		var payload []byte
 		var attempts int
-		if err := rows.Scan(&id, &eventID, &payload, &attempts); err != nil {
+		var createdAt time.Time
+		if err := rows.Scan(&id, &eventID, &payload, &attempts, &createdAt); err != nil {
 			return nil, fmt.Errorf("sharedbilling postgres: scan claimed usage outbox: %w", err)
 		}
 		item := sharedbilling.OutboxItem{
-			ID:       strconv.FormatInt(id, 10),
-			Attempts: attempts,
+			ID:        strconv.FormatInt(id, 10),
+			Attempts:  attempts,
+			CreatedAt: createdAt,
 		}
 		if err := json.Unmarshal(payload, &item.Event); err != nil || item.Event.EventID != eventID {
 			// Keep the row leased and let the dispatcher move this malformed
