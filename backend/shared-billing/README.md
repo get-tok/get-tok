@@ -33,7 +33,7 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 ## Outbox delivery
 
 The module also exposes a bounded at-least-once dispatcher over a product-owned `OutboxStore` interface. The database implementation remains in the host product so the completion transaction can persist usage facts atomically. The dispatcher:
-- claims leased batches so multiple workers do not own the same row concurrently;
+- claims leased batches so multiple workers do not own the same row concurrently, and uses the attempt count as a fencing token for state updates;
 - marks confirmed 202 acceptance as delivered;
 - retries only classified transient or ambiguous provider failures, preserving the exact event ID;
 - moves permanent failures and exhausted retries to a held state;
