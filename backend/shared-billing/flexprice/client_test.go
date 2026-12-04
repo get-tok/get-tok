@@ -275,3 +275,41 @@ func TestIngestUsageTreatsMismatchedAcceptedEventIDAsUnknown(t *testing.T) {
 		t.Fatalf("error = %#v, want HTTP 202 with unknown event identity", err)
 	}
 }
+
+func TestIngestUsageClassifiesRateLimitAndPermanentClientFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		wantRetry    bool
+		wantUnknown  bool
+	}{
+		{name: "rate limited", status: http.StatusTooManyRequests, wantRetry: true},
+		{name: "permanent client error", status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+
+			client := newTestClient(t, server)
+			_, err := client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+				EventID: "evt-classification", EventName: "ai_tokens", ExternalCustomerID: "customer-1",
+				Timestamp: time.Now().UTC(),
+			})
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error = %#v, want APIError", err)
+			}
+			retryable, unknown := apiErr.DeliveryDisposition()
+			if retryable != tc.wantRetry || unknown != tc.wantUnknown {
+				t.Fatalf("disposition = (%v,%v), want (%v,%v)", retryable, unknown, tc.wantRetry, tc.wantUnknown)
+			}
+			if requests != 1 {
+				t.Fatalf("client performed %d attempts, want exactly one", requests)
+			}
+		})
+	}
+}
