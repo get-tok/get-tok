@@ -155,6 +155,8 @@
     "backend/shared-billing/flexprice/doc.go": "A",
     "backend/shared-billing/flexprice/types.go": "A",
     "backend/shared-billing/go.mod": "A",
+    "backend/shared-billing/outbox_test.go": "A",
+    "backend/shared-billing/outbox.go": "A",
     "backend/shared-billing/README.md": "A",
     "backend/shared-billing/stable_id_test.go": "A",
     "backend/shared-billing/stable_id.go": "A",
