@@ -11,15 +11,29 @@ func TestStableUsageEventIDIsDeterministicAndScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherProduct, err := StableUsageEventID("account-a", "product-b", "request-1", "ai_tokens", "tokens")
-	if err != nil {
-		t.Fatal(err)
+	otherDimensions := []struct {
+		name string
+		args [5]string
+	}{
+		{name: "account", args: [5]string{"account-b", "product-a", "request-1", "ai_tokens", "tokens"}},
+		{name: "product", args: [5]string{"account-a", "product-b", "request-1", "ai_tokens", "tokens"}},
+		{name: "request", args: [5]string{"account-a", "product-a", "request-2", "ai_tokens", "tokens"}},
+		{name: "event", args: [5]string{"account-a", "product-a", "request-1", "ai_images", "tokens"}},
+		{name: "resource", args: [5]string{"account-a", "product-a", "request-1", "ai_tokens", "images"}},
 	}
 	if first != retry {
 		t.Fatalf("retry ID changed: %q != %q", first, retry)
 	}
-	if first == otherProduct {
-		t.Fatal("different products produced the same event ID")
+	for _, dimension := range otherDimensions {
+		t.Run(dimension.name, func(t *testing.T) {
+			other, err := StableUsageEventID(dimension.args[0], dimension.args[1], dimension.args[2], dimension.args[3], dimension.args[4])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first == other {
+				t.Fatalf("different %s dimension produced the same event ID", dimension.name)
+			}
+		})
 	}
 	if len(first) != 47 {
 		t.Fatalf("event ID length = %d, want 47", len(first))
