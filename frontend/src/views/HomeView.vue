@@ -28,18 +28,24 @@
       v-content-reveal="motionRoute?.path"
       class="relative z-10 flex-1 px-6 pb-16 pt-6 md:px-8 md:pb-20 md:pt-8"
     >
-      <section class="relative isolate mx-auto max-w-7xl overflow-hidden py-14 text-center md:py-16">
+      <section
+        class="relative isolate mx-auto max-w-7xl overflow-hidden py-14 text-center md:py-16"
+      >
         <HomeHeroBackdrop />
         <h1
           class="relative z-10 mx-auto max-w-4xl text-4xl font-bold leading-[1.05] tracking-tight text-gray-950 dark:text-white sm:text-5xl md:text-6xl lg:text-7xl"
         >
           {{ homeHeroTitle }}
         </h1>
-        <p class="relative z-10 mx-auto mt-6 max-w-2xl text-lg leading-8 text-gray-600 dark:text-dark-300">
+        <p
+          class="relative z-10 mx-auto mt-6 max-w-2xl text-lg leading-8 text-gray-600 dark:text-dark-300"
+        >
           {{ homeHeroSubtitle }}
         </p>
 
-        <div class="relative z-10 mt-8 grid grid-cols-1 gap-3 sm:mx-auto sm:w-fit sm:grid-cols-2 sm:gap-4">
+        <div
+          class="relative z-10 mt-8 grid grid-cols-1 gap-3 sm:mx-auto sm:w-fit sm:grid-cols-2 sm:gap-4"
+        >
           <router-link
             :to="isAuthenticated ? dashboardPath : '/login'"
             class="inline-flex min-h-11 min-w-[180px] items-center justify-center gap-2 rounded-control bg-primary-600 px-6 py-2 text-sm font-semibold text-white shadow-none transition hover:bg-primary-700"

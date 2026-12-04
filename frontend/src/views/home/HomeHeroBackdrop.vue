@@ -42,11 +42,27 @@ const { isDark } = useTheme()
 /* Fade the effect at the edges and behind the central hero copy. The radial
    background also remains visible when the browser cannot initialize WebGL2. */
 .home-hero-backdrop {
-  background: radial-gradient(ellipse at center, transparent 20%, rgb(8 145 178 / 5%) 55%, transparent 90%);
-  mask-image: radial-gradient(ellipse at center, transparent 7%, black 40%, black 66%, transparent 100%);
+  background: radial-gradient(
+    ellipse at center,
+    transparent 20%,
+    rgb(8 145 178 / 5%) 55%,
+    transparent 90%
+  );
+  mask-image: radial-gradient(
+    ellipse at center,
+    transparent 7%,
+    black 40%,
+    black 66%,
+    transparent 100%
+  );
 }
 
 .home-hero-backdrop[data-palette='dark'] {
-  background: radial-gradient(ellipse at center, transparent 20%, rgb(34 211 238 / 8%) 55%, transparent 90%);
+  background: radial-gradient(
+    ellipse at center,
+    transparent 20%,
+    rgb(34 211 238 / 8%) 55%,
+    transparent 90%
+  );
 }
 </style>
