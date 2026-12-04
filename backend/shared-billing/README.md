@@ -27,7 +27,7 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 - Grant refresh is opt-in because it makes the entitlement read slower; it still does not reserve funds.
 - Usage ingestion is asynchronous. HTTP 202 means accepted for processing, not aggregated or invoiced.
 - The caller supplies a deterministic `EventID`. A timeout, 503 or ambiguous response must be retried only with the exact same event ID and payload.
-- The client deliberately performs one HTTP attempt and never retries financial or usage mutations itself.
+- Usage event requests are capped at 1 MiB; the client deliberately performs one HTTP attempt and never retries financial or usage mutations itself.
 - No fallback to a local GetTok commercial wallet is implemented here.
 
 ## Outbox delivery
