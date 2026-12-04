@@ -89,10 +89,10 @@ func TestInsertTxAcceptsExactReplayAndRejectsConflictingPayload(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close mock database: %v", err)
-		}
-	})
+				if err := db.Close(); err != nil {
+					t.Errorf("close mock database: %v", err)
+				}
+			})
 			store, err := NewStore(db)
 			if err != nil {
 				t.Fatal(err)
