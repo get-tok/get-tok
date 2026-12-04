@@ -133,6 +133,7 @@ try {
   const frontendCallbacks = [] // Actual document destinations observed before SPA cleanup.
   let callbackRequests = 0 // Main-frame backend callback count, without URL output.
   let legacyRefreshRequests = 0 // Browser fallback attempts during network refusal.
+  let homeStatsRequests = 0 // Requests made while landing page counters are disabled.
   page.on('request', (value) => {
     const destination = new URL(value.url())
     if (destination.origin !== origin) return
@@ -144,6 +145,7 @@ try {
       callbackRequests += 1
     }
     if (destination.pathname === '/api/v1/auth/refresh') legacyRefreshRequests += 1
+    if (destination.pathname === '/api/v1/marketplace/stats') homeStatsRequests += 1
   })
   page.on('pageerror', () => {
     pageErrors.push('page-error')
@@ -171,6 +173,18 @@ try {
   const mark = await context.request.get(`${origin}/logo.svg`)
   assert.equal(mark.status(), 200)
   assert.ok((await mark.text()).includes('<title id="title">GetTok</title>'))
+  // The temporary counter switch removes the entire strip without requesting
+  // its aggregate endpoint. Keep the normal marketplace and hero visible.
+  for (const label of [
+    'Today Total Tokens',
+    'Historical Total Tokens',
+    'Registered Users',
+    'Supported Models',
+    'Stats are temporarily unavailable',
+  ]) {
+    assert.equal(await page.getByText(label, { exact: true }).count(), 0)
+  }
+  assert.equal(homeStatsRequests, 0)
   await page.screenshot({ path: join(screenshots, 'gettok-home-branding.png'), fullPage: true })
 
   phase = 'rendered-login'
