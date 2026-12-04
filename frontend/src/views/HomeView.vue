@@ -26,10 +26,11 @@
 
     <main
       v-content-reveal="motionRoute?.path"
-      class="relative z-10 flex-1 px-6 pb-16 pt-6 md:px-8 md:pb-20 md:pt-8"
+      class="relative z-10 flex-1 px-6 pb-16 md:px-8 md:pb-20"
     >
+      <!-- Cancel the main gutters only for the hero; retain the content padding and let the backdrop extend beyond it. -->
       <section
-        class="relative isolate mx-auto max-w-7xl overflow-hidden py-14 text-center md:py-16"
+        class="relative isolate -mx-6 px-6 pb-14 pt-20 text-center md:-mx-8 md:px-8 md:pb-16 md:pt-24"
       >
         <HomeHeroBackdrop />
         <h1

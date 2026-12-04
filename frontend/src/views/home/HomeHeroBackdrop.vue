@@ -1,6 +1,6 @@
 <template>
   <div
-    class="home-hero-backdrop pointer-events-none absolute inset-0 z-0 select-none overflow-hidden"
+    class="home-hero-backdrop pointer-events-none absolute inset-x-0 z-0 select-none overflow-hidden"
     aria-hidden="true"
     data-testid="home-hero-backdrop"
     :data-palette="isDark ? 'dark' : 'light'"
@@ -29,9 +29,11 @@ import { useTheme } from '@/composables/useTheme'
 import LightTunnel from './vendor/LightTunnel.vue'
 
 // HomeHeroBackdrop.vue adapts the pinned Vue Bits Light Tunnel to GetTok's
-// hero. Its decorative layer preserves content contrast and pointer access,
-// limits canvas pixel density, and keeps a subtle CSS fallback when WebGL2
-// is unavailable. The upstream component owns its animation and cleanup.
+// full-width hero. Its decorative layer extends behind the fixed header and
+// below the hero without clipping at the text container. It preserves content
+// contrast and pointer access, limits canvas pixel density, and provides a CSS
+// fallback when WebGL2 is unavailable. The upstream component owns its animation
+// and cleanup.
 
 // Read the shared reactive theme so the shader's light and dark palettes
 // update without recreating the hero or relying on a separate theme observer.
@@ -39,30 +41,20 @@ const { isDark } = useTheme()
 </script>
 
 <style scoped>
-/* Fade the effect at the edges and behind the central hero copy. The radial
-   background also remains visible when the browser cannot initialize WebGL2. */
+/* Overscan the fixed header and the hero's bottom gap so the tunnel does not
+   end at the text box. Keep the side edges opaque, protect central text contrast,
+   and dissolve only the lower extension into the following content. */
 .home-hero-backdrop {
-  background: radial-gradient(
-    ellipse at center,
-    transparent 20%,
-    rgb(8 145 178 / 5%) 55%,
-    transparent 90%
-  );
-  mask-image: radial-gradient(
-    ellipse at center,
-    transparent 7%,
-    black 40%,
-    black 66%,
-    transparent 100%
-  );
+  top: calc(0px - var(--header-h) - 2rem);
+  bottom: -5rem;
+  background: radial-gradient(ellipse at center, transparent 20%, rgb(8 145 178 / 5%) 65%);
+  mask-image:
+    radial-gradient(ellipse at center, transparent 7%, black 40%),
+    linear-gradient(to bottom, black 84%, transparent 100%);
+  mask-composite: intersect;
 }
 
 .home-hero-backdrop[data-palette='dark'] {
-  background: radial-gradient(
-    ellipse at center,
-    transparent 20%,
-    rgb(34 211 238 / 8%) 55%,
-    transparent 90%
-  );
+  background: radial-gradient(ellipse at center, transparent 20%, rgb(34 211 238 / 8%) 65%);
 }
 </style>

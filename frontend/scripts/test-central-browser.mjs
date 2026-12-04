@@ -209,12 +209,38 @@ try {
     .waitFor({ state: 'visible' })
   await page.locator('main a[href="/login"]').first().click({ trial: true })
 
+  // Compare real layout geometry rather than class names: the background must
+  // cover the viewport width, overscan both vertical edges of the hero, and
+  // leave the document free of horizontal overflow at each tested viewport.
+  const verifyFullBleed = async () => {
+    const geometry = await backdrop.evaluate((element) => {
+      const bounds = element.getBoundingClientRect()
+      const hero = element.closest('section').getBoundingClientRect()
+      return {
+        left: bounds.left,
+        right: bounds.right,
+        documentTop: bounds.top + window.scrollY,
+        bottomOverscan: bounds.bottom - hero.bottom,
+        viewportWidth: document.documentElement.clientWidth,
+        documentWidth: document.documentElement.scrollWidth,
+      }
+    })
+    assert.ok(Math.abs(geometry.left) <= 1, 'Hero backdrop must reach the left viewport edge')
+    assert.ok(
+      Math.abs(geometry.right - geometry.viewportWidth) <= 1,
+      'Hero backdrop must reach the right viewport edge',
+    )
+    assert.ok(geometry.documentTop < 0, 'Hero backdrop must extend above the viewport top')
+    assert.ok(geometry.bottomOverscan >= 64, 'Hero backdrop must extend below the hero content')
+    assert.ok(geometry.documentWidth <= geometry.viewportWidth, 'No horizontal page overflow')
+  }
+
+  await verifyFullBleed()
   const originalViewport = page.viewportSize()
   assert.ok(originalViewport)
   await page.setViewportSize({ width: 375, height: 812 })
   await backdrop.locator('canvas').waitFor({ state: 'visible' })
-  const mobileBackdrop = await backdrop.boundingBox()
-  assert.ok(mobileBackdrop && mobileBackdrop.width > 0 && mobileBackdrop.width <= 375)
+  await verifyFullBleed()
   await page.locator('main h1').waitFor({ state: 'visible' })
   await page.setViewportSize(originalViewport)
   await page.screenshot({ path: join(screenshots, 'gettok-home-branding.png'), fullPage: true })
