@@ -171,6 +171,17 @@ func TestDispatcherHoldsInvalidEventsWithoutSending(t *testing.T) {
 	}
 }
 
+func TestDispatcherRejectsNegativeMaxDeliveryAge(t *testing.T) {
+	dispatcher := &Dispatcher{
+		Store:  &fakeOutboxStore{},
+		Sink:   &fakeUsageSink{},
+		Config: DispatcherConfig{MaxDeliveryAge: -time.Second},
+	}
+	if _, err := dispatcher.RunOnce(context.Background()); err == nil {
+		t.Fatal("expected negative maximum delivery age to be rejected")
+	}
+}
+
 func TestDispatcherHoldsEventsBeyondProviderDeduplicationHorizon(t *testing.T) {
 	item := validOutboxItem("row-expired-dedup-window", 2)
 	item.CreatedAt = time.Now().Add(-2 * time.Hour)
