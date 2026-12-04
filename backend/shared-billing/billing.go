@@ -79,7 +79,7 @@ type UsageEvent struct {
 	ResourceID         string `json:"resource_id"`
 	EventID            string `json:"event_id"`
 	EventName          string `json:"event_name"`
-	ExternalCustomerIDstring `json:"external_customer_id"`
+	ExternalCustomerID string `json:"external_customer_id"`
 	Timestamp          time.Time `json:"timestamp"`
 	Source             string `json:"source,omitempty"`
 	Properties         map[string]any `json:"properties,omitempty"`
