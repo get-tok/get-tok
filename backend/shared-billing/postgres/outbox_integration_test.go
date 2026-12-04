@@ -223,6 +223,7 @@ func insertEventTx(t *testing.T, ctx context.Context, db *sql.DB, store *Store, 
 
 func integrationEvent(id string) sharedbilling.UsageEvent {
 	return sharedbilling.UsageEvent{
+		SchemaVersion: sharedbilling.UsageEventSchemaVersion,
 		EventID:            id,
 		EventName:          "ai_tokens",
 		ExternalCustomerID: "billing-user-42",
