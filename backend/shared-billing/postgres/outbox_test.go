@@ -148,15 +148,21 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	}
 	mock.ExpectQuery(regexp.QuoteMeta("WITH candidates AS")).
 		WithArgs(int64(10), time.Second.Microseconds()).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "event_id", "payload", "attempts", "created_at"}).
-			AddRow(int64(42), event.EventID, payload, 3, time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "event_id", "payload", "attempts", "created_at", "claimed_at"}).
+			AddRow(int64(42), event.EventID, payload, 3,
+				time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+				time.Date(2026, 12, 4, 10, 0, 0, 500_000_000, time.UTC)))
 
 	items, err := store.Claim(context.Background(), 10, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantCreatedAt := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	if len(items) != 1 || items[0].ID != "42" || items[0].Attempts != 3 || items[0].Event.EventID != event.EventID || !items[0].CreatedAt.Equal(wantCreatedAt) {
+	wantClaimedAt := wantCreatedAt.Add(500 * time.Millisecond)
+	if len(items) != 1 || items[0].ID != "42" || items[0].Attempts != 3 ||
+		items[0].Event.EventID != event.EventID ||
+		!items[0].CreatedAt.Equal(wantCreatedAt) ||
+		!items[0].ClaimedAt.Equal(wantClaimedAt) {
 		t.Fatalf("unexpected claimed item: %+v", items)
 	}
 }
