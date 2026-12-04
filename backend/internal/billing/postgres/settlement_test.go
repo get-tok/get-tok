@@ -676,6 +676,108 @@ func TestUsageBillingRepositoryApply_DeadlockRestartsWholeTransaction(t *testing
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// TestUsageBillingRepositoryApply_AppendsShadowUsageInCompletionTransaction
+// proves the optional shadow writer receives the same SQL transaction as the
+// local completion settlement. A duplicate request must not append a second event.
+func TestUsageBillingRepositoryApply_AppendsShadowUsageInCompletionTransaction(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	cmd := &billing.UsageBillingCommand{
+		RequestID:          "req-shadow-outbox",
+		RequestFingerprint: "fingerprint-shadow-outbox",
+		APIKeyID:           7,
+		UserID:             42,
+	}
+	writerCalls := 0
+	writer := SharedBillingUsageOutbox(func(ctx context.Context, tx *sql.Tx, got *billing.UsageBillingCommand, result *billing.UsageBillingApplyResult) error {
+		writerCalls++
+		require.Same(t, cmd, got)
+		require.True(t, result.Applied)
+		_, err := tx.ExecContext(ctx, "INSERT INTO shared_billing_usage_outbox (event_id) VALUES ($1)", "evt-shadow-outbox")
+		return err
+	})
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(usageBillingClaimSQL).
+		WithArgs(cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+	mock.ExpectQuery(usageBillingArchiveSQL).
+		WithArgs(cmd.RequestID, cmd.APIKeyID).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(usageBillingUserLockSQL).
+		WithArgs(cmd.UserID).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(cmd.UserID))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO shared_billing_usage_outbox (event_id) VALUES ($1)")).
+		WithArgs("evt-shadow-outbox").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	store := NewSettlementStoreWithSharedBillingUsageOutbox(db, timezone.NewCalendar(time.UTC), nil, writer)
+	result, err := store.Apply(context.Background(), cmd)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.True(t, result.Applied)
+	require.Equal(t, 1, writerCalls)
+
+	// A duplicate live financial identity exits before the writer and rolls
+	// back the fresh attempt, leaving the first outbox event as the only insert.
+	mock.ExpectBegin()
+	mock.ExpectQuery(usageBillingClaimSQL).
+		WithArgs(cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(`(?s)SELECT request_fingerprint.*FROM usage_billing_dedup`).
+		WithArgs(cmd.RequestID, cmd.APIKeyID).
+		WillReturnRows(sqlmock.NewRows([]string{"request_fingerprint"}).AddRow(cmd.RequestFingerprint))
+	mock.ExpectRollback()
+
+	duplicate, err := store.Apply(context.Background(), cmd)
+	require.NoError(t, err)
+	require.NotNil(t, duplicate)
+	require.False(t, duplicate.Applied)
+	require.Equal(t, 1, writerCalls)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestUsageBillingRepositoryApply_ShadowOutboxFailureRollsBackSettlement
+// verifies that a failed transaction-bound shadow insert cannot commit the
+// financial claim or local settlement effects.
+func TestUsageBillingRepositoryApply_ShadowOutboxFailureRollsBackSettlement(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	cmd := &billing.UsageBillingCommand{
+		RequestID:          "req-shadow-outbox-failure",
+		RequestFingerprint: "fingerprint-shadow-outbox-failure",
+		APIKeyID:           8,
+		UserID:             43,
+	}
+	writerErr := errors.New("shadow outbox unavailable")
+	writer := SharedBillingUsageOutbox(func(context.Context, *sql.Tx, *billing.UsageBillingCommand, *billing.UsageBillingApplyResult) error {
+		return writerErr
+	})
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(usageBillingClaimSQL).
+		WithArgs(cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+	mock.ExpectQuery(usageBillingArchiveSQL).
+		WithArgs(cmd.RequestID, cmd.APIKeyID).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(usageBillingUserLockSQL).
+		WithArgs(cmd.UserID).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(cmd.UserID))
+	mock.ExpectRollback()
+
+	store := NewSettlementStoreWithSharedBillingUsageOutbox(db, timezone.NewCalendar(time.UTC), nil, writer)
+	result, err := store.Apply(context.Background(), cmd)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, writerErr)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // TestLockUsageBillingUser_ReturnsUserNotFound makes a positive payer's
 // undeleted-row lock query return no rows. The helper must return the billing
 // user-not-found error, and the caller must close that failed fixture attempt
