@@ -30,6 +30,17 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 - The client deliberately performs one HTTP attempt and never retries financial or usage mutations itself.
 - No fallback to a local GetTok commercial wallet is implemented here.
 
+## Outbox delivery
+
+The module also exposes a bounded at-least-once dispatcher over a product-owned `OutboxStore` interface. The database implementation remains in the host product so the completion transaction can persist usage facts atomically. The dispatcher:
+- claims leased batches so multiple workers do not own the same row concurrently;
+- marks confirmed 202 acceptance as delivered;
+- retries only classified transient or ambiguous provider failures, preserving the exact event ID;
+- moves permanent failures and exhausted retries to a held state;
+- leaves rows recoverable after worker crashes or failed state updates by relying on lease expiry.
+
+The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host must implement `OutboxStore` and wire the worker into its lifecycle.
+
 ## Stable usage identity
 
 `sharedbilling.StableUsageEventID(accountID, productID, requestID, eventName, resourceID)` derives a stable 47-character event ID. The caller must include the billing account, product, request, meter event name and resource dimensions. The same execution retry must reuse the same ID and immutable event body.
