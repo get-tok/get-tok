@@ -155,7 +155,8 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].ID != "42" || items[0].Attempts != 3 || items[0].Event.EventID != event.EventID {
+	wantCreatedAt := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	if len(items) != 1 || items[0].ID != "42" || items[0].Attempts != 3 || items[0].Event.EventID != event.EventID || !items[0].CreatedAt.Equal(wantCreatedAt) {
 		t.Fatalf("unexpected claimed item: %+v", items)
 	}
 }
