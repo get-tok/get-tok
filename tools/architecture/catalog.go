@@ -442,7 +442,7 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"shared-billing/flexprice/types.go":                   "time",
 		"shared-billing/stable_id.go":                         "crypto/sha256 encoding/base64",
 		"shared-billing/postgres/outbox.go":                  "crypto/sha256 database/sql encoding/hex encoding/json errors fmt strconv strings time",
-		"shared-billing/postgres/outbox_test.go":             "context crypto/sha256 encoding/hex encoding/json errors regexp strings testing time",
+		"shared-billing/postgres/outbox_test.go":             "context crypto/sha256 database/sql encoding/hex encoding/json errors regexp strings testing time",
 		"shared-billing/postgres/outbox_integration_test.go": "database/sql os strings testing time",
 	}
 
