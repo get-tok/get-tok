@@ -6,6 +6,7 @@
     ".github/workflows/gettok-fork.yml": "A",
     ".github/workflows/shared-identity-e2e.yml": "A",
     "assets/logo.svg": "M",
+    "backend/.golangci.yml": "M",
     "backend/ent/migrate/schema.go": "M",
     "backend/ent/mutation.go": "M",
     "backend/ent/runtime/runtime.go": "M",
