@@ -175,13 +175,30 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 	return items, nil
 }
 
-// MarkDelivered acknowledges only the exact lease attempt returned by Claim.
+// MarkDispatchStarted durably records that the external mutation may now be sent.
+// Expired dispatch_started rows are intentionally never reclaimed automatically.
+func (s *Store) MarkDispatchStarted(ctx context.Context, item sharedbilling.OutboxItem, lease time.Duration) error {
+	if lease <= 0 {
+		return errors.New("sharedbilling postgres: dispatch lease duration must be positive")
+	}
+	leaseMicros := lease.Microseconds()
+	if leaseMicros <= 0 {
+		leaseMicros = 1
+	}
+	return s.updateLease(ctx, item, `
+		UPDATE shared_billing_usage_outbox
+		SET status = 'dispatch_started', lease_until = NOW() + ($3 * INTERVAL '1 microsecond'), updated_at = NOW()
+		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
+	`, []any{leaseMicros})
+}
+
+// MarkDelivered acknowledges only the exact dispatch attempt returned by Claim.
 func (s *Store) MarkDelivered(ctx context.Context, item sharedbilling.OutboxItem) error {
 	return s.updateLease(ctx, item, `
 		UPDATE shared_billing_usage_outbox
 		SET status = 'delivered', delivered_at = NOW(), lease_until = NULL,
 		    last_error = NULL, updated_at = NOW()
-		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
+		WHERE id = $1 AND status = 'dispatch_started' AND attempts = $2
 	`, nil)
 }
 
@@ -195,7 +212,7 @@ func (s *Store) ScheduleRetry(ctx context.Context, item sharedbilling.OutboxItem
 		SET status = 'retry',
 		    next_attempt_at = NOW() + ($3 * INTERVAL '1 microsecond'),
 		    lease_until = NULL, last_error = $4, updated_at = NOW()
-		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
+		WHERE id = $1 AND status = 'dispatch_started' AND attempts = $2
 	`, []any{delay.Microseconds(), truncateReason(reason)})
 }
 
@@ -204,7 +221,7 @@ func (s *Store) MarkHeld(ctx context.Context, item sharedbilling.OutboxItem, rea
 	return s.updateLease(ctx, item, `
 		UPDATE shared_billing_usage_outbox
 		SET status = 'held', lease_until = NULL, last_error = $3, updated_at = NOW()
-		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
+		WHERE id = $1 AND status IN ('in_progress', 'dispatch_started') AND attempts = $2
 	`, []any{truncateReason(reason)})
 }
 

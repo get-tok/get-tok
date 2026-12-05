@@ -11,6 +11,7 @@ import (
 type fakeOutboxStore struct {
 	items      []OutboxItem
 	delivered  []string
+	dispatched []string
 	retries    []retryCall
 	held       []string
 	claimErr   error
@@ -53,6 +54,14 @@ func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duratio
 		return nil, s.claimErr
 	}
 	return s.items, nil
+}
+
+func (s *fakeOutboxStore) MarkDispatchStarted(_ context.Context, item OutboxItem, _ time.Duration) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	s.dispatched = append(s.dispatched, item.ID)
+	return nil
 }
 
 func (s *fakeOutboxStore) MarkDelivered(_ context.Context, item OutboxItem) error {
@@ -108,11 +117,28 @@ func TestDispatcherMarksAcceptedEventDelivered(t *testing.T) {
 	if processed != 1 || len(store.delivered) != 1 || store.delivered[0] != "row-1" {
 		t.Fatalf("unexpected dispatch result: processed=%d delivered=%v", processed, store.delivered)
 	}
+	if len(store.dispatched) != 1 || store.dispatched[0] != "row-1" {
+		t.Fatalf("dispatch marker missing: %v", store.dispatched)
+	}
 	if len(sink.events) != 1 || sink.events[0].EventID != "evt-stable" {
 		t.Fatalf("event identity changed: %+v", sink.events)
 	}
 	if store.claimLimit != 50 || store.lease != 30*time.Second {
 		t.Fatalf("unexpected defaults: limit=%d lease=%s", store.claimLimit, store.lease)
+	}
+}
+
+func TestDispatcherDoesNotCallProviderWhenDispatchMarkerFails(t *testing.T) {
+	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-marker-failure", 1)}, updateErr: errors.New("database unavailable")}
+	sink := &fakeUsageSink{result: &IngestResult{EventID: "evt-stable", Accepted: true}}
+	dispatcher := &Dispatcher{Store: store, Sink: sink}
+
+	processed, err := dispatcher.RunOnce(context.Background())
+	if err == nil || processed != 1 {
+		t.Fatalf("RunOnce = (%d, %v), want one processed item and marker error", processed, err)
+	}
+	if len(sink.events) != 0 || len(store.delivered) != 0 {
+		t.Fatalf("provider was called before durable dispatch marker: events=%d delivered=%v", len(sink.events), store.delivered)
 	}
 }
 

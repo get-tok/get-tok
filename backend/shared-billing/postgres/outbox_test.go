@@ -220,6 +220,21 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	}
 }
 
+func TestDispatchMarkerUsesExactClaimAttempt(t *testing.T) {
+	db, mock := newMockDB(t)
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := sharedbilling.OutboxItem{ID: "42", Attempts: 2}
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
+		WithArgs(int64(42), int64(2), time.Minute.Microseconds()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := store.MarkDispatchStarted(context.Background(), item, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLeaseUpdatesRejectStaleAttempt(t *testing.T) {
 	db, mock := newMockDB(t)
 	store, err := NewStore(db)

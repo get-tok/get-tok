@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS shared_billing_usage_outbox (
     payload JSONB NOT NULL,
     payload_fingerprint VARCHAR(64) NOT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'in_progress', 'retry', 'delivered', 'held')),
+        CHECK (status IN ('pending', 'in_progress', 'dispatch_started', 'retry', 'delivered', 'held')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     lease_until TIMESTAMPTZ,
@@ -22,6 +22,10 @@ CREATE INDEX IF NOT EXISTS idx_shared_billing_usage_outbox_ready
 CREATE INDEX IF NOT EXISTS idx_shared_billing_usage_outbox_lease
     ON shared_billing_usage_outbox (lease_until, id)
     WHERE status = 'in_progress';
+
+CREATE INDEX IF NOT EXISTS idx_shared_billing_usage_outbox_dispatch_started
+    ON shared_billing_usage_outbox (lease_until, id)
+    WHERE status = 'dispatch_started';
 
 -- Intentionally irreversible: rolling back this migration must not destroy
 -- durable usage facts or pending billing-delivery evidence.

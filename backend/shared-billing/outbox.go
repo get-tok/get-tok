@@ -28,11 +28,12 @@ type OutboxItem struct {
 }
 
 // OutboxStore is implemented by the product's durable database layer.
-// Claim must atomically lease eligible rows so concurrent workers cannot own
-// the same row at once, and must return creation and claim timestamps from the
-// same clock. Expired leases must become eligible again.
+// Claim may reclaim expired pre-dispatch leases. Once MarkDispatchStarted commits,
+// an expired lease must never be automatically reclaimed: the provider may have
+// accepted the mutation even if the worker crashed before recording its response.
 type OutboxStore interface {
 	Claim(context.Context, int, time.Duration) ([]OutboxItem, error)
+	MarkDispatchStarted(context.Context, OutboxItem, time.Duration) error
 	MarkDelivered(context.Context, OutboxItem) error
 	ScheduleRetry(context.Context, OutboxItem, time.Duration, string) error
 	MarkHeld(context.Context, OutboxItem, string) error
@@ -139,6 +140,11 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 				}
 				continue
 			}
+		}
+
+		if err := d.Store.MarkDispatchStarted(ctx, item, cfg.LeaseDuration); err != nil {
+			failures = append(failures, fmt.Errorf("mark usage event %s dispatch started: %w", item.ID, err))
+			continue
 		}
 
 		result, deliveryErr := d.Sink.IngestUsage(ctx, item.Event)

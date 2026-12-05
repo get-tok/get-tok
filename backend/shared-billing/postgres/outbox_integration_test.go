@@ -118,6 +118,9 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if got, ok := claimed[0].Event.Properties["input_tokens"].(float64); !ok || got != 10 {
 		t.Fatalf("persisted usage properties = %#v, want input_tokens=10", claimed[0].Event.Properties)
 	}
+	if err := store.MarkDispatchStarted(ctx, claimed[0], time.Minute); err != nil {
+		t.Fatalf("mark dispatch started: %v", err)
+	}
 	if err := store.MarkDelivered(ctx, claimed[0]); err != nil {
 		t.Fatalf("mark delivered: %v", err)
 	}
@@ -141,6 +144,9 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if len(newLease) != 1 || newLease[0].Attempts != oldLease[0].Attempts+1 {
 		t.Fatalf("expired lease was not reclaimed with a new fence: old=%+v new=%+v", oldLease, newLease)
 	}
+	if err := store.MarkDispatchStarted(ctx, newLease[0], time.Minute); err != nil {
+		t.Fatalf("mark new dispatch started: %v", err)
+	}
 	if err := store.MarkDelivered(ctx, oldLease[0]); !errors.Is(err, sharedbilling.ErrOutboxLeaseLost) {
 		t.Fatalf("stale worker update = %v, want ErrOutboxLeaseLost", err)
 	}
@@ -154,9 +160,43 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if len(retryLease) != 1 || retryLease[0].Attempts != newLease[0].Attempts+1 {
 		t.Fatalf("retry row was not reclaimed: %+v", retryLease)
 	}
+	if err := store.MarkDispatchStarted(ctx, retryLease[0], time.Minute); err != nil {
+		t.Fatalf("mark retry dispatch started: %v", err)
+	}
 	if err := store.MarkHeld(ctx, retryLease[0], "integration test complete"); err != nil {
 		t.Fatalf("mark held: %v", err)
 	}
+
+
+	// Once the dispatch marker is durable, an expired lease must not be
+	// reclaimed automatically: the provider may have accepted the mutation
+	// before a worker crash or lost acknowledgement.
+	uncertain := integrationEvent("evt-postgres-dispatch-unknown")
+	insertEventTx(t, ctx, db, store, uncertain)
+	uncertainLease, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uncertainLease) != 1 || uncertainLease[0].Event.EventID != uncertain.EventID {
+		t.Fatalf("unexpected uncertain-event claim: %+v", uncertainLease)
+	}
+	if err := store.MarkDispatchStarted(ctx, uncertainLease[0], time.Minute); err != nil {
+		t.Fatalf("mark uncertain dispatch started: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE shared_billing_usage_outbox SET lease_until = NOW() - INTERVAL '1 second' WHERE event_id = $1", uncertain.EventID); err != nil {
+		t.Fatal(err)
+	}
+	uncertainReclaim, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uncertainReclaim) != 0 {
+		t.Fatalf("dispatch-started event was automatically reclaimed: %+v", uncertainReclaim)
+	}
+	if err := store.MarkHeld(ctx, uncertainLease[0], "integration test reconciled uncertain dispatch"); err != nil {
+		t.Fatalf("hold uncertain dispatch: %v", err)
+	}
+
 
 	// A row held by another transaction must be skipped, not block the worker
 	// or be returned alongside a concurrently claimed row.
@@ -210,8 +250,8 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FILTER (WHERE status = 'delivered'), COUNT(*) FILTER (WHERE status = 'held') FROM shared_billing_usage_outbox").Scan(&delivered, &held); err != nil {
 		t.Fatal(err)
 	}
-	if delivered != 1 || held != 3 {
-		t.Fatalf("final states delivered=%d held=%d, want 1 delivered and 3 held", delivered, held)
+	if delivered != 1 || held != 4 {
+		t.Fatalf("final states delivered=%d held=%d, want 1 delivered and 4 held", delivered, held)
 	}
 }
 
