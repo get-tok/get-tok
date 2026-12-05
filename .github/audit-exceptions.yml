@@ -28,3 +28,9 @@ exceptions:
     mitigation: "No zero-size custom generators in codebase; upgrade when nanoid releases fix"
     expires_on: "2026-10-13"
     owner: "security@your-domain"
+  - package: vue-i18n
+    advisory: "GHSA-9qc3-h48f-7h96"
+    severity: high
+    reason: "The affected server-side rendering path is not present in the frontend application."
+    mitigation: "Browser-only Vue SPA bootstrapped with createApp; no SSR render path or escapeParameter option; advisory states client-only fragment parsing is not affected. Re-evaluate before introducing SSR."
+    expires_on: "2027-03-05"
