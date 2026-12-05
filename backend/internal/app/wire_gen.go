@@ -199,7 +199,10 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	creativeRunRepository := postgres6.NewCreativeRunRepository(client)
 	creativeRunQueue := provideCreativeQueue(redisClient, cfg)
 	creativeTransientStore := provideCreativeTransientStore(redisClient, cfg)
-	settlementStore := provideSettlementStore(db, calendar)
+	settlementStore, err := provideSettlementStore(db, calendar, cfg)
+	if err != nil {
+		return nil, err
+	}
 	funds := provideBillingFunds(settlementStore)
 	usageLogRepository := provideUsageRepository(postgresStore)
 	contentModerationRepository := provideModerationStore(db)
@@ -596,6 +599,10 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	if err != nil {
 		return nil, err
 	}
+	appSharedBillingRuntimeReady, err := provideSharedBillingRuntime(cfg, db, settlementStore, eligibility, apiKeyService, postgresStore, dashboardAggregationService, manager)
+	if err != nil {
+		return nil, err
+	}
 	expiryService := provideProviderExpiry(providerStore)
 	proxyExpiryService := provideProxyExpiry(proxyStore)
 	subscriptionExpiryService := provideSubscriptionExpiry(subscriptionStore, store, notificationEmailService, leaderLock, db)
@@ -618,7 +625,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	appCoreRuntimeReady := provideCoreRuntime(authCacheInvalidationWorker, snapshotService, usageCleanupService, usageExportService, idempotencyCleanupService, orderExpiry, tlsFingerprintCollectorService, manager, wheel, digestSessionStore, usageLogRepository, tasks, transportClient, appGatewayBillingRates)
 	appPluginRuntimeReady := providePluginRuntime(cfg, pluginManager, kv, catalogService, manager)
 	appIdempotencyHTTPReady := provideIdempotencyHTTP(idempotencyCoordinator, managementHandler, archiveHandler, codexImportHandler, apiKeyHandler, adminRedeemHandler, adminSubscriptionHandler, proxyHandler, adminUserHandler, groupHandler, systemHandler, adminUsageHandler, usageHandler)
-	appRuntimeReady := provideRuntime(appBstatsRuntimeReady, appModelCatalogRuntimeReady, appSettingsRuntimeReady, appAuthRuntimeReady, appCentralClosureRuntimeReady, appCentralEventRuntimeReady, appMaintenanceRuntimeReady, appOpsRuntimeReady, appQueuesRuntimeReady, appJobsRuntimeReady, appCoreRuntimeReady, appPluginRuntimeReady, appIdempotencyHTTPReady, promptpolicyService)
+	appRuntimeReady := provideRuntime(appBstatsRuntimeReady, appModelCatalogRuntimeReady, appSettingsRuntimeReady, appAuthRuntimeReady, appCentralClosureRuntimeReady, appCentralEventRuntimeReady, appSharedBillingRuntimeReady, appMaintenanceRuntimeReady, appOpsRuntimeReady, appQueuesRuntimeReady, appJobsRuntimeReady, appCoreRuntimeReady, appPluginRuntimeReady, appIdempotencyHTTPReady, promptpolicyService)
 	application := provideApplication(httpServer, manager, appRuntimeReady, opsService, errorLogQueue)
 	return application, nil
 }
