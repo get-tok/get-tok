@@ -67,7 +67,7 @@ type EntitlementsSnapshot struct {
 	ReadAt     time.Time
 }
 
-// UsageEvent is an immutable commercial usage fact delivered at least once.
+// UsageEvent is an immutable commercial usage fact submitted through bounded delivery.
 type UsageEvent struct {
 	// SchemaVersion selects the immutable durable payload contract.
 	SchemaVersion int `json:"schema_version"`
