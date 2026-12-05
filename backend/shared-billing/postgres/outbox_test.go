@@ -17,6 +17,11 @@ import (
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
 
+// outbox_test.go checks durable usage insertion, replay conflicts, and fenced
+// delivery transitions through the SQL adapter. It also verifies that loading an
+// event preserves exact meter quantities before they are encoded for provider
+// delivery, including nested values beyond binary floating-point precision.
+
 func newMockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	t.Helper()
 	db, mock, err := sqlmock.New()
@@ -220,6 +225,47 @@ func TestClaimReturnsEventAndAttemptFence(t *testing.T) {
 	}
 }
 
+// TestClaimPreservesExactNumericProperties loads quantities that float64 cannot
+// represent exactly. Re-encoding the claimed event must retain the original
+// integer and decimal values, including numbers in nested property arrays.
+func TestClaimPreservesExactNumericProperties(t *testing.T) {
+	db, mock := newMockDB(t)
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := validEvent()
+	event.Properties = map[string]any{
+		"sequence": int64(9007199254740993),
+		"quantity": json.Number("0.1234567890123456789"),
+		"breakdown": []any{
+			map[string]any{"units": json.Number("18446744073709551615")},
+		},
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery(regexp.QuoteMeta("WITH candidates AS")).
+		WithArgs(int64(1), time.Minute.Microseconds()).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "event_id", "payload", "attempts", "created_at", "claimed_at"}).
+			AddRow(int64(42), event.EventID, payload, 1, event.Timestamp, event.Timestamp))
+	items, err := store.Claim(context.Background(), 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("claimed %d events, want 1", len(items))
+	}
+	restored, err := json.Marshal(items[0].Event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restored) != string(payload) {
+		t.Fatalf("claim changed numeric properties: got %s, want %s", restored, payload)
+	}
+}
+
 func TestDispatchMarkerUsesExactClaimAttempt(t *testing.T) {
 	db, mock := newMockDB(t)
 	store, err := NewStore(db)
@@ -227,11 +273,25 @@ func TestDispatchMarkerUsesExactClaimAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := sharedbilling.OutboxItem{ID: "42", Attempts: 2}
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
-		WithArgs(int64(42), int64(2), time.Minute.Microseconds()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := store.MarkDispatchStarted(context.Background(), item, time.Minute); err != nil {
+	mock.ExpectQuery(regexp.QuoteMeta("WITH locked AS MATERIALIZED")).
+		WithArgs(int64(42), int64(2), time.Minute.Microseconds(), int64(0)).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("dispatch_started"))
+	if err := store.MarkDispatchStarted(context.Background(), item, time.Minute, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestDispatchMarkerRejectsUnrepresentableHorizon prevents a positive duration
+// from rounding to zero and silently disabling the database admission bound.
+func TestDispatchMarkerRejectsUnrepresentableHorizon(t *testing.T) {
+	db, _ := newMockDB(t)
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.MarkDispatchStarted(context.Background(), sharedbilling.OutboxItem{ID: "42", Attempts: 1}, time.Minute, time.Nanosecond)
+	if err == nil || !strings.Contains(err.Error(), "at least one microsecond") {
+		t.Fatalf("sub-microsecond horizon: %v", err)
 	}
 }
 
@@ -261,10 +321,10 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 	reason := "temporary provider failure"
 	delay := 3 * time.Second
 
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
-		WithArgs(int64(42), int64(4), time.Minute.Microseconds()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := store.MarkDispatchStarted(context.Background(), retryItem, time.Minute); err != nil {
+	mock.ExpectQuery(regexp.QuoteMeta("WITH locked AS MATERIALIZED")).
+		WithArgs(int64(42), int64(4), time.Minute.Microseconds(), int64(0)).
+		WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("dispatch_started"))
+	if err := store.MarkDispatchStarted(context.Background(), retryItem, time.Minute, 0); err != nil {
 		t.Fatal(err)
 	}
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).

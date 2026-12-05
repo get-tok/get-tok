@@ -12,6 +12,7 @@ state, account IDs, and native provider lifecycle.
 | Wallet/subscription contribution | Go SDK Wallet/Subscriptions capability | Stable idempotency keys; preserve native financial ledger and limits |
 | External payment provider, verified webhook, refund/order lifecycle | Existing native payment provider interfaces or explicit external adapter | Verify provider events; one financial effect owner; do not duplicate ledger or issue unscoped credentials |
 | Shared Identity | Native integration in identity/app/provider/PostgreSQL and browser session modules | No optional plugin can issue or bypass central sessions or authorization |
+| Shared billing observation | Local shared-billing module, native settlement journal and app lifecycle | Native settlement remains the financial writer; explicit server mappings and default-off recording/delivery |
 
 ## Configure and ship an optional extension
 
@@ -28,6 +29,8 @@ approved provider contract before adding an adapter.
 ## Product changes and upstream guard
 
 - See [thin-fork plan](THIN_FORK_PLAN.md) and [upstream protocol](UPSTREAM.md).
+  The [shared billing plan](SHARED_BILLING_PLAN.md) documents the narrowly
+  reviewed native transaction participation, recovery, and enablement gates.
 - `fork-boundary.json` records exact committed paths changed relative to the
   pinned upstream commit. `python3 gettok/check_fork.py` checks ancestry and
   inventory. `--previous <product-main-sha>` also freezes published product

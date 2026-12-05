@@ -455,6 +455,14 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/usage/httpapi/admin/usage_handler_test.go": "database/sql",
 	}
 
+	// Exact external imports do not grant a library to an entire adapter role.
+	fileExternalLibraries = map[string]string{
+		"internal/billing/postgres/shared_usage.go":               "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/postgres",
+		"internal/app/runtime_shared_billing.go":                  "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
+		"internal/app/runtime_shared_billing_test.go":             "github.com/get-tok/get-tok/backend/shared-billing",
+		"internal/app/runtime_shared_billing_integration_test.go": "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
+	}
+
 	// File permissions bind imports to reviewed source files; neighboring files
 	// and target subpackages do not inherit these permissions.
 	filePermissions = []filePermission{

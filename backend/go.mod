@@ -24,6 +24,7 @@ require (
 	github.com/dgraph-io/ristretto v1.0.0
 	github.com/fxamacker/cbor/v2 v2.9.2
 	github.com/gin-gonic/gin v1.9.1
+	github.com/get-tok/get-tok/backend/shared-billing v0.0.0
 	github.com/go-webauthn/webauthn v0.17.4
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/jsonschema-go v0.4.3
@@ -260,3 +261,5 @@ require (
 )
 
 replace github.com/TokenFlux/TokenRouter/plugin-sdk/go => ../plugin-sdk/go
+
+replace github.com/get-tok/get-tok/backend/shared-billing => ./shared-billing

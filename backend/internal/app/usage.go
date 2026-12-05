@@ -222,13 +222,22 @@ func resolveUsageExportDir(cfg *config.Config) string {
 }
 
 // provideUsageAggregation constructs aggregation with shared time-wheel and
-// settings dependencies. It installs singleton acquisition using Redis and
-// optional database advisory locks; the aggregation service owns recurring
-// execution and the returned release callbacks.
-func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *timingwheel.Wheel, cache provider.LeaderLocker, db *sql.DB, options *usage.Options, settings *preaggregation.PreAggregationSettingsService) *usage.DashboardAggregationService {
+// settings dependencies. Every writer uses the same database advisory lease;
+// choosing a Redis lease on one instance and a database fallback on another
+// would permit simultaneous raw snapshots and stale rollup replacement.
+//
+// The aggregation service acquires this exclusion before scheduled, backfill,
+// cleanup, or committed-usage repair reads and holds it through their commits.
+// The existing lease retains its SQL connection until release, so its lifetime
+// follows the actual operation rather than an independently expiring Redis TTL.
+func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *timingwheel.Wheel, _ provider.LeaderLocker, db *sql.DB, options *usage.Options, settings *preaggregation.PreAggregationSettingsService) *usage.DashboardAggregationService {
 	s := usage.NewDashboardAggregationService(repo, wheel, options)
-	s.SetSingletonLocker(func(ctx context.Context, key, owner string, ttl time.Duration) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, cache, databaseAdvisoryLease(db), key, owner, ttl)
+	lease := databaseAdvisoryLease(db)
+	s.SetSingletonLocker(func(ctx context.Context, key, _ string, _ time.Duration) (func(), bool) {
+		if lease == nil {
+			return nil, false
+		}
+		return lease(ctx, key)
 	})
 	s.SetPreAggregationSettings(settings)
 	return s

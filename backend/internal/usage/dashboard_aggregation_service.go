@@ -23,10 +23,10 @@ import (
 // Scheduled rounds acquire local admission before consuming their wakeup and
 // then acquire the application's singleton lease. Historical chunks have a
 // round budget and a maximum hour count; daily rebuilding finishes before
-// automatic coverage crosses a completed date. Deletion repair uses the same
-// local running flag with a separate runtime task. Shutdown closes task
-// admission, cancels runtime contexts and waits for both dispatched work and
-// timing-wheel callbacks.
+// automatic coverage crosses a completed date. Deletion repair, legacy backfill
+// and committed-usage repair share the local slot and distributed lease before
+// reading raw rows. Shutdown closes task admission, cancels runtime contexts and
+// waits for dispatched work and timing-wheel callbacks.
 
 // Aggregation constants bound scheduled rounds, historical chunk work,
 // retention frequency and singleton lease lifetime.
@@ -39,9 +39,9 @@ const (
 	dashboardAggregationBackfillMaxHours       = 24               // historical round maximum hour count
 
 	dashboardAggregationLeaderLockKey = "dashboard:aggregation:leader" // distributed aggregation lease identifier
-	// The lease outlasts the scheduled timeout so another instance is not admitted
-	// while this round still owns its ordinary context-bounded aggregation work.
-	dashboardAggregationLeaderLockTTL = 5 * time.Minute // distributed aggregation lease lifetime
+	// The minimum lease outlasts ordinary scheduled work. Longer bounded repair
+	// and backfill contexts extend this duration before acquiring the same key.
+	dashboardAggregationLeaderLockTTL = 5 * time.Minute // minimum distributed aggregation lease lifetime
 )
 
 // Aggregation errors distinguish disabled or oversized manual requests from a
@@ -147,9 +147,9 @@ type DashboardAggregationService struct {
 	// requesting another round.
 	lastBackfillAt       atomic.Int64 // historical round admission Unix nanoseconds
 	lastRetentionCleanup atomic.Value // last successful retention cleanup instant
-	// locker is bound before concurrent scheduled work. Nil uses local admission
+	// locker is bound before concurrent aggregation work. Nil uses local admission
 	// alone; successful configured acquisition returns a release callback held
-	// through that scheduled round.
+	// through that round or repair.
 	locker     SingletonLocker // optional distributed singleton lease function
 	instanceID string          // singleton lease owner identifier
 	// backfillBudget replaces the normal historical work budget when positive
@@ -203,11 +203,51 @@ func (s *DashboardAggregationService) SetPreAggregationSettings(settings Aggrega
 	}
 }
 
-// SetSingletonLocker binds the scheduled-round lease function before
+// SetSingletonLocker binds the shared aggregation lease function before
 // concurrent aggregation use. Nil selects local-only admission; successful
 // acquisition supplies a release callback whose lifetime covers the admitted
-// scheduled round.
+// scheduled round or admitted repair.
 func (s *DashboardAggregationService) SetSingletonLocker(locker SingletonLocker) { s.locker = locker }
+
+// ReconcileCommittedUsage excludes other aggregation writers around one raw-row
+// and rollup repair transaction. The callback must honor its context and return
+// only after committing or rolling back; false keeps the caller's receipt pending.
+//
+// Admission joins runtime shutdown and acquires the shared lease before the
+// callback reads raw data. Caller or runtime cancellation reaches the bounded
+// callback, while both exclusion guards remain held until that callback returns.
+func (s *DashboardAggregationService) ReconcileCommittedUsage(ctx context.Context, repair func(context.Context) (bool, error)) (bool, error) {
+	if s == nil || s.repo == nil || repair == nil {
+		return false, errors.New("usage reconciliation requires aggregation and repair storage")
+	}
+	// Register synchronous work under the same admission lock as StopContext.
+	// Shutdown therefore joins accepted repairs even when its caller stops waiting.
+	s.runtimeMu.Lock()
+	if !s.runtimeStarted || s.runtimeStopped {
+		s.runtimeMu.Unlock()
+		return false, errors.New("usage reconciliation runtime is not running")
+	}
+	s.runtimeWG.Add(1)
+	s.runtimeMu.Unlock()
+	defer s.runtimeWG.Done()
+	if !atomic.CompareAndSwapInt32(&s.running, 0, 1) {
+		return false, errDashboardAggregationRunning
+	}
+	defer atomic.StoreInt32(&s.running, 0)
+	workCtx, cancel := context.WithTimeout(ctx, defaultDashboardAggregationTimeout)
+	defer cancel()
+	stopRuntimeCancellation := context.AfterFunc(s.operationContext(), cancel)
+	defer stopRuntimeCancellation()
+	if err := workCtx.Err(); err != nil {
+		return false, err
+	}
+	release, acquired := s.acquireSingleton(workCtx)
+	if !acquired {
+		return false, errDashboardAggregationRunning
+	}
+	defer release()
+	return repair(workCtx)
+}
 
 // Start opens runtime task admission once and registers scheduled work when
 // deployment and dependencies permit it. Bind dependencies on a nonnil
@@ -377,8 +417,8 @@ func (s *DashboardAggregationService) recomputeRecentDays() {
 }
 
 // recomputeRange repairs dashboard and optional multidimensional rollups
-// under one local admission slot. A competing job returns
-// errDashboardAggregationRunning, and every admitted path releases the flag
+// under one local admission slot and the shared writer lease. A competing job
+// returns errDashboardAggregationRunning, and every admitted path releases the flag
 // when it ends.
 //
 // Dashboard repair executes before multidimensional repair. The second error
@@ -393,6 +433,13 @@ func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start,
 		return errDashboardAggregationRunning
 	}
 	defer atomic.StoreInt32(&s.running, 0)
+	ctx, cancel := context.WithTimeout(ctx, defaultDashboardAggregationBackfillTimeout)
+	defer cancel()
+	release, acquired := s.acquireSingleton(ctx)
+	if !acquired {
+		return errDashboardAggregationRunning
+	}
+	defer release()
 
 	jobStart := time.Now().UTC()
 	// Dashboard repair finishes before analytics repair begins. A later
@@ -500,8 +547,8 @@ func (s *DashboardAggregationService) runScheduledAggregation() {
 }
 
 // backfillRange aggregates a legacy range through UTC-day-sized windows under
-// local admission. It rejects nonincreasing bounds and expands the requested
-// start back to its UTC midnight before selecting the first window.
+// local admission and the shared writer lease. It rejects nonincreasing bounds
+// and expands the requested start back to its UTC midnight before the first window.
 //
 // Each window finishes before the cursor advances to the next, leaving
 // earlier work completed if a later query fails. The end watermark is
@@ -516,6 +563,13 @@ func (s *DashboardAggregationService) backfillRange(ctx context.Context, start, 
 		return errDashboardAggregationRunning
 	}
 	defer atomic.StoreInt32(&s.running, 0)
+	ctx, cancel := context.WithTimeout(ctx, defaultDashboardAggregationBackfillTimeout)
+	defer cancel()
+	release, acquired := s.acquireSingleton(ctx)
+	if !acquired {
+		return errDashboardAggregationRunning
+	}
+	defer release()
 
 	jobStart := time.Now().UTC()
 	startUTC := start.UTC()
@@ -1278,14 +1332,19 @@ func (s *DashboardAggregationService) operationContext() context.Context {
 // acquireSingleton requests the configured distributed lease for this runtime
 // instance. A nil locker returns success with a no-op release; successful
 // configured acquisition requires the caller to invoke its returned release
-// callback.
+// callback. A bounded operation longer than the ordinary scheduled round extends
+// the requested lease beyond its deadline, so legacy repairs use the same key.
 func (s *DashboardAggregationService) acquireSingleton(ctx context.Context) (func(), bool) {
 	if s.locker == nil {
 		// A runtime without a lease provider relies on the local running flag alone.
 		// Supply a no-op release so admitted callers can use the same deferred cleanup sequence.
 		return func() {}, true
 	}
-	return s.locker(ctx, dashboardAggregationLeaderLockKey, s.instanceID, dashboardAggregationLeaderLockTTL)
+	ttl := dashboardAggregationLeaderLockTTL
+	if deadline, bounded := ctx.Deadline(); bounded {
+		ttl = max(ttl, time.Until(deadline)+time.Minute)
+	}
+	return s.locker(ctx, dashboardAggregationLeaderLockKey, s.instanceID, ttl)
 }
 
 // progressKind chooses manual progress when state remembers an observed

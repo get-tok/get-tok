@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"testing"
 	"time"
 
@@ -60,11 +61,12 @@ func (nativeCompletionCatalog) GetModelPricing(string) *pricing.CatalogModelPric
 // balance deduction, one Key quota increment, and one usage row for each
 // request identity.
 func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
-	f := newDatabaseFixture(t)
+	f := newSharedBillingFixture(t)
 	ctx := t.Context()
 	calendar := timezone.NewCalendar(time.UTC)
 	providers := providerpg.NewProviderStore(f.client, f.db, providerpg.ProviderStoreOptions{})
-	funds := billingpg.NewSettlementStore(f.db, calendar, nil)
+	funds, err := billingpg.NewSettlementStore(f.db, calendar, nil).WithSharedUsageShadow()
+	require.NoError(t, err)
 	logs := usagepg.NewUsageLogRepositoryWithSQL(f.client, nativeCompletionSQL{f.db}, calendar)
 	wheel := timingwheel.New()
 	deferred := provider.NewDeferredService(providers, wheel, provider.DeferredOptions{})
@@ -96,6 +98,7 @@ func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
 			require.NoError(t, err)
 			key, err := f.client.APIKey.Create().SetUserID(user.ID).SetName("fixture").SetKey("sk-completion-" + name).SetQuota(100).SetBillingMode("balance").Save(ctx)
 			require.NoError(t, err)
+			enrollSharedBilling(t, f.db, billing.UsageBillingCommand{APIKeyID: key.ID, UserID: user.ID})
 			selected, err := f.client.Provider.Create().SetName("completion-" + name).SetPlatform("openai").SetType("apikey").Save(ctx)
 			require.NoError(t, err)
 			requestID := "test-completion-" + name
@@ -122,6 +125,8 @@ func TestNativeCompletionRuntimeOneFinancialEffect(t *testing.T) {
 			require.InDelta(t, 1, quota, 1e-8)
 			var facts int
 			require.NoError(t, f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_logs WHERE request_id=$1 AND api_key_id=$2", requestID, key.ID).Scan(&facts))
+			require.Equal(t, 1, facts)
+			require.NoError(t, f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM shared_billing_usage_outbox WHERE payload->'properties'->>'api_key_id'=$1", strconv.FormatInt(key.ID, 10)).Scan(&facts))
 			require.Equal(t, 1, facts)
 		})
 	}

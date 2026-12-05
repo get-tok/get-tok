@@ -65,6 +65,9 @@ type SettlementStore struct {
 	// task attempt. Keep the stored map immutable after publication; each factory
 	// receives that attempt's new transaction and task reference.
 	taskProjections TaskProjectionFactories // scope-indexed transaction writer factories
+	// sharedUsage is assembled before publication and remains nil unless the
+	// deployment enables the separately enrolled legacy observation journal.
+	sharedUsage *sharedUsageJournal // optional durable completion journal
 }
 
 // ProviderQuotaOutbox writes a provider scheduling event on the supplied
@@ -169,13 +172,23 @@ func (r *SettlementStore) Apply(ctx context.Context, cmd *billing.UsageBillingCo
 	if cmd.RequestID == "" {
 		return nil, billing.ErrUsageBillingRequestIDRequired
 	}
+	if r.sharedUsage != nil {
+		cmd, err = r.sharedUsage.prepare(ctx, cmd)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	// A deadlock aborts its transaction. RetryDeadlock creates at most two
 	// further complete attempts through applyOnce, while the supplied context
 	// governs their SQL and backoff.
-	return postgresinfra.RetryDeadlock(ctx, "usage_billing_apply", 0, func() (*billing.UsageBillingApplyResult, error) {
+	result, err := postgresinfra.RetryDeadlock(ctx, "usage_billing_apply", 0, func() (*billing.UsageBillingApplyResult, error) {
 		return r.applyOnce(ctx, cmd)
 	})
+	if err == nil && result != nil && !result.Applied && r.sharedUsage != nil {
+		return r.sharedUsage.replayReceipt(ctx, cmd, result)
+	}
+	return result, err
 }
 
 // applyOnce claims and applies one normalized usage action on a newly opened
@@ -220,6 +233,11 @@ func (r *SettlementStore) applyOnce(ctx context.Context, cmd *billing.UsageBilli
 	result := &billing.UsageBillingApplyResult{Applied: true}
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
 		return nil, err
+	}
+	if r.sharedUsage != nil {
+		if err := r.sharedUsage.commit(ctx, tx, cmd, result); err != nil {
+			return nil, err
+		}
 	}
 
 	// Commit the claim with all completed funding and auxiliary writes. Clear the

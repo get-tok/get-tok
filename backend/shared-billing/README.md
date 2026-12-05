@@ -40,7 +40,7 @@ This module does not initiate Paddle checkout, one-off charges, subscriptions or
 The module exposes a bounded dispatcher and a PostgreSQL adapter. Explicit transient rejections are retried; ambiguous outcomes are held by default and become retryable only after the exact provider deduplication behavior and replay horizon are qualified:
 
 - `sharedbilling/postgres.NewStore(*sql.DB)` binds a host-managed pool;
-- `Store.InsertTx(ctx, tx, event)` inserts the immutable event inside a caller-owned transaction and rejects event-ID/payload conflicts. A host may include it in completion only after a permitted transaction seam and server-resolved Commerce mapping exist;
+- `Store.InsertTx(ctx, tx, event)` inserts the immutable event inside a caller-owned transaction and rejects event-ID/payload conflicts. GetTok includes it in enrolled native completion with the accepted server-owned mapping snapshot;
 - `Store` implements `sharedbilling.OutboxStore`, using `FOR UPDATE SKIP LOCKED` claims and the attempt count as a fencing token;
 - migration `322_gettok_shared_billing_usage_outbox.sql` creates the host-owned table and ready/lease indexes. The host still owns migration execution and application lifecycle.
 
@@ -61,18 +61,52 @@ At audited baseline `bfd81d7bc373b6b4fb25681df0a2b3b1973662e8`, revalidated agai
 
 The Redis deduplication TTL defaults to 24 hours, but enablement is deployment-specific. In the Go configuration struct and `internal/config/config.yaml`, single-event meter usage defaults to `RedisDeduplicationEnabled=false`, while bulk meter usage defaults to true. The Helm chart's `internal/ee/infrastructure/helm/flexprice/values.yaml` sets `meterUsageTracking.redisDeduplicationEnabled=true`, but that chart also leaves the meter-usage consumer itself disabled by default. Therefore the effective setting depends on the deployment path and overrides: qualify the rendered ConfigMap and live service configuration for the exact provider deployment; do not infer it from Go defaults or Helm values alone. Both the single-event and bulk consumers fail open when Redis lock acquisition errors, so even enabled Redis deduplication is not a hard exactly-once fence during Redis outages. `MaxDeliveryAge` alone cannot make an ambiguous retry safe. Keep `AllowAmbiguousRetry` false unless the exact controlled provider deployment's effective single-event setting, Redis lock failure/outage behavior and invoice-creation `FINAL` aggregation are qualified; then configure a positive replay horizon below the actual TTL. Replay qualification must preserve the exact event ID and original timestamp and verify the actual deployment configuration, ClickHouse aggregation, entitlements, invoice result and post-insert side effects.
 
-The PostgreSQL adapter returns both the immutable row creation timestamp
-and the database claim timestamp to the dispatcher. Their difference enforces
-the provider replay horizon without depending on worker-host clock
-synchronization. Other `OutboxStore` implementations must provide equivalent
-same-clock timestamps; when `MaxDeliveryAge` is enabled, missing or invalid
-timestamps move the event to `held` for reconciliation rather than using a
-worker-local clock. This allows the host to enforce the provider's
-deduplication horizon even after a long worker outage. A zero
-`MaxDeliveryAge` disables this protection; a host using a provider with
-bounded deduplication must configure it explicitly.
+The PostgreSQL adapter preserves arbitrary JSON numeric properties with
+`Decoder.UseNumber`. Creation and claim timestamps supply a preliminary age
+check. `MarkDispatchStarted` then locks the row and evaluates
+`clock_timestamp()` after the lock, checking current lease and age before
+permitting a send. Positive horizons below one microsecond are rejected.
+Other stores must implement this admission contract and return
+`ErrOutboxDeliveryExpired` after holding expired evidence.
 
-The dispatcher does not own a database, scheduler, customer mapping or pricing policy. The host supplies the PostgreSQL `Store` (or another `OutboxStore` implementation), owns migration execution, and wires the worker into its lifecycle. No transaction-bound callback is currently wired from GetTok completion into this outbox: the upstream-owned settlement/completion files are protected by the fork-boundary inventory and were restored after an attempted seam failed that check. The host also has no authoritative Commerce billing-account mapping. Therefore no live completion currently inserts or delivers a shared-billing event; the adapter and migration are qualified independently, not an end-to-end host transaction.
+This is a send-admission bound. Network arrival and provider processing may
+occur later; qualification requires an independently tested margin. GetTok
+keeps ambiguous retries disabled.
+
+## GetTok host shadow integration
+
+[The host plan](../../gettok/SHARED_BILLING_PLAN.md) documents the reviewed
+native seam. The fork inventory records exact reviewed paths; it does not
+prohibit every settlement change.
+
+Migration 323 adds server-owned per-key projection bindings and a durable
+completion journal. Native payer, Merchant, Application, billing account,
+provider customer, connection, tenant, environment, and mapping revision are
+frozen at acceptance. Authorized operator provisioning supplies these references;
+email, client headers, and request account IDs never resolve them. Mapping
+edits must advance the revision.
+
+The normalized command is staged before funding. Native deduplication, funds,
+counters, provider outbox, and financial receipt then commit together. Failures
+retain accepted work for bounded replay. Duplicates return receipt evidence;
+archived historical identities clear redundant staged work without backfill.
+Receipt recovery invalidates balance/rate/auth caches and repairs existing raw
+analysis and affected rollups under shared aggregation exclusion. Missing
+analysis retries and eventually remains held. Best-effort notifications and
+provider activity are not durably replayed.
+
+One joined lifecycle worker uses ten-item batches, one-minute pass deadlines,
+two-minute recovery leases, ten attempts per phase, and five-second polling.
+External delivery has a five-second HTTP timeout and validates saved connection,
+tenant, and environment. Observations older than 24 hours at send admission
+are held, as are all ambiguous outcomes.
+
+Recording and dispatch are separate default-off settings. No production mapping,
+credential, customer, switch, or payment is installed. Dispatch requires a
+dedicated non-billable observation configuration: a provider meter that can
+charge `gettok_legacy_usage_v1` is outside shadow acceptance. Durability starts
+at staging commit; failure before that first durable write remains the native
+completion acceptance limit. Legacy settlement remains the financial writer.
 
 ## Stable usage identity
 

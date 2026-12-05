@@ -21,6 +21,7 @@ func provideRuntime(
 	_ *authRuntimeReady,
 	_ *centralClosureRuntimeReady,
 	_ *centralEventRuntimeReady,
+	_ *sharedBillingRuntimeReady,
 	_ *maintenanceRuntimeReady,
 	_ *opsRuntimeReady,
 	_ *queuesRuntimeReady,

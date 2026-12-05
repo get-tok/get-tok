@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"strconv"
@@ -17,6 +18,14 @@ import (
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
 
+// outbox_integration_test.go exercises atomic completion participation and
+// delivery recovery against PostgreSQL. Exact replay, conflicting payloads,
+// preserved numeric quantities, lease fencing, and uncertain dispatch states
+// are checked together so storage behavior remains consistent across transitions.
+
+// TestPostgresOutboxInsertClaimRetryAndLeaseFencing commits and retries usage
+// through a real database. It protects atomic rollback, exact evidence replay,
+// numeric precision, and the separation between expired claims and uncertain sends.
 func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("SHARED_BILLING_TEST_POSTGRES_DSN"))
 	if dsn == "" {
@@ -77,6 +86,8 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	}
 
 	first := integrationEvent("evt-postgres-first")
+	first.Properties["sequence"] = int64(9007199254740993)
+	first.Properties["precise_quantity"] = json.Number("0.1234567890123456789")
 	insertEventTx(t, ctx, db, store, first)
 
 	// A replay with the exact immutable body is idempotent; a conflicting body
@@ -115,10 +126,14 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if claimed[0].Event.ExternalCustomerID != first.ExternalCustomerID {
 		t.Fatalf("external customer ID = %q, want %q", claimed[0].Event.ExternalCustomerID, first.ExternalCustomerID)
 	}
-	if got, ok := claimed[0].Event.Properties["input_tokens"].(float64); !ok || got != 10 {
+	if got, ok := claimed[0].Event.Properties["input_tokens"].(json.Number); !ok || got != "10" {
 		t.Fatalf("persisted usage properties = %#v, want input_tokens=10", claimed[0].Event.Properties)
 	}
-	if err := store.MarkDispatchStarted(ctx, claimed[0], time.Minute); err != nil {
+	if claimed[0].Event.Properties["sequence"] != json.Number("9007199254740993") ||
+		claimed[0].Event.Properties["precise_quantity"] != json.Number("0.1234567890123456789") {
+		t.Fatalf("claim rounded persisted meter quantities: %#v", claimed[0].Event.Properties)
+	}
+	if err := store.MarkDispatchStarted(ctx, claimed[0], time.Minute, 0); err != nil {
 		t.Fatalf("mark dispatch started: %v", err)
 	}
 	if err := store.MarkDelivered(ctx, claimed[0]); err != nil {
@@ -144,7 +159,7 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if len(newLease) != 1 || newLease[0].Attempts != oldLease[0].Attempts+1 {
 		t.Fatalf("expired lease was not reclaimed with a new fence: old=%+v new=%+v", oldLease, newLease)
 	}
-	if err := store.MarkDispatchStarted(ctx, newLease[0], time.Minute); err != nil {
+	if err := store.MarkDispatchStarted(ctx, newLease[0], time.Minute, 0); err != nil {
 		t.Fatalf("mark new dispatch started: %v", err)
 	}
 	if err := store.MarkDelivered(ctx, oldLease[0]); !errors.Is(err, sharedbilling.ErrOutboxLeaseLost) {
@@ -160,7 +175,7 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if len(retryLease) != 1 || retryLease[0].Attempts != newLease[0].Attempts+1 {
 		t.Fatalf("retry row was not reclaimed: %+v", retryLease)
 	}
-	if err := store.MarkDispatchStarted(ctx, retryLease[0], time.Minute); err != nil {
+	if err := store.MarkDispatchStarted(ctx, retryLease[0], time.Minute, 0); err != nil {
 		t.Fatalf("mark retry dispatch started: %v", err)
 	}
 	if err := store.MarkHeld(ctx, retryLease[0], "integration test complete"); err != nil {
@@ -179,7 +194,7 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if len(uncertainLease) != 1 || uncertainLease[0].Event.EventID != uncertain.EventID {
 		t.Fatalf("unexpected uncertain-event claim: %+v", uncertainLease)
 	}
-	if err := store.MarkDispatchStarted(ctx, uncertainLease[0], time.Minute); err != nil {
+	if err := store.MarkDispatchStarted(ctx, uncertainLease[0], time.Minute, 0); err != nil {
 		t.Fatalf("mark uncertain dispatch started: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, "UPDATE shared_billing_usage_outbox SET lease_until = NOW() - INTERVAL '1 second' WHERE event_id = $1", uncertain.EventID); err != nil {
@@ -198,6 +213,25 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 
 	// A row held by another transaction must be skipped, not block the worker
 	// or be returned alongside a concurrently claimed row.
+	// Model time spent behind an earlier batch item without sleeping. Claim was
+	// within the horizon, but admission must use the database's current evidence.
+	expired := integrationEvent("evt-postgres-age-at-send")
+	insertEventTx(t, ctx, db, store, expired)
+	expiredLease, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil || len(expiredLease) != 1 {
+		t.Fatalf("claim age fixture: %v %+v", err, expiredLease)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE shared_billing_usage_outbox SET created_at=NOW()-INTERVAL '2 hours' WHERE event_id=$1", expired.EventID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDispatchStarted(ctx, expiredLease[0], time.Minute, time.Hour); !errors.Is(err, sharedbilling.ErrOutboxDeliveryExpired) {
+		t.Fatalf("dispatch age recheck returned %v", err)
+	}
+	var expiredStatus string
+	if err := db.QueryRowContext(ctx, "SELECT status FROM shared_billing_usage_outbox WHERE event_id=$1", expired.EventID).Scan(&expiredStatus); err != nil || expiredStatus != "held" {
+		t.Fatalf("expired event status=%q error=%v", expiredStatus, err)
+	}
+
 	lockedFirst := integrationEvent("evt-postgres-skip-locked-first")
 	lockedSecond := integrationEvent("evt-postgres-skip-locked-second")
 	insertEventTx(t, ctx, db, store, lockedFirst)
@@ -245,11 +279,53 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	}
 
 	var delivered, held int
+	// Hold an actual row lock across the horizon. Its blocked statement began
+	// before expiry, so NOW() would be stale even inside a later SQL expression.
+	lockAge := integrationEvent("evt-postgres-age-after-lock")
+	insertEventTx(t, ctx, db, store, lockAge)
+	lockLease, err := store.Claim(ctx, 1, time.Minute)
+	if err != nil || len(lockLease) != 1 {
+		t.Fatalf("claim lock-age fixture: %v %+v", err, lockLease)
+	}
+	ageTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ageTx.Rollback() }()
+	if _, err := ageTx.ExecContext(ctx, "SELECT id FROM shared_billing_usage_outbox WHERE event_id=$1 FOR UPDATE", lockAge.EventID); err != nil {
+		t.Fatal(err)
+	}
+	admitted := make(chan error, 1)
+	go func() { admitted <- store.MarkDispatchStarted(ctx, lockLease[0], time.Minute, time.Hour) }()
+	var statementStart time.Time
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err = db.QueryRowContext(ctx, `SELECT query_start FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%WITH locked AS MATERIALIZED%' AND pid<>pg_backend_pid() LIMIT 1`).Scan(&statementStart)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, sql.ErrNoRows) || time.Now().After(deadline) {
+			t.Fatalf("observe blocked dispatch: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := ageTx.ExecContext(ctx, "UPDATE shared_billing_usage_outbox SET created_at=$2::timestamptz-INTERVAL '1 hour'+INTERVAL '50 milliseconds' WHERE event_id=$1", lockAge.EventID, statementStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ageTx.ExecContext(ctx, "SELECT pg_sleep(0.1)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ageTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-admitted; !errors.Is(err, sharedbilling.ErrOutboxDeliveryExpired) {
+		t.Fatalf("post-lock dispatch age: %v", err)
+	}
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FILTER (WHERE status = 'delivered'), COUNT(*) FILTER (WHERE status = 'held') FROM shared_billing_usage_outbox").Scan(&delivered, &held); err != nil {
 		t.Fatal(err)
 	}
-	if delivered != 1 || held != 4 {
-		t.Fatalf("final states delivered=%d held=%d, want 1 delivered and 4 held", delivered, held)
+	if delivered != 1 || held != 6 {
+		t.Fatalf("final states delivered=%d held=%d, want 1 delivered and 6 held", delivered, held)
 	}
 }
 

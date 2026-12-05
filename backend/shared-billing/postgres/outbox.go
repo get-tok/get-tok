@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -14,6 +15,18 @@ import (
 
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
+
+// outbox.go persists immutable usage events and coordinates their delivery
+// claims in the host database. Insertion joins the caller's completion
+// transaction, so a failed completion cannot publish a separately committed
+// usage event. Event identifiers retain their original payload fingerprints;
+// repeating an identifier with changed evidence fails instead of replacing it.
+//
+// Delivery claims use attempt numbers to fence stale workers. A committed
+// dispatch marker separates recoverable pre-send claims from uncertain external
+// effects, which are never reclaimed automatically. Numeric properties remain
+// JSON numbers when loaded, preserving integer and decimal precision as the
+// event crosses PostgreSQL and the provider request boundary.
 
 const (
 	maxClaimBatchSize = 500
@@ -95,9 +108,13 @@ func (s *Store) InsertTx(ctx context.Context, tx *sql.Tx, event sharedbilling.Us
 	return nil
 }
 
-// Claim atomically leases the next bounded batch. Attempts is incremented in
-// the same statement and acts as a fencing token: stale workers cannot update
-// a row after a newer lease has been issued.
+// Claim atomically leases the next bounded batch of eligible events. Attempts
+// increments in the same statement and fences workers holding an older claim.
+// Only expired pre-dispatch claims can be reclaimed; dispatch-started events
+// retain their uncertain result for reconciliation. The payload decoder keeps
+// arbitrary properties as JSON numbers, so exact integer and decimal quantities
+// reach the sink without binary floating-point rounding. A malformed envelope
+// becomes an empty event for the dispatcher to hold without losing batch progress.
 func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sharedbilling.OutboxItem, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("sharedbilling postgres: database is unavailable")
@@ -106,6 +123,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 		return nil, errors.New("sharedbilling postgres: claim limit must be positive")
 	}
 	if limit > maxClaimBatchSize {
+		// Bound each claim's retained rows and transaction locks.
 		limit = maxClaimBatchSize
 	}
 	if lease <= 0 {
@@ -113,6 +131,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 	}
 	leaseMicros := lease.Microseconds()
 	if leaseMicros <= 0 {
+		// PostgreSQL intervals retain at least one microsecond here.
 		leaseMicros = 1
 	}
 
@@ -144,6 +163,8 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 	if err != nil {
 		return nil, fmt.Errorf("sharedbilling postgres: claim usage outbox: %w", err)
 	}
+	// Release the cursor on scan and decode failures too; cleanup must not replace
+	// the primary database error returned to the worker.
 	defer func() { _ = rows.Close() }()
 
 	items := make([]sharedbilling.OutboxItem, 0, limit)
@@ -162,7 +183,11 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 			CreatedAt: createdAt,
 			ClaimedAt: claimedAt,
 		}
-		if err := json.Unmarshal(payload, &item.Event); err != nil || item.Event.EventID != eventID {
+		// Preserve numeric literals across the durable payload boundary; float64
+		// would silently round large integers and precise decimal meter quantities.
+		decoder := json.NewDecoder(bytes.NewReader(payload))
+		decoder.UseNumber()
+		if err := decoder.Decode(&item.Event); err != nil || item.Event.EventID != eventID {
 			// Keep the row leased and let the dispatcher move this malformed
 			// payload to held. Returning an empty event preserves batch progress.
 			item.Event = sharedbilling.UsageEvent{}
@@ -176,20 +201,62 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]sh
 }
 
 // MarkDispatchStarted durably records that the external mutation may now be sent.
-// Expired dispatch_started rows are intentionally never reclaimed automatically.
-func (s *Store) MarkDispatchStarted(ctx context.Context, item sharedbilling.OutboxItem, lease time.Duration) error {
+// The database rechecks age after earlier batch items have finished. Expired
+// observations move to held without send permission; dispatch_started rows are
+// intentionally never reclaimed automatically after their leases expire.
+func (s *Store) MarkDispatchStarted(ctx context.Context, item sharedbilling.OutboxItem, lease time.Duration, maxAge time.Duration) error {
+	if s == nil || s.db == nil {
+		return errors.New("sharedbilling postgres: database is unavailable")
+	}
 	if lease <= 0 {
 		return errors.New("sharedbilling postgres: dispatch lease duration must be positive")
+	}
+	if maxAge < 0 {
+		return errors.New("sharedbilling postgres: maximum delivery age cannot be negative")
+	}
+	if maxAge > 0 && maxAge.Microseconds() == 0 {
+		return errors.New("sharedbilling postgres: maximum delivery age must be at least one microsecond")
+	}
+	id, err := strconv.ParseInt(item.ID, 10, 64)
+	if err != nil || id <= 0 || item.Attempts <= 0 {
+		return errors.New("sharedbilling postgres: invalid outbox lease identity")
 	}
 	leaseMicros := lease.Microseconds()
 	if leaseMicros <= 0 {
 		leaseMicros = 1
 	}
-	return s.updateLease(ctx, item, `
-		UPDATE shared_billing_usage_outbox
-		SET status = 'dispatch_started', lease_until = NOW() + ($3 * INTERVAL '1 microsecond'), updated_at = NOW()
-		WHERE id = $1 AND status = 'in_progress' AND attempts = $2
-	`, []any{leaseMicros})
+	var status string
+	err = s.db.QueryRowContext(ctx, `
+		WITH locked AS MATERIALIZED (
+			SELECT id,created_at,lease_until,status,attempts
+			FROM shared_billing_usage_outbox
+			WHERE id = $1
+			FOR UPDATE
+		), admission AS MATERIALIZED (
+			SELECT id,created_at,lease_until,clock_timestamp() AS dispatch_at FROM locked
+			WHERE status = 'in_progress' AND attempts = $2
+		), decision AS (
+			SELECT id,dispatch_at,($4::bigint > 0 AND (created_at > dispatch_at OR created_at < dispatch_at - ($4 * INTERVAL '1 microsecond'))) AS expired
+			FROM admission WHERE lease_until > dispatch_at
+		)
+		UPDATE shared_billing_usage_outbox AS outbox
+		SET status = CASE WHEN decision.expired THEN 'held' ELSE 'dispatch_started' END,
+			lease_until = CASE WHEN decision.expired THEN NULL ELSE decision.dispatch_at + ($3 * INTERVAL '1 microsecond') END,
+			last_error = CASE WHEN decision.expired THEN 'maximum configured delivery age exceeded; reconcile before replay' ELSE NULL END,
+			updated_at = decision.dispatch_at
+		FROM decision WHERE outbox.id = decision.id
+		RETURNING outbox.status
+	`, id, item.Attempts, leaseMicros, maxAge.Microseconds()).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sharedbilling.ErrOutboxLeaseLost
+	}
+	if err != nil {
+		return fmt.Errorf("sharedbilling postgres: admit usage dispatch: %w", err)
+	}
+	if status == "held" {
+		return sharedbilling.ErrOutboxDeliveryExpired
+	}
+	return nil
 }
 
 // MarkDelivered acknowledges only the exact dispatch attempt returned by Claim.

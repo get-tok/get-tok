@@ -249,6 +249,11 @@ func rulesFor(filename, standardLibrary string) []*dependencyRule {
 			external = append(external, expression(library))
 		}
 	}
+	// Reviewed external integrations grant only their exact file and package;
+	// role peers and future child packages retain the ordinary closed boundary.
+	for _, library := range strings.Fields(fileExternalLibraries[filename]) {
+		external = append(external, expression(library))
+	}
 	rules := []*dependencyRule{{ShouldOnlyDependsOn: &dependencies{
 		Internal: []string{"^" + regexp.QuoteMeta(modulePath) + "(/|$)"},
 		External: closed(external), Standard: standard,

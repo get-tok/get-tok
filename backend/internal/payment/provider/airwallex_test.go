@@ -27,10 +27,10 @@ import (
 // HMAC headers locally and check parsed identity, money and timestamp-age
 // rejection; they do not call a vendor service.
 //
-// Authentication-error fixtures distinguish an endpoint's reusable token state
-// from one test's credential identity. A warm-cache case guards that distinction
-// while listener ownership and narrow cleanup keep other parallel fixtures'
-// token observations intact.
+// Each HTTP fixture uses its test name in the credential identity and removes
+// only its own cached token. A warm-cache case covers loopback addresses reused
+// after an earlier fixture closes, while parallel fixtures retain their separate
+// token observations.
 
 // TestNewAirwallexValidatesConfig rejects an unapproved host and a country
 // label containing a digit. A valid demo fixture then reports the adapter
@@ -82,7 +82,7 @@ func TestAirwallexCreatePaymentUsesServerAmountAndStableRequestID(t *testing.T) 
 		switch r.URL.Path {
 		case "/api/v1/authentication/login":
 			require.Equal(t, "cid", r.Header.Get("x-client-id"))
-			require.Equal(t, "key", r.Header.Get("x-api-key"))
+			require.Equal(t, "fixture-"+t.Name(), r.Header.Get("x-api-key"))
 			_, _ = w.Write([]byte(`{"token":"token-1","expires_at":"2099-01-01T00:00:00Z"}`))
 		case "/api/v1/pa/payment_intents/create":
 			require.Equal(t, "Bearer token-1", r.Header.Get("Authorization"))
@@ -150,7 +150,7 @@ func TestAirwallexCreatePaymentUsesConfiguredCurrency(t *testing.T) {
 
 	prov, err := NewAirwallex("1", map[string]string{
 		"clientId":      "cid",
-		"apiKey":        "key",
+		"apiKey":        "fixture-" + t.Name(),
 		"webhookSecret": "whsec",
 		"apiBase":       airwallexDemoAPIBase,
 		"currency":      "hkd",
@@ -161,6 +161,10 @@ func TestAirwallexCreatePaymentUsesConfiguredCurrency(t *testing.T) {
 	// directing this private fixture to its trusted loopback TLS service.
 	prov.config["apiBase"] = server.URL + "/api/v1"
 	prov.httpClient = server.Client()
+	// Remove only this fixture's entry after its requests finish; other parallel
+	// fixtures keep their credential-scoped authentication observations intact.
+	cacheKey := prov.tokenCacheKey()
+	t.Cleanup(func() { airwallexAccessTokens.Delete(cacheKey) })
 
 	resp, err := prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID:   "sub2_order",
@@ -215,7 +219,7 @@ func TestAirwallexRequestsUseConfiguredAccountID(t *testing.T) {
 
 	prov, err := NewAirwallex("1", map[string]string{
 		"clientId":      "cid",
-		"apiKey":        "key",
+		"apiKey":        "fixture-" + t.Name(),
 		"webhookSecret": "whsec",
 		"apiBase":       airwallexDemoAPIBase,
 		"accountId":     "acct_123",
@@ -225,6 +229,10 @@ func TestAirwallexRequestsUseConfiguredAccountID(t *testing.T) {
 	// directing this private fixture to its trusted loopback TLS service.
 	prov.config["apiBase"] = server.URL + "/api/v1"
 	prov.httpClient = server.Client()
+	// Remove only this fixture's entry after its requests finish; other parallel
+	// fixtures keep their credential-scoped authentication observations intact.
+	cacheKey := prov.tokenCacheKey()
+	t.Cleanup(func() { airwallexAccessTokens.Delete(cacheKey) })
 
 	_, err = prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID: "sub2_order",
@@ -335,9 +343,9 @@ func TestAirwallexRefundClassifiesSubmissionRejections(t *testing.T) {
 }
 
 // TestAirwallexAuthErrorIncludesCredentialGuidance supplies an unauthorized
-// loopback login response before checkout creation. It expects the channel
-// diagnostic plus fixed environment endpoints and account-setting guidance in
-// the returned error.
+// loopback login response with a previous fixture's token at the same endpoint.
+// It requires a fresh login and the channel diagnostic with credential guidance,
+// so endpoint reuse cannot silently skip the fixture's authentication response.
 func TestAirwallexAuthErrorIncludesCredentialGuidance(t *testing.T) {
 	t.Parallel()
 
@@ -353,22 +361,21 @@ func TestAirwallexAuthErrorIncludesCredentialGuidance(t *testing.T) {
 	defer server.Close()
 
 	prov := mustTestAirwallexProvider(t, server)
-	// Seed the ordinary fixture identity beyond the two-minute refresh skew,
-	// modeling a previous fixture whose loopback address is allocated again here.
-	sharedCacheKey := prov.tokenCacheKey()
+	// Seed the former shared credential identity beyond the refresh skew,
+	// modeling an earlier fixture whose loopback address is allocated again here.
+	previousFixture := &Airwallex{config: map[string]string{
+		"apiBase":  prov.config["apiBase"],
+		"clientId": "cid",
+		"apiKey":   "key",
+	}}
+	sharedCacheKey := previousFixture.tokenCacheKey()
 	airwallexAccessTokens.Store(sharedCacheKey, &airwallexTokenState{
 		token:     "fixture",
 		expiresAt: time.Now().Add(time.Hour),
 	})
-	// Select a separate credential-derived identity before the first request so
-	// the negative case exercises login despite that cached token at its endpoint.
-	prov.config["apiKey"] = t.Name()
-	// This later defer clears both keys before the earlier server.Close releases
-	// the address, preventing a subsequent listener from inheriting the seeded token.
-	defer func() {
-		airwallexAccessTokens.Delete(sharedCacheKey)
-		airwallexAccessTokens.Delete(prov.tokenCacheKey())
-	}()
+	// Clear the seeded legacy identity before releasing the listener; the helper
+	// independently owns cleanup of the current fixture's distinct credential key.
+	defer airwallexAccessTokens.Delete(sharedCacheKey)
 	_, err := prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID: "sub2_order",
 		Amount:  "12.34",
@@ -463,15 +470,16 @@ func TestAirwallexQueryOrderMapsSucceeded(t *testing.T) {
 	require.Equal(t, "SUCCEEDED", resp.Metadata["status"])
 }
 
-// mustTestAirwallexProvider constructs valid demo settings, then replaces the
-// private endpoint and client with the supplied TLS fixture. It fails on
-// construction error; callers own the server lifetime and use the adapter
-// after this fixture-only replacement.
+// mustTestAirwallexProvider constructs demo settings with test-scoped credentials,
+// then replaces the endpoint and client with the supplied TLS fixture. It fails
+// on construction error and removes its own cached token during test cleanup.
+// Callers own the server lifetime and keep the fixture configuration immutable
+// while making requests.
 func mustTestAirwallexProvider(t *testing.T, server *httptest.Server) *Airwallex {
 	t.Helper()
 	prov, err := NewAirwallex("1", map[string]string{
 		"clientId":      "cid",
-		"apiKey":        "key",
+		"apiKey":        "fixture-" + t.Name(),
 		"webhookSecret": "whsec",
 		"apiBase":       airwallexDemoAPIBase,
 	})
@@ -480,6 +488,10 @@ func mustTestAirwallexProvider(t *testing.T, server *httptest.Server) *Airwallex
 	// directing this private fixture to its trusted loopback TLS service.
 	prov.config["apiBase"] = server.URL + "/api/v1"
 	prov.httpClient = server.Client()
+	// Capture this identity before callers run, and remove only its cached state;
+	// global cache clearing would disturb authentication in other parallel tests.
+	cacheKey := prov.tokenCacheKey()
+	t.Cleanup(func() { airwallexAccessTokens.Delete(cacheKey) })
 	return prov
 }
 

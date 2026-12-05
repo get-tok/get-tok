@@ -37,7 +37,8 @@ import (
 func TestSystemUsageTransactionAndReplay(t *testing.T) {
 	f := newDatabaseFixture(t)
 	calendar := timezone.NewCalendar(time.UTC)
-	store := provideSettlementStore(f.db, calendar)
+	store, err := provideSettlementStore(f.db, calendar, &config.Config{})
+	require.NoError(t, err)
 	providerRow, err := f.client.Provider.Create().SetName("system-probe").SetPlatform(provider.PlatformOpenAI).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"api_key": "fixture"}).SetExtra(map[string]any{"quota_limit": 1.0, "quota_used": 0.8, "quota_daily_limit": 1.0, "quota_daily_used": 0.8, "quota_daily_start": time.Now().UTC().Format(time.RFC3339)}).Save(t.Context())
 	require.NoError(t, err)
 	amount := 0.3
@@ -113,7 +114,9 @@ func TestProviderTestAssemblyRecordsSystemUsage(t *testing.T) {
 	store := providerpostgres.NewProviderStore(f.client, f.db, providerpostgres.ProviderStoreOptions{})
 	base := &nativeProviderTestTransport{body: "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":8,\"output_tokens\":3}}}\n\n"}
 	tasks := lifecycle.NewTasks()
-	transport := provideSystemUsageTransport(base, store, billing.NewCalculator(nil, billing.CalculatorOptions{}), nil, provideSettlementStore(f.db, calendar), f.client, calendar, nil, tasks)
+	funds, err := provideSettlementStore(f.db, calendar, &config.Config{})
+	require.NoError(t, err)
+	transport := provideSystemUsageTransport(base, store, billing.NewCalculator(nil, billing.CalculatorOptions{}), nil, funds, f.client, calendar, nil, tasks)
 	manager := lifecycle.New()
 	t.Cleanup(func() { require.NoError(t, manager.Stop(context.Background())) })
 	core := provideProviderTests(store, nil, nil, nil, nil, base, &config.Config{}, nil, nil, nil, nil, manager, nil, nil, transport)

@@ -3,17 +3,25 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"hash/fnv"
 	"time"
 )
 
-// advisory_lock.go acquires PostgreSQL advisory locks and returns cleanup for
-// their reserved connections.
-// Periodic maintenance needs a database-wide admission decision when Redis
-// locking is unavailable. PostgreSQL session advisory locks require holding
-// one reserved SQL connection through the work; a successful caller receives
-// cleanup that attempts unlock before returning that connection to its pool.
+// advisory_lock.go coordinates database-wide work through PostgreSQL session
+// advisory locks. Acquiring a lock reserves one SQL connection until protected
+// work finishes, so callers need separate pool capacity for queries performed
+// through the shared database handle. A busy lock supplies no cleanup function;
+// successful acquisition transfers responsibility for one release call to the
+// caller without transferring ownership of the database pool itself.
+//
+// Release attempts unlock with an independent bounded context even when the
+// protected operation was canceled. A successful unlock permits ordinary pool
+// reuse. A failed unlock marks the reserved driver connection bad through the
+// standard database/sql contract, preventing a possibly locked session from
+// returning as an idle connection. Callers can select boolean admission or the
+// error-returning acquisition API while retaining the same cleanup behavior.
 
 // HashAdvisoryLockID derives a stable signed FNV-1a identifier from key.
 func HashAdvisoryLockID(key string) int64 {
@@ -41,8 +49,9 @@ func TryAcquireDBAdvisoryLock(ctx context.Context, db *sql.DB, lockID int64) (fu
 // ctx selects a background context. Acquisition errors return diagnostics.
 //
 // On success, call release once after the protected work. Cleanup uses an
-// independent two-second budget, discards unlock errors, and returns the
-// connection to its pool; a failed unlock can leave the session lock held.
+// independent two-second budget and returns a successfully unlocked connection
+// to its pool. An unlock error discards the driver session instead of permitting
+// reuse while its PostgreSQL lock outcome remains uncertain.
 func TryAcquireDBAdvisoryLockWithError(ctx context.Context, db *sql.DB, lockID int64) (func(), bool, error) {
 	if db == nil {
 		return nil, false, nil
@@ -70,10 +79,14 @@ func TryAcquireDBAdvisoryLockWithError(ctx context.Context, db *sql.DB, lockID i
 
 	release := func() {
 		// Work cancellation must not skip the unlock attempt. Its separate budget
-		// bounds cleanup before returning the reserved session; failures are discarded.
+		// bounds cleanup before reusing or discarding the reserved session.
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", lockID)
+		if _, err := conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", lockID); err != nil {
+			// Recoverable SQL errors do not automatically discard driver connections.
+			// Mark this reserved session bad before it can return to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
 		_ = conn.Close()
 	}
 	return release, true, nil

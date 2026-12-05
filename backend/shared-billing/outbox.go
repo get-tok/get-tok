@@ -15,6 +15,9 @@ var (
 	ErrUsageEventNotAccepted = errors.New("sharedbilling: usage event was not accepted")
 	// ErrOutboxLeaseLost indicates that a newer worker lease superseded this item.
 	ErrOutboxLeaseLost = errors.New("sharedbilling: usage outbox lease was lost")
+	// ErrOutboxDeliveryExpired means the store held an event at the database-time
+	// dispatch barrier because its configured delivery horizon had expired.
+	ErrOutboxDeliveryExpired = errors.New("sharedbilling: usage delivery horizon expired")
 )
 
 // OutboxItem is a leased immutable usage event. Attempts is the number of
@@ -35,7 +38,10 @@ type OutboxItem struct {
 // accepted the mutation even if the worker crashed before recording its response.
 type OutboxStore interface {
 	Claim(context.Context, int, time.Duration) ([]OutboxItem, error)
-	MarkDispatchStarted(context.Context, OutboxItem, time.Duration) error
+	// MarkDispatchStarted rechecks maxAge using database time immediately before
+	// permitting the send. Expired events become held and return
+	// ErrOutboxDeliveryExpired; zero maxAge disables only the age constraint.
+	MarkDispatchStarted(context.Context, OutboxItem, time.Duration, time.Duration) error
 	MarkDelivered(context.Context, OutboxItem) error
 	ScheduleRetry(context.Context, OutboxItem, time.Duration, string) error
 	MarkHeld(context.Context, OutboxItem, string) error
@@ -159,7 +165,10 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 			}
 		}
 
-		if err := d.Store.MarkDispatchStarted(ctx, item, cfg.LeaseDuration); err != nil {
+		if err := d.Store.MarkDispatchStarted(ctx, item, cfg.LeaseDuration, cfg.MaxDeliveryAge); err != nil {
+			if errors.Is(err, ErrOutboxDeliveryExpired) {
+				continue
+			}
 			failures = append(failures, fmt.Errorf("mark usage event %s dispatch started: %w", item.ID, err))
 			continue
 		}

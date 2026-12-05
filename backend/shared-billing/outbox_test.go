@@ -19,6 +19,7 @@ type fakeOutboxStore struct {
 	claimCalls int
 	claimLimit int
 	lease      time.Duration
+	maxAge     time.Duration
 }
 
 type retryCall struct {
@@ -58,7 +59,8 @@ func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duratio
 	return s.items, nil
 }
 
-func (s *fakeOutboxStore) MarkDispatchStarted(_ context.Context, item OutboxItem, _ time.Duration) error {
+func (s *fakeOutboxStore) MarkDispatchStarted(_ context.Context, item OutboxItem, _ time.Duration, maxAge time.Duration) error {
+	s.maxAge = maxAge
 	if s.updateErr != nil {
 		return s.updateErr
 	}
@@ -127,6 +129,21 @@ func TestDispatcherMarksAcceptedEventDelivered(t *testing.T) {
 	}
 	if store.claimLimit != 50 || store.lease != 30*time.Second {
 		t.Fatalf("unexpected defaults: limit=%d lease=%s", store.claimLimit, store.lease)
+	}
+}
+
+// TestDispatcherDoesNotSendAfterDatabaseAgeRecheck covers an event that was
+// eligible at claim time but expired while earlier items occupied the batch.
+func TestDispatcherDoesNotSendAfterDatabaseAgeRecheck(t *testing.T) {
+	item := validOutboxItem("42", 1)
+	item.CreatedAt = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	item.ClaimedAt = item.CreatedAt.Add(time.Minute)
+	store := &fakeOutboxStore{items: []OutboxItem{item}, updateErr: ErrOutboxDeliveryExpired}
+	sink := &fakeUsageSink{}
+	dispatcher := Dispatcher{Store: store, Sink: sink, Config: DispatcherConfig{MaxDeliveryAge: time.Hour}}
+	count, err := dispatcher.RunOnce(context.Background())
+	if err != nil || count != 1 || len(sink.events) != 0 || store.maxAge != time.Hour {
+		t.Fatalf("expired dispatch: count=%d error=%v events=%d maxAge=%v", count, err, len(sink.events), store.maxAge)
 	}
 }
 

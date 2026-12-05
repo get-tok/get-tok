@@ -76,8 +76,8 @@ func provideBillingSubscriptions(groups *routingpostgres.GroupStore, repo billin
 // application SQL pool. Creative and batch-image participants receive the
 // transaction selected by SettlementStore, while provider quota changes use the
 // same transactional outbox callback.
-func provideSettlementStore(db *sql.DB, calendar timezone.Calendar) *billingpostgres.SettlementStore {
-	return billingpostgres.NewSettlementStore(db, calendar, schedulerpostgres.EnqueueProviderQuotaChangedInTx, billingpostgres.TaskProjectionFactories{
+func provideSettlementStore(db *sql.DB, calendar timezone.Calendar, cfg *config.Config) (*billingpostgres.SettlementStore, error) {
+	store := billingpostgres.NewSettlementStore(db, calendar, schedulerpostgres.EnqueueProviderQuotaChangedInTx, billingpostgres.TaskProjectionFactories{
 		creative.FundingScope: func(tx *sql.Tx, ref billing.TaskReference) billingpostgres.TaskProjection {
 			return creativepostgres.NewFundingParticipant(tx, ref.ID)
 		},
@@ -85,6 +85,10 @@ func provideSettlementStore(db *sql.DB, calendar timezone.Calendar) *billingpost
 			return batchpostgres.NewFundingParticipant(tx, ref.ID)
 		},
 	})
+	if cfg.Billing.SharedUsageShadow.Enabled {
+		return store.WithSharedUsageShadow()
+	}
+	return store, nil
 }
 
 // provideBillingFunds exposes funding commands backed by the shared settlement
