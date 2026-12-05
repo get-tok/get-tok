@@ -152,10 +152,11 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 		Store: store,
 		Sink:  sink,
 		Config: DispatcherConfig{
-			InitialBackoff:      time.Second,
-			MaxBackoff:          10 * time.Second,
-			MaxDeliveryAge:      time.Hour,
-			AllowAmbiguousRetry: true,
+			InitialBackoff:            time.Second,
+			MaxBackoff:                10 * time.Second,
+			MaxDeliveryAge:            time.Hour,
+			ProviderDeduplicationTTL: 24 * time.Hour,
+			AllowAmbiguousRetry:       true,
 		},
 	}
 
@@ -222,23 +223,40 @@ func TestDispatcherHoldsAmbiguousDeliveryWithoutQualifiedProviderDedup(t *testin
 	}
 }
 
-func TestDispatcherHoldsAmbiguousDeliveryWithoutReplayHorizon(t *testing.T) {
-	item := validOutboxItem("row-ambiguous-unbounded", 1)
-	item.CreatedAt = time.Now().Add(-time.Minute)
-	item.ClaimedAt = time.Now()
-	store := &fakeOutboxStore{items: []OutboxItem{item}}
-	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
-	dispatcher := &Dispatcher{
-		Store:  store,
-		Sink:   sink,
-		Config: DispatcherConfig{AllowAmbiguousRetry: true},
-	}
+func TestDispatcherRejectsAmbiguousRetryWithoutQualifiedReplayHorizon(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config DispatcherConfig
+	}{
+		{
+			name:   "missing maximum age",
+			config: DispatcherConfig{AllowAmbiguousRetry: true, ProviderDeduplicationTTL: 24 * time.Hour},
+		},
+		{
+			name:   "missing provider deduplication TTL",
+			config: DispatcherConfig{AllowAmbiguousRetry: true, MaxDeliveryAge: time.Hour},
+		},
+		{
+			name: "maximum age equals provider TTL",
+			config: DispatcherConfig{AllowAmbiguousRetry: true, MaxDeliveryAge: 24 * time.Hour, ProviderDeduplicationTTL: 24 * time.Hour},
+		},
+		{
+			name: "maximum age exceeds provider TTL",
+			config: DispatcherConfig{AllowAmbiguousRetry: true, MaxDeliveryAge: 48 * time.Hour, ProviderDeduplicationTTL: 24 * time.Hour},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-ambiguous-unbounded", 1)}}
+			sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
+			dispatcher := &Dispatcher{Store: store, Sink: sink, Config: tc.config}
 
-	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(store.held) != 1 || store.held[0] != item.ID || len(store.retries) != 0 {
-		t.Fatalf("ambiguous event retried without a bounded replay horizon: held=%v retries=%v", store.held, store.retries)
+			if _, err := dispatcher.RunOnce(context.Background()); err == nil {
+				t.Fatal("ambiguous retry configuration was accepted without a strictly bounded provider deduplication horizon")
+			}
+			if len(sink.events) != 0 || len(store.retries) != 0 || len(store.held) != 0 {
+				t.Fatalf("misconfigured dispatcher performed delivery work: events=%v retries=%v held=%v", sink.events, store.retries, store.held)
+			}
+		})
 	}
 }
 
