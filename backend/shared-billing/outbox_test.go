@@ -206,8 +206,8 @@ func TestDispatcherHoldsAmbiguousDeliveryWithoutReplayHorizon(t *testing.T) {
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
 	dispatcher := &Dispatcher{
-		Store: store,
-		Sink: sink,
+		Store:  store,
+		Sink:   sink,
 		Config: DispatcherConfig{AllowAmbiguousRetry: true},
 	}
 
