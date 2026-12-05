@@ -184,10 +184,11 @@ func TestDispatcherHoldsAmbiguousDeliveryWithoutQualifiedProviderDedup(t *testin
 	item.ClaimedAt = time.Now()
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
+	config := DispatcherConfig{MaxDeliveryAge: time.Hour}
 	dispatcher := &Dispatcher{
 		Store:  store,
 		Sink:   sink,
-		Config: DispatcherConfig{MaxDeliveryAge: time.Hour},
+		Config: config,
 	}
 
 	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
