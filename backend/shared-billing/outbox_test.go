@@ -123,7 +123,8 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
 	dispatcher := &Dispatcher{
-		Store: store, Sink: sink,
+		Store: store,
+		Sink:  sink,
 		Config: DispatcherConfig{
 			InitialBackoff:      time.Second,
 			MaxBackoff:          10 * time.Second,
@@ -158,8 +159,8 @@ func TestDispatcherHoldsAmbiguousDeliveryWithoutQualifiedProviderDedup(t *testin
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
 	dispatcher := &Dispatcher{
-		Store: store,
-		Sink: sink,
+		Store:  store,
+		Sink:   sink,
 		Config: DispatcherConfig{MaxDeliveryAge: time.Hour},
 	}
 
