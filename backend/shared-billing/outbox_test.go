@@ -150,7 +150,7 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
 	dispatcher := &Dispatcher{
 		Store:  store,
-		Sink:  sink,
+		Sink:   sink,
 		Config: DispatcherConfig{
 			InitialBackoff:      time.Second,
 			MaxBackoff:          10 * time.Second,
@@ -290,7 +290,7 @@ func TestDispatcherHoldsEventsBeyondConfiguredDeliveryAge(t *testing.T) {
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
 		Store:  store,
-		Sink:  sink,
+		Sink:   sink,
 		Config: DispatcherConfig{
 			MaxDeliveryAge: time.Hour,
 		},
@@ -314,7 +314,7 @@ func TestDispatcherUsesDatabaseTimestampsForReplayAge(t *testing.T) {
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
 		Store:  store,
-		Sink:  sink,
+		Sink:   sink,
 		Config: DispatcherConfig{
 			MaxDeliveryAge: time.Hour,
 		},
@@ -334,7 +334,7 @@ func TestDispatcherHoldsEventsWithoutDurableReplayTimestamps(t *testing.T) {
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
 		Store:  store,
-		Sink:  sink,
+		Sink:   sink,
 		Config: DispatcherConfig{
 			MaxDeliveryAge: time.Hour,
 		},
