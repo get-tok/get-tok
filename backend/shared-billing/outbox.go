@@ -68,6 +68,7 @@ type DispatcherConfig struct {
 	// its lock-failure/outage and downstream reconciliation behavior. It also requires
 	// a positive MaxDeliveryAge strictly below ProviderDeduplicationTTL. Without
 	// these qualifications, ambiguous outcomes are held for reconciliation.
+	AllowAmbiguousRetry bool
 }
 
 // Dispatcher performs bounded outbox delivery. Ambiguous outcomes are held
