@@ -125,9 +125,9 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 	dispatcher := &Dispatcher{
 		Store: store, Sink: sink,
 		Config: DispatcherConfig{
-			InitialBackoff: time.Second,
-			MaxBackoff: 10 * time.Second,
-			MaxDeliveryAge: time.Hour,
+			InitialBackoff:      time.Second,
+			MaxBackoff:          10 * time.Second,
+			MaxDeliveryAge:      time.Hour,
 			AllowAmbiguousRetry: true,
 		},
 	}
