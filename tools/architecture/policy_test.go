@@ -21,6 +21,13 @@ func TestDependencyBoundaries(t *testing.T) {
 		imported string // candidate dependency import path
 		allowed  bool   // expected dependency admission result
 	}{
+		{"internal/app/runtime_shared_billing.go", "github.com/get-tok/get-tok/backend/shared-billing", true},
+		{"internal/app/runtime_shared_billing.go", "github.com/get-tok/get-tok/backend/shared-billing/flexprice", true},
+		{"internal/app/runtime_shared_billing.go", "github.com/get-tok/get-tok/backend/shared-billing/flexprice/child", false},
+		{"internal/app/other.go", "github.com/get-tok/get-tok/backend/shared-billing/flexprice", false},
+		{"internal/billing/postgres/shared_usage.go", "github.com/get-tok/get-tok/backend/shared-billing/postgres", true},
+		{"internal/billing/postgres/other.go", "github.com/get-tok/get-tok/backend/shared-billing/postgres", false},
+		{"internal/usage/postgres/other.go", "github.com/get-tok/get-tok/backend/shared-billing/postgres", false},
 		{"migrations/platform_independent_pricing_integration_test.go", modulePath + "/internal/billing/pricing", false},
 		{"migrations/helpers_test.go", modulePath + "/internal/billing/pricing", false},
 		{"migrations/pricing_merge_test.go", modulePath + "/internal/billing/pricing", false},
@@ -481,7 +488,7 @@ func TestFilePermissionsHaveConsumers(t *testing.T) {
 			}
 		}
 	}
-	for _, permissions := range []map[string]string{pureFileStandard, ioFileExceptions} {
+	for _, permissions := range []map[string]string{pureFileStandard, ioFileExceptions, fileExternalLibraries} {
 		for file, targets := range permissions {
 			for _, target := range strings.Fields(targets) {
 				if !imports[file][target] {

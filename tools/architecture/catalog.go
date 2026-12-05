@@ -94,6 +94,7 @@ golang.org/x/crypto/curve25519 golang.org/x/crypto/nacl/box golang.org/x/net/htt
 google.golang.org/api/option`},
 		"pure": {Production: `golang.org/x/text/language github.com/tidwall/gjson github.com/tidwall/sjson golang.org/x/mod/semver
 golang.org/x/net/http/httpguts golang.org/x/sync/singleflight`, Tests: "github.com/stretchr/testify/assert github.com/stretchr/testify/require"},
+		"sharedbilling": {Production: "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/...", Tests: "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/... github.com/DATA-DOG/go-sqlmock github.com/lib/pq"},
 		"redis": {Production: "github.com/redis/go-redis/v9", Tests: `github.com/alicebob/miniredis/v2 github.com/stretchr/testify/assert
 github.com/stretchr/testify/require github.com/stretchr/testify/suite
 github.com/testcontainers/testcontainers-go/modules/redis`},
@@ -111,6 +112,8 @@ github.com/stretchr/testify/suite`},
 	}
 
 	moduleDependencies = map[string]dependencySet{
+		// The nested shared billing Go module has no imports from the TokenRouter root module.
+		"shared-billing":  {Production: "", Tests: ""},
 		"internal/bstats": {Production: "internal/bstats/... internal/settings", Tests: ""},
 		"internal/plugin": {Production: `internal/plugin/... internal/pkg/apperror internal/server/... internal/identity/httpapi/authctx ent/... plugin-sdk/go/...`, Tests: `internal/testutil/postgrescontainer internal/infra/crypto internal/identity migrations`},
 		"internal/mcp": {Production: `internal/mcp/... internal/identity internal/identity/provider internal/identity/httpapi internal/identity/httpapi/authctx
@@ -433,6 +436,14 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/pkg/requestcontext/context_test.go":          "testing/synctest",
 		"internal/gateway/clientmeta/claude_validator_test.go": "net/http net/http/httptest os",
 		"internal/upstream/usagecontract/request.go":           "net/http",
+		"shared-billing/billing.go":                            "time",
+		"shared-billing/flexprice/client.go":                   "encoding/json io net net/http net/url time",
+		"shared-billing/flexprice/client_test.go":              "encoding/json net/http net/http/httptest time",
+		"shared-billing/flexprice/types.go":                    "time",
+		"shared-billing/stable_id.go":                          "crypto/sha256 encoding/base64",
+		"shared-billing/postgres/outbox.go":                    "crypto/sha256 database/sql encoding/hex encoding/json errors fmt strconv strings time",
+		"shared-billing/postgres/outbox_test.go":               "context crypto/sha256 database/sql encoding/hex encoding/json errors regexp strings testing time",
+		"shared-billing/postgres/outbox_integration_test.go":   "database/sql os strings testing time",
 	}
 
 	ioFileExceptions = map[string]string{
@@ -442,6 +453,14 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/gateway/httpapi/live_test.go":              "database/sql",
 		"internal/moderation/helpers_test.go":                "database/sql",
 		"internal/usage/httpapi/admin/usage_handler_test.go": "database/sql",
+	}
+
+	// Exact external imports do not grant a library to an entire adapter role.
+	fileExternalLibraries = map[string]string{
+		"internal/billing/postgres/shared_usage.go":               "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/postgres",
+		"internal/app/runtime_shared_billing.go":                  "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
+		"internal/app/runtime_shared_billing_test.go":             "github.com/get-tok/get-tok/backend/shared-billing",
+		"internal/app/runtime_shared_billing_integration_test.go": "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
 	}
 
 	// File permissions bind imports to reviewed source files; neighboring files

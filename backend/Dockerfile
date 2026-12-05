@@ -10,6 +10,7 @@ RUN apk add --no-cache git
 
 # Resolve dependencies after making the local SDK replacement available.
 COPY backend/go.mod backend/go.sum ./
+COPY backend/shared-billing/go.mod ./shared-billing/go.mod
 COPY plugin-sdk/go /app/plugin-sdk/go
 RUN go mod download
 

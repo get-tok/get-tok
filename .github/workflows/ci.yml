@@ -105,6 +105,16 @@ jobs:
         uses: ./.github/actions/setup-go
         with:
           group: test
+      - name: Verify generated application wiring
+        working-directory: backend
+        run: |
+          go generate ./cmd/server
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- backend/internal/app/wire_gen.go
+      - name: Verify payment fixture isolation and aggregation exclusion
+        working-directory: backend
+        run: |
+          go test -race -count=10 -shuffle=on -run Airwallex ./internal/payment/provider
+          go test -race -count=3 -shuffle=on -run TestCommittedUsageRepair ./internal/usage
       - run: make test-go
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v5
@@ -117,6 +127,22 @@ jobs:
 
   go-integration:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.1-alpine3.23
+        env:
+          POSTGRES_DB: shared_billing_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shared_billing_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SHARED_BILLING_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/shared_billing_test?sslmode=disable
     steps:
       - uses: actions/checkout@v6
       # Integration restores the shared test cache saved by the go-test job.
@@ -134,6 +160,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends postgresql-client-18
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - name: Verify native shadow transaction and recovery
+        working-directory: backend
+        env:
+          TOKENROUTER_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/shared_billing_test?sslmode=disable
+        run: go test -race -tags=integration -p=2 -run 'TestSharedBilling|TestNativeCompletionRuntimeOneFinancialEffect' ./internal/app
       - run: make test-integration
 
   frontend:

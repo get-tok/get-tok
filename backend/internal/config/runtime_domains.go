@@ -63,6 +63,7 @@ type RedisConfig struct {
 // BillingConfig supplies pre-forwarding balance reserve and billing
 // circuit-breaker deployment settings.
 type BillingConfig struct {
+	SharedUsageShadow          SharedUsageShadowConfig            `yaml:"shared_usage_shadow"`           // opt-in legacy usage observation settings
 	BalanceCheckCircuitBreaker BillingBalanceCircuitBreakerConfig `yaml:"balance_check_circuit_breaker"` // billing balance check circuit breaker settings
 	// new-user billing rate multiplier
 	FallbackRateMultiplier float64 `yaml:"fallback_rate_multiplier"`
@@ -573,6 +574,9 @@ func (c *Config) validateRequestLog() error {
 // Studio, usage cache/aggregation/cleanup/export, and idempotency settings in
 // startup order.
 func (c *Config) validateRuntimeDomains() error {
+	if err := c.Billing.SharedUsageShadow.Validate(); err != nil {
+		return err
+	}
 	if c.Billing.BalanceCheckCircuitBreaker.Enabled {
 		if c.Billing.BalanceCheckCircuitBreaker.FailureThreshold <= 0 {
 			return fmt.Errorf("billing.balance_check_circuit_breaker.failure_threshold must be positive")
@@ -589,6 +593,12 @@ func (c *Config) validateRuntimeDomains() error {
 	}
 	if c.Database.MaxOpenConns <= 0 {
 		return fmt.Errorf("database.max_open_conns must be positive")
+	}
+	// Aggregation holds a dedicated advisory-lock connection while its raw and
+	// rollup transactions use the pool. Manual cleanup/backfill can request the
+	// same repair even when recurring aggregation is disabled.
+	if c.Database.MaxOpenConns < 2 && (c.Usage.Aggregation.Enabled || c.Usage.Aggregation.BackfillEnabled || c.Usage.CleanupTasks.Enabled || c.Billing.SharedUsageShadow.Enabled) {
+		return fmt.Errorf("database.max_open_conns must be at least 2 when usage aggregation, cleanup/backfill, or shared usage recovery is enabled")
 	}
 	if c.Database.MaxIdleConns < 0 {
 		return fmt.Errorf("database.max_idle_conns must be non-negative")
