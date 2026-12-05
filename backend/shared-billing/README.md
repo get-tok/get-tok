@@ -20,6 +20,11 @@ The adapter uses the public API paths verified against the inspected Flexprice s
 
 Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the environment. The base URL must include `/v1`.
 
+
+### Provider lifecycle boundary
+
+This module does not initiate Paddle checkout, one-off charges, subscriptions or wallet top-ups. It uses only Flexprice's public read and usage-ingestion APIs and has no Paddle SDK dependency. In the audited Flexprice source, Paddle is not a checkout-capable gateway; its current payment adapter processes externally completed Paddle transactions through webhooks. The generic Flexprice pay-first wallet top-up is not a substitute for GetTok Commerce credits because it mutates a Flexprice-owned wallet. Any future Paddle one-off invoice flow must be separately qualified in the controlled provider build and must not create Flexprice-owned spendable credits, subscriptions or entitlements.
+
 ## Safety properties
 
 - Wallet balance and entitlement reads are observations, **not atomic reservations**.
