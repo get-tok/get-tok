@@ -2,10 +2,10 @@ package sharedbilling
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"time"
 )
 
@@ -206,14 +206,17 @@ func retryDelay(initial, maximum time.Duration, attempts int, eventID string) ti
 		return delay
 	}
 
-	hasher := fnv.New64a()
-	_, _ = hasher.Write([]byte(eventID))
 	var attempt [8]byte
 	binary.BigEndian.PutUint64(attempt[:], uint64(attempts))
-	_, _ = hasher.Write(attempt[:])
+	identity := make([]byte, 0, len(eventID)+1+len(attempt))
+	identity = append(identity, eventID...)
+	identity = append(identity, 0)
+	identity = append(identity, attempt[:]...)
+	sum := sha256.Sum256(identity)
 
 	capNanos := int64(delay)
 	minimum := capNanos / 2
 	span := capNanos - minimum
-	return time.Duration(minimum + int64(hasher.Sum64()%uint64(span)))
+	jitter := binary.BigEndian.Uint64(sum[:8]) % uint64(span)
+	return time.Duration(minimum + int64(jitter))
 }
