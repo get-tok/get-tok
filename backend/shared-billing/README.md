@@ -47,6 +47,7 @@ The module exposes a bounded dispatcher and a PostgreSQL adapter. Explicit trans
 The dispatcher:
 - persists `dispatch_started` immediately before calling the provider; an expired `dispatch_started` row is never automatically reclaimed because the provider may have accepted the mutation before a worker crash or lost response. Operators reconcile or hold it; only pre-dispatch `in_progress` leases are automatically reclaimed;
 - claims leased batches so multiple workers do not own the same row concurrently, and uses the attempt count as a fencing token for state updates;
+- schedules confirmed transient failures with bounded exponential backoff and stable per-event jitter, so different events do not synchronize retry bursts and the same event/attempt gets the same delay across workers;
 - marks confirmed 202 acceptance as delivered;
 - retries explicitly rejected transient failures (for example, 429) without requiring provider deduplication;
 - holds ambiguous outcomes by default. `AllowAmbiguousRetry` must be explicitly enabled only after verifying that Redis event-ID deduplication is enabled for the exact Flexprice endpoint/deployment, and only together with a positive `MaxDeliveryAge` below its configured deduplication TTL;
