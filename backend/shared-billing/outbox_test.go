@@ -239,11 +239,11 @@ func TestDispatcherRejectsAmbiguousRetryWithoutQualifiedReplayHorizon(t *testing
 			config: DispatcherConfig{AllowAmbiguousRetry: true, MaxDeliveryAge: time.Hour},
 		},
 		{
-			name: "maximum age equals provider TTL",
+			name:   "maximum age equals provider TTL",
 			config: DispatcherConfig{AllowAmbiguousRetry: true, MaxDeliveryAge: 24 * time.Hour, ProviderDeduplicationTTL: 24 * time.Hour},
 		},
 		{
-			name: "maximum age exceeds provider TTL",
+			name:   "maximum age exceeds provider TTL",
 			config: DispatcherConfig{AllowAmbiguousRetry: true, MaxDeliveryAge: 48 * time.Hour, ProviderDeduplicationTTL: 24 * time.Hour},
 		},
 	} {
