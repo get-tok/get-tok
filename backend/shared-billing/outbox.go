@@ -2,8 +2,10 @@ package sharedbilling
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"time"
 )
 
@@ -169,7 +171,7 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 			shouldRetry = cfg.AllowAmbiguousRetry && cfg.MaxDeliveryAge > 0
 		}
 		if shouldRetry && item.Attempts < cfg.MaxAttempts {
-			delay := retryDelay(cfg.InitialBackoff, cfg.MaxBackoff, item.Attempts)
+			delay := retryDelay(cfg.InitialBackoff, cfg.MaxBackoff, item.Attempts, item.Event.EventID)
 			if err := d.Store.ScheduleRetry(ctx, item, delay, deliveryErr.Error()); err != nil {
 				failures = append(failures, fmt.Errorf("schedule usage event %s retry: %w", item.ID, err))
 			}
@@ -182,22 +184,36 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 	return processed, errors.Join(failures...)
 }
 
-func retryDelay(initial, maximum time.Duration, attempts int) time.Duration {
-	if attempts <= 1 {
-		if initial > maximum {
-			return maximum
-		}
-		return initial
+// retryDelay applies equal jitter to the exponential cap. The jitter is stable
+// for an event/attempt pair, so retries spread across events without making a
+// single event's retry schedule change across workers or process restarts.
+func retryDelay(initial, maximum time.Duration, attempts int, eventID string) time.Duration {
+	if initial <= 0 || maximum <= 0 {
+		return 0
 	}
 	delay := initial
 	for i := 1; i < attempts; i++ {
 		if delay >= maximum/2 {
-			return maximum
+			delay = maximum
+			break
 		}
 		delay *= 2
 	}
 	if delay > maximum {
-		return maximum
+		delay = maximum
 	}
-	return delay
+	if delay <= time.Nanosecond {
+		return delay
+	}
+
+	hasher := fnv.New64a()
+	_, _ = hasher.Write([]byte(eventID))
+	var attempt [8]byte
+	binary.BigEndian.PutUint64(attempt[:], uint64(attempts))
+	_, _ = hasher.Write(attempt[:])
+
+	capNanos := int64(delay)
+	minimum := capNanos / 2
+	span := capNanos - minimum
+	return time.Duration(minimum + int64(hasher.Sum64()%uint64(span)))
 }
