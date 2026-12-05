@@ -196,7 +196,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 // GetWalletBalances resolves the customer's wallets by an explicitly mapped
 // Flexprice lookup key. A balance is fresh only when Flexprice explicitly says
 // is_cached_fallback=false; an omitted flag is treated as stale per API contract.
-// maxLiveSeconds is sent in the x-max-live header, not as a query parameter.
+// Freshness is derived only from the provider's explicit is_cached_fallback response field.
 func (c *Client) GetWalletBalances(ctx context.Context, customer sharedbilling.CustomerRef) ([]sharedbilling.WalletBalance, error) {
 	if err := customer.ValidateWalletLookupKey(); err != nil {
 		return nil, err
