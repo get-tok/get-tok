@@ -167,7 +167,6 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 		t.Fatalf("mark held: %v", err)
 	}
 
-
 	// Once the dispatch marker is durable, an expired lease must not be
 	// reclaimed automatically: the provider may have accepted the mutation
 	// before a worker crash or lost acknowledgement.
@@ -196,7 +195,6 @@ func TestPostgresOutboxInsertClaimRetryAndLeaseFencing(t *testing.T) {
 	if err := store.MarkHeld(ctx, uncertainLease[0], "integration test reconciled uncertain dispatch"); err != nil {
 		t.Fatalf("hold uncertain dispatch: %v", err)
 	}
-
 
 	// A row held by another transaction must be skipped, not block the worker
 	// or be returned alongside a concurrently claimed row.
