@@ -149,7 +149,7 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
 	dispatcher := &Dispatcher{
-		Store: store,
+		Store:  store,
 		Sink:  sink,
 		Config: DispatcherConfig{
 			InitialBackoff:      time.Second,
@@ -289,7 +289,7 @@ func TestDispatcherHoldsEventsBeyondConfiguredDeliveryAge(t *testing.T) {
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
-		Store: store,
+		Store:  store,
 		Sink:  sink,
 		Config: DispatcherConfig{
 			MaxDeliveryAge: time.Hour,
@@ -313,7 +313,7 @@ func TestDispatcherUsesDatabaseTimestampsForReplayAge(t *testing.T) {
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
-		Store: store,
+		Store:  store,
 		Sink:  sink,
 		Config: DispatcherConfig{
 			MaxDeliveryAge: time.Hour,
@@ -333,7 +333,7 @@ func TestDispatcherHoldsEventsWithoutDurableReplayTimestamps(t *testing.T) {
 	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{result: &IngestResult{EventID: item.Event.EventID, Accepted: true}}
 	dispatcher := &Dispatcher{
-		Store: store,
+		Store:  store,
 		Sink:  sink,
 		Config: DispatcherConfig{
 			MaxDeliveryAge: time.Hour,
