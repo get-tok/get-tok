@@ -3,6 +3,7 @@ package sharedbilling
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -136,10 +137,17 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 		t.Fatal(err)
 	}
 	if processed != 1 || len(store.retries) != 1 || store.retries[0].delay != 2*time.Second {
-		t.Fatalf("unexpected retry schedule: %+v", store.retries)
+		t.Fatalf("unexpected first retry schedule: %+v", store.retries)
 	}
-	if len(sink.events) != 1 || sink.events[0].EventID != "evt-stable" {
-		t.Fatalf("retry changed event identity: %+v", sink.events)
+	processed, err = dispatcher.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || len(store.retries) != 2 || store.retries[1].delay != 2*time.Second {
+		t.Fatalf("unexpected second retry schedule: %+v", store.retries)
+	}
+	if len(sink.events) != 2 || sink.events[0].EventID != "evt-stable" || !reflect.DeepEqual(sink.events[0], sink.events[1]) {
+		t.Fatalf("ambiguous retry changed event identity or immutable payload: %+v", sink.events)
 	}
 }
 
