@@ -23,5 +23,5 @@ CREATE INDEX IF NOT EXISTS idx_shared_billing_usage_outbox_lease
     ON shared_billing_usage_outbox (lease_until, id)
     WHERE status = 'in_progress';
 
--- +goose Down
-DROP TABLE IF EXISTS shared_billing_usage_outbox;
+-- Intentionally irreversible: rolling back this migration must not destroy
+-- durable usage facts or pending billing-delivery evidence.
