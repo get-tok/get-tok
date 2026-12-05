@@ -32,7 +32,7 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 
 ## Outbox delivery
 
-The module exposes a bounded at-least-once dispatcher and a PostgreSQL adapter:
+The module exposes a bounded dispatcher and a PostgreSQL adapter. Explicit transient rejections are retried; ambiguous outcomes are held by default and become retryable only after the exact provider deduplication behavior and replay horizon are qualified:
 
 - `sharedbilling/postgres.NewStore(*sql.DB)` binds a host-managed pool;
 - `Store.InsertTx(ctx, tx, event)` inserts the immutable event inside the host completion transaction and rejects event-ID/payload conflicts;

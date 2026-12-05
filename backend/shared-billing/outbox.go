@@ -63,8 +63,9 @@ type DispatcherConfig struct {
 	AllowAmbiguousRetry bool
 }
 
-// Dispatcher delivers outbox items at least once. It never creates a new
-// event identity and never retries inside the provider HTTP client.
+// Dispatcher performs bounded outbox delivery. Ambiguous outcomes are held
+// unless provider deduplication and a bounded replay horizon are explicitly
+// qualified. It never creates a new event identity or retries inside the HTTP client.
 type Dispatcher struct {
 	Store  OutboxStore
 	Sink   UsageSink
