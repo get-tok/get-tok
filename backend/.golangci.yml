@@ -183,6 +183,7 @@ formatters:
         - standard
         - default
         - prefix(github.com/TokenFlux/TokenRouter)
+        - prefix(github.com/get-tok/get-tok)
     gofmt:
       # Simplify code: gofmt with `-s` option.
       # Default: true

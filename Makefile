@@ -13,7 +13,8 @@ PNPM := pnpm --dir frontend
 GOLANGCI := cd backend && bash ../tools/golangci-lint.sh
 # INTEGRATION_PKGS selects packages carrying the integration build constraint;
 # test-integration runs these packages with Docker-backed service dependencies.
-INTEGRATION_PKGS = $(shell cd backend && grep -rlE '^//go:build integration$$' --include='*.go' . | xargs -n1 dirname | sort -u)
+# The nested shared-billing module has its own go.mod and is tested separately below.
+INTEGRATION_PKGS = $(shell cd backend && grep -rlF --include='*.go' --exclude-dir=shared-billing '//go:build integration' . | xargs -n1 dirname | sort -u)
 
 .PHONY: build build-frontend build-backend generate \
 	fmt fmt-check fmt-go fmt-go-check fmt-frontend fmt-frontend-check lint lint-go lint-frontend \
@@ -71,6 +72,7 @@ lint-go:
 	cd tools/architecture && GOWORK=off go test -count=1 ./...
 	$(GOLANGCI) config verify
 	$(GOLANGCI) run --build-tags=integration ./...
+	cd backend/shared-billing && GOWORK=off bash ../../tools/golangci-lint.sh run ./...
 
 # lint-frontend checks formatting, source policies, syntax, and frontend types.
 lint-frontend:
@@ -111,6 +113,7 @@ fmt-plugin-sdk-check:
 # test-go runs backend tests selected by the default build tags.
 test-go:
 	cd backend && go test ./...
+	cd backend/shared-billing && GOWORK=off go test ./...
 
 # test-frontend runs tool fixtures before the complete application test suite.
 test-frontend: test-frontend-tools
@@ -124,6 +127,7 @@ test-frontend-tools:
 # PostgreSQL and Redis containers used by integration fixture suites.
 test-integration:
 	cd backend && go test -tags=integration -p=4 $(INTEGRATION_PKGS)
+	cd backend/shared-billing && GOWORK=off go test -count=1 -tags=integration -v ./...
 
 # test-embed checks the server variant that embeds compiled frontend assets.
 # A missing build aborts before tests because the placeholder cannot represent
