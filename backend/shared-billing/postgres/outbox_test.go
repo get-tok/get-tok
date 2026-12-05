@@ -257,21 +257,28 @@ func TestRetryAndHoldUpdatesUseClaimAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := sharedbilling.OutboxItem{ID: "42", Attempts: 4}
+	retryItem := sharedbilling.OutboxItem{ID: "42", Attempts: 4}
 	reason := "temporary provider failure"
 	delay := 3 * time.Second
 
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
+		WithArgs(int64(42), int64(4), time.Minute.Microseconds()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := store.MarkDispatchStarted(context.Background(), retryItem, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
 		WithArgs(int64(42), int64(4), delay.Microseconds(), reason).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := store.ScheduleRetry(context.Background(), item, delay, reason); err != nil {
+	if err := store.ScheduleRetry(context.Background(), retryItem, delay, reason); err != nil {
 		t.Fatal(err)
 	}
 
+	heldItem := sharedbilling.OutboxItem{ID: "43", Attempts: 5}
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE shared_billing_usage_outbox")).
-		WithArgs(int64(42), int64(4), reason).
+		WithArgs(int64(43), int64(5), reason).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := store.MarkHeld(context.Background(), item, reason); err != nil {
+	if err := store.MarkHeld(context.Background(), heldItem, reason); err != nil {
 		t.Fatal(err)
 	}
 }
