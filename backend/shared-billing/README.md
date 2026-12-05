@@ -35,7 +35,7 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 The module exposes a bounded dispatcher and a PostgreSQL adapter. Explicit transient rejections are retried; ambiguous outcomes are held by default and become retryable only after the exact provider deduplication behavior and replay horizon are qualified:
 
 - `sharedbilling/postgres.NewStore(*sql.DB)` binds a host-managed pool;
-- `Store.InsertTx(ctx, tx, event)` inserts the immutable event inside the host completion transaction and rejects event-ID/payload conflicts;
+- `Store.InsertTx(ctx, tx, event)` inserts the immutable event inside a caller-owned transaction and rejects event-ID/payload conflicts. A host may include it in completion only after a permitted transaction seam and server-resolved Commerce mapping exist;
 - `Store` implements `sharedbilling.OutboxStore`, using `FOR UPDATE SKIP LOCKED` claims and the attempt count as a fencing token;
 - migration `322_gettok_shared_billing_usage_outbox.sql` creates the host-owned table and ready/lease indexes. The host still owns migration execution and application lifecycle.
 
@@ -50,7 +50,7 @@ The dispatcher:
 
 ### Flexprice replay boundary (audited source, not sandbox qualification)
 
-At the audited Flexprice source revision, POST /v1/events returns HTTP 202 after publishing to the event pipeline. This is publisher acceptance, not a durable per-event processing receipt.
+At audited baseline `bfd81d7bc373b6b4fb25681df0a2b3b1973662e8`, revalidated against current public `main` `15cafec67952f6e8ea1eb9f31c77c71cd7705e9c`, POST /v1/events returns HTTP 202 after publishing to the event pipeline. This is publisher acceptance, not a durable per-event processing receipt.
 
 The default Redis deduplication TTL is 24 hours, but the default enablement differs: single-event meter usage has Redis deduplication disabled by default, while bulk meter usage enables it by default. The raw event and derived meter-usage ClickHouse tables use ReplacingMergeTree(ingested_at); invoice-creation billing uses FINAL, while analytics/other reads may not. Thus 24 hours is not a universal provider idempotency guarantee. The single-event consumer also fails open when Redis lock acquisition errors, so even enabled Redis deduplication is not a hard exactly-once fence during Redis outages. `MaxDeliveryAge` alone cannot make an ambiguous retry safe. Keep `AllowAmbiguousRetry` false unless the controlled provider deployment explicitly enables and qualifies single-event deduplication, including Redis lock failure/outage behavior and invoice-creation `FINAL` aggregation; then configure a positive replay horizon below the actual TTL. Replay qualification must preserve the exact event ID and original timestamp and verify the actual deployment configuration, ClickHouse aggregation, entitlements, invoice result and post-insert side effects.
 
