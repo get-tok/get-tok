@@ -57,15 +57,17 @@ type DispatcherConfig struct {
 	// rows are held for reconciliation rather than automatically replayed.
 	MaxDeliveryAge time.Duration
 	// AllowAmbiguousRetry must be enabled only after proving that the exact provider
-	// deployment has event-ID deduplication enabled for this endpoint. It also
-	// requires a positive MaxDeliveryAge below that deployment's deduplication TTL.
-	// Without both qualifications, ambiguous outcomes are held for reconciliation.
+	// deployment has event-ID deduplication enabled for this endpoint and qualifying
+	// its lock-failure/outage and downstream reconciliation behavior. It also requires
+	// a positive MaxDeliveryAge below that deployment's deduplication TTL. Without
+	// these qualifications, ambiguous outcomes are held for reconciliation.
 	AllowAmbiguousRetry bool
 }
 
 // Dispatcher performs bounded outbox delivery. Ambiguous outcomes are held
-// unless provider deduplication and a bounded replay horizon are explicitly
-// qualified. It never creates a new event identity or retries inside the HTTP client.
+// unless provider deduplication, its failure semantics and a bounded replay
+// horizon are explicitly qualified. It never creates a new event identity or
+// retries inside the HTTP client.
 type Dispatcher struct {
 	Store  OutboxStore
 	Sink   UsageSink
