@@ -105,7 +105,9 @@ func TestSharedUsageShadowConfigRequiresExplicitDeliveryScope(t *testing.T) {
 		config    SharedUsageShadowConfig
 		wantError bool
 	}{
-		{name: "disabled"}, {name: "record only", config: SharedUsageShadowConfig{Enabled: true}}, {name: "delivery", config: valid},
+		{name: "disabled"},
+		{name: "record only", config: SharedUsageShadowConfig{Enabled: true}},
+		{name: "delivery", config: valid},
 		{name: "dispatch without recording", config: SharedUsageShadowConfig{DispatchEnabled: true}, wantError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {

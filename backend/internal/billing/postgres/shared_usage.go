@@ -308,9 +308,11 @@ func (e *sharedUsageCompletion) event(result *billing.UsageBillingApplyResult) (
 	if c.TeamID != nil {
 		properties["team_id"] = *c.TeamID
 	}
-	event := sharedbilling.UsageEvent{SchemaVersion: sharedbilling.UsageEventSchemaVersion, BillingAccountRef: b.BillingAccountRef,
+	event := sharedbilling.UsageEvent{
+		SchemaVersion: sharedbilling.UsageEventSchemaVersion, BillingAccountRef: b.BillingAccountRef,
 		ProductID: b.ApplicationRef, ResourceID: "request_usage", EventID: id, EventName: sharedUsageEventName,
-		ExternalCustomerID: b.ExternalCustomerID, Timestamp: e.RecordedAt, Source: "gettok-legacy-shadow", Properties: properties}
+		ExternalCustomerID: b.ExternalCustomerID, Timestamp: e.RecordedAt, Source: "gettok-legacy-shadow", Properties: properties,
+	}
 	return event, event.Validate()
 }
 

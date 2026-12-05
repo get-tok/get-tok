@@ -92,7 +92,8 @@ func provideSharedBillingRuntime(cfg *config.Config, db *sql.DB, store *billingp
 	}
 	var cancel context.CancelFunc
 	var done chan struct{}
-	manager.Register(lifecycle.Hook{Name: "SharedBillingShadow", StartOrder: 982, StopOrder: shutdownStageProducers,
+	manager.Register(lifecycle.Hook{
+		Name: "SharedBillingShadow", StartOrder: 982, StopOrder: shutdownStageProducers,
 		Start: func(context.Context) error {
 			var runCtx context.Context
 			runCtx, cancel = context.WithCancel(context.Background())
