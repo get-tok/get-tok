@@ -182,6 +182,25 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 	}
 }
 
+func TestRetryDelayUsesStablePerEventJitter(t *testing.T) {
+	first := retryDelay(time.Second, 10*time.Second, 2, "evt-a")
+	retry := retryDelay(time.Second, 10*time.Second, 2, "evt-a")
+	other := retryDelay(time.Second, 10*time.Second, 2, "evt-b")
+
+	if first < time.Second || first >= 2*time.Second {
+		t.Fatalf("first delay = %s, want equal jitter in [1s,2s)", first)
+	}
+	if retry != first {
+		t.Fatalf("same event/attempt changed delay across workers: first=%s retry=%s", first, retry)
+	}
+	if other < time.Second || other >= 2*time.Second {
+		t.Fatalf("other event delay = %s, want equal jitter in [1s,2s)", other)
+	}
+	if other == first {
+		t.Fatalf("different events synchronized on the same retry delay: %s", first)
+	}
+}
+
 func TestDispatcherHoldsAmbiguousDeliveryWithoutQualifiedProviderDedup(t *testing.T) {
 	item := validOutboxItem("row-ambiguous-unqualified", 1)
 	item.CreatedAt = time.Now().Add(-time.Minute)
