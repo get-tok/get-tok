@@ -300,8 +300,8 @@ func TestIngestUsageMarksServerFailureOutcomeUnknownAndDoesNotRetry(t *testing.T
 func TestIngestUsageMarksTransportFailureAsUnknownWithoutRetry(t *testing.T) {
 	requests := 0
 	client, err := NewClient(Config{
-		BaseURL:    "https://flexprice.example/v1",
-		APIKey:     "test-api-key",
+		BaseURL: "https://flexprice.example/v1",
+		APIKey:  "test-api-key",
 		HTTPClient: &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 			requests++
 			return nil, context.DeadlineExceeded
