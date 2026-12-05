@@ -13,6 +13,12 @@ import (
 	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
 
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func newTestClient(t *testing.T, server *httptest.Server) *Client {
 	t.Helper()
 	client, err := NewClient(Config{
@@ -285,6 +291,43 @@ func TestIngestUsageMarksServerFailureOutcomeUnknownAndDoesNotRetry(t *testing.T
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || !apiErr.OutcomeUnknown || !apiErr.Retryable {
 		t.Fatalf("error = %#v, want retryable unknown outcome", err)
+	}
+	if requests != 1 {
+		t.Fatalf("client performed %d attempts, want exactly one", requests)
+	}
+}
+
+func TestIngestUsageMarksTransportFailureAsUnknownWithoutRetry(t *testing.T) {
+	requests := 0
+	client, err := NewClient(Config{
+		BaseURL: "https://flexprice.example/v1",
+		APIKey:  "test-api-key",
+		HTTPClient: &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			requests++
+			return nil, context.DeadlineExceeded
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = client.IngestUsage(context.Background(), sharedbilling.UsageEvent{
+		SchemaVersion:      sharedbilling.UsageEventSchemaVersion,
+		BillingAccountRef:  "billing-account-42",
+		ProductID:          "gettok",
+		ResourceID:         "tokens",
+		EventID:            "evt-timeout-unknown",
+		EventName:          "ai_tokens",
+		ExternalCustomerID: "customer-1",
+		Timestamp:          time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+	})
+	var requestErr *RequestError
+	if !errors.As(err, &requestErr) || !requestErr.OutcomeUnknown {
+		t.Fatalf("error = %#v, want unknown transport outcome", err)
+	}
+	retryable, unknown := requestErr.DeliveryDisposition()
+	if !retryable || !unknown {
+		t.Fatalf("delivery disposition = (%v,%v), want (true,true)", retryable, unknown)
 	}
 	if requests != 1 {
 		t.Fatalf("client performed %d attempts, want exactly one", requests)
