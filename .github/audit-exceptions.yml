@@ -28,3 +28,21 @@ exceptions:
     mitigation: "No zero-size custom generators in codebase; upgrade when nanoid releases fix"
     expires_on: "2026-10-13"
     owner: "security@your-domain"
+  - package: vue-i18n
+    advisory: "GHSA-9qc3-h48f-7h96"
+    severity: high
+    reason: "This application is a browser-only Vue SPA; the advisory's affected path requires server-side rendering of attacker-controlled translated HTML with escapeParameter enabled."
+    mitigation: "Verified createApp browser bootstrap and static asset serving; no SSR renderer or escapeParameter option is configured. Client-only fragment parsing is explicitly not affected by the advisory. Re-evaluate before SSR or by 2027-03-05."
+    expires_on: "2027-03-05"
+  - package: @intlify/shared
+    advisory: "GHSA-9qc3-h48f-7h96"
+    severity: high
+    reason: "This application is a browser-only Vue SPA; the advisory's affected path requires server-side rendering of attacker-controlled translated HTML with escapeParameter enabled."
+    mitigation: "Verified createApp browser bootstrap and static asset serving; no SSR renderer or escapeParameter option is configured. Client-only fragment parsing is explicitly not affected by the advisory. Re-evaluate before SSR or by 2027-03-05."
+    expires_on: "2027-03-05"
+  - package: @intlify/core-base
+    advisory: "GHSA-9qc3-h48f-7h96"
+    severity: high
+    reason: "This application is a browser-only Vue SPA; the advisory's affected path requires server-side rendering of attacker-controlled translated HTML with escapeParameter enabled."
+    mitigation: "Verified createApp browser bootstrap and static asset serving; no SSR renderer or escapeParameter option is configured. Client-only fragment parsing is explicitly not affected by the advisory. Re-evaluate before SSR or by 2027-03-05."
+    expires_on: "2027-03-05"

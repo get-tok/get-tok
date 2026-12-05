@@ -269,6 +269,7 @@
     "README_ZH.md": "M",
     "README.md": "M",
     "tools/architecture/catalog.go": "M",
-    "tools/architecture/policy.go": "M"
+    "tools/architecture/policy.go": "M",
+    ".github/audit-exceptions.yml": "M"
   }
 }
