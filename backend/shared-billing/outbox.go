@@ -56,6 +56,11 @@ type DispatcherConfig struct {
 	// Configure it only after qualifying the exact provider deployment; older
 	// rows are held for reconciliation rather than automatically replayed.
 	MaxDeliveryAge time.Duration
+	// AllowAmbiguousRetry must be enabled only after proving that the exact provider
+	// deployment has event-ID deduplication enabled for this endpoint. It also
+	// requires a positive MaxDeliveryAge below that deployment's deduplication TTL.
+	// Without both qualifications, ambiguous outcomes are held for reconciliation.
+	AllowAmbiguousRetry bool
 }
 
 // Dispatcher delivers outbox items at least once. It never creates a new
@@ -150,7 +155,11 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 		if errors.As(deliveryErr, &classified) {
 			retryable, outcomeUnknown = classified.DeliveryDisposition()
 		}
-		if (retryable || outcomeUnknown) && item.Attempts < cfg.MaxAttempts {
+		shouldRetry := retryable && !outcomeUnknown
+		if outcomeUnknown {
+			shouldRetry = cfg.AllowAmbiguousRetry && cfg.MaxDeliveryAge > 0
+		}
+		if shouldRetry && item.Attempts < cfg.MaxAttempts {
 			delay := retryDelay(cfg.InitialBackoff, cfg.MaxBackoff, item.Attempts)
 			if err := d.Store.ScheduleRetry(ctx, item, delay, deliveryErr.Error()); err != nil {
 				failures = append(failures, fmt.Errorf("schedule usage event %s retry: %w", item.ID, err))

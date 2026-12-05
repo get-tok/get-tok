@@ -115,12 +115,20 @@ func TestDispatcherMarksAcceptedEventDelivered(t *testing.T) {
 	}
 }
 
-func TestDispatcherRetriesAmbiguousDeliveryWithSameEvent(t *testing.T) {
-	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-1", 2)}}
+func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQualified(t *testing.T) {
+	item := validOutboxItem("row-1", 2)
+	item.CreatedAt = time.Now().Add(-time.Minute)
+	item.ClaimedAt = time.Now()
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
 	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
 	dispatcher := &Dispatcher{
 		Store: store, Sink: sink,
-		Config: DispatcherConfig{InitialBackoff: time.Second, MaxBackoff: 10 * time.Second},
+		Config: DispatcherConfig{
+			InitialBackoff: time.Second,
+			MaxBackoff: 10 * time.Second,
+			MaxDeliveryAge: time.Hour,
+			AllowAmbiguousRetry: true,
+		},
 	}
 
 	processed, err := dispatcher.RunOnce(context.Background())
@@ -132,6 +140,59 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEvent(t *testing.T) {
 	}
 	if len(sink.events) != 1 || sink.events[0].EventID != "evt-stable" {
 		t.Fatalf("retry changed event identity: %+v", sink.events)
+	}
+}
+
+func TestDispatcherHoldsAmbiguousDeliveryWithoutQualifiedProviderDedup(t *testing.T) {
+	item := validOutboxItem("row-ambiguous-unqualified", 1)
+	item.CreatedAt = time.Now().Add(-time.Minute)
+	item.ClaimedAt = time.Now()
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
+	dispatcher := &Dispatcher{
+		Store: store,
+		Sink: sink,
+		Config: DispatcherConfig{MaxDeliveryAge: time.Hour},
+	}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || store.held[0] != item.ID || len(store.retries) != 0 {
+		t.Fatalf("ambiguous event retried without provider dedup qualification: held=%v retries=%v", store.held, store.retries)
+	}
+}
+
+func TestDispatcherHoldsAmbiguousDeliveryWithoutReplayHorizon(t *testing.T) {
+	item := validOutboxItem("row-ambiguous-unbounded", 1)
+	item.CreatedAt = time.Now().Add(-time.Minute)
+	item.ClaimedAt = time.Now()
+	store := &fakeOutboxStore{items: []OutboxItem{item}}
+	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: true}}
+	dispatcher := &Dispatcher{
+		Store: store,
+		Sink: sink,
+		Config: DispatcherConfig{AllowAmbiguousRetry: true},
+	}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.held) != 1 || store.held[0] != item.ID || len(store.retries) != 0 {
+		t.Fatalf("ambiguous event retried without a bounded replay horizon: held=%v retries=%v", store.held, store.retries)
+	}
+}
+
+func TestDispatcherStillRetriesExplicitTransientRejection(t *testing.T) {
+	store := &fakeOutboxStore{items: []OutboxItem{validOutboxItem("row-rejected-429", 1)}}
+	sink := &fakeUsageSink{err: fakeDeliveryError{retryable: true, unknown: false}}
+	dispatcher := &Dispatcher{Store: store, Sink: sink}
+
+	if _, err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.retries) != 1 || len(store.held) != 0 {
+		t.Fatalf("explicit transient rejection was not retried: retries=%v held=%v", store.retries, store.held)
 	}
 }
 

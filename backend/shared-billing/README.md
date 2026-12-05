@@ -26,7 +26,7 @@ Authentication uses `x-api-key`; an optional `X-Environment-ID` scopes the envir
 - Wallet data is fresh only when Flexprice explicitly returns `is_cached_fallback=false`. Missing or true means stale.
 - Grant refresh is opt-in because it makes the entitlement read slower; it still does not reserve funds.
 - Usage ingestion is asynchronous. HTTP 202 means accepted for processing, not aggregated or invoiced.
-- The caller supplies a deterministic `EventID`. A timeout, 503 or ambiguous response must be retried only with the exact same event ID and payload.
+- The caller supplies a deterministic `EventID`. An ambiguous timeout/5xx outcome is held for reconciliation by default. It may be retried only with the exact same event ID and payload after provider-side deduplication is explicitly qualified for the exact endpoint and deployment.
 - Usage event requests are capped at 1 MiB; the client deliberately performs one HTTP attempt and never retries financial or usage mutations itself.
 - No fallback to a local GetTok commercial wallet is implemented here.
 
@@ -42,7 +42,8 @@ The module exposes a bounded at-least-once dispatcher and a PostgreSQL adapter:
 The dispatcher:
 - claims leased batches so multiple workers do not own the same row concurrently, and uses the attempt count as a fencing token for state updates;
 - marks confirmed 202 acceptance as delivered;
-- retries only classified transient or ambiguous provider failures, preserving the exact event ID;
+- retries explicitly rejected transient failures (for example, 429) without requiring provider deduplication;
+- holds ambiguous outcomes by default. `AllowAmbiguousRetry` must be explicitly enabled only after verifying that Redis event-ID deduplication is enabled for the exact Flexprice endpoint/deployment, and only together with a positive `MaxDeliveryAge` below its configured deduplication TTL;
 - moves permanent failures and exhausted retries to a held state;
 - can hold events older than a configured `MaxDeliveryAge` before replay. This is a local replay-hold policy, not proof of a provider idempotency guarantee. Configure it only after qualifying the exact provider version/deployment; reconcile held rows rather than blindly replaying beyond the approved horizon;
 - leaves rows recoverable after worker crashes or failed state updates by relying on lease expiry.
@@ -51,7 +52,7 @@ The dispatcher:
 
 At the audited Flexprice source revision, POST /v1/events returns HTTP 202 after publishing to the event pipeline. This is publisher acceptance, not a durable per-event processing receipt.
 
-The default Redis deduplication TTL is 24 hours, but the default enablement differs: single-event meter usage has Redis deduplication disabled by default, while bulk meter usage enables it by default. The raw event and derived meter-usage ClickHouse tables use ReplacingMergeTree(ingested_at); invoice-creation billing uses FINAL, while analytics/other reads may not. Thus 24 hours is not a universal provider idempotency guarantee. Replay qualification must preserve the exact event ID and original timestamp and verify the actual deployment configuration, ClickHouse aggregation, entitlements and invoice result before selecting MaxDeliveryAge.
+The default Redis deduplication TTL is 24 hours, but the default enablement differs: single-event meter usage has Redis deduplication disabled by default, while bulk meter usage enables it by default. The raw event and derived meter-usage ClickHouse tables use ReplacingMergeTree(ingested_at); invoice-creation billing uses FINAL, while analytics/other reads may not. Thus 24 hours is not a universal provider idempotency guarantee. For the single-event `/v1/events` endpoint used by this client, the default configuration does not enable Redis deduplication. `MaxDeliveryAge` alone cannot make an ambiguous retry safe. Keep `AllowAmbiguousRetry` false unless the controlled provider deployment explicitly enables and proves single-event deduplication; then configure a positive replay horizon below the actual TTL. Replay qualification must preserve the exact event ID and original timestamp and verify the actual deployment configuration, ClickHouse aggregation, entitlements and invoice result.
 
 The PostgreSQL adapter returns both the immutable row creation timestamp
 and the database claim timestamp to the dispatcher. Their difference enforces
