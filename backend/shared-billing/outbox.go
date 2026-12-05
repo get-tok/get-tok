@@ -59,12 +59,15 @@ type DispatcherConfig struct {
 	// Configure it only after qualifying the exact provider deployment; older
 	// rows are held for reconciliation rather than automatically replayed.
 	MaxDeliveryAge time.Duration
+	// ProviderDeduplicationTTL is the exact qualified event-ID deduplication
+	// horizon for the configured provider endpoint and deployment. It is required
+	// when AllowAmbiguousRetry is true; the dispatcher enforces MaxDeliveryAge < TTL.
+	ProviderDeduplicationTTL time.Duration
 	// AllowAmbiguousRetry must be enabled only after proving that the exact provider
 	// deployment has event-ID deduplication enabled for this endpoint and qualifying
 	// its lock-failure/outage and downstream reconciliation behavior. It also requires
-	// a positive MaxDeliveryAge below that deployment's deduplication TTL. Without
+	// a positive MaxDeliveryAge strictly below ProviderDeduplicationTTL. Without
 	// these qualifications, ambiguous outcomes are held for reconciliation.
-	AllowAmbiguousRetry bool
 }
 
 // Dispatcher performs bounded outbox delivery. Ambiguous outcomes are held
@@ -85,6 +88,17 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 	cfg := d.Config
 	if cfg.MaxDeliveryAge < 0 {
 		return 0, errors.New("sharedbilling: maximum delivery age cannot be negative")
+	}
+	if cfg.AllowAmbiguousRetry {
+		if cfg.MaxDeliveryAge <= 0 {
+			return 0, errors.New("sharedbilling: ambiguous retry requires a positive maximum delivery age")
+		}
+		if cfg.ProviderDeduplicationTTL <= 0 {
+			return 0, errors.New("sharedbilling: ambiguous retry requires a qualified provider deduplication TTL")
+		}
+		if cfg.MaxDeliveryAge >= cfg.ProviderDeduplicationTTL {
+			return 0, errors.New("sharedbilling: maximum delivery age must be below provider deduplication TTL")
+		}
 	}
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = 50
