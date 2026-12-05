@@ -163,15 +163,19 @@ func TestDispatcherRetriesAmbiguousDeliveryWithSameEventOnlyWhenProviderDedupIsQ
 	if err != nil {
 		t.Fatal(err)
 	}
-	if processed != 1 || len(store.retries) != 1 || store.retries[0].delay != 2*time.Second {
+	if processed != 1 || len(store.retries) != 1 {
 		t.Fatalf("unexpected first retry schedule: %+v", store.retries)
+	}
+	firstDelay := store.retries[0].delay
+	if firstDelay < time.Second || firstDelay >= 2*time.Second {
+		t.Fatalf("first retry delay = %s, want stable equal jitter in [1s,2s)", firstDelay)
 	}
 	processed, err = dispatcher.RunOnce(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if processed != 1 || len(store.retries) != 2 || store.retries[1].delay != 2*time.Second {
-		t.Fatalf("unexpected second retry schedule: %+v", store.retries)
+	if processed != 1 || len(store.retries) != 2 || store.retries[1].delay != firstDelay {
+		t.Fatalf("retry schedule changed across workers for the same event/attempt: first=%s second=%+v", firstDelay, store.retries)
 	}
 	if len(sink.events) != 2 || sink.events[0].EventID != "evt-stable" || !reflect.DeepEqual(sink.events[0], sink.events[1]) {
 		t.Fatalf("ambiguous retry changed event identity or immutable payload: %+v", sink.events)
