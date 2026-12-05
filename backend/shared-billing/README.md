@@ -50,7 +50,7 @@ The dispatcher:
 - schedules confirmed transient failures with bounded exponential backoff and stable per-event jitter, so different events do not synchronize retry bursts and the same event/attempt gets the same delay across workers;
 - marks confirmed 202 acceptance as delivered;
 - retries explicitly rejected transient failures (for example, 429) without requiring provider deduplication;
-- holds ambiguous outcomes by default. `AllowAmbiguousRetry` must be explicitly enabled only after verifying that Redis event-ID deduplication is enabled for the exact Flexprice endpoint/deployment, and only together with a positive `MaxDeliveryAge` below its configured deduplication TTL;
+- holds ambiguous outcomes by default. `AllowAmbiguousRetry` must be explicitly enabled only after verifying that Redis event-ID deduplication is enabled for the exact Flexprice endpoint/deployment, and only together with a positive `ProviderDeduplicationTTL` and `MaxDeliveryAge` strictly below that TTL; the dispatcher rejects a missing TTL, missing replay horizon, or horizon equal to/above the TTL before claiming work;
 - moves permanent failures and exhausted retries to a held state;
 - can hold events older than a configured `MaxDeliveryAge` before replay. This is a local replay-hold policy, not proof of a provider idempotency guarantee. Configure it only after qualifying the exact provider version/deployment; reconcile held rows rather than blindly replaying beyond the approved horizon;
 - reclaims only expired pre-dispatch leases. Once a provider mutation may have started, the durable `dispatch_started` state blocks automatic replay after a crash or failed acknowledgement update; reconcile or hold that row explicitly.
