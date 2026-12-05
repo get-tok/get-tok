@@ -7,10 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
-	"github.com/get-tok/get-tok/backend/shared-billing/flexprice"
-	sharedpostgres "github.com/get-tok/get-tok/backend/shared-billing/postgres"
-
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -19,6 +15,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
+
+	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
+	"github.com/get-tok/get-tok/backend/shared-billing/flexprice"
+	sharedpostgres "github.com/get-tok/get-tok/backend/shared-billing/postgres"
 )
 
 // runtime_shared_billing.go registers opt-in completion recovery and observation

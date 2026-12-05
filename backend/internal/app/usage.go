@@ -230,8 +230,13 @@ func resolveUsageExportDir(cfg *config.Config) string {
 // cleanup, or committed-usage repair reads and holds it through their commits.
 // The existing lease retains its SQL connection until release, so its lifetime
 // follows the actual operation rather than an independently expiring Redis TTL.
+// An absent scheduler stays a nil interface so unscheduled repair can stop safely.
 func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *timingwheel.Wheel, _ provider.LeaderLocker, db *sql.DB, options *usage.Options, settings *preaggregation.PreAggregationSettingsService) *usage.DashboardAggregationService {
-	s := usage.NewDashboardAggregationService(repo, wheel, options)
+	var scheduler usage.TimingWheel
+	if wheel != nil {
+		scheduler = wheel
+	}
+	s := usage.NewDashboardAggregationService(repo, scheduler, options)
 	lease := databaseAdvisoryLease(db)
 	s.SetSingletonLocker(func(ctx context.Context, key, _ string, _ time.Duration) (func(), bool) {
 		if lease == nil {

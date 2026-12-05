@@ -57,7 +57,7 @@ func (c SharedUsageShadowConfig) Validate() error {
 	if ip := net.ParseIP(u.Hostname()); ip != nil {
 		loopback = ip.IsLoopback()
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopback) {
 		return errors.New("billing.shared_usage_shadow remote delivery requires HTTPS")
 	}
 	return nil

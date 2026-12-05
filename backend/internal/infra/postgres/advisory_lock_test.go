@@ -14,8 +14,8 @@ import (
 // same hashed identity. The successful release case keeps the underlying driver
 // connection available for ordinary pool reuse after protected work finishes.
 //
-// The failure case supplies a recoverable SQL error rather than driver.ErrBadConn,
-// then requires physical driver closure before closing the fixture database.
+// Failure cases supply recoverable SQL errors rather than driver.ErrBadConn,
+// then require physical driver closure before closing the fixture database.
 // Pool statistics independently show that the uncertain session was removed.
 // Canceling the original work context before release also verifies that cleanup
 // still reaches the driver. These tests cover pool lifecycle, while PostgreSQL
@@ -78,6 +78,34 @@ func TestDatabaseHeavyMaintenanceLockReleasesSession(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+// TestDatabaseHeavyMaintenanceFailedAcquireDiscardsSession makes acquisition fail
+// without proving that PostgreSQL left the session unlocked. It requires physical
+// driver closure before fixture shutdown and preserves the original query error.
+func TestDatabaseHeavyMaintenanceFailedAcquireDiscardsSession(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("create sql mock: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	lockID := HashAdvisoryLockID("dashboard:aggregation:leader")
+	queryErr := errors.New("recoverable acquisition failure")
+	mock.ExpectQuery("SELECT pg_try_advisory_lock").
+		WithArgs(lockID).
+		WillReturnError(queryErr)
+	mock.ExpectClose()
+
+	release, acquired, err := TryAcquireDBAdvisoryLockWithError(context.Background(), db, lockID)
+	if !errors.Is(err, queryErr) || acquired || release != nil {
+		t.Fatalf("acquire lock: acquired=%v release=%v err=%v, want original query error", acquired, release != nil, err)
+	}
+	if connections := db.Stats().OpenConnections; connections != 0 {
+		t.Fatalf("open connections after failed acquisition = %d, want uncertain session discarded", connections)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations before database shutdown: %v", err)
 	}
 }
 

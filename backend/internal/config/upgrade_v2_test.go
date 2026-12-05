@@ -502,6 +502,15 @@ func TestUpgradeV2WeChatLegacyModes(t *testing.T) {
 func TestUpgradeV2CurrentKeysHaveSources(t *testing.T) {
 	sources := map[string]bool{
 		"config_version": true,
+		// Shared usage shadow is native to v2; no legacy key or implicit
+		// environment variable enables recording or delivery.
+		"billing.shared_usage_shadow.enabled":          true,
+		"billing.shared_usage_shadow.dispatch_enabled": true,
+		"billing.shared_usage_shadow.connection_ref":   true,
+		"billing.shared_usage_shadow.tenant_ref":       true,
+		"billing.shared_usage_shadow.base_url":         true,
+		"billing.shared_usage_shadow.api_key":          true,
+		"billing.shared_usage_shadow.environment_id":   true,
 		// Shared identity is native to v2 and has no legacy environment import.
 		"central_identity.enabled":                   true,
 		"central_identity.origin":                    true,

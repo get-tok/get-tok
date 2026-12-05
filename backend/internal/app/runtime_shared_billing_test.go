@@ -5,11 +5,12 @@ import (
 	"testing"
 	"time"
 
-	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+
+	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
 )
 
 // runtime_shared_billing_test.go verifies independent lifecycle opt-ins and the
@@ -62,4 +63,15 @@ func TestSharedBillingRuntimeDisabledAndJoined(t *testing.T) {
 	stop, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	require.NoError(t, manager.Stop(stop))
+}
+
+// TestSharedBillingAggregationWithoutScheduler preserves an absent concrete
+// timing wheel across interface assembly. Start and joined shutdown must not
+// invoke scheduler methods on a typed-nil receiver in record-only fixtures.
+func TestSharedBillingAggregationWithoutScheduler(t *testing.T) {
+	aggregation := provideUsageAggregation(nil, nil, nil, nil, nil, nil)
+	aggregation.Start()
+	stop, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	require.NoError(t, aggregation.StopContext(stop))
 }

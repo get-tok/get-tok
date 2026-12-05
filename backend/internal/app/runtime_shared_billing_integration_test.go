@@ -16,9 +16,6 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
-	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
-	"github.com/get-tok/get-tok/backend/shared-billing/flexprice"
-	sharedpostgres "github.com/get-tok/get-tok/backend/shared-billing/postgres"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -30,6 +27,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
+
+	sharedbilling "github.com/get-tok/get-tok/backend/shared-billing"
+	"github.com/get-tok/get-tok/backend/shared-billing/flexprice"
+	sharedpostgres "github.com/get-tok/get-tok/backend/shared-billing/postgres"
 )
 
 // runtime_shared_billing_integration_test.go exercises the host's real migrated

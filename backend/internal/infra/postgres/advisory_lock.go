@@ -18,10 +18,11 @@ import (
 //
 // Release attempts unlock with an independent bounded context even when the
 // protected operation was canceled. A successful unlock permits ordinary pool
-// reuse. A failed unlock marks the reserved driver connection bad through the
-// standard database/sql contract, preventing a possibly locked session from
-// returning as an idle connection. Callers can select boolean admission or the
-// error-returning acquisition API while retaining the same cleanup behavior.
+// reuse. An acquisition or unlock error marks the reserved driver connection
+// bad through the standard database/sql contract, preventing a possibly locked
+// session from returning as an idle connection. Callers can select boolean
+// admission or the error-returning acquisition API while retaining the same
+// cleanup behavior.
 
 // HashAdvisoryLockID derives a stable signed FNV-1a identifier from key.
 func HashAdvisoryLockID(key string) int64 {
@@ -50,8 +51,8 @@ func TryAcquireDBAdvisoryLock(ctx context.Context, db *sql.DB, lockID int64) (fu
 //
 // On success, call release once after the protected work. Cleanup uses an
 // independent two-second budget and returns a successfully unlocked connection
-// to its pool. An unlock error discards the driver session instead of permitting
-// reuse while its PostgreSQL lock outcome remains uncertain.
+// to its pool. An acquisition or unlock error discards the driver session
+// instead of permitting reuse while its PostgreSQL lock outcome remains uncertain.
 func TryAcquireDBAdvisoryLockWithError(ctx context.Context, db *sql.DB, lockID int64) (func(), bool, error) {
 	if db == nil {
 		return nil, false, nil
@@ -69,6 +70,9 @@ func TryAcquireDBAdvisoryLockWithError(ctx context.Context, db *sql.DB, lockID i
 
 	acquired := false
 	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", lockID).Scan(&acquired); err != nil {
+		// A query failure can leave the session lock acquired despite no result.
+		// Discard even recoverable driver errors before returning this uncertain session.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		_ = conn.Close()
 		return nil, false, fmt.Errorf("query advisory lock: %w", err)
 	}
