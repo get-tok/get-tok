@@ -16,6 +16,7 @@ type fakeOutboxStore struct {
 	held       []string
 	claimErr   error
 	updateErr  error
+	claimCalls int
 	claimLimit int
 	lease      time.Duration
 }
@@ -48,6 +49,7 @@ func (e fakeDeliveryError) DeliveryDisposition() (bool, bool) {
 }
 
 func (s *fakeOutboxStore) Claim(_ context.Context, limit int, lease time.Duration) ([]OutboxItem, error) {
+	s.claimCalls++
 	s.claimLimit = limit
 	s.lease = lease
 	if s.claimErr != nil {
@@ -253,8 +255,8 @@ func TestDispatcherRejectsAmbiguousRetryWithoutQualifiedReplayHorizon(t *testing
 			if _, err := dispatcher.RunOnce(context.Background()); err == nil {
 				t.Fatal("ambiguous retry configuration was accepted without a strictly bounded provider deduplication horizon")
 			}
-			if len(sink.events) != 0 || len(store.retries) != 0 || len(store.held) != 0 {
-				t.Fatalf("misconfigured dispatcher performed delivery work: events=%v retries=%v held=%v", sink.events, store.retries, store.held)
+			if store.claimCalls != 0 || len(sink.events) != 0 || len(store.retries) != 0 || len(store.held) != 0 {
+				t.Fatalf("misconfigured dispatcher performed outbox work: claims=%d events=%v retries=%v held=%v", store.claimCalls, sink.events, store.retries, store.held)
 			}
 		})
 	}
