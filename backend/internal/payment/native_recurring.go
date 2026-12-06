@@ -230,13 +230,22 @@ type NativePurchaseRepository interface {
 	SaveManagementResult(context.Context, NativePurchase, string, string, NativeCheckout) error
 }
 
-// NativeRecurring coordinates authorized native checkout using one payment owner.
+// NativePaymentConnection binds one trusted catalog to its existing scoped SDK host and receipt store.
+type NativePaymentConnection struct {
+	Store   NativePurchaseRepository
+	Host    NativePaymentHost
+	Scope   NativePaymentScope
+	Offers  []NativeCatalogOffer
+	Enabled bool
+}
+
+// NativeRecurring remains the single native purchase coordinator. Each configured
+// scope uses the same financial repository implementation and payer lock.
 type NativeRecurring struct {
-	store   NativePurchaseRepository      // native order snapshot owner
-	host    NativePaymentHost             // sole external mutation owner
-	scope   NativePaymentScope            // immutable financial connection
-	catalog map[string]NativeCatalogOffer // selected server-owned immutable offers
-	enabled bool                          // new financial intent admission
+	store   NativePurchaseRepository
+	routes  map[NativePaymentScope]NativePaymentConnection
+	catalog map[string]NativeCatalogOffer
+	offers  map[string]NativePaymentScope
 }
 
 // ValidNativePaymentScope reports whether the configured financial connection is admitted.
@@ -258,37 +267,55 @@ func ValidNativeOfferScope(scope NativePaymentScope, offer NativeCatalogOffer) b
 // NewNativeRecurring validates and copies the selected bounded catalog.
 // Disabled checkout still permits authoritative reads and completion recovery.
 // The composition owner retains host and repository resource lifetime.
-func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, scope NativePaymentScope, offers []NativeCatalogOffer, enabled bool) (*NativeRecurring, error) {
-	if store == nil || !ValidNativePaymentScope(scope) {
-		return nil, ErrNativePurchaseConflict
+func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, scope NativePaymentScope, offers []NativeCatalogOffer, enabled bool, additional ...NativePaymentConnection) (*NativeRecurring, error) {
+	connections := append([]NativePaymentConnection{{Store: store, Host: host, Scope: scope, Offers: offers, Enabled: enabled}}, additional...)
+	service := &NativeRecurring{store: store, routes: make(map[NativePaymentScope]NativePaymentConnection), catalog: make(map[string]NativeCatalogOffer), offers: make(map[string]NativePaymentScope)}
+	for _, connection := range connections {
+		if err := service.addConnection(connection); err != nil {
+			return nil, err
+		}
 	}
-	catalog := make(map[string]NativeCatalogOffer, len(offers))
-	for _, offer := range offers {
+	return service, nil
+}
+
+// addConnection validates every offer before the immutable service is exposed.
+func (s *NativeRecurring) addConnection(connection NativePaymentConnection) error {
+	scope := connection.Scope
+	if connection.Store == nil || !ValidNativePaymentScope(scope) {
+		return ErrNativePurchaseConflict
+	}
+	if _, exists := s.routes[scope]; exists {
+		return ErrNativePurchaseConflict
+	}
+	for _, offer := range connection.Offers {
 		if offer.PlanID <= 0 || !ValidNativeOfferScope(scope, offer) ||
 			offer.Terms.Validate() != nil || !nativeMoneyPattern.MatchString(offer.ExpectedMinorUnits) || offer.ExpectedMinorUnits == "0" ||
 			offer.AllowanceUSD <= 0 || math.IsNaN(offer.AllowanceUSD) || math.IsInf(offer.AllowanceUSD, 0) ||
 			!nativeOptionalLimit(offer.DailyLimitUSD) || !nativeOptionalLimit(offer.WeeklyLimitUSD) ||
 			offer.Terms.OfferID != offer.Offer.OfferID || offer.Terms.OfferVersion != offer.Offer.Version ||
 			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion {
-			return nil, ErrNativePurchaseConflict
+			return ErrNativePurchaseConflict
 		}
-		if _, exists := catalog[offer.Offer.OfferID]; exists {
-			return nil, ErrNativePurchaseConflict
+		if _, exists := s.catalog[offer.Offer.OfferID]; exists {
+			return ErrNativePurchaseConflict
 		}
 		encoded, err := json.Marshal(offer)
 		if err != nil {
-			return nil, ErrNativePurchaseConflict
+			return ErrNativePurchaseConflict
 		}
 		var copied NativeCatalogOffer
 		if err := json.Unmarshal(encoded, &copied); err != nil {
-			return nil, ErrNativePurchaseConflict
+			return ErrNativePurchaseConflict
 		}
-		catalog[offer.Offer.OfferID] = copied
+		s.catalog[offer.Offer.OfferID] = copied
+		s.offers[offer.Offer.OfferID] = scope
 	}
-	if enabled && (host == nil || len(catalog) == 0) {
-		return nil, ErrNativePaymentsDisabled
+	if connection.Enabled && (connection.Host == nil || len(connection.Offers) == 0) {
+		return ErrNativePaymentsDisabled
 	}
-	return &NativeRecurring{store: store, host: host, scope: scope, catalog: catalog, enabled: enabled}, nil
+	connection.Offers = nil
+	s.routes[scope] = connection
+	return nil
 }
 
 // Purchase reuses an existing request before consulting today's catalog.
@@ -296,7 +323,8 @@ func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, 
 // responses are saved as unknown and recovery repeats only the original key;
 // a provider success response still creates no paid allowance here.
 func (s *NativeRecurring) Purchase(ctx context.Context, userID int64, offerID, requestKey string) (*NativePurchase, error) {
-	if !s.enabled || s.host == nil {
+	_, enabled := s.Offers()
+	if !enabled {
 		return nil, ErrNativePaymentsDisabled
 	}
 	if userID <= 0 || len(requestKey) < 16 || len(requestKey) > 128 || strings.ContainsFunc(requestKey, func(r rune) bool { return r <= 32 || r == 127 }) {
@@ -309,27 +337,35 @@ func (s *NativeRecurring) Purchase(ctx context.Context, userID int64, offerID, r
 		if !ok {
 			return nil, ErrNativePurchaseConflict
 		}
-		purchase, err = s.store.Prepare(ctx, userID, key, s.scope, offer)
+		route := s.routes[s.offers[offerID]]
+		if !route.Enabled || route.Host == nil {
+			return nil, ErrNativePaymentsDisabled
+		}
+		purchase, err = route.Store.Prepare(ctx, userID, key, route.Scope, offer)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if purchase.Scope != s.scope || purchase.Catalog.Offer.OfferID != offerID {
+	route, configured := s.routes[purchase.Scope]
+	if !configured || purchase.Catalog.Offer.OfferID != offerID {
 		return nil, ErrNativePurchaseConflict
+	}
+	if !route.Enabled || route.Host == nil {
+		return nil, ErrNativePaymentsDisabled
 	}
 	if purchase.State != "pending" && purchase.State != "unknown" {
 		return purchase, nil
 	}
 	// Unknown is committed before the external boundary. A crash at any following
 	// point therefore leaves the original order visible for idempotent recovery.
-	if err := s.store.SaveCheckout(ctx, *purchase, NativeCheckout{State: "unknown"}); err != nil {
+	if err := route.Store.SaveCheckout(ctx, *purchase, NativeCheckout{State: "unknown"}); err != nil {
 		return nil, err
 	}
-	outcome, callErr := s.host.Start(ctx, *purchase)
+	outcome, callErr := route.Host.Start(ctx, *purchase)
 	if callErr != nil {
 		outcome = NativeCheckout{State: "unknown"}
 	}
-	if err := s.store.SaveCheckout(ctx, *purchase, outcome); err != nil {
+	if err := route.Store.SaveCheckout(ctx, *purchase, outcome); err != nil {
 		return nil, err
 	}
 	return s.store.FindRequest(ctx, userID, key)
@@ -346,9 +382,6 @@ func (s *NativeRecurring) Current(ctx context.Context, userID int64) (*NativePur
 // The action identity is saved before the call. Unknown results remain unknown,
 // and neither cancellation nor payment-method updates issue or replenish quota.
 func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requestKey string) (NativeCheckout, error) {
-	if s.host == nil {
-		return NativeCheckout{}, ErrNativePaymentsDisabled
-	}
 	if (action != "cancel" && action != "payment_update") || len(requestKey) < 16 || len(requestKey) > 128 || strings.ContainsFunc(requestKey, func(r rune) bool { return r <= 32 || r == 127 }) {
 		return NativeCheckout{}, ErrNativePurchaseConflict
 	}
@@ -356,18 +389,22 @@ func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requ
 	if err != nil {
 		return NativeCheckout{}, err
 	}
-	if purchase.Scope != s.scope || purchase.Catalog.Offer.Profile != "monthly" || purchase.SDKBindingID == "" {
+	route, configured := s.routes[purchase.Scope]
+	if !configured || purchase.Catalog.Offer.Profile != "monthly" || purchase.SDKBindingID == "" {
 		return NativeCheckout{}, ErrNativePurchaseConflict
 	}
-	key, err := s.store.SaveManagement(ctx, *purchase, action, requestKey)
+	if route.Host == nil {
+		return NativeCheckout{}, ErrNativePaymentsDisabled
+	}
+	key, err := route.Store.SaveManagement(ctx, *purchase, action, requestKey)
 	if err != nil {
 		return NativeCheckout{}, err
 	}
-	result, callErr := s.host.Manage(ctx, *purchase, action, key)
+	result, callErr := route.Host.Manage(ctx, *purchase, action, key)
 	if callErr != nil {
 		result = NativeCheckout{State: "unknown"}
 	}
-	if err := s.store.SaveManagementResult(ctx, *purchase, action, key, result); err != nil {
+	if err := route.Store.SaveManagementResult(ctx, *purchase, action, key, result); err != nil {
 		return NativeCheckout{}, err
 	}
 	return result, nil
@@ -378,14 +415,21 @@ func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requ
 // recovery remain readable while the operator disables new collection.
 func (s *NativeRecurring) Offers() ([]NativeCatalogOffer, bool) {
 	offers := make([]NativeCatalogOffer, 0, len(s.catalog))
-	for _, offer := range s.catalog {
+	enabled := false
+	for _, route := range s.routes {
+		enabled = enabled || route.Enabled
+	}
+	for id, offer := range s.catalog {
+		if enabled && !s.routes[s.offers[id]].Enabled {
+			continue
+		}
 		encoded, _ := json.Marshal(offer)
 		var copied NativeCatalogOffer
 		_ = json.Unmarshal(encoded, &copied)
 		offers = append(offers, copied)
 	}
 	sort.Slice(offers, func(i, j int) bool { return offers[i].Offer.OfferID < offers[j].Offer.OfferID })
-	return offers, s.enabled
+	return offers, enabled
 }
 
 // Order returns one payer-owned native order without accepting client ownership claims.

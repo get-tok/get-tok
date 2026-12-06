@@ -15,6 +15,18 @@ import (
 // nativePaymentEnvironmentName limits credential references to ordinary environment variable names supplied by deployment.
 var nativePaymentEnvironmentName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,127}$`)
 
+// NativeManualPaymentsConfig supplies the optional synthetic one-time scope. It is disabled unless explicitly enabled.
+type NativeManualPaymentsConfig struct {
+	Enabled              bool   `yaml:"enabled"`
+	CheckoutEnabled      bool   `yaml:"checkout_enabled"`
+	PaymentAccountID     string `yaml:"payment_account_id"`
+	ProducerNamespace    string `yaml:"producer_namespace"`
+	ServiceSecretEnv     string `yaml:"service_secret_env"`
+	CallbackSecretEnv    string `yaml:"callback_secret_env"`
+	CatalogFile          string `yaml:"catalog_file"`
+	QualificationProfile string `yaml:"qualification_profile"`
+}
+
 // NativePaymentsConfig supplies deployment identities without storing provider credentials in browser configuration.
 type NativePaymentsConfig struct {
 	Enabled              bool   `yaml:"enabled"`               // Explicit payment profile enablement.
@@ -27,7 +39,8 @@ type NativePaymentsConfig struct {
 	ServiceSecretEnv     string `yaml:"service_secret_env"`    // Private command credential reference.
 	CallbackSecretEnv    string `yaml:"callback_secret_env"`   // Independent receipt credential reference.
 	CatalogFile          string `yaml:"catalog_file"`          // Bounded server-owned immutable catalog.
-	QualificationProfile string `yaml:"qualification_profile"` // Explicit supported fixture qualification.
+	QualificationProfile string                     `yaml:"qualification_profile"` // Explicit supported fixture qualification.
+	Manual               NativeManualPaymentsConfig `yaml:"manual"`                // Optional separate synthetic custody scope.
 }
 
 // Validate rejects incomplete private transport or unqualified new collection configuration.
@@ -35,6 +48,31 @@ type NativePaymentsConfig struct {
 // retained production evidence, while this initial release admits new checkout
 // only under the explicitly selected synthetic sandbox qualification profile.
 func (c NativePaymentsConfig) Validate() error {
+	if c.Manual.Enabled {
+		manual := c.ManualSettings()
+		if !c.Enabled || c.Environment != "sandbox" || c.Manual.QualificationProfile != "synthetic_crypto_usd_v1" ||
+			manual.PaymentAccountID == c.PaymentAccountID || manual.ProducerNamespace == c.ProducerNamespace ||
+			manual.ServiceSecretEnv == c.ServiceSecretEnv || manual.ServiceSecretEnv == c.CallbackSecretEnv ||
+			manual.CallbackSecretEnv == c.ServiceSecretEnv || manual.CallbackSecretEnv == c.CallbackSecretEnv {
+			return errors.New("native_payments.manual requires a separate synthetic sandbox scope")
+		}
+		if err := manual.validateProfile("synthetic_crypto_usd_v1"); err != nil {
+			return err
+		}
+	}
+	return c.validateProfile("synthetic_usd_v1")
+}
+
+// ManualSettings retains the same host and application, but never the recurring financial namespace.
+func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
+	m := c.Manual
+	return NativePaymentsConfig{Enabled: m.Enabled, CheckoutEnabled: m.CheckoutEnabled, HostURL: c.HostURL,
+		ApplicationID: c.ApplicationID, PaymentAccountID: m.PaymentAccountID, Environment: "sandbox",
+		ProducerNamespace: m.ProducerNamespace, ServiceSecretEnv: m.ServiceSecretEnv, CallbackSecretEnv: m.CallbackSecretEnv,
+		CatalogFile: m.CatalogFile, QualificationProfile: m.QualificationProfile}
+}
+
+func (c NativePaymentsConfig) validateProfile(profile string) error {
 	if !c.Enabled {
 		return nil
 	}
@@ -51,7 +89,7 @@ func (c NativePaymentsConfig) Validate() error {
 	if !nativePaymentEnvironmentName.MatchString(c.ServiceSecretEnv) || !nativePaymentEnvironmentName.MatchString(c.CallbackSecretEnv) || c.ServiceSecretEnv == c.CallbackSecretEnv {
 		return errors.New("native_payments requires separate service and receipt credential references")
 	}
-	if c.CheckoutEnabled && (c.CatalogFile == "" || c.Environment != "sandbox" || c.QualificationProfile != "synthetic_usd_v1") {
+	if c.CheckoutEnabled && (c.CatalogFile == "" || c.Environment != "sandbox" || c.QualificationProfile != profile) {
 		return errors.New("native_payments checkout requires the qualified synthetic sandbox catalog")
 	}
 	return nil
