@@ -1,5 +1,5 @@
 {
-  "snapshot": "2026-12-06T16:35:04Z",
+  "snapshot": "2026-12-06T20:09:18.681638+00:00",
   "environment": "sandbox",
   "merchant": "47300",
   "offer": {
@@ -16,9 +16,12 @@
     "refund_grants_held": 2,
     "primary_grant_held": false,
     "scheduled_cancellations": 3,
-    "pending_sdk_obligations": 0,
     "temporary_faults_removed": true,
-    "checkout_enabled": false
+    "checkout_enabled": false,
+    "official_simulator_outcomes": 4,
+    "simulator_notifications_processed": 48,
+    "simulator_financial_references": 0,
+    "simulator_financial_scans": 0
   },
   "verified": [
     "declined card followed by successful payment on the same transaction",
@@ -28,14 +31,23 @@
     "native grant COMMIT failure rolls back financial effects and retries",
     "approved refund COMMIT failure preserves protective hold and retries",
     "replay of completed payment after refund does not restore allowance",
-    "portal refresh updates the allowance card without full-page reload"
+    "portal refresh updates the allowance card without full-page reload",
+    "upgraded source and packed host each pass PostgreSQL custody and simulator isolation without skips",
+    "all four official renewal simulator outcomes retain nonfinancial custody without changing paid grants, refund holds, usage or wallets",
+    "ordinary Ubuntu CI starts all three actual OpenCode lanes and commits strict launch proofs"
   ],
   "limitations": {
-    "official_notification_simulator": "FAIL: pinned adapter rejects ntfsimevt_ IDs; actual evt_ notifications verified",
-    "actual_monthly_renewal": "NOT RUN",
-    "full_desktop_paid_usage_and_exhaustion": "NOT QUALIFIED: baseline agent launch failure owned by the Desktop workstream",
+    "official_notification_simulator": "SIMULATED PASS: 48 subscribed events processed across four outcomes; one payment_method.saved event aborted by Paddle outside the configured SDK event set",
+    "actual_monthly_renewal": "ACTUAL PROVIDER NOT RUN: simulator executes no transaction and no accelerated actual monthly lifecycle has been established",
+    "full_desktop_paid_usage_and_exhaustion": "NOT QUALIFIED: all three lanes become ready in Ubuntu CI; first business lead turn fails before upstream. Bounded diagnostics are pinned for the next qualification.",
     "live_payments": "OUT OF SCOPE"
   },
   "deployed_native_sha256": "4739e7ef96ebbcc3a17100a7293e8f46c7d83ebf05c68e1960f1e16561a7e218",
-  "sdk_commit": "83d8a68fb6b65d4f745368021a374b38e9c311e0"
+  "sdk_commit": "4feb9c5c9d8a43ba3837725f3491e5fc90a73b92",
+  "sdk_delivery": "unreleased source candidate; authoritative archive hashes in integrations/payments-host/vendor/source.json",
+  "deployed_host_archive_sha256": "5d61f3cf7b1dc6b1917cddcc18ccc8349431acb27b4d39c177d7c0c00af1d0b7",
+  "qualified_desktop_launch_commit": "9742dc421a7f0b7b30cc45da38484902d70b9497",
+  "desktop_candidate": "384ed7304900b7e70fa67161465a750e161a1c73",
+  "native_ci_run": 47692379079,
+  "native_ci_artifact": 16006192170
 }
