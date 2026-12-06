@@ -8,6 +8,11 @@
 
 ## 文档
 
+- [Native GetTok subscription operations](native_gettok_subscriptions.md)：原生应用凭据、精确付费周期、订阅专用结算、暂停及恢复边界。读取时机：部署或恢复 Desktop 订阅接入、处理付款证据或排查已接受请求时读取。
+- [Paddle sandbox agent handoff](native_gettok_paddle_handoff.md): Russian-language owner-requested assignment for merchant setup, SDK provider qualification and native paid-period acceptance. Read when handing the authorized sandbox work to another agent.
+- [Native subscription scope and financial review](native_gettok_evidence/identity_r1_r7_review.md)：源码摘要、独立审查发现及对应复查。读取时机：评估原生订阅的状态归属、并发、延迟结算和验证范围时读取。
+- [Native payment custody and restore review](native_gettok_evidence/payments_r8_review.md)：独立检查付款证据、原始交易归属和完整数据库恢复。读取时机：评估付款确认、重放及恢复边界的验证结果时读取。
+- [Native qualification workflow review](native_gettok_evidence/qualification_r10_review.md)：独立检查真实服务编排、固定源码与客户端包、系统凭据库及证据脱敏。读取时机：评估原生订阅 CI、源码输入和端到端验证范围时读取。
 - [插件运维](plugin_operations.md)：插件安装、签名来源、更新恢复、紧急开关、资源观察与数据备份。读取时机：部署或排查插件、调整分发代理、轮换索引密钥或恢复安装与业务数据时读取。
 - [部署与数据库迁移](deployment_and_migrations.md)：构建产物、运行方式、首次初始化、迁移机制，以及通用的升级、备份和回退规则。读取时机：修改 Docker 或二进制发布、启动装配、数据库迁移、备份或升级流程时读取。
 - [共享身份部署与恢复](shared_identity_deployment.md)：Identity 凭据边界、迁移 317、318、319、有限 session、临时数据清理及回退。读取时机：启用共享登录、排查中央账户故障、运行 native E2E 或恢复账户。

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.artifacts/
+*.tgz
+!vendor/
+vendor/*
+!vendor/agent-teams-payments-core-0.5.0.tgz
+!vendor/agent-teams-payments-paddle-0.5.0.tgz
+!vendor/agent-teams-payments-postgres-0.5.0.tgz
+!vendor/drizzle-orm@1.0.0-rc.5.patch
+!vendor/source.json

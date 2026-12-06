@@ -13,6 +13,7 @@ state, account IDs, and native provider lifecycle.
 | External payment provider, verified webhook, refund/order lifecycle | Existing native payment provider interfaces or explicit external adapter | Verify provider events; one financial effect owner; do not duplicate ledger or issue unscoped credentials |
 | Shared Identity | Native integration in identity/app/provider/PostgreSQL and browser session modules | No optional plugin can issue or bypass central sessions or authorization |
 | Shared billing observation | Local shared-billing module, native settlement journal and app lifecycle | Native settlement remains the financial writer; explicit server mappings and default-off recording/delivery |
+| Native Desktop subscription | Native Identity/API-key flow, existing subscription settlement, and a GetTok-owned Payments SDK host | Browser-approved application grants; one paid-cycle allowance; no wallet fallback; payment host stays outside inference |
 
 ## Configure and ship an optional extension
 
@@ -22,9 +23,9 @@ state, account IDs, and native provider lifecycle.
 4. Install disabled, review granted permissions and limits, configure, and then enable. Verify health, user/admin role separation, update, disable, restart and rollback using the native plugin host. Plugins are administrator-trusted code, not an OS sandbox; use deployment isolation for untrusted workloads.
 5. Keep host-native data and plugin KV forward-compatible. Code rollback does not roll back wallet credit, subscription grants, or external payment effects. Reconcile any uncertain result using the original business identifier and idempotency key.
 
-No product-specific feature is added by this guide. The existing upstream
-deployment settings remain authoritative. Shared Payments requires a separate
-approved provider contract before adding an adapter.
+The existing upstream deployment settings remain authoritative. Native Desktop
+subscriptions use the narrow contracts and qualification boundary documented
+below; other shared payment integrations require their own provider contract.
 
 ## Product changes and upstream guard
 
@@ -82,6 +83,38 @@ The upstream `usage.self` query currently includes owned-team usage, so central
 sessions require organizational assurance before obtaining a caller grant for
 an installation with this capability. Administrator-approved broad permissions
 are a separate trusted-plugin contract; do not treat them as user grants.
+
+### Native Desktop subscriptions
+
+[Native subscription scope](NATIVE_SUBSCRIPTIONS.md) records the accepted plan,
+source revisions, owner matrix and reasons for each new durable record. The
+[operations guide](../docs/operations/native_gettok_subscriptions.md) defines
+default-off activation, recovery, drain and compatible rollback. These changes
+extend the existing Identity, API-key, subscription, settlement and Usage owners.
+An optional plugin cannot enforce native credential revocation or atomically
+settle an admitted request against its original paid period.
+
+`integrations/native-client` owns the small OpenAPI contract and generated typed
+client consumed by Desktop. `integrations/payments-host` uses the pinned public
+Payments SDK packages for Paddle mutations, verified evidence and delivery.
+Foundation is development tooling for both boundaries. The Go payment facade
+uses the host's versioned contract; no Node process participates in inference.
+The public native API never returns another recipient's secret or delegates
+allowance decisions to Desktop.
+
+The fork inventory separately records native authority, payment custody,
+subscription settlement, frontend integration, generated schema/client output,
+and the focused tests and operations documentation. Existing generic settlement,
+wallet and subscription paths retain their owners. Only native paid cycles use
+the additional bounded-admission policy, original-period settlement and explicit
+operator-covered excess. Published migrations remain immutable; migrations 324
+and 325 add the native records through the existing migration runner.
+
+The first qualification profile is synthetic USD, one recurring quantity and a
+fixed text-model tariff. Its purchased input/output bounds and accepted-work
+limit must match the actual runtime. Keep that tariff fixed until accepted work
+has drained. Unsupported pricing, runtime and commercial combinations remain
+unqualified, and the feature is disabled by default.
 
 ### Homepage hero artwork
 

@@ -139,6 +139,13 @@ func (UserSubscription) Fields() []ent.Field {
 		field.Int64("source_order_id").
 			Optional().
 			Nillable(),
+		// Native paid cycles own immutable grant intervals and coverage semantics;
+		// a NULL cycle retains the historical fixed-duration subscription behavior.
+		field.String("native_paid_cycle_id").Optional().Nillable().Unique(),
+		// Empty funding policy preserves the existing ordinary subscription rules.
+		field.String("funding_policy").Default(""),
+		// Paid terms retain purchased routing and limits across later catalog edits.
+		field.JSON("paid_terms", billing.NativePaidTerms{}).Optional(),
 		// refund_hold_operation_id identifies the refund that temporarily blocks
 		// this grant from funding new work. NULL leaves the usual lifecycle and
 		// quota rules in effect. Only the owning refund may release its hold.

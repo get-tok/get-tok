@@ -55,6 +55,12 @@ const (
 	FieldAssignedAt = "assigned_at"
 	// FieldSourceOrderID holds the string denoting the source_order_id field in the database.
 	FieldSourceOrderID = "source_order_id"
+	// FieldNativePaidCycleID holds the string denoting the native_paid_cycle_id field in the database.
+	FieldNativePaidCycleID = "native_paid_cycle_id"
+	// FieldFundingPolicy holds the string denoting the funding_policy field in the database.
+	FieldFundingPolicy = "funding_policy"
+	// FieldPaidTerms holds the string denoting the paid_terms field in the database.
+	FieldPaidTerms = "paid_terms"
 	// FieldRefundHoldOperationID holds the string denoting the refund_hold_operation_id field in the database.
 	FieldRefundHoldOperationID = "refund_hold_operation_id"
 	// FieldNotes holds the string denoting the notes field in the database.
@@ -122,6 +128,9 @@ var Columns = []string{
 	FieldAssignedBy,
 	FieldAssignedAt,
 	FieldSourceOrderID,
+	FieldNativePaidCycleID,
+	FieldFundingPolicy,
+	FieldPaidTerms,
 	FieldRefundHoldOperationID,
 	FieldNotes,
 }
@@ -162,6 +171,8 @@ var (
 	DefaultMonthlyUsageUsd float64
 	// DefaultAssignedAt holds the default value on creation for the "assigned_at" field.
 	DefaultAssignedAt func() time.Time
+	// DefaultFundingPolicy holds the default value on creation for the "funding_policy" field.
+	DefaultFundingPolicy string
 )
 
 // OrderOption defines the ordering options for the UserSubscription queries.
@@ -270,6 +281,16 @@ func ByAssignedAt(opts ...sql.OrderTermOption) OrderOption {
 // BySourceOrderID orders the results by the source_order_id field.
 func BySourceOrderID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSourceOrderID, opts...).ToFunc()
+}
+
+// ByNativePaidCycleID orders the results by the native_paid_cycle_id field.
+func ByNativePaidCycleID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldNativePaidCycleID, opts...).ToFunc()
+}
+
+// ByFundingPolicy orders the results by the funding_policy field.
+func ByFundingPolicy(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFundingPolicy, opts...).ToFunc()
 }
 
 // ByRefundHoldOperationID orders the results by the refund_hold_operation_id field.

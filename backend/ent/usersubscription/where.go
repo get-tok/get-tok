@@ -155,6 +155,16 @@ func SourceOrderID(v int64) predicate.UserSubscription {
 	return predicate.UserSubscription(sql.FieldEQ(FieldSourceOrderID, v))
 }
 
+// NativePaidCycleID applies equality check predicate on the "native_paid_cycle_id" field. It's identical to NativePaidCycleIDEQ.
+func NativePaidCycleID(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldEQ(FieldNativePaidCycleID, v))
+}
+
+// FundingPolicy applies equality check predicate on the "funding_policy" field. It's identical to FundingPolicyEQ.
+func FundingPolicy(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldEQ(FieldFundingPolicy, v))
+}
+
 // RefundHoldOperationID applies equality check predicate on the "refund_hold_operation_id" field. It's identical to RefundHoldOperationIDEQ.
 func RefundHoldOperationID(v string) predicate.UserSubscription {
 	return predicate.UserSubscription(sql.FieldEQ(FieldRefundHoldOperationID, v))
@@ -1018,6 +1028,156 @@ func SourceOrderIDIsNil() predicate.UserSubscription {
 // SourceOrderIDNotNil applies the NotNil predicate on the "source_order_id" field.
 func SourceOrderIDNotNil() predicate.UserSubscription {
 	return predicate.UserSubscription(sql.FieldNotNull(FieldSourceOrderID))
+}
+
+// NativePaidCycleIDEQ applies the EQ predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDEQ(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldEQ(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDNEQ applies the NEQ predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDNEQ(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldNEQ(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDIn applies the In predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDIn(vs ...string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldIn(FieldNativePaidCycleID, vs...))
+}
+
+// NativePaidCycleIDNotIn applies the NotIn predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDNotIn(vs ...string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldNotIn(FieldNativePaidCycleID, vs...))
+}
+
+// NativePaidCycleIDGT applies the GT predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDGT(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldGT(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDGTE applies the GTE predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDGTE(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldGTE(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDLT applies the LT predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDLT(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldLT(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDLTE applies the LTE predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDLTE(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldLTE(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDContains applies the Contains predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDContains(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldContains(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDHasPrefix applies the HasPrefix predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDHasPrefix(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldHasPrefix(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDHasSuffix applies the HasSuffix predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDHasSuffix(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldHasSuffix(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDIsNil applies the IsNil predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDIsNil() predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldIsNull(FieldNativePaidCycleID))
+}
+
+// NativePaidCycleIDNotNil applies the NotNil predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDNotNil() predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldNotNull(FieldNativePaidCycleID))
+}
+
+// NativePaidCycleIDEqualFold applies the EqualFold predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDEqualFold(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldEqualFold(FieldNativePaidCycleID, v))
+}
+
+// NativePaidCycleIDContainsFold applies the ContainsFold predicate on the "native_paid_cycle_id" field.
+func NativePaidCycleIDContainsFold(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldContainsFold(FieldNativePaidCycleID, v))
+}
+
+// FundingPolicyEQ applies the EQ predicate on the "funding_policy" field.
+func FundingPolicyEQ(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldEQ(FieldFundingPolicy, v))
+}
+
+// FundingPolicyNEQ applies the NEQ predicate on the "funding_policy" field.
+func FundingPolicyNEQ(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldNEQ(FieldFundingPolicy, v))
+}
+
+// FundingPolicyIn applies the In predicate on the "funding_policy" field.
+func FundingPolicyIn(vs ...string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldIn(FieldFundingPolicy, vs...))
+}
+
+// FundingPolicyNotIn applies the NotIn predicate on the "funding_policy" field.
+func FundingPolicyNotIn(vs ...string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldNotIn(FieldFundingPolicy, vs...))
+}
+
+// FundingPolicyGT applies the GT predicate on the "funding_policy" field.
+func FundingPolicyGT(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldGT(FieldFundingPolicy, v))
+}
+
+// FundingPolicyGTE applies the GTE predicate on the "funding_policy" field.
+func FundingPolicyGTE(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldGTE(FieldFundingPolicy, v))
+}
+
+// FundingPolicyLT applies the LT predicate on the "funding_policy" field.
+func FundingPolicyLT(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldLT(FieldFundingPolicy, v))
+}
+
+// FundingPolicyLTE applies the LTE predicate on the "funding_policy" field.
+func FundingPolicyLTE(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldLTE(FieldFundingPolicy, v))
+}
+
+// FundingPolicyContains applies the Contains predicate on the "funding_policy" field.
+func FundingPolicyContains(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldContains(FieldFundingPolicy, v))
+}
+
+// FundingPolicyHasPrefix applies the HasPrefix predicate on the "funding_policy" field.
+func FundingPolicyHasPrefix(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldHasPrefix(FieldFundingPolicy, v))
+}
+
+// FundingPolicyHasSuffix applies the HasSuffix predicate on the "funding_policy" field.
+func FundingPolicyHasSuffix(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldHasSuffix(FieldFundingPolicy, v))
+}
+
+// FundingPolicyEqualFold applies the EqualFold predicate on the "funding_policy" field.
+func FundingPolicyEqualFold(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldEqualFold(FieldFundingPolicy, v))
+}
+
+// FundingPolicyContainsFold applies the ContainsFold predicate on the "funding_policy" field.
+func FundingPolicyContainsFold(v string) predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldContainsFold(FieldFundingPolicy, v))
+}
+
+// PaidTermsIsNil applies the IsNil predicate on the "paid_terms" field.
+func PaidTermsIsNil() predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldIsNull(FieldPaidTerms))
+}
+
+// PaidTermsNotNil applies the NotNil predicate on the "paid_terms" field.
+func PaidTermsNotNil() predicate.UserSubscription {
+	return predicate.UserSubscription(sql.FieldNotNull(FieldPaidTerms))
 }
 
 // RefundHoldOperationIDEQ applies the EQ predicate on the "refund_hold_operation_id" field.

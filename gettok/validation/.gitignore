@@ -1,0 +1,11 @@
+# .gitignore permits the named synthetic qualification transcripts to accompany
+# their reviewed source records. Other logs retain the repository's default
+# exclusion, so runtime logs and private fixture inputs cannot enter this evidence
+# directory through an unrestricted wildcard exception.
+!native-auth-r2-sql.log
+!native-resources-r2-r9-sql.log
+!native-payments-service.log
+!native-payments-packed.log
+!native-billing-sql.log
+!native-transport.log
+!native-architecture.log

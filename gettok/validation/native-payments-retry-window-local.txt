@@ -1,0 +1,17 @@
+First 150-second retry-window recheck. Source-host tests only; subsequent packed install was killed and is not a passing gate.
+
+Native payment qualification migrations applied
+$ node --test dist/test/*.test.js
+✔ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (69992.927193ms)
+ℹ SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.
+✔ native callback preserves SDK digest and detached purchase identity (225.437856ms)
+✔ callback rejects mismatched receipt and malformed SDK digest (76.803295ms)
+✔ private HTTP rejects scope, shape and changed terms before SDK roles (151.491469ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 70685.783141

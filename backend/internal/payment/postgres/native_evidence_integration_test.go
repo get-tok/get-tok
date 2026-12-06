@@ -1,0 +1,497 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/payment"
+)
+
+// native_evidence_integration_test.go exercises native financial custody against
+// the complete migrated PostgreSQL schema. Hand-authored synthetic evidence isolates
+// native policy boundaries; the installed TS/Go service suite separately qualifies
+// actual SDK serialization. Each case retains distinct payer, plan and transaction
+// identities without deleting another case's financial effects or test data.
+
+// nativeFinancialFixture retains one synthetic payer and its original immutable order.
+type nativeFinancialFixture struct {
+	db       *sql.DB                    // Owned disposable database handle.
+	store    *NativeStore               // Production native custody implementation.
+	purchase *payment.NativePurchase    // Original retained native order.
+	scope    payment.NativePaymentScope // Fixed synthetic financial namespace.
+	producer string                     // Distinct synthetic evidence publisher.
+	ctx      context.Context            // Bounded integration operation context.
+}
+
+// newNativeFinancialFixture seeds a distinct payer in the fully migrated test database.
+// Public purchase preparation retains the quote before any evidence is submitted.
+// Cleanup closes only this fixture's pool and leaves assertions' durable rows intact.
+func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
+	t.Helper()
+	dsn := os.Getenv("GETTOK_NATIVE_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("run the native PostgreSQL qualification launcher")
+	}
+	db, err := postgresinfra.Open(dsn, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(6)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close native financial fixture: %v", err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	t.Cleanup(cancel)
+	identity := uuid.NewString()
+	var userID, planID, groupID int64
+	if err := db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,username) VALUES($1,'synthetic-unused-password','Native financial fixture') RETURNING id`, identity+"@native.invalid").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `INSERT INTO groups(name) VALUES($1) RETURNING id`, "native-financial-"+identity).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `INSERT INTO subscription_plans(name,price,monthly_limit_usd) VALUES('Native fixture',10,10) RETURNING id`).Scan(&planID); err != nil {
+		t.Fatal(err)
+	}
+	scope := payment.NativePaymentScope{ApplicationID: "native-test", Provider: "paddle", PaymentAccountID: "merchant-fixture", Environment: "sandbox"}
+	producer := "native-fixture-" + identity
+	store, err := NewNativeStore(db, scope, producer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := payment.NativeCatalogOffer{
+		PlanID: planID, ExpectedMinorUnits: "1000", AllowanceUSD: 10,
+		Offer: payment.NativeOffer{ApplicationID: scope.ApplicationID, OfferID: "monthly-v1", Version: "1", PolicyVersion: "q4a-1", Profile: "monthly", Currency: "USD", Lines: []payment.NativeOfferLine{{ProviderPriceRef: "pri_01j00000000000000000000001", BenefitSlotID: "native_allowance", Quantity: 1}}},
+		Terms: billing.NativePaidTerms{PlanName: "Native fixture", OfferID: "monthly-v1", OfferVersion: "1", PolicyVersion: "q4a-1", GroupIDs: []int64{groupID}, GroupRates: map[int64]float64{groupID: 1}, Models: []string{"gpt-5.1"}, MaxInputBytes: 65536, MaxOutputTokens: 128, MaxAccepted: 1, MaxRequestCostUSD: 1},
+	}
+	if _, err := payment.NewNativeRecurring(store, nil, scope, []payment.NativeCatalogOffer{catalog}, false); err != nil {
+		t.Fatal(err)
+	}
+	purchase, err := store.Prepare(ctx, userID, "native:"+strconv.FormatInt(userID, 10)+":financial-test-order", scope, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &nativeFinancialFixture{db: db, store: store, purchase: purchase, scope: scope, producer: producer, ctx: ctx}
+}
+
+// complete builds an independent synthetic paid fact with exact calendar-month boundaries.
+func (f *nativeFinancialFixture) complete(t *testing.T, index int, revision int64) *payment.NativeEvidenceEnvelope {
+	t.Helper()
+	starts := time.Date(2026, time.Month(10+index), 1, 0, 0, 0, 123456000, time.UTC)
+	ends := starts.AddDate(0, 1, 0)
+	transaction := fmt.Sprintf("txn_%026d", f.purchase.UserID*100+int64(index)+1)
+	message := &payment.NativeEvidenceEnvelope{EnvelopeVersion: 1, SchemaVersion: 1, ProducerNamespace: f.producer, Scope: f.scope, Revision: revision, Kind: "complete", Adjustments: []json.RawMessage{}, Flags: []string{}}
+	message.Aggregate.Type = "transaction"
+	message.Aggregate.ID = transaction
+	identity, _ := json.Marshal([]any{f.producer, f.scope, message.Aggregate, revision})
+	sum := sha256.Sum256(identity)
+	message.MessageID = hex.EncodeToString(sum[:])
+	classification := "initial"
+	if index != 0 {
+		classification = "renewal"
+	}
+	money := payment.NativeMoney{Currency: "USD", MinorUnits: "1000"}
+	message.Completion = &payment.NativeCompletion{
+		FactID: "synthetic-fact-" + transaction, Scope: f.scope, TransactionRef: transaction,
+		IntentID: "intent-" + strconv.FormatInt(f.purchase.UserID, 10), BuyerID: strconv.FormatInt(f.purchase.UserID, 10), SubscriptionBasisID: "binding-" + strconv.FormatInt(f.purchase.UserID, 10),
+		ProviderSubscriptionRef: fmt.Sprintf("sub_%026d", f.purchase.UserID), Classification: classification, Offer: f.purchase.Catalog.Offer, Total: money,
+		Lines:  []payment.NativeCompletionLine{{ProviderLineRef: "line-initial", BenefitSlotID: "native_allowance", Amount: money, Quantity: 1, Period: &payment.NativePaidInterval{StartsAt: starts.Format(time.RFC3339Nano), EndsAt: ends.Format(time.RFC3339Nano)}}},
+		Source: payment.NativeEvidenceSource{Kind: "verified_webhook", ReceiptID: "receipt-" + transaction, RepresentationDigest: message.MessageID, DecoderVersion: "synthetic-1", APIProfile: "paddle-api1"},
+	}
+	return message
+}
+
+// evidenceBytes serializes a native policy vector and calculates its detached raw-body digest.
+func evidenceBytes(t *testing.T, message *payment.NativeEvidenceEnvelope) ([]byte, string) {
+	t.Helper()
+	raw, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return raw, hex.EncodeToString(sum[:])
+}
+
+// receive submits a policy vector through the public production custody capability.
+func (f *nativeFinancialFixture) receive(t *testing.T, message *payment.NativeEvidenceEnvelope) payment.NativeEvidenceReceipt {
+	t.Helper()
+	raw, digest := evidenceBytes(t, message)
+	receipt, err := f.store.Receive(f.ctx, raw, digest, f.purchase.RequestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+// count reads a payer-owned financial quantity for independent persisted assertions.
+func (f *nativeFinancialFixture) count(t *testing.T, query string) int {
+	t.Helper()
+	var count int
+	if err := f.db.QueryRowContext(f.ctx, query, f.purchase.UserID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+// TestNativePaymentsCommitAndDuplicate delivers one paid fact concurrently after
+// a lost acknowledgment. Every receipt retains one committed grant and original
+// order, with exact old paid dates and no allowance replenishment.
+func TestNativePaymentsCommitAndDuplicate(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	message := f.complete(t, 0, 1)
+	first := f.receive(t, message)
+	if first.Disposition != "applied" {
+		t.Fatalf("not applied: %#v", first)
+	}
+	raw, digest := evidenceBytes(t, message)
+	secondWorker, err := NewNativeStore(f.db, f.scope, f.producer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wait sync.WaitGroup
+	errorsSeen := make(chan error, 8)
+	for worker := range 8 {
+		wait.Go(func() {
+			store := f.store
+			if worker%2 == 1 {
+				store = secondWorker
+			}
+			receipt, err := store.Receive(f.ctx, raw, digest, f.purchase.RequestKey)
+			if err == nil && (receipt.MessageID != first.MessageID || receipt.BodyDigest != first.BodyDigest) {
+				err = fmt.Errorf("changed repeated receipt")
+			}
+			errorsSeen <- err
+		})
+	}
+	wait.Wait()
+	close(errorsSeen)
+	for err := range errorsSeen {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 1 || f.count(t, `SELECT COUNT(*) FROM payment_orders WHERE user_id=$1`) != 1 {
+		t.Fatal("duplicate financial effect")
+	}
+	var start, end, anchor time.Time
+	var allowance, usage float64
+	var orderID int64
+	if err := f.db.QueryRowContext(f.ctx, `SELECT starts_at,expires_at,monthly_window_start,monthly_limit_usd,monthly_usage_usd,source_order_id FROM user_subscriptions WHERE user_id=$1`, f.purchase.UserID).Scan(&start, &end, &anchor, &allowance, &usage, &orderID); err != nil {
+		t.Fatal(err)
+	}
+	expectedStart, _ := time.Parse(time.RFC3339Nano, message.Completion.Lines[0].Period.StartsAt)
+	expectedEnd, _ := time.Parse(time.RFC3339Nano, message.Completion.Lines[0].Period.EndsAt)
+	if !start.Equal(expectedStart) || !end.Equal(expectedEnd) || !anchor.Equal(start) || allowance != 10 || usage != 0 || orderID != f.purchase.OrderID {
+		t.Fatal("paid interval or immutable allowance drifted")
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-another", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("parallel recurring purchase admitted: %v", err)
+	}
+}
+
+// TestNativePaymentsRenewalReorderAndAdverse receives renewal before the original
+// paid binding, then replays it when initial evidence commits. A later refund
+// holds only the original cycle and preserves the unrelated renewed allowance.
+func TestNativePaymentsRenewalReorderAndAdverse(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	renewal := f.complete(t, 1, 1)
+	if receipt := f.receive(t, renewal); receipt.Disposition != "held" {
+		t.Fatal("unbound renewal granted")
+	}
+	initial := f.complete(t, 0, 1)
+	f.receive(t, initial)
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 2 || f.count(t, `SELECT COUNT(*) FROM payment_orders WHERE user_id=$1`) != 2 {
+		t.Fatal("renewal did not retain its own order and grant")
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=7 WHERE user_id=$1 AND source_order_id=$2`, f.purchase.UserID, f.purchase.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	adverse := f.complete(t, 0, 2)
+	adverse.Adjustments = []json.RawMessage{json.RawMessage(`{"action":"refund","status":"approved"}`)}
+	if receipt := f.receive(t, adverse); receipt.Disposition != "held" {
+		t.Fatal("adverse completion accepted as fresh payment")
+	}
+	var held bool
+	var used float64
+	if err := f.db.QueryRowContext(f.ctx, `SELECT refund_hold_operation_id IS NOT NULL,monthly_usage_usd FROM user_subscriptions WHERE user_id=$1 AND source_order_id=$2`, f.purchase.UserID, f.purchase.OrderID).Scan(&held, &used); err != nil {
+		t.Fatal(err)
+	}
+	if !held || used != 7 {
+		t.Fatal("original adverse hold erased usage or failed to hold")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND refund_hold_operation_id IS NULL`) != 1 {
+		t.Fatal("old-cycle refund held an unrelated renewal")
+	}
+	f.receive(t, initial)
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 2 {
+		t.Fatal("positive replay duplicated allowance")
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=5 WHERE user_id=$1 AND source_order_id<>$2`, f.purchase.UserID, f.purchase.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	f.receive(t, renewal)
+	f.receive(t, f.complete(t, 1, 2))
+	if err := f.db.QueryRowContext(f.ctx, `SELECT SUM(monthly_usage_usd) FROM user_subscriptions WHERE user_id=$1`, f.purchase.UserID).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	if used != 12 {
+		t.Fatal("renewal receipt or new positive revision replenished consumed allowance")
+	}
+}
+
+// TestNativePaymentsConflictingDelivery retains the original receipt and every
+// conflicting body or detached key. Conflicts never ACK or create another grant,
+// and the original paid grant receives a reconciliation hold.
+func TestNativePaymentsConflictingDelivery(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	message := f.complete(t, 0, 1)
+	f.receive(t, message)
+	original, digest := evidenceBytes(t, message)
+	if _, err := f.store.Receive(f.ctx, original, digest, f.purchase.RequestKey+"-conflict"); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+		t.Fatalf("key conflict acknowledged: %v", err)
+	}
+	message.Completion.Total.MinorUnits = "999"
+	conflicting, newDigest := evidenceBytes(t, message)
+	if _, err := f.store.Receive(f.ctx, conflicting, newDigest, f.purchase.RequestKey); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+		t.Fatalf("body conflict acknowledged: %v", err)
+	}
+	var stored []byte
+	var storedDigest string
+	var conflicts int
+	if err := f.db.QueryRowContext(f.ctx, `SELECT body,body_digest FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`, f.producer, message.MessageID).Scan(&stored, &storedDigest); err != nil {
+		t.Fatal(err)
+	}
+	if string(stored) != string(original) || storedDigest != digest {
+		t.Fatal("conflict overwrote original custody")
+	}
+	if err := f.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM gettok_native_payment_conflicts WHERE producer_namespace=$1`, f.producer).Scan(&conflicts); err != nil {
+		t.Fatal(err)
+	}
+	if conflicts != 2 || f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND refund_hold_operation_id IS NOT NULL`) != 1 {
+		t.Fatal("conflict bytes or original hold were lost")
+	}
+	if _, err := f.store.Receive(f.ctx, original, digest, f.purchase.RequestKey); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+		t.Fatalf("known conflicted receipt became ordinary ACK: %v", err)
+	}
+}
+
+// TestNativePaymentsRejectUnqualifiedFacts supplies wrong money, payer, revision
+// and precision without any native allowance. Adverse evidence before completion
+// remains effective when a later apparently positive fact arrives for that transaction.
+func TestNativePaymentsRejectUnqualifiedFacts(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	for index, change := range []func(*payment.NativeEvidenceEnvelope){
+		func(m *payment.NativeEvidenceEnvelope) {
+			m.Completion.Total.MinorUnits = "1001"
+			m.Completion.Lines[0].Amount.MinorUnits = "1001"
+		},
+		func(m *payment.NativeEvidenceEnvelope) { m.Completion.BuyerID = "another-payer" },
+		func(m *payment.NativeEvidenceEnvelope) { m.SchemaVersion = 2 },
+		func(m *payment.NativeEvidenceEnvelope) {
+			m.Completion.Lines[0].Period.StartsAt = "2026-10-01T00:00:00.123456789Z"
+		},
+	} {
+		message := f.complete(t, 0, int64(index+1))
+		change(message)
+		if receipt := f.receive(t, message); receipt.Disposition != "held" {
+			t.Fatal("unqualified fact granted")
+		}
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("unqualified evidence issued allowance")
+	}
+	adverse := f.complete(t, 0, 5)
+	adverse.Completion = nil
+	adverse.Flags = []string{"pending_adverse"}
+	raw, digest := evidenceBytes(t, adverse)
+	if _, err := f.store.Receive(f.ctx, raw, digest, ""); err != nil {
+		t.Fatal(err)
+	}
+	if receipt := f.receive(t, f.complete(t, 0, 6)); receipt.Disposition != "held" {
+		t.Fatal("completion bypassed earlier adverse custody")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("adverse transaction issued allowance")
+	}
+}
+
+// TestNativePaymentsImmutableGrantAndOverlap attempts to rewrite purchased terms
+// and deliver overlapping paid periods. Database protection keeps the original
+// quota and dates, while ambiguous overlapping payment remains durable held work.
+func TestNativePaymentsImmutableGrantAndOverlap(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	f.receive(t, f.complete(t, 0, 1))
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_limit_usd=1000 WHERE user_id=$1`, f.purchase.UserID); err == nil {
+		t.Fatal("paid grant terms became mutable")
+	}
+	renewal := f.complete(t, 1, 1)
+	renewal.Completion.Lines[0].Period = &payment.NativePaidInterval{StartsAt: "2026-10-15T00:00:00Z", EndsAt: "2026-11-15T00:00:00Z"}
+	if receipt := f.receive(t, renewal); receipt.Disposition != "held" {
+		t.Fatal("overlapping paid cycle granted")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 1 {
+		t.Fatal("overlap duplicated allowance")
+	}
+	copy := f.complete(t, 0, 1)
+	expectation := payment.NativePaymentExpectation{UserID: f.purchase.UserID, Offer: f.purchase.Catalog.Offer, ExpectedMinorUnits: "1000"}
+	one, err := payment.ValidateNativeCycle(copy, expectation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy.Scope.ApplicationID = "changed-alias"
+	copy.Completion.Scope = copy.Scope
+	copy.Completion.Offer.ApplicationID = "changed-alias"
+	expectation.Offer.ApplicationID = "changed-alias"
+	two, err := payment.ValidateNativeCycle(copy, expectation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.CycleID != two.CycleID {
+		t.Fatal("application alias changed financial cycle identity")
+	}
+}
+
+// lifecycle builds an independent public subscription observation without a paid fact.
+// Its original binding and verified provenance permit native status updates only;
+// quota continues to require separately committed transaction completion evidence.
+func (f *nativeFinancialFixture) lifecycle(t *testing.T, revision int64, version, status string, scheduled bool) *payment.NativeEvidenceEnvelope {
+	t.Helper()
+	fact := f.complete(t, 0, 1).Completion
+	message := &payment.NativeEvidenceEnvelope{EnvelopeVersion: 1, SchemaVersion: 1, ProducerNamespace: f.producer, Scope: f.scope, Revision: revision, Kind: "subscription_complete", Flags: []string{}}
+	message.Aggregate.Type, message.Aggregate.ID = "subscription", fact.ProviderSubscriptionRef
+	identity, _ := json.Marshal([]any{f.producer, f.scope, message.Aggregate, revision})
+	sum := sha256.Sum256(identity)
+	message.MessageID = hex.EncodeToString(sum[:])
+	var change any
+	if scheduled {
+		change = map[string]string{"action": "cancel", "effectiveAt": "2026-12-01T00:00:00.123456Z"}
+	}
+	message.Binding, _ = json.Marshal(map[string]any{
+		"bindingId": fact.SubscriptionBasisID, "buyerId": fact.BuyerID,
+		"originatingIntentId": fact.IntentID, "offer": fact.Offer, "providerSubscriptionRefs": []string{fact.ProviderSubscriptionRef},
+	})
+	message.Observation, _ = json.Marshal(map[string]any{
+		"kind": "subscription", "subscriptionRef": fact.ProviderSubscriptionRef,
+		"version": version, "status": map[string]any{"presence": "known", "value": status},
+		"scheduledChange": map[string]any{"presence": "known", "value": change}, "source": fact.Source,
+	})
+	return message
+}
+
+// TestNativePaymentsLifecycleAndLateInitial preserves lifecycle ordering without
+// allocating quota from active or canceled status alone. A renewal delivered
+// before its initial paid transaction retains its own order and exact interval.
+func TestNativePaymentsLifecycleAndLateInitial(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	first := f.lifecycle(t, 1, "2026-10-01T00:00:00.123456Z", "active", false)
+	if receipt := f.receive(t, first); receipt.Disposition != "observed" {
+		t.Fatal("valid lifecycle not observed")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("active observation allocated quota")
+	}
+	f.receive(t, f.complete(t, 1, 1))
+	f.receive(t, f.complete(t, 0, 1))
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 2 || f.count(t, `SELECT COUNT(*) FROM payment_orders WHERE user_id=$1`) != 2 {
+		t.Fatal("late initial and early renewal lost distinct orders")
+	}
+	f.receive(t, f.lifecycle(t, 2, "2026-11-01T00:00:00.123456Z", "active", true))
+	f.receive(t, f.lifecycle(t, 3, "2026-10-15T00:00:00.123456Z", "active", false))
+	purchase, err := f.store.Current(f.ctx, f.purchase.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if purchase.State != "cancel_scheduled" || purchase.SubscriptionRevision != 2 || purchase.CancellationEffectiveAt == nil {
+		t.Fatal("old lifecycle regressed cancellation")
+	}
+	if receipt := f.receive(t, f.lifecycle(t, 4, "2026-11-01T00:00:00.123456Z", "active", false)); receipt.Disposition != "held" {
+		t.Fatal("equal-version conflict was selected")
+	}
+	f.receive(t, f.lifecycle(t, 5, "2026-12-01T00:00:00.123456Z", "canceled", false))
+	purchase, err = f.store.Current(f.ctx, f.purchase.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if purchase.State != "canceled" || f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 2 {
+		t.Fatal("cancellation changed existing paid grants")
+	}
+}
+
+// TestNativePaymentsCalendarLengths preserves exact provider calendar bounds for
+// February, leap February and thirty/thirty-one day periods. Native custody must
+// not replace any retained paid interval with a fixed duration from arrival.
+func TestNativePaymentsCalendarLengths(t *testing.T) {
+	for _, sample := range []struct {
+		name, start, end string
+		days             int
+	}{
+		{"february28", "2025-02-01T00:00:00.123456Z", "2025-03-01T00:00:00.123456Z", 28},
+		{"leap_february29", "2024-02-01T00:00:00.123456Z", "2024-03-01T00:00:00.123456Z", 29},
+		{"april30", "2026-04-01T00:00:00.123456Z", "2026-05-01T00:00:00.123456Z", 30},
+		{"january31", "2026-01-01T00:00:00.123456Z", "2026-02-01T00:00:00.123456Z", 31},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			f := newNativeFinancialFixture(t)
+			message := f.complete(t, 0, 1)
+			message.Completion.Lines[0].Period = &payment.NativePaidInterval{StartsAt: sample.start, EndsAt: sample.end}
+			if receipt := f.receive(t, message); receipt.Disposition != "applied" {
+				t.Fatal("qualified calendar interval held")
+			}
+			var start, end, anchor time.Time
+			if err := f.db.QueryRowContext(f.ctx, `SELECT starts_at,expires_at,monthly_window_start FROM user_subscriptions WHERE user_id=$1`, f.purchase.UserID).Scan(&start, &end, &anchor); err != nil {
+				t.Fatal(err)
+			}
+			wantStart, _ := time.Parse(time.RFC3339Nano, sample.start)
+			wantEnd, _ := time.Parse(time.RFC3339Nano, sample.end)
+			if !start.Equal(wantStart) || !end.Equal(wantEnd) || !anchor.Equal(start) || end.Sub(start) != time.Duration(sample.days)*24*time.Hour {
+				t.Fatal("paid calendar bounds changed")
+			}
+		})
+	}
+}
+
+// TestNativePaymentsPastDueDoesNotRenew preserves the original grant and consumed
+// usage after a failed renewal observation. Delinquent lifecycle state cannot
+// create another order, reset usage or allocate a renewed monthly allowance.
+func TestNativePaymentsPastDueDoesNotRenew(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	f.receive(t, f.complete(t, 0, 1))
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=3 WHERE user_id=$1`, f.purchase.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if receipt := f.receive(t, f.lifecycle(t, 1, "2026-11-01T00:00:00.123456Z", "past_due", false)); receipt.Disposition != "observed" {
+		t.Fatal("delinquent observation not retained")
+	}
+	purchase, err := f.store.Current(f.ctx, f.purchase.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if purchase.State != "past_due" || f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 1 || f.count(t, `SELECT COUNT(*) FROM payment_orders WHERE user_id=$1`) != 1 {
+		t.Fatal("failed renewal created another paid effect")
+	}
+	var used, limit float64
+	if err := f.db.QueryRowContext(f.ctx, `SELECT monthly_usage_usd,monthly_limit_usd FROM user_subscriptions WHERE user_id=$1`, f.purchase.UserID).Scan(&used, &limit); err != nil {
+		t.Fatal(err)
+	}
+	if used != 3 || limit != 10 {
+		t.Fatal("failed renewal changed paid allowance or usage")
+	}
+}

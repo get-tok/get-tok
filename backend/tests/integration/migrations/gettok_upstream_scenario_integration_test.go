@@ -44,6 +44,147 @@ var (
 	}
 )
 
+// TestGetTokNativePopulatedLegacyUpgrade starts before either native migration
+// exists. Applying the production suffix twice must preserve complete committed
+// local financial rows and both old migration ledgers without inventing native
+// authority, grants, receipts or admissions for those ordinary customers.
+func TestGetTokNativePopulatedLegacyUpgrade(t *testing.T) {
+	ctx := context.Background()
+	db := newGetTokMigrationDatabase(t)
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	require.NoError(t, err)
+	var omit []string
+	for _, name := range names {
+		if name >= "324_" {
+			omit = append(omit, name)
+		}
+	}
+	require.Contains(t, omit, "324_gettok_native_client.sql")
+	require.Contains(t, omit, "325_gettok_native_paid_cycles.sql")
+	require.NoError(t, postgresinfra.ApplyMigrations(ctx, db, gettokMigrationHistory(t, omit)))
+	var absent bool
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT
+NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'gettok_native_%')
+AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+ AND table_name='user_subscriptions' AND column_name IN ('native_paid_cycle_id','funding_policy','paid_terms'))
+AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE filename >= '324_')`).Scan(&absent))
+	require.True(t, absent, "seeded history must genuinely precede both native migrations")
+
+	var userID, keyID, studioKeyID, providerID, planID, walletOrderID, subscriptionOrderID, subscriptionID, usageID int64
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users
+(email,password_hash,balance,created_at,updated_at)
+VALUES ('native-upgrade@example.test','fixture-hash',12.50,'2026-10-01T00:00:00Z','2026-10-01T00:01:00Z') RETURNING id`).Scan(&userID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO api_keys
+(user_id,key,name,quota,quota_used,created_at,updated_at)
+VALUES ($1,'legacy-ordinary-key','ordinary',25,0.25,'2026-10-01T00:00:00Z','2026-10-01T00:01:00Z') RETURNING id`, userID).Scan(&keyID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO api_keys
+(user_id,key,name,managed_by,created_at,updated_at)
+VALUES ($1,'legacy-studio-key','studio','creative_studio','2026-10-01T00:00:00Z','2026-10-01T00:01:00Z') RETURNING id`, userID).Scan(&studioKeyID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO providers
+(name,platform,type,credentials,extra)
+VALUES ('legacy-provider','openai','apikey','{}'::jsonb,'{}'::jsonb) RETURNING id`).Scan(&providerID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO subscription_plans
+(name,price,currency,group_ids,group_rate_multipliers,daily_limit_usd,weekly_limit_usd,monthly_limit_usd,created_at,updated_at)
+VALUES ('legacy-plan',9.50,'USD','[]'::jsonb,'{}'::jsonb,1,5,10,'2026-10-01T00:00:00Z','2026-10-01T00:01:00Z') RETURNING id`).Scan(&planID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO payment_orders
+(user_id,user_email,amount,pay_amount,order_type,payment_type,payment_trade_no,out_trade_no,status,expires_at,paid_at,completed_at,created_at,updated_at)
+VALUES ($1,'native-upgrade@example.test',12.55,12.55,'balance','fixture','legacy-wallet-provider','legacy-wallet-order','COMPLETED',
+'2026-10-01T01:00:00Z','2026-10-01T00:01:00Z','2026-10-01T00:02:00Z','2026-10-01T00:00:00Z','2026-10-01T00:02:00Z') RETURNING id`, userID).Scan(&walletOrderID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO payment_orders
+(user_id,user_email,amount,pay_amount,order_type,plan_id,payment_type,payment_trade_no,out_trade_no,status,expires_at,paid_at,completed_at,created_at,updated_at)
+VALUES ($1,'native-upgrade@example.test',9.50,9.50,'subscription',$2,'fixture','legacy-subscription-provider','legacy-subscription-order','COMPLETED',
+'2026-10-01T01:00:00Z','2026-10-01T00:01:00Z','2026-10-01T00:02:00Z','2026-10-01T00:00:00Z','2026-10-01T00:02:00Z') RETURNING id`, userID, planID).Scan(&subscriptionOrderID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO user_subscriptions
+(user_id,plan_id,source_order_id,starts_at,expires_at,status,assigned_at,
+daily_window_start,weekly_window_start,monthly_window_start,daily_limit_usd,weekly_limit_usd,monthly_limit_usd,
+daily_usage_usd,weekly_usage_usd,monthly_usage_usd,created_at,updated_at)
+VALUES ($1,$2,$3,'2026-10-01T00:00:00Z','2026-11-01T00:00:00Z','active','2026-10-01T00:02:00Z',
+'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',1,5,10,0.20,0.20,0.20,
+'2026-10-01T00:02:00Z','2026-10-01T00:03:00Z') RETURNING id`, userID, planID, subscriptionOrderID).Scan(&subscriptionID))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO usage_logs
+(user_id,billing_user_id,api_key_id,provider_id,subscription_id,request_id,model,input_tokens,output_tokens,
+total_cost,actual_cost,subscription_amount_usd,balance_amount_usd,billing_type,created_at)
+VALUES ($1,$1,$2,$3,$4,'legacy-mixed-request','legacy-model',123,45,0.25,0.25,0.20,0.05,1,'2026-10-01T00:03:00Z') RETURNING id`, userID, keyID, providerID, subscriptionID).Scan(&usageID))
+	_, err = db.ExecContext(ctx, `INSERT INTO billing_usage_entries
+(usage_log_id,user_id,api_key_id,subscription_id,billing_type,applied,delta_usd,created_at)
+VALUES ($1,$2,$3,$4,1,true,0.25,'2026-10-01T00:03:00Z')`, usageID, userID, keyID, subscriptionID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO usage_billing_dedup
+(request_id,api_key_id,request_fingerprint,created_at)
+VALUES ('legacy-mixed-request',$1,repeat('f',64),'2026-10-01T00:03:00Z')`, keyID)
+	require.NoError(t, err)
+
+	// Compare complete JSONB rows, including all ownership, money, status and
+	// timestamp fields. Only the three newly added subscription columns are
+	// excluded from the equality projection and asserted independently below.
+	snapshotSQL := `SELECT jsonb_build_object(
+'user',(SELECT to_jsonb(u) FROM users u WHERE id=$1),
+'keys',(SELECT jsonb_agg(to_jsonb(k) ORDER BY id) FROM api_keys k WHERE id IN ($2,$3)),
+'provider',(SELECT to_jsonb(p) FROM providers p WHERE id=$4),
+'plan',(SELECT to_jsonb(p) FROM subscription_plans p WHERE id=$5),
+'orders',(SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM payment_orders o WHERE id IN ($6,$7)),
+'subscription',(SELECT to_jsonb(s)-ARRAY['native_paid_cycle_id','funding_policy','paid_terms']::text[] FROM user_subscriptions s WHERE id=$8),
+'usage',(SELECT to_jsonb(u) FROM usage_logs u WHERE id=$9),
+'billing',(SELECT to_jsonb(b) FROM billing_usage_entries b WHERE usage_log_id=$9),
+'dedup',(SELECT to_jsonb(d) FROM usage_billing_dedup d WHERE request_id='legacy-mixed-request' AND api_key_id=$2))::text`
+	args := []any{userID, keyID, studioKeyID, providerID, planID, walletOrderID, subscriptionOrderID, subscriptionID, usageID}
+	var before, oldSQLLedger, oldAtlasLedger string
+	require.NoError(t, db.QueryRowContext(ctx, snapshotSQL, args...).Scan(&before))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(m) ORDER BY filename)::text FROM schema_migrations m WHERE filename < '324_'`).Scan(&oldSQLLedger))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(a) ORDER BY version)::text FROM atlas_schema_revisions a`).Scan(&oldAtlasLedger))
+	var upgradedSQLLedger string
+	for attempt := range 2 {
+		require.NoError(t, postgresinfra.ApplyMigrations(ctx, db, migrations.FS))
+		assertGetTokMigrationLedger(t, ctx, db)
+		var after, sqlLedger, atlasLedger, completeSQLLedger string
+		require.NoError(t, db.QueryRowContext(ctx, snapshotSQL, args...).Scan(&after))
+		require.Equal(t, before, after, "all committed legacy rows and timestamps survive upgrade and replay")
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(m) ORDER BY filename)::text FROM schema_migrations m WHERE filename < '324_'`).Scan(&sqlLedger))
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(a) ORDER BY version)::text FROM atlas_schema_revisions a`).Scan(&atlasLedger))
+		require.Equal(t, oldSQLLedger, sqlLedger, "old checksums and application timestamps remain intact")
+		require.Equal(t, oldAtlasLedger, atlasLedger, "the Atlas baseline is not recreated")
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(m) ORDER BY filename)::text FROM schema_migrations m`).Scan(&completeSQLLedger))
+		if attempt == 0 {
+			upgradedSQLLedger = completeSQLLedger
+		} else {
+			require.Equal(t, upgradedSQLLedger, completeSQLLedger, "replay preserves every newly applied checksum and timestamp")
+		}
+		var legacyDefaults bool
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT native_paid_cycle_id IS NULL
+AND funding_policy='' AND paid_terms IS NULL FROM user_subscriptions WHERE id=$1`, subscriptionID).Scan(&legacyDefaults))
+		require.True(t, legacyDefaults, "ordinary subscriptions acquire no native authority or terms")
+		for _, table := range []string{
+			"gettok_native_authorizations", "gettok_native_grants", "gettok_native_recipients", "gettok_native_revocation_proofs",
+			"gettok_native_purchases", "gettok_native_management_requests", "gettok_native_payment_receipts",
+			"gettok_native_paid_cycles", "gettok_native_payment_conflicts", "gettok_native_admissions",
+		} {
+			var count int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count))
+			require.Zero(t, count, "upgrade must not manufacture native custody in %s", table)
+		}
+	}
+
+	// The new immutable-paid-terms trigger must leave the existing ordinary
+	// subscription window mutable. Roll back this deliberate legacy update so
+	// the final full-row comparison also verifies cleanup of the test mutation.
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && rollbackErr != sql.ErrTxDone {
+			require.NoError(t, rollbackErr)
+		}
+	})
+	var advanced bool
+	require.NoError(t, tx.QueryRowContext(ctx, `UPDATE user_subscriptions
+SET monthly_window_start=monthly_window_start+interval '30 days',monthly_usage_usd=0
+WHERE id=$1 RETURNING monthly_window_start=starts_at+interval '30 days' AND monthly_usage_usd=0`, subscriptionID).Scan(&advanced))
+	require.True(t, advanced, "native guard preserves ordinary rolling-window updates")
+	require.NoError(t, tx.Rollback())
+	var afterRollback string
+	require.NoError(t, db.QueryRowContext(ctx, snapshotSQL, args...).Scan(&afterRollback))
+	require.Equal(t, before, afterRollback)
+}
+
 // TestGetTokUpstreamMigrationHistories validates clean installation, upgrade
 // from each pinned history, and replay. The old ledgers and original local
 // business identifiers must survive while the missing side becomes available.

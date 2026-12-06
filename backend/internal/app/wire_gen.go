@@ -187,7 +187,12 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	runtime := providePaymentRuntime(client, registry, defaultLoadBalancer, redeemService, subscriptionService, affiliateService, notificationEmailService, instanceStore, groupStore, userStore, configService, encryptionKey, oAuthSettings, tasks, calendar, cfg)
 	centralHandler := provideCentralIdentity(cfg, db, appIdentityAuthGraph, userService, appIdentityAuthSettings, backendMode, totpService, secretEncryptor)
 	appIdentityHTTP := provideIdentityHTTP(appIdentityAuthGraph, userService, cfg, appIdentityAuthSettings, backendMode, publicService, promoService, redeemService, totpService, userAttributeService, tasks, runtime, centralHandler)
-	appAuthRouteMount := provideAuthRouteMount(marketplaceHandler, publicHandler, handler, passkeyHandler, appIdentityHTTP)
+	usageService := provideUsageService(postgresStore)
+	appNativeClientRuntime, err := provideNativeClient(cfg, db, userStore, apiKeyService, subscriptionStore, usageService, calendar, manager, centralHandler)
+	if err != nil {
+		return nil, err
+	}
+	appAuthRouteMount := provideAuthRouteMount(marketplaceHandler, publicHandler, handler, passkeyHandler, appIdentityHTTP, appNativeClientRuntime)
 	userHandler := providePromotionUserHTTP(affiliateService)
 	subscriptionHandler := httpapi.NewSubscriptionHandler(subscriptionService)
 	announcementRepository := postgres5.NewAnnouncementRepository(client)
@@ -218,7 +223,6 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	creativeHandler := provideCreativeHTTP(public, appTaskRequestActivity)
 	apiKeyHandler := provideKeyHTTP(apiKeyService, capacityService, requestableCatalogue, modelAttributeService)
 	redeemHandler := httpapi.NewRedeemHandler(redeemService)
-	usageService := provideUsageService(postgresStore)
 	keyReader := provideUsageKeys(apiKeyService)
 	opsRepository := provideOpsRepository(db)
 	opsOptions := provideOpsOptions(cfg)
@@ -554,8 +558,9 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	download := provideBatchDownload(batchImageRepository, providerStore, batchImageDownloadLimiter, cfg, batchimageRegistry)
 	cleanup := provideBatchCleanup(batchImageRepository, providerStore, cfg, batchimageRegistry)
 	batchImageHandler := provideBatchHTTP(batchimagePublic, download, cleanup, appTaskRequestActivity)
-	apiKeyAuthMiddleware := provideAPIKeyAuth(apiKeyService, subscriptionService, cfg)
-	routeMiddleware := provideGatewayRouteMiddleware(apiKeyAuthMiddleware, apiKeyService, subscriptionService, opsService, cfg, errorLogQueue, appMessageHTTPBindings, modelAttributeService, runtimeSettings)
+	appNativeGatewayPolicy := provideNativeGatewayPolicy(appNativeClientRuntime, settlementStore, apiKeyService, priceResolver, cfg, postgresStore, dashboardAggregationService, manager)
+	apiKeyAuthMiddleware := provideAPIKeyAuth(apiKeyService, subscriptionService, cfg, appNativeGatewayPolicy)
+	routeMiddleware := provideGatewayRouteMiddleware(apiKeyAuthMiddleware, apiKeyService, subscriptionService, opsService, cfg, errorLogQueue, appMessageHTTPBindings, modelAttributeService, runtimeSettings, appNativeGatewayPolicy)
 	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, geminiNativeHandler, openAITextHandler, openAITokensHandler, responsesWSHandler, modelsHandler, messagesHandler, mediaHandler, auxiliaryHandler, liveHandler, searchHandler, publicUsageHandler, batchImageHandler, routeMiddleware)
 	paymentHandler := providePaymentHTTP(runtime, configService, plans)
 	paymentWebhookHandler := providePaymentWebhookHTTP(runtime)
@@ -564,10 +569,14 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	appPaymentRouteMount := providePaymentRouteMount(paymentHandler, paymentWebhookHandler, httpapiAdminHandler, planHandler)
 	httpapiPublicHandler := providePluginPublicHandler(pluginManager, packageFiles, grants, userService)
 	appPluginRouteMount := providePluginRouteMount(httpapiPublicHandler)
+	appNativePaymentsRuntime, err := provideNativePayments(cfg, db)
+	if err != nil {
+		return nil, err
+	}
 	idempotencyRepository := provideIdempotencyRepository(db)
 	idempotencyCoordinator := provideIdempotencyCoordinator(idempotencyRepository, cfg)
 	idempotencyCleanupService := provideIdempotencyCleanupService(idempotencyRepository, cfg)
-	appHttpRouteMount := provideHTTPRouteMount(appAuthRouteMount, appUserRouteMount, appAdminRouteMount, appGatewayRouteMount, appPaymentRouteMount, appPluginRouteMount, idempotencyCoordinator, idempotencyCleanupService)
+	appHttpRouteMount := provideHTTPRouteMount(appAuthRouteMount, appUserRouteMount, appAdminRouteMount, appGatewayRouteMount, appPaymentRouteMount, appPluginRouteMount, appNativePaymentsRuntime, idempotencyCoordinator, idempotencyCleanupService)
 	jwtAuthMiddleware := provideJWTAuth(appIdentityAuthGraph, userService, identityRuntimeSettings, auditLogService, centralHandler)
 	mcpoAuthServer, err := provideMCPOAuth(db, userService, cfg, store, manager)
 	if err != nil {

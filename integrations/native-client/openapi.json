@@ -1,0 +1,1446 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GetTok native application owner contract",
+    "version": "1.0.0",
+    "description": "Private same-release Desktop boundary. Native account, grant and financial authority remain with GetTok."
+  },
+  "paths": {
+    "/api/v1/native/authorize": {
+      "post": {
+        "operationId": "begin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeAuthorizeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeAuthorizationResult"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/token": {
+      "post": {
+        "operationId": "token",
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeTokenResult"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeTokenRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/connection": {
+      "get": {
+        "operationId": "connection",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeConnection"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/status": {
+      "get": {
+        "operationId": "status",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeStatus"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/models": {
+      "get": {
+        "operationId": "models",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeModels"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/revoke": {
+      "post": {
+        "operationId": "revoke",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeRevocation"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/recipients/{bindingId}": {
+      "parameters": [
+        {
+          "name": "bindingId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "ensureRecipient",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeRecipientInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeRecipientResult"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeRecipient",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeRevokeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeRevocation"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/native/recipients/{bindingId}/usage": {
+      "parameters": [
+        {
+          "name": "bindingId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "start_date",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "end_date",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "timezone",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "key_id",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "usage",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed owner result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/NativeUsage"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Typed owner failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "nativeBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "NativeConnection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "description": "supported private protocol version"
+          },
+          "accountId": {
+            "type": "string",
+            "description": "decimal native account identifier"
+          },
+          "grantId": {
+            "type": "string",
+            "description": "opaque application grant identifier"
+          },
+          "installationId": {
+            "type": "string",
+            "description": "opaque local installation identifier"
+          },
+          "revision": {
+            "type": "number",
+            "description": "committed grant mutation revision"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "fixed approved application capabilities"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "accountId",
+          "grantId",
+          "installationId",
+          "revision",
+          "capabilities"
+        ]
+      },
+      "NativeTokenResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "description": "supported private protocol version"
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "short-lived application bearer credential"
+          },
+          "refreshToken": {
+            "type": "string",
+            "description": "single-use rotating refresh credential"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "exclusive RFC3339 access deadline"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/NativeConnection",
+            "description": "sanitized approved account authority"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "accessToken",
+          "refreshToken",
+          "expiresAt",
+          "connection"
+        ]
+      },
+      "NativeWindow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "paid_period"
+              },
+              {
+                "type": "string",
+                "const": "daily"
+              },
+              {
+                "type": "string",
+                "const": "weekly"
+              }
+            ],
+            "description": "authoritative named quota window"
+          },
+          "unit": {
+            "type": "string",
+            "description": "native billing display unit"
+          },
+          "startsAt": {
+            "type": "string",
+            "description": "inclusive RFC3339 window boundary"
+          },
+          "endsAt": {
+            "type": "string",
+            "description": "exclusive RFC3339 window boundary"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "finite decimal limit or null"
+          },
+          "used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "observed decimal usage or null"
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "finite decimal remainder or null"
+          },
+          "unlimited": {
+            "type": "boolean",
+            "description": "explicit absence of finite limit"
+          }
+        },
+        "required": [
+          "kind",
+          "unit",
+          "startsAt",
+          "endsAt",
+          "limit",
+          "used",
+          "remaining",
+          "unlimited"
+        ]
+      },
+      "NativeStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "description": "supported private protocol version"
+          },
+          "observedAt": {
+            "type": "string",
+            "description": "RFC3339 server observation timestamp"
+          },
+          "accountId": {
+            "type": "string",
+            "description": "decimal approved account identifier"
+          },
+          "grantId": {
+            "type": "string",
+            "description": "opaque application grant identifier"
+          },
+          "fundingMode": {
+            "type": "string",
+            "const": "subscription",
+            "description": "selected subscription-only funding policy"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "authoritative current admission availability"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "unavailable funding reason or null"
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "decimal issued native subscription"
+                  },
+                  "planId": {
+                    "type": "string",
+                    "description": "decimal original plan identifier"
+                  },
+                  "planName": {
+                    "type": "string",
+                    "description": "purchased plan display name"
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "native effective subscription status"
+                  },
+                  "startsAt": {
+                    "type": "string",
+                    "description": "inclusive paid period boundary"
+                  },
+                  "endsAt": {
+                    "type": "string",
+                    "description": "exclusive paid period boundary"
+                  },
+                  "renewalStatus": {
+                    "type": "string",
+                    "description": "observed renewal state or unknown"
+                  },
+                  "cancellationEffectiveAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "Confirmed cancellation boundary from the original purchase; null when unobserved."
+                  }
+                },
+                "required": [
+                  "id",
+                  "planId",
+                  "planName",
+                  "status",
+                  "startsAt",
+                  "endsAt",
+                  "renewalStatus",
+                  "cancellationEffectiveAt"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null means no selected subscription"
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeWindow"
+            },
+            "description": "overlapping named allowance constraints"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "current"
+              },
+              {
+                "type": "string",
+                "const": "partial"
+              }
+            ],
+            "description": "explicit observation completeness"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "observedAt",
+          "accountId",
+          "grantId",
+          "fundingMode",
+          "available",
+          "reason",
+          "subscription",
+          "windows",
+          "freshness"
+        ]
+      },
+      "NativeModel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "exact requestable model identifier"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "configured model display name"
+          },
+          "groupId": {
+            "type": "string",
+            "description": "decimal permitted routing group"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "decimal selected native subscription"
+          },
+          "runtimeId": {
+            "type": "string",
+            "description": "actual qualified execution runtime"
+          },
+          "protocol": {
+            "type": "string",
+            "description": "qualified inference wire protocol"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "canonical inference gateway base"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "qualified currently selectable combination"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "unavailable explanation or null"
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "groupId",
+          "subscriptionId",
+          "runtimeId",
+          "protocol",
+          "endpoint",
+          "available",
+          "reason"
+        ]
+      },
+      "NativeModels": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "description": "supported private protocol version"
+          },
+          "observedAt": {
+            "type": "string",
+            "description": "RFC3339 catalog observation timestamp"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeModel"
+            },
+            "description": "configured qualified runtime combinations"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "observedAt",
+          "models"
+        ]
+      },
+      "NativeRecipientInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "description": "durable original mutation identity"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "description": "previous binding revision or zero"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "decimal selected native subscription"
+          },
+          "groupId": {
+            "type": "string",
+            "description": "decimal selected routing group"
+          },
+          "modelId": {
+            "type": "string",
+            "description": "exact permitted model identifier"
+          },
+          "runtimeId": {
+            "type": "string",
+            "description": "actual qualified execution runtime"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedRevision",
+          "subscriptionId",
+          "groupId",
+          "modelId",
+          "runtimeId"
+        ]
+      },
+      "NativeRecipientResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "type": "string",
+            "description": "opaque Desktop recipient reference"
+          },
+          "keyId": {
+            "type": "string",
+            "description": "decimal native credential identifier"
+          },
+          "revision": {
+            "type": "number",
+            "description": "committed native binding revision"
+          },
+          "credential": {
+            "type": "string",
+            "description": "secret restricted to main custody"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "canonical inference gateway base"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "decimal selected native grant"
+          },
+          "groupId": {
+            "type": "string",
+            "description": "decimal permitted routing group"
+          },
+          "modelId": {
+            "type": "string",
+            "description": "exact permitted model identifier"
+          },
+          "runtimeId": {
+            "type": "string",
+            "description": "actual selected execution runtime"
+          }
+        },
+        "required": [
+          "bindingId",
+          "keyId",
+          "revision",
+          "credential",
+          "endpoint",
+          "subscriptionId",
+          "groupId",
+          "modelId",
+          "runtimeId"
+        ]
+      },
+      "NativeUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "analyticsStatus": {
+            "type": "string",
+            "const": "available",
+            "description": "unavailable analytics returns an error"
+          },
+          "timezone": {
+            "type": "string",
+            "const": "UTC",
+            "description": "normalized daily observation time zone"
+          },
+          "model_stats": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "description": "observed gateway model identifier"
+                },
+                "requests": {
+                  "type": "number",
+                  "description": "confirmed request aggregate count"
+                },
+                "input_tokens": {
+                  "type": "number",
+                  "description": "confirmed input token aggregate"
+                },
+                "output_tokens": {
+                  "type": "number",
+                  "description": "confirmed output token aggregate"
+                },
+                "cache_creation_tokens": {
+                  "type": "number",
+                  "description": "confirmed cache creation aggregate"
+                },
+                "cache_read_tokens": {
+                  "type": "number",
+                  "description": "confirmed cache read aggregate"
+                },
+                "cost": {
+                  "type": "number",
+                  "description": "native listed aggregate cost"
+                },
+                "actual_cost": {
+                  "type": "number",
+                  "description": "native customer-rated aggregate cost"
+                }
+              },
+              "required": [
+                "model",
+                "requests",
+                "input_tokens",
+                "output_tokens",
+                "cache_creation_tokens",
+                "cache_read_tokens",
+                "cost",
+                "actual_cost"
+              ]
+            }
+          }
+        },
+        "required": [
+          "analyticsStatus",
+          "timezone",
+          "model_stats"
+        ]
+      },
+      "NativeAuthorizeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "installationId": {
+            "type": "string",
+            "description": "opaque local installation identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "exact callback correlation value"
+          },
+          "codeChallenge": {
+            "type": "string",
+            "description": "canonical S256 verifier digest"
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "exact 127.0.0.1 callback URL"
+          }
+        },
+        "required": [
+          "installationId",
+          "state",
+          "codeChallenge",
+          "redirectUri"
+        ]
+      },
+      "NativeAuthorizationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "description": "opaque browser approval request"
+          },
+          "authorizationUrl": {
+            "type": "string",
+            "description": "same-origin browser approval URL"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "exclusive RFC3339 attempt deadline"
+          }
+        },
+        "required": [
+          "attemptId",
+          "authorizationUrl",
+          "expiresAt"
+        ]
+      },
+      "NativeExchangeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "one-use browser authorization code"
+          },
+          "codeVerifier": {
+            "type": "string",
+            "description": "original native PKCE secret"
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "original exact callback URL"
+          }
+        },
+        "required": [
+          "code",
+          "codeVerifier",
+          "redirectUri"
+        ]
+      },
+      "NativeRevokeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "description": "retained client mutation identity"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "description": "exact observed binding revision"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedRevision"
+        ]
+      },
+      "NativeRevocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revoked": {
+            "type": "boolean",
+            "const": true,
+            "description": "affected authority already denies admission"
+          },
+          "cleanupPending": {
+            "type": "boolean",
+            "description": "native cleanup remains durably unfinished"
+          }
+        },
+        "required": [
+          "revoked",
+          "cleanupPending"
+        ]
+      },
+      "NativeAuthorizeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "installationId": {
+            "type": "string",
+            "description": "opaque local installation identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "exact callback correlation value"
+          },
+          "codeChallenge": {
+            "type": "string",
+            "description": "canonical S256 verifier digest"
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "exact 127.0.0.1 callback URL"
+          },
+          "clientId": {
+            "type": "string",
+            "const": "agent-teams-desktop"
+          },
+          "resource": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "installationId",
+          "state",
+          "codeChallenge",
+          "redirectUri",
+          "clientId",
+          "resource"
+        ]
+      },
+      "NativeTokenRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "const": "agent-teams-desktop"
+              },
+              "resource": {
+                "type": "string",
+                "format": "uri"
+              },
+              "grantType": {
+                "type": "string",
+                "const": "authorization_code"
+              },
+              "code": {
+                "type": "string",
+                "description": "one-use browser authorization code"
+              },
+              "codeVerifier": {
+                "type": "string",
+                "description": "original native PKCE secret"
+              },
+              "redirectUri": {
+                "type": "string",
+                "description": "original exact callback URL"
+              }
+            },
+            "required": [
+              "clientId",
+              "resource",
+              "grantType",
+              "code",
+              "codeVerifier",
+              "redirectUri"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "const": "agent-teams-desktop"
+              },
+              "resource": {
+                "type": "string",
+                "format": "uri"
+              },
+              "grantType": {
+                "type": "string",
+                "const": "refresh_token"
+              },
+              "refreshToken": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "clientId",
+              "resource",
+              "grantType",
+              "refreshToken"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

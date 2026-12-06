@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import NativeAuthorizeView from '../NativeAuthorizeView.vue'
+import NativeSubscriptionPanel from '../NativeSubscriptionPanel.vue'
+
+// nativeSurfaces.spec.ts exercises the mounted approval and recurring-purchase
+// surfaces with real Vue localization and browser storage. Controlled API
+// responses isolate account replacement, unknown external outcomes and explicit
+// recovery without asserting that a redirect or a UI action completed payment.
+// The joined browser journey separately exercises real server authentication.
+//
+// Each test starts with an independent account and operation record. Delayed
+// responses remain observable after the UI cancels their request, allowing the
+// tests to verify that old-account content never replaces current state. Stable
+// payable identities are checked across failure and remount; no test substitutes
+// a successful payment or grants native inference authority from browser state.
+
+// Controlled network outcomes remain separate from the reactive signed-in owner.
+const controls = vi.hoisted(() => ({
+  auth: undefined as { user: { id: number; email: string } } | undefined, // Current visible owner.
+  review: vi.fn(), // Explicit approval request lookup.
+  decide: vi.fn(), // Browser consent mutation.
+  offers: vi.fn(), // Native configured offers.
+  current: vi.fn(), // Retained purchase observation.
+  purchase: vi.fn(), // Stable payable intent dispatch.
+  manage: vi.fn(), // Stable collection-management dispatch.
+}))
+vi.mock('@/stores/auth', async () => {
+  const { reactive } = await import('vue')
+  controls.auth = reactive({ user: { id: 7, email: 'seven@example.invalid' } })
+  return { useAuthStore: () => controls.auth }
+})
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: { request: 'synthetic_authorization_request' } }),
+}))
+vi.mock('@/api/nativeClient', () => ({
+  reviewNativeClient: controls.review,
+  decideNativeClient: controls.decide,
+}))
+vi.mock('@/api/nativeSubscriptions', () => ({
+  nativeOffers: controls.offers,
+  currentNativePurchase: controls.current,
+  purchaseNativeSubscription: controls.purchase,
+  manageNativeSubscription: controls.manage,
+}))
+
+let wrapper: ReturnType<typeof mount> | undefined // Only the current mounted surface.
+
+// approval returns an original browser request belonging to one explicit owner.
+function approval(account: number) {
+  return {
+    attemptId: 'synthetic_authorization_request',
+    applicationName: 'Agent Teams',
+    clientId: 'agent-teams-desktop',
+    resource: window.location.origin,
+    redirectUri: 'http://127.0.0.1:49152/gettok/callback',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    capabilities: ['subscription:read'],
+    accountId: String(account),
+  }
+}
+
+// render preserves production component behavior while replacing only its layout.
+async function render(component: typeof NativeAuthorizeView | typeof NativeSubscriptionPanel) {
+  wrapper = mount(component, {
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })],
+      stubs: { AppLayout: { template: '<div><slot /></div>' } },
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+// click selects the actual visible action and lets the component publish its result.
+async function click(label: string) {
+  const button = wrapper?.findAll('button').find((item) => item.text() === label)
+  expect(button).toBeDefined()
+  await button?.trigger('click')
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  localStorage.clear()
+  if (controls.auth) controls.auth.user = { id: 7, email: 'seven@example.invalid' }
+  controls.review.mockResolvedValue(approval(7))
+  controls.offers.mockResolvedValue({
+    enabled: true,
+    offers: [
+      {
+        id: 'synthetic',
+        name: 'Synthetic plan',
+        currency: 'USD',
+        amountMinor: '1000',
+        allowanceUsd: 10,
+      },
+    ],
+  })
+  controls.current.mockResolvedValue(null)
+})
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = undefined
+})
+
+describe('native browser surfaces', () => {
+  // A replaced account must own its new approval observation. A late response
+  // from the previous account cannot restore stale identity or consent.
+  it('discards an approval read from the replaced account', async () => {
+    let complete: ((value: ReturnType<typeof approval>) => void) | undefined
+    controls.review.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve
+      }),
+    )
+    await render(NativeAuthorizeView)
+    const oldSignal = controls.review.mock.calls[0]?.[1] as AbortSignal
+    controls.review.mockResolvedValueOnce(approval(8))
+    if (controls.auth) controls.auth.user = { id: 8, email: 'eight@example.invalid' }
+    await flushPromises()
+    complete?.(approval(7))
+    await flushPromises()
+    expect(oldSignal.aborted).toBe(true)
+    expect(wrapper?.text()).toContain('eight@example.invalid')
+    expect(wrapper?.text()).not.toContain('seven@example.invalid')
+  })
+
+  // Consent may redirect only to the reviewed callback. An unrelated HTTPS
+  // destination remains an error even when the decision request succeeds.
+  it('rejects a consent result that leaves the reviewed loopback callback', async () => {
+    controls.decide.mockResolvedValue('https://unrelated.example.invalid/callback?code=synthetic')
+    await render(NativeAuthorizeView)
+    await click('Allow connection')
+    expect(wrapper?.find('[role="alert"]').text()).toContain('could not be completed')
+  })
+
+  // A lost payment response preserves the original payable intent. Retrying
+  // the visible action must recover that identity instead of charging again.
+  it('reuses the payable request identity after an unknown response', async () => {
+    controls.purchase.mockRejectedValueOnce(new Error('synthetic connection loss'))
+    controls.purchase.mockResolvedValueOnce({
+      purchaseId: 'purchase-one',
+      orderId: '1',
+      offerId: 'synthetic',
+      planName: 'Synthetic plan',
+      state: 'pending',
+      checkoutUrl: 'https://checkout.example.invalid/original',
+    })
+    await render(NativeSubscriptionPanel)
+    await click('Subscribe')
+    const firstKey = controls.purchase.mock.calls[0]?.[1]
+    await click('Subscribe')
+    expect(controls.purchase.mock.calls[1]?.[1]).toBe(firstKey)
+    expect(wrapper?.find('a').attributes('href')).toBe('https://checkout.example.invalid/original')
+  })
+
+  // Browser storage loss must not invent another payable identity. The
+  // explicit recovery action uses the original request returned by its owner.
+  it('recovers only the original server-owned purchase after browser storage loss', async () => {
+    const retained = {
+      purchaseId: 'purchase-one',
+      orderId: '9007199254740993',
+      offerId: 'synthetic',
+      requestKey: 'original-synthetic-intent-0001',
+      planName: 'Synthetic plan',
+      state: 'unknown',
+    }
+    controls.current.mockResolvedValue(retained)
+    controls.purchase.mockResolvedValue({ ...retained, state: 'active' })
+    await render(NativeSubscriptionPanel)
+    await click('Recover purchase')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      retained.offerId,
+      retained.requestKey,
+      expect.any(AbortSignal),
+    )
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).not.toContain('Subscribe')
+  })
+
+  // A pending checkout belongs to its initiating account. Replacing that
+  // account cancels its observation and keeps delayed payment links hidden.
+  it('never publishes another account’s delayed checkout', async () => {
+    let complete: ((value: unknown) => void) | undefined
+    controls.purchase.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve
+      }),
+    )
+    await render(NativeSubscriptionPanel)
+    await click('Subscribe')
+    const oldSignal = controls.purchase.mock.calls[0]?.[2] as AbortSignal
+    if (controls.auth) controls.auth.user = { id: 8, email: 'eight@example.invalid' }
+    await flushPromises()
+    complete?.({
+      purchaseId: 'old',
+      orderId: '1',
+      offerId: 'synthetic',
+      planName: 'Old payer plan',
+      state: 'pending',
+      checkoutUrl: 'https://checkout.example.invalid/old',
+    })
+    await flushPromises()
+    expect(oldSignal.aborted).toBe(true)
+    expect(wrapper?.text()).not.toContain('Old payer plan')
+    expect(wrapper?.find('a').exists()).toBe(false)
+  })
+})

@@ -67,6 +67,7 @@ type (
 // gateway registration, and retains idempotency dependencies as Wire
 // construction requirements.
 func provideHTTPRouteMount(auth authRouteMount, user userRouteMount, admin adminRouteMount, gateway gatewayRouteMount, payment paymentRouteMount, plugins pluginRouteMount,
+	nativePayments *nativePaymentsRuntime,
 	_ *idempotency.IdempotencyCoordinator, _ *idempotency.IdempotencyCleanupService,
 ) httpRouteMount {
 	return func(r *gin.Engine, security httpRouteSecurity, catalog gin.HandlerFunc, pages func(*gin.RouterGroup)) {
@@ -77,6 +78,9 @@ func provideHTTPRouteMount(auth authRouteMount, user userRouteMount, admin admin
 		plugins(v1, security)
 		gateway(r)
 		payment(v1, security)
+		if nativePayments != nil {
+			paymenthttp.RegisterNativePaymentsRoutes(r, v1, nativePayments.Handler, paymenthttp.RouteMiddleware{JWT: security.JWT, BackendMode: security.BackendUser, Panel: security.Panel.Global(), Audit: security.Audit})
+		}
 		pages(v1)
 	}
 }
@@ -90,6 +94,7 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 	eNotification *notificationhttp.Handler,
 	ePasskey *identityhttp.PasskeyHandler,
 	eAuth *identityHTTP,
+	native *nativeClientRuntime,
 ) authRouteMount {
 	return func(v1 *gin.RouterGroup, security httpRouteSecurity) {
 		guards := identityhttp.AuthRouteMiddleware{JWT: security.JWT, Audit: security.Audit, BackendAuth: security.BackendAuth, BackendUser: security.BackendUser, Panel: security.Panel.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
@@ -97,6 +102,9 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 		}}
 		identityhttp.RegisterAuthenticationRoutes(v1, eAuth, ePasskey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, eAuth) })
 		identityhttp.RegisterCentralAuthenticationRoutes(v1, eAuth.Central, guards)
+		if native != nil && native.Service != nil {
+			identityhttp.RegisterNativeClientRoutes(v1, native.Service, guards)
+		}
 		public := v1.Group("/settings")
 		public.Use(security.Panel.PublicIP())
 		sitehttp.RegisterPublicSettingsRoutes(public, ePublicSettings)

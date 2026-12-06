@@ -31,4 +31,5 @@ var apikeyAssemblyProviders = wire.NewSet(
 	keyredis.NewAPIKeyCache,
 	keypostgres.NewAuthCacheInvalidationOutboxRepository,
 	provideAPIKeyAuth,
+	provideNativeGatewayPolicy,
 )

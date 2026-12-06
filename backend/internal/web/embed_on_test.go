@@ -5,6 +5,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -1049,6 +1050,41 @@ func TestMCPRoutesBypassEmbeddedFrontend(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestNativePaymentEvidenceBypassesEmbeddedFrontend keeps the exact private
+// callback outside both SPA fallback modes. The web layer must forward the
+// original body and digest header to the registered owner without consuming,
+// rewriting or acknowledging financial evidence itself. Other internal paths
+// retain their existing frontend negotiation policy.
+func TestNativePaymentEvidenceBypassesEmbeddedFrontend(t *testing.T) {
+	server, err := NewFrontendServer(&mockSettingsProvider{settings: map[string]string{}})
+	require.NoError(t, err)
+	const raw = "{\n  \"evidence\": \"synthetic body with exact whitespace\"\n}\n"
+	const digest = "synthetic-body-digest"
+	for name, frontend := range map[string]gin.HandlerFunc{"injected": server.Middleware(), "static": ServeEmbeddedFrontend()} {
+		t.Run(name, func(t *testing.T) {
+			var received []byte
+			router := gin.New()
+			router.Use(frontend)
+			router.POST("/internal/payments/evidence", func(c *gin.Context) {
+				var readErr error
+				received, readErr = io.ReadAll(c.Request.Body)
+				require.NoError(t, readErr)
+				require.Equal(t, digest, c.GetHeader("X-Payments-Body-Digest"))
+				c.Status(http.StatusNoContent)
+			})
+			request := httptest.NewRequest(http.MethodPost, "/internal/payments/evidence", strings.NewReader(raw))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-Payments-Body-Digest", digest)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.Equal(t, http.StatusNoContent, response.Code)
+			require.Equal(t, raw, string(received))
+			require.Empty(t, response.Body.String())
+		})
+	}
+	require.False(t, shouldBypassEmbeddedFrontend(httptest.NewRequest(http.MethodPost, "/internal/unregistered", nil)))
 }
 
 // BenchmarkReplaceNoncePlaceholder repeatedly substitutes one marker in a fixed

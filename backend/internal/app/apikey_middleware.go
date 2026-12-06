@@ -37,7 +37,7 @@ import (
 //
 // CopyAPIKey copies user and actor views, group views, and the composite-group
 // slice. Other key reference fields remain shared with the callback's input.
-func newGatewayAuthorization(keys *apikey.APIKeyService, subscriptions *billing.SubscriptionService, cfg *config.Config, google bool) gin.HandlerFunc {
+func newGatewayAuthorization(keys *apikey.APIKeyService, subscriptions *billing.SubscriptionService, cfg *config.Config, google bool, native ...*nativeGatewayPolicy) gin.HandlerFunc {
 	options := gatewayhttp.APIKeyAuthorizationOptions{
 		Authentication: keyhttp.AuthenticationOptions{
 			Google: google, Context: func(c *gin.Context) context.Context { return c.Request.Context() },
@@ -68,6 +68,11 @@ func newGatewayAuthorization(keys *apikey.APIKeyService, subscriptions *billing.
 		},
 	}
 	var reader gatewayhttp.AuthorizationSubscriptions
+	if len(native) > 0 && native[0] != nil {
+		options.PrepareKey = native[0].prepare
+		options.AdmitKey = native[0].admit
+		options.FinishKey = native[0].finish
+	}
 	if subscriptions != nil {
 		reader = subscriptions
 	}
@@ -82,8 +87,8 @@ func newGatewayAuthorization(keys *apikey.APIKeyService, subscriptions *billing.
 // observation and context-binding callbacks. It uses newGatewayAuthorization's
 // configured IP trust policy; nil subscriptions leave the optional subscription
 // reader unset.
-func provideAPIKeyAuth(keys *apikey.APIKeyService, subscriptions *billing.SubscriptionService, cfg *config.Config) keyhttp.APIKeyAuthMiddleware {
-	return keyhttp.APIKeyAuthMiddleware(newGatewayAuthorization(keys, subscriptions, cfg, false))
+func provideAPIKeyAuth(keys *apikey.APIKeyService, subscriptions *billing.SubscriptionService, cfg *config.Config, native *nativeGatewayPolicy) keyhttp.APIKeyAuthMiddleware {
+	return keyhttp.APIKeyAuthMiddleware(newGatewayAuthorization(keys, subscriptions, cfg, false, native))
 }
 
 // bindLegacyAuthorizationGroup makes a hydrated authorization group available

@@ -1,0 +1,424 @@
+# Native GetTok subscription operations
+
+The native Desktop connection and recurring subscription profile preserve the
+existing owners of authentication, API keys, payment orders, allowance and Usage.
+Enablement is explicit. New checkout can be stopped while payment evidence and
+accepted-work recovery continue.
+
+## State and authority
+
+| State | Authority | Required behavior |
+| --- | --- | --- |
+| Browser authentication | Existing GetTok/Identity authentication | Native approval preserves the applicable sensitive-access policy |
+| Application connection | Native Identity grant | Account, installation, client, resource and credential continuity remain bound |
+| Recipient key | Existing API Key owner | Pending or revoked native bindings cannot spend, even before key cleanup finishes |
+| Paid allowance | Native subscription grant | Only verified paid evidence creates an exact half-open period |
+| Provider payment | Payments SDK inside the private host | Only public SDK roles mutate or reconcile the selected payment provider |
+| Accepted inference | Existing native settlement transaction | Original payer, grant and policy survive expiry, revocation and renewal |
+| Displayed history | Existing Usage owner | Incomplete analytics remain visible as unavailable or pending |
+
+Application connection and paid subscription are independent. Expired or exhausted
+allowance does not itself revoke permission to read account status or open the
+existing portal. A revoked account or application grant still denies its scoped
+operations. Browser redirects and local timers are not payment evidence.
+
+## Enablement and shutdown
+
+1. Apply the complete production migration set before opening traffic. Migrations
+   324 and 325 add native authority and recurring-payment records alongside the
+   existing owners; they do not create a second migrator.
+2. Configure the canonical native origin and an authority epoch retained outside
+   database backups. Remote origins require HTTPS; loopback HTTP is for isolated
+   local qualification.
+3. Configure independent private-host command and callback credentials through
+   their environment references. Provider credentials remain with the SDK host.
+4. Keep new checkout disabled until the selected merchant, catalog and request
+   profile are qualified. This implementation admits new collection only under
+   the explicit synthetic sandbox qualification profile.
+5. Stop new checkout and affected admissions before draining. Preserve incoming
+   payment evidence, accepted completions, measured-work recovery and recipient
+   revocation until their retained work has completed or has an assigned operator.
+
+The native inference profile uses a payer-wide outstanding-admission bound, finite
+input/output limits and a single upstream attempt. A disconnected or timed-out
+request keeps its capacity when dispatch may have occurred. Only a conditional
+primary-database check proving no dispatch may release an unused admission.
+The qualified model tariff stays fixed while accepted work remains unresolved,
+because the existing completion calculator resolves its price after execution.
+Before editing that tariff, pause affected admissions, drain or reconcile every
+retained operation, and requalify the replacement request profile. Price checks
+at admission and dispatch do not replace this deployment condition.
+
+The first text profile normalizes an accepted client output limit to one
+`max_completion_tokens` field, which is the required total completion bound.
+An explicit client limit is never increased; excessive, null and competing
+limits are rejected. Omission selects the purchased maximum. Reviewed reasoning
+efforts are `none`, `low`, `medium` and `high`. Route qualification must establish
+that the actual provider includes its reasoning work in that bound and prices it
+within the accepted exposure profile.
+
+The existing native transport fence rechecks the final provider-facing request
+before recording dispatch or invoking the network transport. It requires JSON
+Chat, no content encoding, the exact admitted model, bounded input and one
+positive total-completion cap no greater than the admitted limit. Removed limits,
+alternate protocols and model aliases are refused. Qualify a separate route
+before enabling a provider configuration that changes these assumptions; do not
+disable this check to accept a provider rewrite. Ordinary non-native requests
+retain their existing behavior.
+
+## Periods, coverage and incomplete work
+
+| Observation | Financial result | Operational response |
+| --- | --- | --- |
+| Verified paid cycle | One immutable native grant with original start/end instants | Keep exact cycle and originating order identity |
+| Pending or failed renewal | No new paid grant | Retain the prior paid interval and show the observed lifecycle state |
+| Period-end cancellation | Future collection stops through the SDK | Existing paid interval and accepted work retain their facts |
+| Duplicate delivery | Return the retained matching result | Do not issue another grant or reset counters |
+| Conflicting identity/body | Retain the conflicting evidence and withhold ACK | Reconcile the original operation; do not create another purchase |
+| Late completion | Settle against its original accepted paid period | Do not borrow a newer grant or wallet |
+| Allowance exhausted by concurrent work | Preserve actual cost and explicit operator-covered excess | Stop new affected admission |
+| Cost exceeds the qualified request ceiling | Preserve full cost and hold the purchase | Requalify the route before resuming |
+| Financial commit fails after measurement | Retain the measured command and retry its original identity | Never repeat inference to reconstruct cost |
+| Analytics missing after financial commit | Keep the financial outcome; mark observation incomplete | Repair through the existing Usage owner |
+| Old-period refund or dispute | Hold the correlated original grant and preserve incurred usage | Do not remove an unrelated newer paid grant |
+
+Native period counters use the exact purchased interval for 28-, 29-, 30- and
+31-day months. Daily and weekly restrictions apply simultaneously; a positive
+period remainder does not authorize a request when a shorter window is exhausted.
+Generic extension, reset, revoke or chain shifting cannot rewrite paid terms.
+
+Measured-completion recovery is bounded to 25 records per pass and ten automatic
+attempts per record. Unrepaired work remains retained for inspection. A stopped
+worker or exhausted retry count does not erase the obligation or prove zero cost.
+The full native authority must remain enabled until this work has drained.
+
+## Backup, restore and rollback
+
+1. Stop new authority, checkout and affected inference before restoring either
+   owner. Preserve original payment and completion evidence.
+2. Rotate the externally retained native authority epoch before a restored
+   GetTok database accepts traffic. Old database rows and stale key caches must
+   not revive revoked spend authority. Clients reconnect under the new epoch.
+3. Compare original SDK deliveries with native receipt exports using public
+   recovery contracts. When GetTok is behind an SDK ACK, arrange republication
+   of the original evidence; do not start another purchase.
+4. When the SDK is behind native effects, retain the native receipt and grant
+   identities and reconcile the original operation. Restoring a producer namespace
+   or changing a configuration alias must not create another financial cycle.
+5. Reconcile retained admissions and measured completions before reopening the
+   affected payer. An expired lease or restored counter is not proof that prior
+   provider work did not occur.
+6. Use a rollback binary that understands native grants and their authority
+   fences. An older binary that treats them as ordinary grants can reintroduce
+   wallet fallback or mutable period semantics and is not a safe rollback.
+
+Database backups include the native purchase, receipt, conflict, cycle, admission,
+grant, recipient and ordinary financial records together. This does not replace
+the SDK's independently owned database backup and public recovery process.
+Do not clear a hold, edit a balance or delete a receipt to make recovery look complete.
+
+## Local qualification entrypoints
+
+The repository launcher `backend/tools/native-postgres.sh` owns a fresh loopback
+PostgreSQL cluster and runs its command in the same process/network namespace.
+It keeps durability enabled and removes only the newly created cluster. The
+existing PostgreSQL test helper creates a separate migrated database per test.
+
+Use the package scripts in
+[native-client](../../integrations/native-client/package.json) and
+[payments-host](../../integrations/payments-host/package.json) for generation,
+installed-consumer checks and builds. Exact source baselines, requirement owners,
+synthetic parameters and outstanding qualification are recorded in
+[the implementation manifest](../../gettok/NATIVE_SUBSCRIPTIONS.md).
+
+The joined fixture loads its fixed synthetic rates through a complete local
+models.dev v2 catalog. Supplemental files only fill missing catalog fields, so
+they cannot override shipped prices or service tiers. Before Desktop starts,
+the fixture reads the original paid terms and checks the effective rates and
+exposure through the production pricing functions. See the
+[catalog precedence rules](../interfaces/model_catalog_and_marketplace.md#目录价格换算)
+when changing these inputs.
+
+Local fixtures do not qualify a real merchant, actual provider notification
+configuration or live model route. Record external results separately and leave
+them **NOT RUN / NOT QUALIFIED** when authorized sandbox inputs are unavailable.
+
+### Complete joined Linux run
+
+Use a fresh Linux checkout and an ordinary unprivileged test user. The executable
+fixture resolves its source checkout at compile time, so keep that checkout in
+place until the run finishes. Its Desktop input is the immutable revision in
+`.github/workflows/native-subscriptions.yml`, checked out at `desktop-fixture/`.
+Do not substitute an installed release or run the Desktop child without the
+parent-created private input file.
+
+Prerequisites match that workflow: the Go version in `backend/go.mod`, Node in
+`.node-version`, the repository's `.golangci-version`, PostgreSQL 18 client and
+server binaries, Redis, OpenSSL, Xvfb, D-Bus, GNOME Keyring, libsecret and Electron's
+Linux libraries. Install the declared pnpm version for each package, or use a
+version-aware pnpm shim that honors each `packageManager` field. A working local
+Secret Service and Unix-domain sockets are required. The run must fail when
+secure storage is unavailable; `basic_text` is not an alternative test backend.
+Keep the inherited CI and PNPM_HOME values consistent between dependency
+installation and this child launch; both fixture hops preserve them. The fixed
+fixture upstream port `18423` and default PostgreSQL port `55481` must be unused. This procedure does not select an existing developer database.
+
+Set `GETTOK_REVISION` to the exact published candidate SHA before these commands.
+All following blocks belong to the same shell. The fresh source and run paths
+are retained for inspection; the last block describes their cleanup.
+
+```bash
+set -euo pipefail
+: "${GETTOK_REVISION:?Set the exact published GetTok candidate SHA}"
+[[ "$GETTOK_REVISION" =~ ^[0-9a-f]{40}$ ]]
+native_work="$(mktemp -d /tmp/gettok-native-repro.XXXXXXXX)"
+git clone https://github.com/get-tok/get-tok.git "$native_work/gettok"
+cd "$native_work/gettok"
+git checkout --detach "$GETTOK_REVISION"
+test "$(git rev-parse HEAD)" = "$GETTOK_REVISION"
+GETTOK_DESKTOP_REVISION="$(sed -n 's/^  GETTOK_DESKTOP_REVISION: //p' .github/workflows/native-subscriptions.yml)"
+[[ "$GETTOK_DESKTOP_REVISION" =~ ^[0-9a-f]{40}$ ]]
+git clone https://github.com/777genius/agent-teams-ai.git desktop-fixture
+git -C desktop-fixture checkout --detach "$GETTOK_DESKTOP_REVISION"
+export GETTOK_POSTGRES_BIN=/usr/lib/postgresql/18/bin
+export PATH="$GETTOK_POSTGRES_BIN:$PATH"
+export RUNNER_TEMP="$native_work/run"
+export PNPM_HOME="$native_work/pnpm"
+install -d -m 700 "$RUNNER_TEMP" "$PNPM_HOME"
+export PATH="$PNPM_HOME:$PATH"
+git rev-parse HEAD > "$RUNNER_TEMP/native-gettok-source.txt"
+git -C desktop-fixture rev-parse HEAD > "$RUNNER_TEMP/native-desktop-source.txt"
+make generate
+git diff --exit-code -- backend/ent backend/internal/app/wire_gen.go
+```
+
+Build and check each actual owner, including the installed SDK archives:
+
+```bash
+(
+  cd backend
+  go test -c -tags=integration -o "$RUNNER_TEMP/native-financial.test" ./internal/payment/postgres
+  go build -tags=integration -o "$RUNNER_TEMP/native-payments-migrate" ./cmd/native-payments-migrate
+)
+(
+  cd integrations/payments-host
+  pnpm install --frozen-lockfile
+  pnpm audit --prod
+  pnpm build
+  pnpm foundation:check
+  pnpm foundation:assert-dev-only
+  pnpm foundation:assert-registry
+)
+export GETTOK_NATIVE_SERVICE_BINARY="$RUNNER_TEMP/native-financial.test"
+(
+  cd backend
+  tools/native-postgres.sh bash -e -c '
+    "$RUNNER_TEMP/native-payments-migrate"
+    "$GETTOK_NATIVE_SERVICE_BINARY" -test.v -test.run "^TestNativePayments"
+    cd ../integrations/payments-host
+    pnpm test
+    pnpm test:packed
+  '
+) 2>&1 | tee "$RUNNER_TEMP/native-payments-qualification.log"
+(
+  cd integrations/native-client
+  pnpm install --frozen-lockfile
+  pnpm audit --prod
+  pnpm sdk:check
+  pnpm sdk:pack
+  cmp get-tok-native-client-0.1.0.tgz ../../desktop-fixture/vendor/gettok/get-tok-native-client-0.1.0.tgz
+  sha256sum get-tok-native-client-0.1.0.tgz > "$RUNNER_TEMP/native-client-source.txt"
+)
+pnpm --dir frontend install --frozen-lockfile
+make build-frontend
+pnpm --dir frontend exec playwright install --with-deps chromium
+export GETTOK_NATIVE_E2E_BROWSER="$(node --input-type=module -e 'import { chromium } from "./frontend/node_modules/playwright/index.mjs"; process.stdout.write(chromium.executablePath())')"
+node frontend/scripts/test-native-checkout-tls.mjs 2>&1 | tee "$RUNNER_TEMP/native-checkout-tls-qualification.log"
+(
+  cd backend
+  bash ../tools/golangci-lint.sh run --build-tags=integration,native_subscriptions,embed ./internal/app
+  go test -c -tags=integration,native_subscriptions,embed -o "$RUNNER_TEMP/native-joined.test" ./internal/app
+)
+(
+  cd desktop-fixture
+  node scripts/ci/install-dependencies-with-retry.mjs
+  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
+  pnpm typecheck:workspace
+  pnpm build
+  export GETTOK_NATIVE_E2E_PNPM="$(command -v pnpm)"
+  test -x "$GETTOK_NATIVE_E2E_PNPM"
+  printf '%s' "$GETTOK_NATIVE_E2E_PNPM" > "$RUNNER_TEMP/desktop-pnpm-path"
+)
+export GETTOK_NATIVE_E2E_PNPM="$(cat "$RUNNER_TEMP/desktop-pnpm-path")"
+export GETTOK_NATIVE_E2E_PLAYWRIGHT="$PWD/frontend/node_modules/playwright"
+export GETTOK_NATIVE_SUBSCRIPTIONS_E2E=true
+export GETTOK_NATIVE_E2E_TMP="$RUNNER_TEMP"
+```
+
+Launch the existing parent fixture beneath a fresh display and session bus. The
+test itself creates the synthetic buyer, ordinary plan and route, authenticates
+the browser, buys through the actual SDK host, then starts the actual Desktop and
+OpenCode processes. It never inserts a final paid grant or native receipt.
+
+```bash
+(
+  cd backend
+  xvfb-run -a dbus-run-session -- bash -euo pipefail <<'NATIVE_RUN'
+export XDG_RUNTIME_DIR="$RUNNER_TEMP/native-keyring-runtime"
+export XDG_DATA_HOME="$RUNNER_TEMP/native-keyring-data"
+export XDG_CURRENT_DESKTOP=GNOME
+export DESKTOP_SESSION=gnome
+install -d -m 700 "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"
+printf '%s' 'synthetic-native-keyring-password' | gnome-keyring-daemon --foreground --unlock --components=secrets --control-directory="$XDG_RUNTIME_DIR/keyring" > "$RUNNER_TEMP/native-keyring.log" 2>&1 &
+native_keyring_pid=$!
+trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
+gdbus wait --session --timeout 20 org.freedesktop.secrets
+  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+NATIVE_RUN
+) 2>&1 | tee "$RUNNER_TEMP/native-joined-qualification.log"
+```
+
+Success requires the installed-client `nativeInstalledClientGoBoundary` result,
+both embedded payment-route cases, and the parent `nativeSubscriptionJourney: passed` result,
+the original purchase/cycle/grant financial assertions, the actual lead and
+member launches, mixed-provider and detach evidence, retained bucket replacement,
+source filters, genuine secure-storage restart, matching request cancellation,
+and the exhausted original paid allowance denying a new upstream request. A
+payment-page redirect, individual package pass, or skipped database lane is
+insufficient. Keep source SHAs, archive digests, tool versions, every command's
+exit status, `native-*-qualification.log`, and the bounded JSON/PNG files under
+`$RUNNER_TEMP/gettok-native-desktop-*/evidence/`. Do not publish private browser
+inputs, keyring material, credentials, full callback URLs or raw process logs.
+
+Normal child teardown joins Desktop's owned process group, the payment host,
+Redis and application workers before storage closes. The PostgreSQL launcher
+joins its owned cluster and removes its fresh data directory. The session trap
+joins the test keyring; Xvfb and D-Bus then exit. Retain failures for inspection
+before deleting anything. Once those processes are stopped and bounded evidence
+is saved elsewhere, remove only this procedure's freshly created directory:
+
+```bash
+case "$native_work" in
+  /tmp/gettok-native-repro.*) rm -rf -- "$native_work" ;;
+  *) exit 1 ;;
+esac
+```
+
+### Remaining Paddle sandbox qualification
+
+This boundary is **NOT RUN / NOT QUALIFIED**. Required inputs are an authorized
+Paddle sandbox merchant and canonical account ID, sandbox API key, immutable
+monthly USD price with quantity one and inclusive total, an owned test-customer
+email, a working sandbox checkout destination, and an HTTPS notification
+destination with its endpoint ID and signing secret. The test deployment also
+needs isolated native/SDK databases, independent private command and receipt
+credentials, and reachable private host/callback origins. None was supplied for
+this delivery. No production account or customer data is an acceptable substitute.
+
+The current native checkout gate accepts only `synthetic_usd_v1` in sandbox.
+There is no externally qualified checkout profile. Keep `checkout_enabled:false`
+until the exact authorized merchant, catalog and request-profile inputs support
+a reviewed, narrow sandbox-evaluation configuration change in the native owner.
+Do not label an external evaluation as synthetic to pass this gate. Public SDK
+host evaluation can establish a narrower provider boundary, but cannot qualify
+the joined native checkout. The loopback-only joined fixture above is not an
+external-provider runner and must not receive these credentials.
+
+Paddle documents separate sandbox credentials, catalog and test cards in its
+[sandbox guide](https://developer.paddle.com/sdks/sandbox/). Its
+[webhook simulator](https://developer.paddle.com/webhooks/simulator/) sends events
+without executing transactions; record simulator evidence separately from an
+actual sandbox checkout or recurring collection.
+
+1. Pin the tested Desktop/GetTok revisions and SDK archive digests. Apply the
+   complete native migrations and `pnpm migrate` in `integrations/payments-host`
+   using its separate migration role. Start only the isolated test deployment.
+2. Match `native_payments.application_id`, `payment_account_id`, `environment`
+   and `producer_namespace` to the host's `scope` and `producerNamespace`.
+   Keep the environment `sandbox`. Match the native catalog's original offer
+   version, policy, amount, benefit slot and provider price to the host's immutable
+   `offers`. Review the evaluation profile against these exact inputs before
+   enabling test checkout; do not edit saved purchase terms to repair a mismatch.
+3. Set `GETTOK_PAYMENTS_CONFIG` to the host JSON, the normal and migration database
+   URLs to separate test roles, and the four secret references described in the
+   [host lifecycle](../../integrations/payments-host/README.md#deployment-and-lifecycle).
+   Native `host_url` reaches the private host; host `callbackUrl` reaches the
+   exact `/internal/payments/evidence` handler. The external Paddle destination
+   ends at host `/webhooks/paddle`. Keep command and callback bearers distinct,
+   verify unauthorized callbacks are rejected, and use this destination's secret.
+4. Register the SDK-required transaction, subscription and adjustment event types
+   for that destination. Record the exact configured event set and API version
+   against the pinned SDK adapter. After the reviewed evaluation configuration is
+   ready, set `GETTOK_PAYMENTS_ENABLE=true` and start the host with `pnpm start`. Authenticate
+   the synthetic buyer in GetTok, and create one purchase through the existing
+   subscription page. Complete provider checkout with a documented sandbox test
+   card. Retain redacted provider transaction/subscription/notification IDs.
+5. Verify SDK intake custody, original intent/request-key correlation, delivery
+   identity and native receipt ACK. Require one native purchase, paid cycle and
+   grant with the exact provider period, buyer, inclusive money and saved offer.
+   A checkout return or HTTP 200 alone is not the acceptance condition. Redeliver
+   the same notification and lose one consumer ACK; the original effect must
+   remain single. Restart both owners and confirm pending work resumes.
+6. Exercise actual sandbox renewal and failed collection under the provider's
+   supported test lifecycle. Require a paid successor's exact bounds and no
+   allowance from pending/failed collection. Confirm period-end cancellation
+   through GetTok's management action and payment-method update through the
+   SDK-owned link. Test documented adverse notifications against the original
+   cycle and verify a later paid grant is preserved. If only simulator events
+   are available for a case, mark actual recurring/adverse execution **NOT RUN**.
+7. Reconcile a deliberately missing notification through the host's public SDK
+   recovery owner, preserving original namespace and operation IDs. Export exact
+   observed results and unresolved gaps. Stop new checkout and fence affected
+   inference through the existing deployment ingress/admission control. Cancel
+   only this test subscription through its existing owner and drain retained work
+   before revoking test credentials and removing the test deployment. Keep native
+   authority and payment evidence/recovery enabled during the drain. Do not delete
+   receipts or issue another charge to resolve an unknown result.
+
+### Remaining DeepInfra route qualification
+
+This boundary is **NOT RUN / NOT QUALIFIED**. Required inputs are an authorized
+test-only provider credential, exact model/version and GetTok group mapping,
+fixed input/output/cache tariffs, a permitted test-spend ceiling and a numerical
+exposure profile approved for the test. Provider billing observations must be
+available for comparison. The synthetic `gpt-5.1` route is not a claim that this
+model name or its fixture prices identify any DeepInfra product.
+
+1. Record the actual model's current API and pricing specification. DeepInfra's
+   [Chat Completions](https://docs.deepinfra.com/chat/overview),
+   [streaming](https://docs.deepinfra.com/chat/streaming) and
+   [tool-calling](https://docs.deepinfra.com/chat/tool-calling) contracts describe
+   the transport; they do not establish this implementation's cost envelope for
+   an arbitrary model. Keep the selected profile to text, client-side function
+   tools, one answer, one physical upstream attempt and the qualified flat tariff.
+2. Before enabling that test route, establish conservative input-token bounds
+   including tool schemas/framing, total billable output/reasoning bounds and
+   every applicable cache price. Calculate a per-request ceiling and payer-wide
+   outstanding-admission envelope within the authorized test budget. If those
+   bounds cannot be established, keep the route unsupported and record the
+   smallest required owner correction; a few low-cost responses are not proof.
+3. Configure only the isolated provider/group through the existing GetTok owner,
+   using the exact upstream model mapping and protocol. Keep its test credential
+   in server-side provider storage. Use the synthetic payment mechanism for a
+   fresh purchase whose immutable catalog already contains that exact qualified
+   model, group, limits and rates. Then obtain Desktop lead/member managed keys
+   through native browser authorization and select that exact supported model.
+   Do not reuse or rewrite the joined fixture's original grant. This needs a
+   separate explicitly authorized deployment, not a secret override to the joined
+   fixture, a live payment or a direct paid-grant insertion.
+4. Execute bounded text streaming and an actual local read-tool round trip for
+   both lead and teammate. Record upstream request identity, model, token counts,
+   completion status and provider cost without prompts or credentials. Compare
+   measured native actual/customer/operator totals and Usage with the provider's
+   observations. Verify no alternate model, route, retry or provider-billed tool
+   was introduced by the runtime.
+5. Exercise cancellation and a near-limit concurrent case within the approved
+   spend budget. Retain uncertain accepted work; require no wallet debit or new
+   payment intent, original-period settlement and denial of further admission
+   after exhaustion. Restart the ordinary owners and verify history and recovery.
+   A missing final usage observation remains incomplete, never zero. Keep tariffs
+   fixed until all accepted work has drained before evaluating another profile.
+6. Fence admission, drain/reconcile accepted work, detach/disconnect the managed
+   recipients and revoke only the test provider credential. Retain exact source,
+   profile, provider observations and pass/fail/unsupported outcomes. Production
+   route enablement remains a separate decision outside this task.

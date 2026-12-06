@@ -1,0 +1,1981 @@
+{
+  "baseRevision": "3cf5b613627c5e5ee793dd2871d2bd559d656252",
+  "reviewer": "gettok_n0",
+  "sessionDate": "2026-12-06",
+  "groups": {
+    "R1": {
+      "contentDigest": "3d4ea7786a277ff54bf155fecf2a01541aaf34a1b3ce12fb6f6c4966bac6beb2",
+      "files": {
+        "backend/internal/app/native_usage_recovery.go": "0b1a78aa4d5da90481f149db40977f342f78770afb0b4e5e314c44067640a32c",
+        "backend/internal/billing/native_subscription.go": "6b82fd38276529a59968250211f4428e7f28909d91a03fdeeba1ac1c860f1689",
+        "backend/internal/billing/postgres/native_recovery.go": "254776262e2613a3771200d187dd2528d2fe9bc4fe0a73c14df39b6e15665f51",
+        "backend/internal/billing/postgres/native_settlement.go": "1decf1ac6d46516abdc8abc995fc0e7b96740a704283ae46de6104ff9db87c2f",
+        "backend/internal/billing/postgres/settlement.go": "46bf7e51d9da722dde79aae7d5d6baa55228a2d9b262e0dbfc830c5bb333503f",
+        "backend/internal/billing/settlement.go": "a7559e80079c887462d819fab1ef9011133baae70aac0569d26d4faac6119e53",
+        "backend/internal/billing/subscription.go": "c57bbe41388db1ab1d50562d8265aa8311da205d97a633c9b8f11a970de1a4b6",
+        "backend/internal/billing/subscription_allocation.go": "085d6e18dd3809e83048f3ad6beb0843ccee95b4abe6914f1ad27d5e8869e23f",
+        "backend/internal/billing/subscription_service.go": "8ddfd1cd747d4a64cfc8b099efae398f1a5bb11ef8974c077b2b5b8beea94d1d",
+        "backend/internal/gateway/completion/settlement.go": "18dceeed910994aa939aa0c1d8e1581b54d3c7942a0b41984fc18272b6044bbf",
+        "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe"
+      }
+    },
+    "R7": {
+      "contentDigest": "e46336c6e08074cbe90a8f3961796c9bca31e9cbfbea4260391e5cde291ce4b1",
+      "files": {
+        "backend/internal/app/gateway_group_fallback.go": "da826fa99f35e6d29a6a61c5197d7b57a1425815554c43fa25ead540f2850675",
+        "backend/internal/app/native_gateway.go": "694c0a9c8d143e1e7bb06db6b646b55f5eb49c1288eb7f8a83d8dc24832c0d88",
+        "backend/internal/app/native_text_profile.go": "e43bc849f1a2f0b9e31582fb8526c17e69f387ef5cdc1f54b621febbf5d1edf9",
+        "backend/internal/billing/native_price.go": "dc620fbe02202fffcdbc64d49d58d96e178b7487f709505b73c0bc7c403a477a",
+        "backend/internal/billing/postgres/native_admission.go": "465e08aaf277d8f4b148ae6835156124b96dffa372334fde999b0232f3a5208c",
+        "backend/internal/billing/postgres/native_dispatch.go": "297c50a9a3f170d80f5ebafd77a77c36bf1a389cbeb6bbac70bb98ca6423747c",
+        "backend/internal/gateway/httpapi/authorization.go": "f692f5ecee5675fb3136cc533958641b8b1b1a6ac311ba79c69501df13c2859a",
+        "backend/internal/gateway/provider/transport/http.go": "22088263ba1c743cf74f49028ed7a5c7a81731633ffc7a21907631eae9f9cc65",
+        "backend/internal/gateway/provider/transport/native_transport.go": "640d73684b2c4cfd74bd36f7b7eba72ab08783030299bb0fcd77e579acd399df",
+        "backend/internal/gateway/requeststate/native_dispatch.go": "9169ae0b0bcb208f2a22a937026c5096362cc0e4f76703be343849444aef25af"
+      }
+    },
+    "AUTH_VALIDATION": {
+      "contentDigest": "c9f82ab94a3e45d956587101da3bf367448a6d9c6d0c02a1e1756b80ce4af966",
+      "files": {
+        "backend/internal/identity/central_login.go": "69522dfd8cf7554ad2477d4cabf65d2d300d19fe605e463c327b6ad04730bd2e",
+        "backend/internal/identity/central_native.go": "8878978ec2202836ce9583330dd4418fa35c10a8f7c3df1009f8b35cf50a6dec",
+        "backend/internal/identity/native_central_test.go": "57681cfcb43703888ca2e876106cf8059061bd188db29e0011739fd65ef1fa72",
+        "backend/internal/identity/native_client.go": "3c8fecf6f7c6d846594e49ca240aff4444eb73975cb2c6a14e5056833a82dacd",
+        "backend/internal/identity/postgres/native_central.go": "8487ef6cba1f7be4c0b7d70f5b8e29f811a1ea73898498cb0686bf9402bd6523",
+        "backend/internal/identity/postgres/native_central_integration_test.go": "e55f096d2385977facfaf51e3970f21bbeb9955e9ab4f166eefc0f67010033ca",
+        "backend/internal/identity/postgres/native_client.go": "a57d8cacd45c62c5798585338c9d47ec3d6f1dba5351d1b6006b3a0705919ca0",
+        "backend/internal/identity/postgres/native_client_integration_test.go": "15b5cd38528c34cdbce460be9a7d89ae4d74d0c55b4264f18e87f12f5d2b3d7a",
+        "backend/migrations/324_gettok_native_client.sql": "0bb3cc82122ca27c1041f37653dfe13c814177e5c8c09cc7851c8db14381f048"
+      }
+    },
+    "R7_CLOSURE": {
+      "contentDigest": "8b04c42d0d3cdde97cb6ada77ea0e6d67e88bb0ff6f40555a10e5f52ec501cf1",
+      "testLogSha256": "1403de96ec8ced27bf125ca8f71e3dd093ba6dee8b4326680e7388c457a2c0bd",
+      "testLog": "native-billing-sql-tests.log",
+      "testResult": "PASS 9 tests; command-line-arguments 15.656s",
+      "initialFileDigests": {
+        "backend/internal/billing/postgres/native_admission.go": "da8c9484c9814f816c356a0748aafa9676564e8bec619a0cab0194f1e5219c3b",
+        "backend/internal/billing/postgres/native_admission_exposure_integration_test.go": "35f7f799ebc894be038b3e5f34a00569cba541761215f5bd3ee1ff60a1b0b0eb",
+        "backend/internal/billing/postgres/native_admission_identity_integration_test.go": "b4644822f005034239ec80acf622f7a54fe4be119bdb24b61fdd7498994e2d9f"
+      },
+      "files": {
+        "backend/internal/billing/postgres/native_admission.go": "da8c9484c9814f816c356a0748aafa9676564e8bec619a0cab0194f1e5219c3b",
+        "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "e5834b83c4c2e56362a6397e246f7ed0d2a3328598222e601f5b5b8725f25f18"
+      }
+    },
+    "R1_R7_PUBLICATION_RECHECK": {
+      "reviewedGetTokRevision": "6363f0eb8e437664144755179fe7937f63c2c20c",
+      "date": "2026-12-06",
+      "contentDigest": "61b7b8f96b582423b1fd23d76de827dd87db2afffcafddd3e5db0c7d710ca2b3",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "files": {
+        "backend/internal/app/gateway_group_fallback.go": "da826fa99f35e6d29a6a61c5197d7b57a1425815554c43fa25ead540f2850675",
+        "backend/internal/app/native_gateway.go": "13f1b0d5a0e8d1afcd1ea23869b2588f91f408b3caba7b3ae4795533b487f894",
+        "backend/internal/app/native_text_profile.go": "e43bc849f1a2f0b9e31582fb8526c17e69f387ef5cdc1f54b621febbf5d1edf9",
+        "backend/internal/app/native_usage_recovery.go": "4a33e468b103bef294e05da84aa1b2cf129297e138ebba4db6faf78287a3ea3a",
+        "backend/internal/billing/native_price.go": "6da0459ff2b6eb5ffbab84db9a1de230348b700882e2ed5872d9e3df41e4ec8d",
+        "backend/internal/billing/native_subscription.go": "23fa7e1b816fc22c05bde24a7a1172a4e6fa1abf326803295fe026496b2341ee",
+        "backend/internal/billing/postgres/native_admission.go": "4e76fa63c4cc15edc166d9bf89ccfa16dd96f47972e50d8d090f6c19e217b05c",
+        "backend/internal/billing/postgres/native_dispatch.go": "ae0ddf5ab1c8cbdb92e259d96666c9676345c0d006b72c1cde40c3154b608a2f",
+        "backend/internal/billing/postgres/native_recovery.go": "254776262e2613a3771200d187dd2528d2fe9bc4fe0a73c14df39b6e15665f51",
+        "backend/internal/billing/postgres/native_settlement.go": "1decf1ac6d46516abdc8abc995fc0e7b96740a704283ae46de6104ff9db87c2f",
+        "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "550f52020133183c767fade992c56dc7070c81d00a545e3af46e75ccf39e6f32",
+        "backend/internal/billing/postgres/settlement.go": "069c365e49d2ae02db0d9d9b454e54394da6f4192c5518748953bd986f05f6a7",
+        "backend/internal/billing/settlement.go": "a7559e80079c887462d819fab1ef9011133baae70aac0569d26d4faac6119e53",
+        "backend/internal/billing/subscription.go": "c57bbe41388db1ab1d50562d8265aa8311da205d97a633c9b8f11a970de1a4b6",
+        "backend/internal/billing/subscription_allocation.go": "085d6e18dd3809e83048f3ad6beb0843ccee95b4abe6914f1ad27d5e8869e23f",
+        "backend/internal/billing/subscription_service.go": "8ddfd1cd747d4a64cfc8b099efae398f1a5bb11ef8974c077b2b5b8beea94d1d",
+        "backend/internal/gateway/completion/settlement.go": "18dceeed910994aa939aa0c1d8e1581b54d3c7942a0b41984fc18272b6044bbf",
+        "backend/internal/gateway/httpapi/authorization.go": "f692f5ecee5675fb3136cc533958641b8b1b1a6ac311ba79c69501df13c2859a",
+        "backend/internal/gateway/provider/transport/http.go": "22088263ba1c743cf74f49028ed7a5c7a81731633ffc7a21907631eae9f9cc65",
+        "backend/internal/gateway/provider/transport/native_transport.go": "640d73684b2c4cfd74bd36f7b7eba72ab08783030299bb0fcd77e579acd399df",
+        "backend/internal/gateway/requeststate/native_dispatch.go": "381b7bedb0ca7dd0ea0eba0c7e4a9d4760c50373e18508d852bb2b30b749b0d9",
+        "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe"
+      },
+      "testLog": "gettok/validation/native-billing-sql.log",
+      "testLogSha256": "0c1016fed6bb4ba6985aa682f93987b2b5ad89d6e4309bdded4dd1514e4ceb9b",
+      "testResult": "PASS 9 tests; command-line-arguments 14.242s",
+      "testEvidence": "Author executed the actual SQL test file with production storage files and full migrations; independent reviewer inspected the retained log and assertions, without rerunning the command.",
+      "findings": "Both R7 P1 findings remain closed at the final source boundary: post-lock absolute deadlines and payer-wide retained monetary exposure.",
+      "qualificationLimits": [
+        "The central admission callback authored by this reviewer is not independent approval evidence.",
+        "Status/retention and real API-key owner integration are not qualified by this financial test log.",
+        "Full normal Wire/application build and actual GNOME/Desktop journey remain pending at this recheck.",
+        "The selected synthetic tariff must remain fixed until accepted work drains."
+      ]
+    },
+    "R7_LINT_CLEANUP_RECHECK": {
+      "date": "2026-12-06",
+      "sourceBaseRevision": "aa91abc421fdc53381ff79f3fa492f721e959348",
+      "contentDigest": "016d50ba0432063ee4bd61eb31d9b4400d431e47498e64eb9c03983f28912f9c",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "files": {
+        "backend/internal/billing/postgres/native_admission.go": "9cae548578707cb7a2908bc86fff302c4d54bfef0108d4592fb561f932664905",
+        "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "a66980f7980d28772d6b8e548207c4a927feb18d25882130032631152744b499"
+      },
+      "change": "Exactly four deferred Rollback calls now explicitly discard cleanup errors; SQL, transaction boundaries, authority timing, exposure arithmetic and regression assertions are unchanged.",
+      "recheck": "Independent diff review; prior R7 findings remain closed. This cleanup delta has not yet run in the next CI head.",
+      "precedingCI": {
+        "revision": "aa91abc421fdc53381ff79f3fa492f721e959348",
+        "runId": 47603709090,
+        "jobId": 145937467061,
+        "result": "success",
+        "url": "https://github.com/get-tok/get-tok/actions/runs/47603709090/job/145937467061",
+        "observed": "Unfiltered make test-integration passed, including app 407.193s, Identity PostgreSQL 222.590s and actual API-key owner package 40.086s. Native shadow race app selection passed separately in 20.532s.",
+        "retainedEvidence": "gettok/validation/native-auth-r2-ci-aa91.txt",
+        "retainedEvidenceSHA256": "387da884f26b823cd37429d989b7ffedfe842a5f9f70b162c159697b427b93b6"
+      },
+      "qualificationLimit": "Actual native_subscriptions/embed GNOME/Desktop journey remains pending. Reviewer-authored Identity behavior is self-validation, not independent approval."
+    }
+  },
+  "historicalPaths": {
+    "backend/internal/identity/native_central_test.go": "backend/internal/identity/central_native_test.go"
+  },
+  "R8": {
+    "reviewer": "native identity/client owner; independent payment boundary review",
+    "date": "2026-12-06",
+    "sourceDigest": "50d9f0e863e255190390fbcb173f70e6d5fe3a2ad104145a2e6c45114b51a57f",
+    "fileDigests": {
+      "backend/internal/payment/native_evidence.go": "1acd27d3ee5fe5010d41e81fe53d22b106e0314f06db77d3f7ecf27c14cfea19",
+      "backend/internal/payment/native_lifecycle.go": "2815beb5effd107df5bd1104ffb316556e597875e65c91b5329ebe34c5de5c28",
+      "backend/internal/payment/native_recurring.go": "3d61128ff83f32ea8d942f4e21df49767d0d20f67e6ba22e0f9c44082f7ce138",
+      "backend/internal/payment/postgres/native_evidence.go": "63f4bb7113d2ad0f77bad48397b297bf73d90bb2992d0af0558c0d5cafdb6c54",
+      "backend/internal/payment/postgres/native_lifecycle.go": "f166baf58cec60050957355d284e20cadd9bee3dece2d1aa6edd31b2950c5007",
+      "backend/internal/payment/postgres/native_recurring.go": "6a006d93d8c3655165ed65f446db3025c8662efce1ee7632c294ffb050dbf6ff",
+      "backend/internal/payment/postgres/native_evidence_integration_test.go": "acac8353dddf95dbc585b1d1b397af7828d24cbdc9d64294ff93153f41836a27",
+      "backend/internal/payment/postgres/native_service_scenario_integration_test.go": "496b500953d581a019c58335273aadce717c01943dc5326d203a59caf838795e",
+      "backend/internal/payment/httpapi/native_payments.go": "71c911125c90ed7879c1b8ba0300ea07cbd69a7a6d12910d5dac2c624e74bdfa",
+      "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe",
+      "integrations/payments-host/src/transport.ts": "207ac26437cb6a35aeedaf1025f317b1d7f3be7caa526018aaf4360cf1abda02",
+      "integrations/payments-host/src/runtime.ts": "884f8150df7015b4bdea9ec05c57a91c8b0a8028f41d7c99d081a4a3c14f535c",
+      "integrations/payments-host/src/test/service.integration.test.ts": "af1566b56e5030e1e24ff22849b81a3ba60f0ffacc062f9e851049ed10c22e3a",
+      "integrations/payments-host/tools/check-installed.ts": "4d3016fced020eda0fdcbb6b9fe92efc18e4d2bf1065024882a2f0c308806a27"
+    },
+    "observedLogDigests": {
+      "gettok/validation/native-payments-service.log": "d65bdf1cdb3b65d13f194d77782ccaa083e86c19b25ce0869212948778dda3ad",
+      "gettok/validation/native-payments-packed.log": "3d59ca9a0d3642fb460546913a0dd5fe6e85eacc508091b8bc360a5cce1b01df"
+    },
+    "result": "No new blocking defect in pinned synthetic financial custody and complete logical restore boundary; joined app and production recovery remain unqualified",
+    "record": "payments_r8_review.md"
+  },
+  "R10": {
+    "reviewer": "gettok_n0; independent root workflow and Desktop outer-harness boundary",
+    "date": "2026-12-06",
+    "initialWorkflowSHA256": "e73bdcb7af3e64fb340d80cf22cff7c2b3b9bebee3fe440a9428e997a5f523bb",
+    "sourceDigest": "fd90be2ba1db3312e692cfc7eb566c79d97219f5c49e4a2e37c7a6d4a967ad5a",
+    "fileDigests": {
+      ".github/workflows/native-subscriptions.yml": "628035e4bb25966607fd205b14e3db822023eea72ce0a0e2d21577be7274ddff",
+      "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+      "desktop/scripts/e2e/gettok-native-desktop.mts": "8dcfa8305984cdfcf1d0c37cb921e88e9af88cafafea6386434ed0a5afb4cb5a",
+      "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b"
+    },
+    "nativeArchiveSHA256": "bcd9ed64dcf793b66433d257726b5d07b1bc3f54f343cee477d167ea9efcff8b",
+    "rechecks": {
+      "workflowShellSyntax": "PASS 12 run steps; no workflow command executed",
+      "currentArchives": "PASS byte equality",
+      "R10-01": "CLOSED by bounded inner failure artifact/exit status and bounded outer setup/cleanup rejection; no raw rethrow",
+      "R10-02": "CLOSED by canonical owner sdk:pack, hard-failing cmp, retained source SHA"
+    },
+    "execution": "PENDING; Desktop commit placeholder must be replaced before publication",
+    "record": "qualification_r10_review.md",
+    "publicationRecheck": {
+      "date": "2026-12-06",
+      "getTokSourceRevision": "6363f0eb8e437664144755179fe7937f63c2c20c",
+      "desktopRevision": "cf068dc18f0cb61274694ed784f490db4e2ae0b0",
+      "workflowInput": "Working-tree follow-up pins the exact published Desktop revision; root owns its final commit.",
+      "sourceDigest": "8cfc7635948a23e285faeb9042862603e3a27e507867141487557632f4179cc5",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "3f32939078c13060d5421c5ccd473decd2b566539fd8b9d1ecbf602213a55ca3",
+        "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "8dcfa8305984cdfcf1d0c37cb921e88e9af88cafafea6386434ed0a5afb4cb5a",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b",
+        "desktop/test/scripts/gettokNativeFailure.test.mts": "85fc39ad3544c36b17ab6a179075dac28ea2e5856867d823a2661ad2d83adb4b"
+      },
+      "rechecks": {
+        "workflowShellSyntax": "PASS parsed workflow and bash -n for all 12 run steps; no workflow command executed.",
+        "privateFailureRegression": "PASS actual Node 26.12.1 child-process regression: 1 test, 0 failures, 0 skipped; malformed private fixture password and callback code/state were absent from output.",
+        "privateFailureLogSha256": "5604dcd9cd3df40f37ee8f249511e1dab46065ca4d1d0dfa9e5ae8444ca678f4",
+        "privateFailureSource": "The executed outer harness and regression file are byte-identical to the pinned Desktop revision.",
+        "R10-01": "CLOSED; bounded inner and outer failure handling, nonzero exit, cleanup retained.",
+        "R10-02": "CLOSED; owner sdk:pack plus hard archive equality and retained digest are present."
+      },
+      "execution": "PENDING actual full qualification workflow; the small failure regression does not run Electron, GNOME, payment collection or inference."
+    },
+    "postCIRecheck": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "aa91abc421fdc53381ff79f3fa492f721e959348",
+      "desktopRevision": "fe895d598a54a949b69f4fbf3e30b5fe95430b16",
+      "sourceDigest": "3b1d6d66a16c80221d1f974f923ce894a6dbc6ee8f064acb327a104fae7401d8",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "3ed015cd0bf213c4f38483bf25638bbd3c3d8658578e895beac73f7af5b77203",
+        "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+        "tools/golangci-lint.sh": "c72eefe719434055e319d5f9c504534d324ac2a0315906b86858712ac9e4519b",
+        ".golangci-version": "a4fbdbe577da6e9c2996db735432aade74f20aa837b0db115d6fba1af8db0ad0",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "8dcfa8305984cdfcf1d0c37cb921e88e9af88cafafea6386434ed0a5afb4cb5a",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b",
+        "desktop/test/scripts/gettokNativeFailure.test.mts": "85fc39ad3544c36b17ab6a179075dac28ea2e5856867d823a2661ad2d83adb4b"
+      },
+      "sourceChanges": "Adds native client/payment host production audits, the actual private-failure subprocess regression and joined integration/native_subscriptions/embed lint through the repository-version-checked wrapper. The root-owned workflow pins the new published Desktop revision.",
+      "rechecks": {
+        "workflowShellSyntax": "PASS parsed workflow and bash -n for all 13 run steps; no workflow command executed.",
+        "outerHarness": "All three reviewed Desktop outer-harness/regression files are byte-identical to cf068dc18f0cb61274694ed784f490db4e2ae0b0, whose private-failure regression previously passed. No new runtime execution is claimed.",
+        "R10-01": "CLOSED source boundary retained; bounded failures and actual regression are now required in the workflow.",
+        "R10-02": "CLOSED source boundary retained; canonical sdk:pack, hard archive equality and source digest remain required."
+      },
+      "execution": "PENDING actual full qualification workflow for this source delta. Existing normal CI success does not establish a GNOME/Desktop joined result."
+    },
+    "joinedBoundaryFollowup": {
+      "reviewer": "payments_n0; independent GetTok application fixture, Desktop harness and root workflow review",
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "4d0b8d9c8dacc2616577f6caf3edbf9cd5b58b0f",
+      "desktopRevision": "45223b945593f9bc0369c4be39f15a3c531eb958",
+      "sourceDigest": "094c77ed039f19be80d948f1222048cb1f57d4ed7d64a2ab3061d002ea9a065e",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "00553338ade51ff5bfc5dca33731711a9e8531bf2b53e60b2afec9e364f8493d",
+        "backend/internal/app/application_integration_test.go": "586d4b11bbcc27ecccfcb808fef0b2f7645b5591f27c0b02a2d40c3e20cff5f1",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "4cd73971770020cfcf5bef6a43935ad21551759cc42fc490ac30f3ea2d546f21",
+        "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+        "desktop/scripts/e2e/gateway-provider/mockUpstream.ts": "f5d41f66ce9b0585303fdddc9cb127163ec96bbccd4e2f29ceee33600dd9da1c",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "2f865b3e87b674354c8871b7c7f1b7812f4c6b8ceec823a7b9c82c6b3ab6f44d",
+        "desktop/scripts/e2e/gettok-native/exhaustionProof.mts": "14d56194beb85cd2eb58d7a987c8bcac238ad95d2bea861dd8910ee86886e692",
+        "desktop/scripts/e2e/gettok-native/runtimeProof.mts": "71d1df517f05675bb2a2994eaa1f6758729d8beb5bc39e43d84c2e84739283cf",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b",
+        "desktop/scripts/e2e/gettok-native/usageProof.mts": "10260545dc43361c50ac3cc05b4f157f81c7bfa0fbf3ab426fe5589c604ab92d"
+      },
+      "rechecks": {
+        "R10-03": "SOURCE CORRECTED: real additional native turn, fresh original interval10/10/0, exact current-message quota refusal, no upstream dispatch or ordinary fallback, retained teammate5 and original native SQL identity/cost10/wallet100. Actual joined execution remains pending.",
+        "R10-04": "SOURCE CORRECTED: fixed node/redis-server names and owner scripts from absolute runtime.Caller location; Node -- separator, script existence checks and removed command/directory environment overrides. Shared process helper and lint policy unchanged. Actual exact-tag lint and joined execution remain pending.",
+        "workflowShellSyntax": "PASS parsed final workflow and bash -n for all13 run steps; no workflow command executed.",
+        "sqlPreparation": {
+          "result": "PASS seven exact SELECT statements prepared against complete PostgreSQL18.1 migrations by the application owner; reviewer read the successful transcript. Schema/type/syntax only, no data assertions or joined runtime.",
+          "preparedSourceSHA256": "8266901416b9353e9e808e400676cc23e259bcc7c022fb4cbb13686dd8625d2b",
+          "orderedSQLSHA256": "0859a6aabe797cb0d0e9f572459191e0bd71bf2f1258ee3fa186ed2f6dc7046d",
+          "orderedSQLDigestAlgorithm": "SHA-256 of seven source SQL strings in order joined by LF + NUL + LF",
+          "transcriptSHA256": "2ea4608d848b4f2c9c64961f64a7239aaf67462fbde26fbb9f999a6404f24358",
+          "formattingProof": "Independently reversing only three composite-literal line splits in final source4cd739 exactly reconstructs prepared source826690; all seven SQL strings and semantics remain unchanged."
+        }
+      },
+      "precedingCIBoundaries": {
+        "workflowRun": 47607332348,
+        "job": 145948829327,
+        "passed": "Eight native SQL scenarios, four calendar subcases, source SDK/Go39.412s, actual installed archive38.337s, native-client generation/installed/archive comparison.",
+        "failed": "Later exact application-tag lint G702; joined application/Desktop execution did not start."
+      },
+      "execution": "PENDING actual next exact-tag and full joined qualification; source review and SQL PREPARE do not claim a browser/Electron/OpenCode journey.",
+      "actualApplicationGateRecheck": {
+        "getTokRevision": "31989247255a4c6fa0913011d5264f92d14393d5",
+        "workflowRun": 47609244913,
+        "job": 145954876474,
+        "observed": "Independent direct completed-log read: exact integration,native_subscriptions,embed lint0issues and application test binary compilation succeeded. Later canonical Desktop workspace TS7 failed two incomplete test cost literals; joined execution did not start.",
+        "nextDesktopRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+        "nextWorkflowSHA256": "22f847c210c97dd715ab3dc59aafba0326866e2eadfe3fe9f88f80088c010b84",
+        "unchangedReviewedSources": "All nine other files in the preceding10-file snapshot are byte-identical. Workflow change only updates the immutable Desktop pin.",
+        "testOnlyCorrection": {
+          "path": "desktop/src/features/token-usage/main/infrastructure/__tests__/JsonTokenUsageLedgerRepository.test.ts",
+          "sha256": "2f0f579fa8c258b9d24f7e254e55f1b4c404f588c6738cf80314fd176ba34cf2",
+          "independentReview": "Accepted complete existing gateway cost DTO values3 then5, with whole retained cost5 assertion; one event, restart, GetTok funding and rejected funding rewrite are retained. No production/harness/gate change.",
+          "focusedRecheck": "Owner17/17 repository tests passed; reviewer read the transcript. Owner focused TS7 passed. Local pnpm warned about dependency metadata, so this is not a clean installed-workspace or canonical full typecheck result.",
+          "testTranscriptSHA256": "01fd22495493cce1c612e41997ecb1acf9ade540d424c125b37818ee4c3af904"
+        },
+        "workflowSyntax": "PASS parsed final workflow and bash -n for all13 shell steps; no commands executed.",
+        "execution": "R10-04 observed lint/compile failure CLOSED. Direct compiled-fixture execution and R10-03 actual exhaustion remain PENDING next canonical/complete joined CI."
+      }
+    },
+    "checkoutTLSFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "10985e8ace8091ad271387782f84a3ab7f233697",
+      "desktopRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+      "observedWorkflowRun": 47610251882,
+      "observedJob": 145958040608,
+      "observed": "Payment source/installed recovery, native client, exact application lint/compile and canonical Desktop typecheck/build passed. Actual compiled fixture resolved owner scripts, started the normal application and reached browser purchase. It then timed out at signed-payment-confirmation; actual Desktop authorization/inference/exhaustion did not start.",
+      "sourceDigest": "cec11ea24b688743bee02324ded076d778095f29145babbac6fa8e43537a2848",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "6eebd7e184d0446bfd34006b214bd1b8e21615b2f0b525977338ec13c9cd8174",
+        "frontend/scripts/test-native-checkout-tls.mjs": "992bc387bff48ba4d3a9cdf97c2d256840b12c7d1ea2ca78f0d196633de3fb7a",
+        "integrations/payments-host/src/test/synthetic-host.ts": "1c377b17027cb183eb16d0f39c81246cd2f570c94388dd797ed4e670ff54f1fc"
+      },
+      "independentReview": {
+        "certificate": "payments_n0 authored one-line RSA2048/SHA256 test-certificate correction; gettok_n0 independently confirmed unchanged HTTPS/SAN/origin/signing behavior.",
+        "probe": "gettok_n0 authored the real Chromium two-origin popup/form probe; payments_n0 independently reviewed final source. Popup and exact POST-navigation response waits precede their clicks and are owned through Promise.all. RSA requires that awaited POST HTTP200 and exactly one server POST; Ed remains diagnostic-only and error output bounded.",
+        "workflow": "payments_n0 verified a separate step follows actual Chromium installation, receives its GITHUB_ENV browser path and propagates failure through pipefail/tee; existing artifact glob retains its bounded qualification log."
+      },
+      "sourceRechecks": {
+        "host": "PASS strict TypeScript7 source/tools pnpm build, exit0.",
+        "probe": "PASS independent Node syntax check; owner targeted ESLint/Prettier checks passed. No local browser executed.",
+        "workflow": "PASS parsed final YAML and bash -n for all14 run steps; no workflow command executed."
+      },
+      "runtimeStatus": "PENDING actual CI Chromium RSA popup/POST success and joined confirmation. Legacy Ed observation is diagnostic; its incompatibility is not required for future browser versions. Current timeout cause and full R10-03 exhaustion remain unclosed until observed execution.",
+      "closedBoundaries": {
+        "R10-04": "CLOSED: prior319 exact-tag lint/compile0issues plus observed109 direct compiled-fixture source-root resolution, actual owner script execution and normal Initialize/Run startup. This does not establish complete joined payment/Desktop/exhaustion success."
+      },
+      "actualCI": {
+        "getTokRevision": "1bf482404ca4b48373235eeca9bde819f853765b",
+        "workflowRun": 47612833078,
+        "job": 145966154970,
+        "browser": "Chromium 159.0.8154.6",
+        "tlsProbe": "PASS: Ed25519 produced zero POSTs with ERR_SSL_NO_SUITABLE_SIGNATURE_ALGORITHM and browser net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH; RSA2048 produced exactly one awaited POST HTTP200 without TLS/request errors.",
+        "normalCI": "All eight jobs in run47612833060 passed on this same GetTok revision.",
+        "joined": "Canonical Desktop cc9 typecheck/build and all preceding payment/client/application gates passed. Browser progressed through form submission and then failed native-fulfillment before actual Desktop started. Old prelude did not require an exact POST200; new prelude adds that witness.",
+        "artifactSHA256": "bfc398cab69d1e03bdd82d781dfd36844804a99955ee09453aa96b781861e558",
+        "result": "TLS compatibility finding CLOSED; native fulfillment and full exhaustion remain pending."
+      }
+    },
+    "embeddedCallbackFollowup": {
+      "date": "2026-12-06",
+      "sourceBaseRevision": "1bf482404ca4b48373235eeca9bde819f853765b",
+      "author": "payments_n0 (routing), gettok_n0 (browser POST witness)",
+      "independentReviewer": "root (routing), payments_n0 (browser POST witness)",
+      "finding": "Both SPA middleware modes intercepted the exact private payment evidence POST before the authenticated NativePaymentsHandler, preventing native fulfillment.",
+      "correction": "Exact callback route joins existing bypass predicate; no broad internal-path bypass. Both middleware regressions preserve raw bytes; assembly regression uses actual handler authentication, digest/key and exact receipt. Browser requires original checkout navigation POST200.",
+      "fileDigests": {
+        "backend/internal/web/embed_on.go": "cc22856b6a4e9ed98b8b6c0a16d909ff2845531fd677bdcd35563218da627586",
+        "backend/internal/web/embed_on_test.go": "1c2821d4e3b2f4340a0288d2a414d55400fce2342c2db56e4fe72702999cec93",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "dfcafaabd76826580d2a081575817b937f8137a9a03fae2b01acbc79a0f4105a",
+        "frontend/scripts/test-native-purchase.mjs": "46ba5fd16252d1aaa16836749ef3efa7620ce59128da404406d756eeb9da8e2f"
+      },
+      "sourceDigest": "cab3abfa40969cdc4e5aafeb344672d0d0eccb8b47bc462268726bef9707e2e0",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "probe": "Actual unchanged synthetic host + public SDK + PostgreSQL probe passed checkout200, flags[] completion, exact provider interval and original callback ACK. No native grant or joined qualification claim.",
+      "execution": "PENDING actual embedded frontend regression and full joined CI; source/standalone probe are narrower evidence.",
+      "record": "payments_r8_review.md",
+      "actualCI": {
+        "getTokRevision": "4274c31c0c3e8fed2b0d4b9b409594465577916e",
+        "desktopRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+        "workflowRun": 47615483163,
+        "job": 145974534713,
+        "artifactSHA256": "72e5de44a9b18a5b2a03a67241174a3b8f25683d0bccda5f338365153fe6fec0",
+        "observed": "Actual browser checkout POST200 and Active, SQL paid grant and original payment identity passed; Desktop harness exited1 before secure-storage evidence. Complete inference/exhaustion and final financial witness remain unqualified.",
+        "separateRegression": "Both embedded modes reached the actual authenticated handler; the test incorrectly compared JSON-omitted internal receipt fields. Correction requires the exact public messageId/bodyDigest object while retaining all authorization/raw-body/identity assertions.",
+        "normalCI": "All eight jobs passed in run47615483174.",
+        "forkInventory": "Run47615483218 failed because the two newly shared web files were absent from the inventory; exactly those entries are added."
+      }
+    },
+    "desktopEvidenceFollowup": {
+      "date": "2026-12-06",
+      "sourceBaseRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+      "author": "root",
+      "independentReviewer": "gettok_n0",
+      "sourceDigest": "f5c18b6384edd6b6df60b9b85311b6baa9cba4096b498632d552fbe33a57ed19",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        "scripts/e2e/gateway-provider/mockUpstream.ts": "f5532183a647c8619106eac93e28558c8ac9fbe94a4645dbe89c4578aed8ff66",
+        "scripts/e2e/gettok-native-desktop.mts": "2e6d86d5fbc49bf6cf63933077ff3dc0d157a2faccb3a88ac0644ed65a72ad4f",
+        "scripts/e2e/gettok-native/support.mts": "b836957d26a666d817f8508d60fa60964cf8f2e7d82ab866e87bd381446b8af5",
+        "scripts/e2e/gettok-native/usageProof.mts": "30864e202c0ab3bd6a374cf4aff4ed994de351cede17c06e6f333f75062e263e",
+        "scripts/tsconfig/tsconfig.desktop-e2e.json": "ef3aaa901b33cfa5661c343143394e57e135b2073c79362c7c4f26ae85e24890",
+        "test/scripts/gettokNativeEvidence.test.mts": "4083a46e7eebba28b16614c3b6216a37f09cfe77ff0a5ca05f8fe5b5664c8151"
+      },
+      "commentIds": [
+        4814983223,
+        4814983226,
+        4814983229,
+        4814986028,
+        4814986030,
+        4814986032,
+        4814986034
+      ],
+      "rechecks": "PASS5 Node tests0skip, actual HTTP tool/cancel cases, surviving owned descendant shutdown, bounded stalled read and secret-free failure; focused genuine TS7 and fast ESLint PASS. Local dependency metadata warning retained; not clean installation.",
+      "execution": "Full actual Desktop/browser/payment/exhaustion still PENDING on the eventual published corrected source.",
+      "record": "qualification_r10_review.md"
+    },
+    "desktopReviewPublication": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "4274c31c0c3e8fed2b0d4b9b409594465577916e",
+      "desktopRevision": "a09180a52f0528c903958dda26a59c0884558879",
+      "sourceDigest": "0e68db93ffc7ce61bf3f83dd0acf67c974d89a0cc42f0c0e88204a856e489172",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "2f5df59238745ea4d523a58f0a7a7233cfd898ead42e11d39b1421655dcc0ff7",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "70069b8ed2502fe27ac17d1851613bcc92b40019fffb97b7d36af80cdd7854b9",
+        "desktop/docs/validation/gettok-native-r3-r9.md": "97823e91640122d190da4fab674536ceecd3d118e0bf49023ad0c92a7b26f48d",
+        "desktop/scripts/e2e/gateway-provider/mockUpstream.ts": "f5532183a647c8619106eac93e28558c8ac9fbe94a4645dbe89c4578aed8ff66",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "4645ec02711ac318e6661b139b27f22b4a0220a13adefa993a5e52cd37571c68",
+        "desktop/scripts/e2e/gettok-native/browserFlow.mts": "f5ded79f494504c7f089fc354de988d194b5f08437c05c7bb236ba18194b5eb3",
+        "desktop/scripts/e2e/gettok-native/runtimeProof.mts": "2840e98cca1765429d23e2eee838161cc682feebab63832c9602e4ee357da7ba",
+        "desktop/scripts/e2e/gettok-native/support.mts": "2c518d23bc621f558004a90332792f521a6ea25c25cae3f4e567b06118066310",
+        "desktop/scripts/e2e/gettok-native/usageProof.mts": "30864e202c0ab3bd6a374cf4aff4ed994de351cede17c06e6f333f75062e263e",
+        "desktop/scripts/tsconfig/tsconfig.desktop-e2e.json": "ef3aaa901b33cfa5661c343143394e57e135b2073c79362c7c4f26ae85e24890",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "088e51f212f051fa1dc9ba569fd3b02568cf377b99834bbe6d30d5afb9ecd6c4",
+        "gettok/fork-boundary.json": "37f1daae2f0a7a4ff1a36607affe865d2765c396e809bcdcd086f099c50e06b5"
+      },
+      "review": "Root self-review plus independent authentication/payment/UI owner reviews. Original and non-inline confirmed findings are corrected and nearest regressions passed; source reviews are not formal GitHub approvals.",
+      "scopedRechecks": {
+        "nodeEvidence": "PASS9,0skips on frozen final source",
+        "mountedUI": "PASS165,0skips",
+        "auth": "PASS31,0skips",
+        "usage": "PASS24,0skips",
+        "ordinaryLead": "PASS37,0skips",
+        "types": "PASS genuine strict projections for final evidence and ten main/Usage files; earlier focused auth/UI projections also passed",
+        "format": "PASS117 PR-changed src paths plus changed scripts/docs",
+        "fastLint": "PASS58 paths,0errors,37warnings",
+        "guards": "PASS unchanged runtime-artifact, source-size and provisioning architecture",
+        "limitations": "Retained local dependencies warn about metadata; broad full workspace attempt exit137. Final clean full CI required."
+      },
+      "execution": "PENDING final published GetTok repository gates and the complete actual joined workflow on this pinned Desktop. Startup diagnostic correction does not claim the startup cause is fixed.",
+      "record": "qualification_r10_review.md"
+    },
+    "finalPlanWitnesses": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "328b1e65fbfbe7a696e759810a2b16621f191b8c",
+      "desktopSourceBaseRevision": "a09180a52f0528c903958dda26a59c0884558879",
+      "desktopRevision": "c53245f26eca293099b17e4a7270c327b8cca5ca",
+      "sourceFreeze": "Reviewed source frozen after canonical formatting, focused regressions, strict owner/evidence type projections and final common Desktop checks. Desktop publication verified against the staged tree; actual final-pair CI remains pending.",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "794748a291b1c29b9888a3d4783c84bcc66f2edd06824e397fb700f9047a7d69",
+        "backend/internal/app/native_client_integration_test.go": "ba17b8813729cf35b21a382c5b1cf29d791af6e70a96fad9ffefedcf31bc6d69",
+        "backend/internal/app/native_client_resources_integration_test.go": "2b9ca5c33afde8e2f1f8bb28e58b5e2bd0fb5417607c87d029b34909f11a10bc",
+        "backend/internal/app/native_client_scenario_integration_test.go": "9fcdb0395746459917ab2c7a9f572f587d60f5885568ebb825674f5f0f872817",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "0d01f220ec2dc0587de8f0bb67879e659ab937d4f89793e18945203df8a442e7",
+        "backend/internal/app/native_usage_recovery_integration_test.go": "5ba538ec6d1982187cf5be22aea84b550e1a1f8ed0545d70e36e7be09df1e359",
+        "backend/internal/identity/postgres/native_client_integration_test.go": "671a9727741e4946de370148c5e6b966f1d13910076e2d39b458774140f7d688",
+        "backend/tests/integration/migrations/gettok_upstream_scenario_integration_test.go": "afae4ce7b4e195b74c47a88c08f76bf04a12b7bc9c7c53cf537b43c087a2bad0",
+        "gettok/fork-boundary.json": "aa57136395df5b7a62e48fdb697224f25365d118c531b8831a44849ea16d53d7",
+        "desktop/scripts/e2e/gettok-native-client-go.mts": "d36b967030ad7c7a8d8a2ec8c8b1f75fa4845a9511b640e2c6b8e6ad7a9245ba",
+        "desktop/scripts/e2e/gettok-native/browserFlow.mts": "d894075e7318f96bff77daa52c6acca2420556823107ce1a69143217a7cc132c",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6574026609a5e4d4ca297fb2a6ac606c5f110a254a41cda857a94960ed34cb2c",
+        "desktop/scripts/tsconfig/tsconfig.desktop-e2e.json": "1c6c7e7403afe73cdc17a58ed9fe5b2d301a5a65d50b52c795ca50e690d8deb0",
+        "desktop/src/features/gateway-provider/__tests__/native/GetTokConnectionController.test.ts": "0b64feb3cb2f56f8343589b73f22c07d33fe53cf63d2b85c1160afeaae760c8c",
+        "desktop/src/features/gateway-provider/__tests__/native/JsonGetTokConnectionStore.test.ts": "8406b4a2a6c64785121b45445e0a3a222840f2cddaed72d4115700a71d73887e",
+        "desktop/src/features/gateway-provider/main/application/GetTokConnectionController.ts": "dbdd7c984c5681da27208b9f6504e34145d1ee12c0a314ec687440a77bffe5ba",
+        "desktop/src/features/gateway-provider/main/infrastructure/JsonGetTokConnectionStore.ts": "0db81ad0baccc1bff06bc8d9e2a08b49839c250af91248469aab0ae9014d7ada",
+        "desktop/src/features/gateway-provider/renderer/hooks/GatewayBindingDraft.ts": "ce012358a8f5787d88e73143afaf481ea0b771fc7f0c6d6a2fac57151772809a",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/GatewayBindingDraft.test.ts": "a4acc363da802e852ec836b11928233056d1dff0387c5b6622c0878bcfcbe38a",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/useGetTokModelPicker.test.tsx": "e963e700d548cb9083dd66675321d1b0885fcaa022a7f058bea9fc32797f03b5",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGatewayMemberBindings.ts": "dc130710c278f5722b89d92f3a32cfc348971ab6dc90f65093775e78eb79a2c9",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGetTokModelPicker.ts": "af906e8481c26a92a7b4438df008c33c6c133659946f2eb36967c86a81adb66d",
+        "desktop/src/features/gateway-provider/renderer/index.ts": "882bc7dc6c944143cbd86c077cf91904d9f034c9707948164d6a0d18afabc383",
+        "desktop/src/features/gateway-provider/renderer/ui/GetTokModelPicker.tsx": "87ab8efe71559611046e01a00b1a4a472edfa45cc2b22996f26519622563b5e7",
+        "desktop/src/features/token-usage/contracts/dto.ts": "4499d67920bd6e795aff72832a6c395f6110c16d4c403715befe8a889781e490",
+        "desktop/src/features/token-usage/main/infrastructure/GatewayUsageImporter.ts": "51518d10292edd261f8e48c1a17ceac8c6fdd9ca10875d73717601c5542e0642",
+        "desktop/src/features/token-usage/main/infrastructure/JsonTokenUsageLedgerRepository.ts": "1346b8cd6c75e42744bd0ec0058314a642effe73d5246398285006175c716d1a",
+        "desktop/src/features/token-usage/main/infrastructure/__tests__/GatewayUsageImporter.test.ts": "f0a881ef4d4955c1ac46c9140d15e879b52f668bec0ec276730864662cfdbcfb",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.test.ts": "6c5c783bd2c42dfd4953b59e43e43542f37b9f6296f55048b9c4284fbd5cd81f",
+        "desktop/src/main/services/team/provisioning/TeamProvisioningMemberGatewayRuntime.ts": "9bc1d24962b8fad30f3bf879b086eb35ce4aafa2358cdb576308c419a1fcfc2b",
+        "desktop/src/main/services/team/provisioning/TeamProvisioningMemberSpecs.ts": "30f4a90b904e942d291f99be20b32cc99b787f388042925ea5c111cf72293359",
+        "desktop/src/main/services/team/provisioning/__tests__/TeamProvisioningMemberGatewayRuntime.test.ts": "223a3744ff44560a3c92a90b3d1c2981c15c4c07f57dd64d848b0b2930e222a7",
+        "desktop/src/main/services/team/provisioning/__tests__/TeamProvisioningOpenCodeRuntimeAdapterPreparation.test.ts": "e32b40a1a5520e42602b63b18ce516576c14eb09e316adde893ab0aab22c31fc",
+        "desktop/src/renderer/components/team/dialogs/TeamModelSelector.tsx": "5e325401f150d1eff0900d56d8e74c9f8e7e1319bb422de5b4e188d1850ae4c8",
+        "desktop/src/renderer/components/team/members/MemberDraftRow.test.tsx": "dff5cea5f048aa6a304a0d0cc12438ee6dcbd4d4bbc6e775ccd956536d296524",
+        "desktop/src/renderer/components/team/members/MemberDraftRow.tsx": "270aa03fe8d35654bf2f88a38e92eb07d53001c121017c0406cb4493eb7b937c",
+        "desktop/test/renderer/components/team/TeamModelSelectorDisabledState.test.ts": "e7deda599751eb491af680a8ba3b8e9872caf5666d7a5a2a20752e7002bfbaec",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "6e20cc19b6bdb08f9a6a43ffafcfa514cf2f4c0beadcc681ebe90090f8f39918"
+      },
+      "sourceDigest": "7dea2895bbea1f5dc53da970aa8eb9755abf6d2d0826eb3e7237f4b06f003580",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "nativeRun": 47619421754,
+        "nativeJob": 145986896134,
+        "result": "FAILURE package-manager startup before Desktop runtime/CDP/keychain. Payment/source+installed SDK/native-client/browser TLS/app lint+compile/both embedded cases/clean Desktop install/full TS7/build passed. Browser purchase POST200/Active, native paid grant and original identity captured; inference/exhaustion/final financial assertions did not run.",
+        "artifactSHA256": "ab6a78da602121772aa4f1981edce26b43de9303825ef193df57f9e23e4a377f",
+        "normalRun": 47619421744,
+        "normalResult": "All eight normal CI jobs plus fork/security/protocol/identity passed on328b; not proof for next head."
+      },
+      "startup": {
+        "review": "payments_n0 authored; root and desktop_n0 independently accepted both inherited CI/PNPM_HOME hops and present/absent/private-profile regressions.",
+        "pristinePnpm": "11.22.0 offline local dependency: both inherited PASS unchanged; neither FAIL ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY; CI alone PASS unchanged; PNPM_HOME alone PASS with implicit reinstall.",
+        "limit": "Matching reproduction and pinned source explanation, not recovered raw CI child output. Actual corrected startup pending. No defaults, verification bypass, profile sharing or fake keychain."
+      },
+      "witnesses": {
+        "A12": {
+          "test": "TestNativeAuthorityRejectsForeignScopes",
+          "execution": "PASS six real PostgreSQL subcases in1.233s; exact source recovered and actual observed transcript reconstructed with identical original hash. Raw shell exit not retained.",
+          "testedSourceSHA256": "671a9727741e4946de370148c5e6b966f1d13910076e2d39b458774140f7d688",
+          "observedLogSHA256": "ec8ee3f597fc744dac0518b8c748b7d2bfa843d0a9ffb52a5199f6adcba7c1ac",
+          "independentReview": "root, desktop_n0, payments_n0"
+        },
+        "A18": {
+          "test": "TestNativeInstalledClientGoBoundary",
+          "execution": "PENDING actual native CI; genuine strict TS7 entry PASS. Installed public package/actual registered HTTP+PostgreSQL covers exact large decimal identity, absence, typed401, preabort and committed lost refresh/no retry. Browser auth and normal startup belong to complete journey.",
+          "independentReview": "desktop_n0 and gettok_n0 accepted root-authored TS/Go against actual public package exports, registered route contracts and SQL assertions."
+        },
+        "Q14_P14_D15": {
+          "file": "backend/internal/app/native_client_resources_integration_test.go",
+          "execution": "PENDING normal integration CI. Fixed server deadline, same key/secret/revocation authority successor, prior usage10/wallet100, no early activation, stale selection/authority refusal. Late original publication is harmless idempotent success.",
+          "independentReview": "root, desktop_n0, payments_n0"
+        },
+        "completionRecovery": {
+          "test": "TestNativeUsageRecoveryStartsFromRetainedCompletion",
+          "execution": "PENDING normal integration CI. Registered worker manager restart with real retained completion, forced apply failure, one financial effect, raw Usage and both rollup repair; not OS process restart.",
+          "independentReview": "root and gettok_n0 accepted desktop_n0 source"
+        },
+        "revocationRecovery": {
+          "test": "TestNativeClientRetirementResumesAfterLifecycleRestart",
+          "execution": "PENDING normal integration CI. Committed withdrawal survives physical key cleanup failure; fresh registered composition completes exact tombstone, preserving history/unrelated keys; not OS process restart.",
+          "independentReview": "root and gettok_n0 accepted desktop_n0 source"
+        },
+        "legacyUpgrade": {
+          "test": "TestGetTokNativePopulatedLegacyUpgrade",
+          "execution": "PENDING Docker-backed normal integration CI. Real pre-324 history and unchanged324/325 preserve all committed legacy rows/old ledgers/full new ledger timestamps/defaults/ten empty native custody tables; ordinary rolling mutation rolled back.",
+          "independentReview": "Reconstructed source root+desktop accepted at afae4ce7b4e195b74c47a88c08f76bf04a12b7bc9c7c53cf537b43c087a2bad0; payments and gettok independently accepted the complete migration-ledger replay assertion."
+        }
+      },
+      "desktopReview": {
+        "commentIds": [
+          4815602231,
+          4815602233,
+          4815602234,
+          4815602236,
+          4815602239,
+          4815602242,
+          4815602243,
+          4815602247,
+          4815602250,
+          4815602253,
+          4815602260,
+          4815602262
+        ],
+        "extraFindings": "Root found deferred removal after markSaved; payments found canceled unknown worker overwriting successor authorization. Both baselines failed and existing owners corrected.",
+        "focused": "Auth/store/composition38PASS, lead/Usage/JSON73PASS, UI and draft ownership168PASS, Node evidence13PASS; all zero skips. After the public-entrypoint correction all32 affected UI cases passed again, with136 unchanged cases retaining the preceding result. Final strict TS7 UI, combined14owner/test roots and complete evidence graph passed. Final fast ESLint28paths: zero errors,14warnings; runtime-artifact and provisioning guards passed. Existing source-size caps unchanged and passed.",
+        "limitation": "Retained dependency graph, not clean-install/full repository proof. No branch protection or production financial rule weakened."
+      },
+      "execution": "PENDING final exact-pair complete joined run and mandatory final-head repository gates; earlier/queued/running/skipped results are not PASS.",
+      "record": "qualification_r10_review.md",
+      "canonicalGetTokChecks": {
+        "command": "make GOTOOLCHAIN=local fmt fmt-check check-docs",
+        "exit": 0,
+        "seconds": 172.127,
+        "result": "PASS unchanged7Go formatting, full frontend/plugin formatting and documentation checks; no application test or build claim. Pinned pnpm verified/installed unchanged package graphs before formatting.",
+        "logSHA256": "6a321b035ad1e08ba6ed10e6ae4f9ce3a12603be4e04e4af1671b2f5d3deea59"
+      },
+      "canonicalDesktopChecks": {
+        "fastLint": {
+          "paths": 28,
+          "errors": 0,
+          "warnings": 14,
+          "exit": 0,
+          "seconds": 20.468,
+          "logSHA256": "fd5b0ebdf95012077cdc0200ab4ae8241ef14a520633eecb3f1fb2d166d4b5a7"
+        },
+        "runtimeArtifactGuard": "PASS exit0",
+        "provisioningArchitectureGuard": "PASS exit0",
+        "mainAuthUsageStrictTypes": {
+          "exit": 0,
+          "seconds": 8.039,
+          "logSHA256": "d684aadf7cc18ecc0092139d60cc8dde7043f28dab178aa0b69edc8c63e236be"
+        },
+        "finalUIStrictTypes": "PASS exit0 without diagnostics after public-entrypoint correction",
+        "completeEvidenceStrictTypes": "PASS exit0 without diagnostics",
+        "scope": "Focused retained-dependency preflight; unchanged final-head full qualification and real joined execution remain required."
+      }
+    },
+    "draftLaunchFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "e0873f12a82ae1cf35e5595968cc28be9d4e3e93",
+      "desktopSourceBaseRevision": "c53245f26eca293099b17e4a7270c327b8cca5ca",
+      "desktopRevision": "446d58154653b961eb4035f5f7d6de842b48ed18",
+      "fileDigests": {
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "fadbd6d7e7f289f933508e1fca1da50fc4665a8761c6b37f500eff6333affbb8",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "aac9c11297676208623421fd843d83eea58d437a89d278743560a2237623d252",
+        "desktop/src/features/gateway-provider/contracts/index.ts": "7051ea634a63f94f4f46c79a954cb7a83a814c87185402936d42b7e83ffe7b85",
+        "desktop/src/features/gateway-provider/main/application/GatewayProviderService.ts": "bd5e928efe0957c6c1352a5efe576e1905d64559077f8ddb63336b4d4d2682e7",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.test.ts": "f1f5d71be3d61c116f82fc44b5f37ab36ad7f4e05517bbfdb284a0079ff45ab6",
+        "desktop/src/renderer/components/team/dialogs/memberModelScope.test.ts": "ad773899f1844faf45eb22446782d7c3c56bb33693c05ddd19714b4e20eaf55f",
+        "desktop/src/renderer/components/team/dialogs/memberModelScope.ts": "571e023d460657d229809c6b5a54d8244162c249b3aebd789bd6b3b916d9228c",
+        "desktop/src/renderer/components/team/dialogs/useDialogMemberModelScope.ts": "321b0e6230de043992e9eaf937a050403f2f9c5eaf6fa221732368b72e9ce77c",
+        "gettok/.github/workflows/native-subscriptions.yml": "d0c19b181f1471f878d81ab9d83824372335571b85e9dbb3a869027a75ea995f",
+        "gettok/backend/internal/app/native_client_scenario_integration_test.go": "9d238143dac8578e35ca4787d001a79fa1c3230563a222f9aad4015769a9a877"
+      },
+      "sourceDigest": "c48251b6898e42ef62c801a1327084bab2a2d7c5a8cb6b1f984ae5ad90c00af1",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "normalRun": 47628464913,
+        "testedMergeRevision": "93343dba295ca73d767382af6ed64f2b879c605f",
+        "testedSourceTree": "a549c44eba32f88eb2d2b2f7bb0d660b9ef386f3",
+        "normalResult": "PASS all8 jobs. Unfiltered uncached integration packages app490.043s, identity/postgres258.688s, migrations73.402s. Exact ordinary non-skipping A12/Q14/completion-recovery/retirement-recovery/populated-upgrade source establishes inclusion; no fabricated verbose case receipt.",
+        "integrationLogSHA256": "3c7b641690eabcb46e365ca49f719efdf0ae936f11312f7a9735dee61f7a5c3f",
+        "auxiliaryResult": "PASS fork47628464956/security47628464853/protocol47628464798/identity47628464797.",
+        "nativeRun": 47628464806,
+        "nativeJob": 146015242283,
+        "nativeResult": "FAIL parent joined case111.62s at first config-only draft launch. All preceding23steps passed, including actual source/installed payment SDK recovery, client archive comparison, embedded routes, clean Desktop install/full TS7/build. A18 passed10.54s through preceding default Docker selection.",
+        "artifactId": 15979406408,
+        "artifactSHA256": "76e8c97b05b089ecc5bcddf43d32a854ebd0078641b116b14fab8d0455c3a79d",
+        "joinedObserved": "Actual Desktop ready/main/preload/runtime/CDP; gnome_libsecret custody; browserPKCE/sharedstatus; active native paid grant limit10/used0; distinct lead/member recipients; mixed-provider picker and same-runtime detach completed.",
+        "joinedMissing": "Runtime provisioning, inference, Usage progression/tools/cancellation/process restart/exhaustion/final SQL not reached. No joined pass."
+      },
+      "changes": {
+        "savedLeadRoute": {
+          "finding": 4815903696,
+          "fix": "Existing main binding owner projects canonical managed model route; existing OpenCode scope accepts current raw model or exact route, preserving wrong source/model/runtime refusal. No new owner or IPC.",
+          "review": "desktop_n0 author; root and payments_n0 independent acceptance of final six hashes.",
+          "tests": {
+            "files": 3,
+            "passed": 26,
+            "failed": 0,
+            "skipped": 0,
+            "exit": 0,
+            "logSha256": "55f0912340186cff1ce460e43aee88abb5956ba71c2d5388ee46c72cca24a57c"
+          }
+        },
+        "firstDraftLaunch": {
+          "fix": "Read actual saved request and require empty prompt; first ordinary launch materializes config-only draft through existing owner. Both later launches retain bootstrapOnly. Fixed request/accepted receipts and phase labels preserve privacy/readiness assertions.",
+          "review": "root author; gettok_n0 and payments_n0 independently accepted both final hashes against IPC/draft/HTTP contracts.",
+          "existingHttpCasesPassed": 53,
+          "skipped": 0,
+          "checks": [
+            {
+              "name": "format-write",
+              "exit": 0,
+              "seconds": 1.9,
+              "logSHA256": "4d29208241e1d8cafbee31c0eb57548ce8c79007ca10264b560dcacdee8e3d54"
+            },
+            {
+              "name": "format-check",
+              "exit": 0,
+              "seconds": 1.071,
+              "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+            },
+            {
+              "name": "http-contracts",
+              "exit": 0,
+              "seconds": 5.367,
+              "logSHA256": "fce00c753aa498a651c30b45e333e06e2ed38d55d6d95e76f64cd726c1157b32"
+            },
+            {
+              "name": "ts7",
+              "exit": 0,
+              "seconds": 0.651,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "fastlint",
+              "exit": 0,
+              "seconds": 2.852,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "diff-check",
+              "exit": 0,
+              "seconds": 0.014,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ]
+        },
+        "installedClientDatabaseSelection": {
+          "fix": "Require explicit synthetic enablement and authorized loopback *_test DSN before selecting existing postgrescontainer owner. Existing strict URL validation, random migrated clone and owned cleanup remain unchanged.",
+          "review": "payments_n0 author; root and gettok_n0 independent acceptance.",
+          "execution": "PENDING actual new DSN path in next native CI. Original Docker-backed A18 PASS is historical only."
+        }
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 122.168,
+        "logSHA256": "bc0cc7758c0a569569943370424467943d4e4bd3a4b2ab43141f516c6f860895",
+        "A18SourceSHA256": "9d238143dac8578e35ca4787d001a79fa1c3230563a222f9aad4015769a9a877"
+      },
+      "desktopChecks": "Route26PASS and HTTP53PASS zero skips; final genuine strict TS7 projections, scoped format and fast ESLint pass. Source-size guard passed for route delta. Retained dependencies are preflight, not final clean qualification.",
+      "newReview": {
+        "reviewId": 6209581250,
+        "commentIds": [
+          4815955525,
+          4815955529,
+          4815955533,
+          4815955538,
+          4815955540,
+          4815955548,
+          4815955552,
+          4815955558
+        ],
+        "status": "Independent validation and correction in progress; this publication does not claim closure."
+      },
+      "execution": "PENDING complete joined run and mandatory final-head repository gates on new published pair. Desktop Full qualification/selected packaged still queued at latest read, not PASS.",
+      "record": "qualification_r10_review.md"
+    },
+    "custodyAndPrimaryReadinessFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "6f57d042fd1e27be5b6e6e83edcf452c9269da1b",
+      "desktopSourceBaseRevision": "446d58154653b961eb4035f5f7d6de842b48ed18",
+      "desktopRevision": "f0ad704356cd01d8c1e7e1cda96f87e8e440ddfc",
+      "fileDigests": {
+        "desktop/docs/validation/gettok-native-r3-r9.md": "188274d869be7a44dac27e1287d0c41adc6fe34e5f25492f5dae445d3e56399d",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "9d99f93df6e7a6bfdd71809e7bd08ce92f340aad6f78b7d6d398bc30d6fab7f3",
+        "desktop/src/features/gateway-provider/__tests__/GatewayDraftRecovery.test.ts": "90a435e464582ced118370c5857dce4c459247fc92acf2048babd6048117c082",
+        "desktop/src/features/gateway-provider/__tests__/native/GetTokConnectionController.test.ts": "30d419dcfb039171024642e1ea62835cd784edd55da448ef39e5b4b9761a83c8",
+        "desktop/src/features/gateway-provider/__tests__/native/JsonGetTokConnectionStore.test.ts": "533365c851d3d8631239b5729db812fa14b2203b88fb234b87ff766aed74f549",
+        "desktop/src/features/gateway-provider/main/application/GetTokConnectionController.ts": "a27b449f5dfb0e3dea41bf447bc5060cce6a8be13b7b6909db5735dd148e4136",
+        "desktop/src/features/gateway-provider/main/infrastructure/JsonGetTokConnectionStore.ts": "b89c2a1a595ce84c0aa015392902ac24bce7d7a79c6277cdc32ec84bbdaaa813",
+        "desktop/src/features/gateway-provider/renderer/hooks/GatewayBindingDraft.ts": "b2cd3fd4fa25422f55c4512489c83e379402c62cdc958ba87e67811536550d08",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/GatewayBindingDraft.test.ts": "61eaaebfe478f57183edb4e6425ae4234651a1105619cca1f4fc2b6f92c6b615",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/useGatewayMemberBindings.lifecycle.test.tsx": "b7a46fdf17d12c5dd66c954475125581788c55c1e5ab587fa320ee624a0e5c58",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/useGetTokModelPicker.test.tsx": "68cfafc1abce923190dec3eadf77dbf57995211f4dcb6f56f9963c0870f29743",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGatewayMemberBindings.ts": "8e6b26f84a8189cbe1987f1208d4d3af813ab8a7961bfe624b3377b07b1e5923",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGetTokModelPicker.ts": "c340cdc773178f73ff9634616625145e9ea808b7be9aa3cd25c530b832a65119",
+        "desktop/src/features/token-usage/contracts/dto.ts": "710ed8caf2bede50f437e81611582269bf96b83b54886e3a6a1d071819086e7b",
+        "desktop/src/features/token-usage/main/infrastructure/GatewayUsageImporter.ts": "40188011255724304f1da1522e2d19c9080e6434b801c4a9e0c574e28bee60c9",
+        "desktop/src/features/token-usage/main/infrastructure/JsonTokenUsageLedgerRepository.ts": "7ae614344b5d04ea6217996a5637e81837ed75bf2ce1877addc3e16c3e5c140e",
+        "desktop/src/features/token-usage/main/infrastructure/__tests__/GatewayUsageImporter.test.ts": "67ff5219447c6d49966579c717f3c1ba0a593ed196d6669b8b4426e286dd17d0",
+        "desktop/src/main/services/gateway/GatewayDraftRoster.ts": "737b80b32a4c4e888c15d26c66e6a4b8de527f7db305ce065e67a78ac0b9e89e",
+        "gettok/.github/workflows/native-subscriptions.yml": "2664b408e17ab3d5edb30cb091951345fb655badcd82dad959e6648637852665"
+      },
+      "sourceDigest": "3853aab09fb50fd14c0d6fa6f7d58a5204223787c4929e8c987ba552617e40fd",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "normalRun": 47631235225,
+        "integrationJob": 146024015812,
+        "testedMergeRevision": "fcdf0315cbad97b7469abf90e8dd6e09d592f2b5",
+        "testedSourceTree": "755bedd94c0a3a95691f3c156584e24ec38842c6",
+        "normalResult": "PASS all eight jobs. Unfiltered uncached integration: internal/app503.773s, internal/identity/postgres263.423s, tests/integration/migrations74.319s. Ordinary non-skipping A12/Q14/completion recovery/retirement recovery/populated legacy upgrade included by actual package execution and exact source; no invented verbose per-case timings.",
+        "integrationLogSHA256": "f80f7b0812e7a067ab4aa08e81f1dd94cd032eada2af64e869f5ad233821185b",
+        "auxiliaryResult": "PASS fork47631235223/Security47631235177/Protocol47631235194/Identity47631235246.",
+        "nativeRun": 47631235197,
+        "nativeJob": 146024015514,
+        "nativeResult": "FAIL parent TestNativeSubscriptionDesktopJourney363.98s at primary OpenCode readiness. All preceding23steps PASS including actual source/installed payment SDK recovery, client archive equality, embedded routes, clean frozen Desktop install/full unchanged TS7/build. A18 new authorized launcher DSN path PASS1.39s.",
+        "artifactId": 15980592318,
+        "artifactSHA256": "cefa84b2fea70712a47dfa9d1b56282d55e955828f6016164d49e93033f6299c",
+        "artifactEntriesVerified": 20,
+        "runtimeProgressSHA256": "b94aad02f642acdf5103403e32e6ed5f853fe721c078e648e6e8a6c48b1f9c5b",
+        "joinedObserved": "Ready actual Desktop/CDP; genuine gnome_libsecret; browser PKCE/shared status; active native paid grant; distinct lead/member bindings; mixed-provider/same-runtime ordinary detach; first saved-draft ordinary launch accepted. Secondary bootstrap proofs completed but primary readiness rejected non-provider-qualified selectedModel.",
+        "joinedMissing": "No qualified primary or paid user turn, tools, cancellation, cumulative Usage, Desktop restart, exhaustion or final financial SQL. No joined pass."
+      },
+      "review": {
+        "reviewId": 6209581250,
+        "inlineComments": 8,
+        "distinctClaims": 9,
+        "authentication": {
+          "comments": [
+            4815955525,
+            4815955529,
+            4815955533
+          ],
+          "fix": "Queued withdrawal rereads current receipt; exact dispatched-grant fence preserves uncertainty without selecting a revoking grant. Post-custody cleanup cannot republish a predecessor sign-in view; recovery rechecks after reads. Durable cancellation failure leaves recoverable non-authorizing state. Fresh store confirmation syncs rather than rewriting a stale snapshot; missing installation uses exclusive atomic create/readback, not general cross-process mutation serialization.",
+          "baseline": "Six clean assertion failures against unchanged production source; earlier diagnostic teardown errors retained separately.",
+          "tests": {
+            "files": 3,
+            "passed": 44,
+            "skipped": 0,
+            "logSHA256": "d353793a3a6d914e2b4a9644561d127550790b41854781740952277b0ba0e752"
+          },
+          "checks": [
+            {
+              "name": "format",
+              "exit": 0,
+              "seconds": 1.727,
+              "logSHA256": "fd093851eb8596f01be6486249dd7c7a727710503b5daef5e2a19efa7a3c0b3d"
+            },
+            {
+              "name": "tests",
+              "exit": 0,
+              "seconds": 6.599,
+              "logSHA256": "d353793a3a6d914e2b4a9644561d127550790b41854781740952277b0ba0e752"
+            },
+            {
+              "name": "ts7",
+              "exit": 0,
+              "seconds": 1.62,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "fastlint",
+              "exit": 0,
+              "seconds": 4.494,
+              "logSHA256": "ef0f32389c1203d6a9a338a3bb564bba71d06454f7405f81a7fce10737ad6324"
+            }
+          ],
+          "independentReview": "gettok_n0 author; root and payments_n0 accepted final source and receipts."
+        },
+        "draftAndPicker": {
+          "comments": [
+            4815955538,
+            4815955540,
+            4815955548,
+            4815955552
+          ],
+          "fix": "Saved baseline follows source identity; repeated same-source receipt renewal preserves saved status and exact ordinary detach updates baseline. Cleanup custody/error survives query success and remount; Refresh retries exact receipt; pending/revision requires fresh query. Related renderer remove/re-add stale save is refused until cleanup resolves.",
+          "qualification": "Literal backend removal-after-later-save ordering in5538 not reproduced: actual operations share team identity/configuration lock. Related renderer stale submission confirmed and corrected.",
+          "baseline": "Seven invariant failures against unchanged production; two expected console-warning diagnostics were later explicitly asserted without changing the console gate.",
+          "tests": {
+            "files": 5,
+            "passed": 95,
+            "failed": 0,
+            "skipped": 0
+          },
+          "checks": [
+            {
+              "name": "format-write",
+              "exit": 0,
+              "seconds": 1.772,
+              "logSHA256": "86792f989fd6c0070cc0fdf3a4d1ac54c3440ad57fa9d8814bf5608460c4088a"
+            },
+            {
+              "name": "format-check",
+              "exit": 0,
+              "seconds": 1.948,
+              "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+            },
+            {
+              "name": "tests",
+              "exit": 0,
+              "seconds": 11.749,
+              "logSHA256": "ed88c370b840e2e129546c35282e4696e625ac691946c4a324943d91cfe4cafc"
+            },
+            {
+              "name": "fastlint",
+              "exit": 0,
+              "seconds": 3.575,
+              "logSHA256": "5f53c2d76f987396172409ca2d6c3afdc14b3547769c42b740f1b126935a64c3"
+            },
+            {
+              "name": "ts7",
+              "exit": 0,
+              "seconds": 162.536,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "source-size",
+              "exit": 0,
+              "seconds": 0.667,
+              "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+            },
+            {
+              "name": "diff-check",
+              "exit": 0,
+              "seconds": 0.017,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "independentReview": "desktop_n0 author; root, payments_n0 and gettok_n0 accepted final source and receipts."
+        },
+        "historicalUsage": {
+          "comments": [
+            4815955558
+          ],
+          "fix": "One historical request per refresh; a persisted fixed sweep end permits eventual wrap despite moving UTC. Legacy absent end preserves a valid cursor. Invalid calendar/source/stable-history bounds are reset. No omission-zero inference; immutable event/source identity and unresolved reason/freshness preserved.",
+          "baseline": "Two daily/every-third-day real JSON restart cases failed at amount3 instead of5 before production correction;19 other cases filtered on that baseline only.",
+          "tests": {
+            "files": 2,
+            "passed": 43,
+            "skipped": 0,
+            "logSHA256": "2760640de266d6cb0f8dbdc0fa3397907324a1a8a56e4d1ea2fbc35ff1213c44"
+          },
+          "checks": {
+            "formatAndTestsReceipt": "final-format-tests.json",
+            "typeAndLintReceipt": "final-types-lint.json",
+            "tests": "43PASS0skip: importer26 + JSON repository17",
+            "format": "four-path canonical Prettier PASS",
+            "types": "strict installed native TS7.0.2 focused canonical-options projection PASS, zero diagnostics",
+            "lint": "four-path existing fast ESLint config PASS, zero diagnostics",
+            "testsLogSha256": "2760640de266d6cb0f8dbdc0fa3397907324a1a8a56e4d1ea2fbc35ff1213c44"
+          },
+          "independentReview": "payments_n0 author; root and desktop_n0 accepted final source and receipts."
+        }
+      },
+      "primaryReadinessInvestigation": {
+        "actualFailure": "Pinned runtime0.0.161 rejects an explicit selectedModel that fails provider-qualified parsing, before configuration lookup. Exact invalid request bytes not retained.",
+        "negativeSourceEvidence": "Unchanged real constructed Desktop service preparation and full createTeam/persistence/aggregate path capture the correct qualified primary adapter input for an extant managed binding. The runtime boundary was deliberately intercepted; this is not real CLI success and does not explain the actual first-launch failure.",
+        "nextEvidence": "Reviewed final harness adds actual post-save/pre-launch/post-acceptance binding identity and saved-model flags. Same lead/member sources and persisted canonical route required; original launch inputs, runtime readiness and all financial assertions retained. Canonical format/fastlint/strict evidence TS7 PASS. Actual next execution remains mandatory.",
+        "diagnostics": {
+          "composition-diagnostic-registered": {
+            "exit": 0,
+            "seconds": 12.968,
+            "logSHA256": "28bc4dd9f46edab674a9a2dc3fcfa5e8afb580d0e4981e8cfb4e648448dd471d",
+            "scope": "Temporary owner diagnostic; not full runtime evidence"
+          },
+          "full-creation-diagnostic-final": {
+            "exit": 0,
+            "seconds": 13.104,
+            "logSHA256": "8b13c132c96df765a1c20b264b076b3f2db9f8b5c7b82d72c658ac90b860fa90",
+            "scope": "Temporary full creation through primary adapter input diagnostic; no real CLI"
+          },
+          "primaryAdapterInputSHA256": "aabb9d419baafb33c6c23be9c34670b209232ae68997d834095852683849b367",
+          "historicalFixtureFailures": "First preparation probe lacked registered adapter; first full-creation probe raced its own filesystem teardown. Corrected temporary diagnostic fixtures passed; no production defect or runtime pass inferred from those fixture failures."
+        }
+      },
+      "draftRecoveryFollowup": {
+        "fix": "Existing GatewayDraftRoster recognizes canonical implicit lead from validated members metadata and complete non-trashed config-only team metadata, with no runtime config or lead tombstone. Uses existing TeamMetaStore.metadataFileExists followed by strict getMeta; unreadable metadata keeps recovery pending.",
+        "baseline": {
+          "failed": 4,
+          "passed": 15,
+          "scope": "Actual createDraftTeamConfig and real metadata stores; document-close/restart lost lead, two invalid metadata cases deleted uncertain custody. Five new negatives already pass."
+        },
+        "tests": {
+          "files": 2,
+          "passed": 29,
+          "skipped": 0,
+          "logSHA256": "e2499082fef4608e45394a4321631569d620ecac9b6571088520c7ccf756fdab"
+        },
+        "checks": [
+          {
+            "name": "format",
+            "exit": 0,
+            "seconds": 1.602,
+            "logSha256": "1f6bf37b78af6f319590f685788c1d1dfe8c3361073dcd032867ce7f35ca7b09"
+          },
+          {
+            "name": "tests",
+            "exit": 0,
+            "seconds": 14.075,
+            "logSha256": "e2499082fef4608e45394a4321631569d620ecac9b6571088520c7ccf756fdab"
+          },
+          {
+            "name": "types",
+            "exit": 0,
+            "seconds": 16.786,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "lint",
+            "exit": 0,
+            "seconds": 2.135,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "diff",
+            "exit": 0,
+            "seconds": 0.009,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "independentReview": "gettok_n0 author; root and desktop_n0 accepted final two source hashes; payments_n0 reviewed the factual record.",
+        "scope": "Confirmed owner-close/restart defect; successful same-document create/reset does not trigger recovery. Not established as cause of preceding first-launch failure."
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 104.979,
+        "logSHA256": "8ac1b2ae1ad00caf96266011575bef100f4dfeb65dc96c9b812f82abcc7451e6",
+        "scope": "Canonical unchanged format/fmt-check/check-docs before publication; no application build or test claim."
+      },
+      "execution": "PENDING actual next complete joined run and mandatory final-head repository gates. Desktop Full qualification/selected packaged queued at latest read; not PASS or waived.",
+      "record": "qualification_r10_review.md",
+      "canonicalDesktopChecks": [
+        {
+          "name": "format-write",
+          "exit": 0,
+          "seconds": 1.723,
+          "logSHA256": "2b3eed263b9be566b0b3bf9ead35fb4886eaf7da68b8b8a4fde71460a8eb1d07"
+        },
+        {
+          "name": "format-check",
+          "exit": 0,
+          "seconds": 3.439,
+          "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+        },
+        {
+          "name": "evidence-ts7",
+          "exit": 0,
+          "seconds": 0.917,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "fastlint",
+          "exit": 0,
+          "seconds": 3.336,
+          "logSHA256": "59de7b64764612f3919f99e64098b996d08dd68c51fff831775b264b7a76d56e"
+        },
+        {
+          "name": "source-size",
+          "exit": 0,
+          "seconds": 0.566,
+          "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+        },
+        {
+          "name": "runtime-artifacts",
+          "exit": 0,
+          "seconds": 0.115,
+          "logSHA256": "bb550a3cc9a3f1485a69146144994a22dd4698b2e3505e9231006e6cae0ae51b"
+        },
+        {
+          "name": "provisioning-architecture",
+          "exit": 0,
+          "seconds": 0.221,
+          "logSHA256": "0f72f211f9285332305dc9d63650e47a7d741f2216f712df043bdccbc02f473d"
+        },
+        {
+          "name": "diff-check",
+          "exit": 0,
+          "seconds": 0.037,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "canonicalDesktopScope": "All18 changed paths formatted;17TS/JS fastlint zero errors/four existing warnings; unchanged source-size/runtime-artifact/provisioning architecture guards pass. Complete evidence import graph genuine strict TS7 passes. All16 previously frozen owner source hashes unchanged; retained local dependency preflight only."
+    },
+    "projectContextFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "724e918879d1680cc6218ada69f05f24ec86ca2e",
+      "desktopSourceBaseRevision": "f0ad704356cd01d8c1e7e1cda96f87e8e440ddfc",
+      "desktopRevision": "fa64ed31823438c266e5f19321131ad7623d8242",
+      "fileDigests": {
+        "desktop/docs/validation/gettok-native-r3-r9.md": "0bb2453688426ec48a59a97ea3db35b79703a6be8368e3deb66b6d38b4b6ae76",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "8fb8f7a41da793a890464eb0501047e64ce0c18d4069df403b53c507102e990b",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "1fcad96a0ac8236a23b9e4a5881532490c314bf8f62875c80011e0efd8ccec02",
+        "desktop/scripts/e2e/gettok-native/usageProof.mts": "d95ea58420542642c4da3f04adfe754b67d8be2081ebd7d6e5c417a25397522f",
+        "desktop/src/features/token-usage/core/application/TokenUsageAnalyticsService.ts": "e58d9885f747b4163f5364c06cb283162d54833cf9bf4adc15902576c969dbec",
+        "desktop/src/features/token-usage/core/application/__tests__/TokenUsageAnalyticsService.test.ts": "5e243f0eeee8547b953efccb61ab119dc793ef66a254f7c434de20f797c489f5",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.test.ts": "3efdef62ef02f3f1d9faf8e378f750d640007282334fd292dfd36067c3dc5969",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.ts": "b907e1cdccf3de88103ce915b0a882300419e0c9d5f99f58e2c2be0a6687fb89",
+        "desktop/src/renderer/components/team/TeamDetailView.tsx": "85d61ca4fef2c7affbad5d75c9070a954165d9cf989dcb4ff03321bc92c46db6",
+        "desktop/src/renderer/components/team/dialogs/AddMemberDialog.tsx": "aa6a0103b239aef152289e56f559e94253f1e12ba08ff564a359371f4de81a7a",
+        "desktop/src/renderer/components/team/dialogs/CreateTeamDialog.tsx": "8299717e5c508dfefe0ff9e0280e341e2544a6acb0f4f3f03cbdd8799889845e",
+        "desktop/src/renderer/components/team/dialogs/EditTeamDialog.tsx": "eeadda26909c4307b4700f0f5b042e516b71be1098d05dbb5693111a815c4af1",
+        "desktop/src/renderer/components/team/dialogs/LaunchTeamDialog.tsx": "f7745d3e80adf1c88b3adbed054ec6b2df3de6c5b89bbdc0491393ab9c6c69d5",
+        "desktop/src/renderer/components/team/members/membersEditorUtils.ts": "c7c324d0f78dbb7d348e950c7e80e3209ff8b084d7d0849ceb9f0ce02bdc8390",
+        "desktop/test/renderer/components/team/members/membersEditorUtils.test.ts": "ad35e67fa63656f490da0234b662455700a2f119b2e54b07f288e0a3a6646410",
+        "gettok/.github/workflows/native-subscriptions.yml": "f4a2724e05397139195b728a5f1a9ffc592fda9996050dee908970578ad0500e"
+      },
+      "sourceDigest": "1dfa9060f975b851a6096ec4779cb56c77c14f5dfff7acd78886e02330323236",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "normalRun": 47635561414,
+        "integrationJob": 146037780901,
+        "testedMergeRevision": "a01fb9b103ad5bea820997a318e3c801a7331ae1",
+        "testedSourceTree": "2979b64eb21831b9a606346c1994d840331346b0",
+        "normalResult": "PASS all eight jobs. Actual unfiltered make test-integration with GOFLAGS=-count=1: internal/app373.186s, internal/identity/postgres204.007s, tests/integration/migrations46.366s. Mandatory ordinary witnesses unchanged and included by exact source/package outcome; no invented individual timing.",
+        "integrationLogSHA256": "3aee3b3192c632e20476135c53d68345f31cd031c11ca11c8edbc3f92b125706",
+        "auxiliaryResult": "PASS fork47635561377/Security47635561384/Protocol47635561386/Identity47635561356.",
+        "nativeRun": 47635561437,
+        "nativeJob": 146037780840,
+        "nativeResult": "FAIL parent TestNativeSubscriptionDesktopJourney364.54s at invalid harness canonical-route assertion on logical saved definition. All prior23steps PASS, including clean frozen Desktop f0ad/full unchanged TS7/build and source/installed payment recovery4each0skip. Withinstep24 A18PASS1.52s and both embedded-route casesPASS before parent.",
+        "artifactId": 15982008715,
+        "artifactSHA256": "128ddd80fa8b09a39466c47bab2c644169fc89cb9fc5c1d5a0a06faf91dff461",
+        "artifactEntriesVerified": 20,
+        "jobLogSHA256": "d80e89d0f99440563dfeb6d2207b0d0e0e2f707c4e9046e1c7ea1fcefa11d40b",
+        "acceptedLaunchSHA256": "b9df5fac91086b4e81c8051cd0e5656be16809d99be9ff384eaeed97b30adefc",
+        "savedBindingSHA256": "132f9012c7035e5084f2d4efa504d9fc9ab6b2a0a31c907d01a6473644960bd7",
+        "joinedObserved": "Genuine gnome_libsecret/Desktop/browser PKCE/shared status/mixed-provider UI; exact saved lead/member sources and keys preserved; accepted logical lead raw-model=true/canonical-route=false; owned process group exited.",
+        "joinedMissing": "No runtime-progress because invalid assertion preceded readiness poll; no new primary-runtime observation, paid turn, tools, cancellation, Usage, restart, exhaustion or finalSQL. Not a joined pass."
+      },
+      "projectGateway": {
+        "fix": "Existing app-shell gateway integration resolves physical execution alias only through current-root profile-owned registry, exact current context and materialized reserved-directory proof. Credential/model route/source remain logical participant-owned; launch/session metadata remains physical. No copied binding, key, source or new owner.",
+        "baseline": {
+          "failed": 3,
+          "passed": 7,
+          "skipped": 0,
+          "logSHA256": "25c62e21cb41531a9e80b4c9698685f6a14c4a5c81e8a63f90ad7c096d71e762"
+        },
+        "tests": {
+          "passed": 16,
+          "skipped": 0,
+          "logSHA256": "40e32d3ea28c246561aff10833e09778419600c029cfe78b65ff93b9d40fa0f6"
+        },
+        "checks": [
+          {
+            "name": "format",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--write",
+              "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 1.067,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-format.log",
+            "logSha256": "8c7cac6edc2fc74fac53cfa4cd0cfe707cdf2b79026ab5e5e5e77662f2bcb751"
+          },
+          {
+            "name": "tests",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/vitest/vitest.mjs",
+              "run",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts",
+              "--maxWorkers=1",
+              "--minWorkers=1",
+              "--reporter=verbose"
+            ],
+            "exit": 0,
+            "seconds": 5.685,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-tests.log",
+            "logSha256": "40e32d3ea28c246561aff10833e09778419600c029cfe78b65ff93b9d40fa0f6"
+          },
+          {
+            "name": "types",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/tsconfig.context.json"
+            ],
+            "exit": 0,
+            "seconds": 6.935,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-types.log",
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "lint",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 2.027,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-lint.log",
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "size",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "seconds": 0.416,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-size.log",
+            "logSha256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "diff",
+            "command": [
+              "git",
+              "diff",
+              "--check",
+              "--",
+              "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 0.009,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-diff.log",
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "independentReview": "desktop_n0 author; root and payments_n0 accepted final two hashes."
+      },
+      "memberSerialization": {
+        "fix": "Existing serializer and four Create/Launch/Add/Edit callers preserve selected raw native model only with current exact same-team/member/model GetTok receipt and explicit matching OpenCode runtime. Ordinary/inherited/pending/failed/foreign validation remains. Ten pre-existing any casts in touched test replaced with actual parameter type; fixture values/assertions unchanged.",
+        "baseline": {
+          "failed": 2,
+          "passed": 33,
+          "skipped": 0,
+          "logSHA256": "928a8c185c306ea953a329a91a048d50dcb76ff51f2158a05d78604a4533ca1a"
+        },
+        "tests": {
+          "passed": 35,
+          "skipped": 0
+        },
+        "checks": [
+          {
+            "name": "fixture-format",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "60s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--write",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 1.474,
+            "logSHA256": "5c32a769d7c2456773962edd81c6e0db04fac4eff057e36a5c81e5d0871ea4f6"
+          },
+          {
+            "name": "format-check",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "60s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--check",
+              "src/renderer/components/team/members/membersEditorUtils.ts",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/AddMemberDialog.tsx"
+            ],
+            "exit": 0,
+            "seconds": 2.071,
+            "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+          },
+          {
+            "name": "tests",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "120s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/vitest/vitest.mjs",
+              "run",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "--maxWorkers=1",
+              "--minWorkers=1"
+            ],
+            "exit": 0,
+            "seconds": 14.948,
+            "logSHA256": "865e14447d1d4a0b7edf8e9b2fe154502dc0a354656278358d2058464360f9a1"
+          },
+          {
+            "name": "lint",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "120s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "src/renderer/components/team/members/membersEditorUtils.ts",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/AddMemberDialog.tsx"
+            ],
+            "exit": 0,
+            "seconds": 4.681,
+            "logSHA256": "085fceb5e7d950b10956a22d9c2ccf251d564a23024099fce5a45f603ef0e72e"
+          },
+          {
+            "name": "source-size",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "60s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "seconds": 0.217,
+            "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "diff",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "30s",
+              "git",
+              "diff",
+              "--check",
+              "--",
+              "src/renderer/components/team/members/membersEditorUtils.ts",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/AddMemberDialog.tsx"
+            ],
+            "exit": 0,
+            "seconds": 0.013,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "fixture-types",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "180s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "/workspace/scratch/78b029678eb0/checkpoints/desktop-native-member-serialization/tsconfig.serialization-test.json"
+            ],
+            "exit": 0,
+            "seconds": 157.663,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "priorAllCallerTypes": {
+          "name": "types",
+          "command": [
+            "timeout",
+            "--kill-after=5s",
+            "300s",
+            "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/@typescript/native/bin/tsc",
+            "--noEmit",
+            "-p",
+            "/workspace/scratch/78b029678eb0/checkpoints/desktop-native-member-serialization/tsconfig.serialization.json"
+          ],
+          "exit": 0,
+          "seconds": 290.258,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "independentReview": "gettok_n0 author; root and desktop_n0 accepted final six hashes."
+      },
+      "logicalUsageScope": {
+        "fix": "Read-only logical query expansion using existing verified alias owner. Physical-only and canonical/empty/all filters preserved; physical run/session and logical daily-bucket identities untouched. Error/unresolved scope is degraded. No importer/DTO/ledger or credential change.",
+        "baseline": {
+          "failed": 6,
+          "filtered": 9,
+          "productionChanged": false,
+          "logSHA256": "98ea8ce1043b71bc97d386ef21ebdf6bbae7dc79cbb84cc89c568c8ed3b45864"
+        },
+        "tests": {
+          "passed": 15,
+          "skipped": 0,
+          "logSHA256": "990e1f86d487dc5108a78bb231238eb9701df600e4b38d04774fb7a1446adc81"
+        },
+        "checks": {
+          "receipt": "final-quality.json",
+          "format": "3 paths canonical Prettier PASS",
+          "lint": "3 paths existing fast config PASS, 0 errors / 3 pre-existing TeamDetail hook warnings",
+          "guards": "source-file-size and git diff --check PASS",
+          "initialLint": "one type-import order error fixed via scoped layout-only import sort; original failed receipt retained"
+        },
+        "types": "Strict canonical-options installed native TS7 analytics owner+test projection PASS, zero diagnostics",
+        "postTestDelta": "Only the type-only TokenUsageAnalyticsServiceDeps import moved into canonical import order; exact diff retained in import-order-only.diff. Production hashes did not change after executed tests/types.",
+        "limits": "Retained dependencies with known patchedDependencies metadata warning; no clean-install, whole-workspace typecheck or joined-runtime pass. Renderer action awaits canonical whole-workspace CI and actual joined UI.",
+        "independentReview": "payments_n0 author; root and desktop_n0 accepted final three hashes."
+      },
+      "harness": {
+        "fix": "Assert exact saved native teammate raw model/runtime; retain source/key comparison observations. After original actual readiness, resolve ready physical execution through public getProjectContextView. Public runtime snapshot must identify exact physical team and accepted parent run, current qualified funded runtimeModel, explicit OpenCode provider and materialized session. Actual send/log/refusal use physical identity; logical funding/stop/bucket and original wire, cost, cancellation and final SQL assertions remain. Usage compares physical known sessions with logical scoped snapshots. Same context reused after relaunch.",
+        "reviewCorrection": "Both logical and physical authored saved models are unsuitable universal runtime-route witnesses. The existing persistence owner intentionally retains member intent and relaunch can restore raw lead metadata. The proposed physical persistence assertions were removed before publication; no persistence/readiness contract changed.",
+        "sourceExplanationLimit": "The per-project lookup mismatch and serializer model omission explain the previous 6f57 primary raw-model failure at source level. Exact private request bytes were not retained; secondary ordinary bootstrap is not native paid inference proof.",
+        "independentReview": "Root author; desktop_n0 and gettok_n0 accepted final formatted three harness paths, documentation and all fifteen source hashes. Payments reviewed the actual724e evidence separately."
+      },
+      "canonicalDesktopChecks": [
+        {
+          "name": "format-write",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/prettier/bin/prettier.cjs",
+            "--write",
+            "docs/validation/gettok-native-r3-r9.md",
+            "scripts/e2e/gettok-native-desktop.mts",
+            "scripts/e2e/gettok-native/teamFlow.mts",
+            "scripts/e2e/gettok-native/usageProof.mts"
+          ],
+          "exit": 0,
+          "seconds": 1.72,
+          "logSHA256": "fc21d64faee2473a3fac4a094110ed4876c1d84f245d219a55ee9c991ddaf191"
+        },
+        {
+          "name": "format-check",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/prettier/bin/prettier.cjs",
+            "--check",
+            "docs/validation/gettok-native-r3-r9.md",
+            "scripts/e2e/gettok-native-desktop.mts",
+            "scripts/e2e/gettok-native/teamFlow.mts",
+            "scripts/e2e/gettok-native/usageProof.mts",
+            "src/features/token-usage/core/application/TokenUsageAnalyticsService.ts",
+            "src/features/token-usage/core/application/__tests__/TokenUsageAnalyticsService.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+            "src/renderer/components/team/TeamDetailView.tsx",
+            "src/renderer/components/team/dialogs/AddMemberDialog.tsx",
+            "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+            "src/renderer/components/team/members/membersEditorUtils.ts",
+            "test/renderer/components/team/members/membersEditorUtils.test.ts"
+          ],
+          "exit": 0,
+          "seconds": 3.124,
+          "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+        },
+        {
+          "name": "evidence-ts7",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/@typescript/native/bin/tsc",
+            "--noEmit",
+            "-p",
+            "/workspace/scratch/78b029678eb0/checkpoints/desktop-followup-evidence-ts7.json"
+          ],
+          "exit": 0,
+          "seconds": 0.973,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "fastlint",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/eslint/bin/eslint.js",
+            "--config",
+            "eslint.fast.config.js",
+            "--cache",
+            "--cache-location",
+            ".eslintcache-fast",
+            "--cache-strategy",
+            "content",
+            "scripts/e2e/gettok-native-desktop.mts",
+            "scripts/e2e/gettok-native/teamFlow.mts",
+            "scripts/e2e/gettok-native/usageProof.mts",
+            "src/features/token-usage/core/application/TokenUsageAnalyticsService.ts",
+            "src/features/token-usage/core/application/__tests__/TokenUsageAnalyticsService.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+            "src/renderer/components/team/TeamDetailView.tsx",
+            "src/renderer/components/team/dialogs/AddMemberDialog.tsx",
+            "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+            "src/renderer/components/team/members/membersEditorUtils.ts",
+            "test/renderer/components/team/members/membersEditorUtils.test.ts"
+          ],
+          "exit": 0,
+          "seconds": 6.587,
+          "logSHA256": "b88ef285fa63fae23e920a1d615e27888dfae3966124fb0c2e1a3daaaa542845"
+        },
+        {
+          "name": "source-size",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "scripts/ci/check-source-file-size.mjs"
+          ],
+          "exit": 0,
+          "seconds": 0.587,
+          "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+        },
+        {
+          "name": "runtime-artifacts",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "scripts/ci/forbid-runtime-artifacts.cjs"
+          ],
+          "exit": 0,
+          "seconds": 0.115,
+          "logSHA256": "bb550a3cc9a3f1485a69146144994a22dd4698b2e3505e9231006e6cae0ae51b"
+        },
+        {
+          "name": "provisioning-architecture",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "scripts/ci/check-team-provisioning-architecture.mjs"
+          ],
+          "exit": 0,
+          "seconds": 0.165,
+          "logSHA256": "0f72f211f9285332305dc9d63650e47a7d741f2216f712df043bdccbc02f473d"
+        },
+        {
+          "name": "diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit": 0,
+          "seconds": 0.032,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "canonicalDesktopScope": "All 15 changed paths: canonical format; all 14 TypeScript fast lint; complete evidence-import-graph strict native TS7; unchanged file-size/runtime-artifact/provisioning guards. Eleven frozen owner files unchanged. Retained local dependency tree preflight, not clean canonical final-head qualification.",
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 81.471,
+        "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-project-context-format/canonical.log",
+        "logSHA256": "f05950be85ecd3066ddb6110c92b728ea5d3c79fc98dd124b0d6ec5f2477ebc0",
+        "scope": "Canonical unchanged fmt/fmt-check/check-docs before paired publication; not build or runtime proof."
+      },
+      "execution": "PENDING complete actual next published-pair joined journey and all mandatory final-head repository gates. Desktop f0ad plan/classifier succeeded, downstream required jobs queued at latest read; not full qualification or waived.",
+      "record": "qualification_r10_review.md"
+    },
+    "runtimeFailureDiagnosticsFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "0b21f05bac240c964508441c201ba5970a58a6ea",
+      "desktopSourceBaseRevision": "fa64ed31823438c266e5f19321131ad7623d8242",
+      "precedingActualCI": {
+        "normalRun": 47639165397,
+        "normalResult": "PASS all eight jobs; fork47639165446/Security47639165384/Protocol47639165415/Identity47639165361 PASS.",
+        "integrationJob": 146049320502,
+        "testedMergeRevision": "4285bc785732ca1bfa2127477c6d3bf6cf1e97e7",
+        "testedSourceTree": "777d10af01ae1d1fd5afd04d4b09db448eda5951",
+        "integrationResult": "Actual unfiltered make test-integration with GOFLAGS=-count=1 passed internal/app235.719s, internal/identity/postgres112.789s and tests/integration/migrations29.180s. Required ordinary witness files unchanged and included; no individual test timing inferred.",
+        "integrationLogSHA256": "a39b474610726687fcba1a101c6f2eb261e9f6c196e3009a16d0aa664368656b",
+        "nativeRun": 47639165435,
+        "nativeJob": 146049320465,
+        "nativeResult": "FAIL parent TestNativeSubscriptionDesktopJourney243.29s during saved-team-first-launch readiness. All23 preceding steps PASS including clean frozen Desktopfa64/full unchanged workspaceTS7/build. A18PASS1.51s and both embedded-route cases PASS. Real payment source and installed-consumer suites each4PASS0skip.",
+        "artifactId": 15983304938,
+        "artifactEntriesVerified": 21,
+        "artifactSHA256": "c08b7d1f8fd6757fc7d7216ab4eddeef79f078e1ac53d9d27de8e075821a0753",
+        "jobLogSHA256": "dbb138fd78769452b07207717b3d0e8aecb2fcf5522d00c53f21f3398aa6f151",
+        "runtimeProgressSHA256": "8f063f74027ca36ca1aab99b3980826fab66fa928f8dbdd18763f026d8890c9b",
+        "savedBindingSHA256": "acebd72a4a963b8042277b030cf9265084232295bf12764241f7abf24c7f4e42",
+        "joinedObserved": "Genuine os-keychain/gnome_libsecret, browser PKCE/shared status and mixed-provider UI/detach passed. Saved participant keys/sources/model/runtime preserved. Primary post-probe authority refresh reported exception:live_config:Error, then primary/metered/ordinary session/status requests timed out at15000ms. Owned Desktop group exited.",
+        "joinedMissing": "No current ready runtime-model/session witness, paid user turns, tool/cancel/Usage/restart/exhaustion or finalSQL. Original failed artifact lacks upstream calls; bootstrap dispatch remains unknown. No configuration-field mismatch or specific runtime root cause established."
+      },
+      "localDiscriminators": {
+        "engine": {
+          "version": "1.19.5",
+          "binarySHA256": "7df4e4136301f16589b0f30bf91a61380fca5f8ef22dd36570f5ebe1d4ec802c",
+          "processSeconds": 8.747,
+          "result": "PASS isolated direct HTTP: one synthetic upstream request and exact PONG; post-turn/abort control endpoints200 in2–9ms; owned process exited. Process duration is not PONG latency.",
+          "resultSHA256": "b1b735275d909b7b6658769651db8628e3f91b8c96ad95f484ccaa05d6570590"
+        },
+        "nativeRuntime": {
+          "version": "0.0.161",
+          "sourceCommit": "5841f978fa0c03345eb8c1fd05ed94530d8ed612",
+          "binarySHA256": "3e6accf5366f46d48503969b59bcf695b62f3510b85dca923a385dccef30ceb7",
+          "helperGitBlob": "5ded6af98041b43b06dd321bceb855ae8d7c5e04",
+          "result": "Local exact CLI/actual MCP/required execution proof refused unknown_error/native_custody_protocol before native reference or upstream. Required AF_UNIX SOCK_STREAM|SOCK_CLOEXEC returns EPERM before helper native fork. All observed children exited; no bypass. Local platform result does not explain later CI post-probe timeout.",
+          "resultSHA256": "a2ea0f2e9a48218cbd4793407333b92c25280b9ec5d80229b7dbf1578321c38e",
+          "platformSHA256": "0901e2a52baef7226df2f7195f6d1827fe18a8b52c25c0ec8cc4248a798d1732"
+        }
+      },
+      "nextRequired": "Actual full joined journey and all required final-head Desktop/GetTok gates remain mandatory. Failure-only diagnostics do not qualify the paid scenario or repair runtime readiness.",
+      "desktopRevision": "5a586d7612e2d5f29b894179ea6e4fb118e082a4",
+      "diagnosticChanges": {
+        "originalFailure": "Retain existing public upstream calls/events before cleanup and after upstream close. After failure only, observe owned native process identities and unauthenticated loopback endpoint status/timing before Desktop stop. No headers, bodies, raw config, process logs or private error text.",
+        "separateProbe": "Failure-only CI step after genuine journey failure uses exact verified original runtime/engine binaries, fresh isolated profile and actual current MCP with required execution proof. Synthetic direct openai-compatible/gpt-5.1 maximumOutput8192 is explicitly separate from the purchased GetTok route.",
+        "boundedObservation": "Five-second shared deadline; no new HTTP after expiration; at most three active hosts and three endpoints each. PID birth checked before and after. HTTP401 is only listener/auth-middleware response, never readiness.",
+        "cleanup": "Existing opencode.cleanupHosts and process-group owner. Capture native/custodian PID+birth independently of upstream dispatch, retain any observed identities, and recheck them after cleanup. Missing retained identity or unreadable process state remains unconfirmed even with zero upstream calls.",
+        "outcome": "Original failed journey remains failed. No financial, readiness, custody or request-limit guard weakened."
+      },
+      "independentReview": "Root integrated and reviewed final source. payments_n0 accepted privacy, real owners, failure-only isolation and corrected empty-receipt cleanup condition. desktop_n0 accepted the final one-line no-late-HTTP guard and main/workflow integration. gettok_n0 accepted workflow and factual R10 sections after correcting whole-process8.747s wording. These reviews are not formal GitHub APPROVED.",
+      "fileDigests": {
+        "desktop/docs/validation/gettok-native-r3-r9.md": "7780b9865a9db5558486f3dea927dadbaf65de67c43ac1dae15ae1b25b9cc828",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "f6798ff22ebd7765e7d459b5fb08f871fa8fa389532f1dc9ed002c19e29d7c5a",
+        "desktop/scripts/e2e/gettok-native/runtimeDiagnostic.mts": "068ee02cd55cd546626714faa19a06526531b04be64f55434c187bd61b7bed91",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "21e01050302ccaa60b996760ec60688bae7f7ac4dfe32326b99a68829412ba86",
+        "gettok/.github/workflows/native-subscriptions.yml": "9222a5ed0e997b283620bc2a813edb2662620c5db82fb81fb8bea3f9eb451b01"
+      },
+      "sourceDigest": "19348cfdefa98abe28ab26d10d2bc571b759c345d4be9dd7cfa6eac665e971f3",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "desktopChecks": {
+        "checks": [
+          {
+            "name": "deadline-final-tests",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "--test",
+              "test/scripts/gettokNativeFailure.test.mts",
+              "test/scripts/gettokNativeEvidence.test.mts"
+            ],
+            "exit": 0,
+            "seconds": 10.352,
+            "logSHA256": "5d47d0f441c7626cc056b36bb30de3fcc2ae008b30178c53f8691d821c2eb8be"
+          },
+          {
+            "name": "deadline-final-types",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "/workspace/scratch/78b029678eb0/checkpoints/desktop-followup-evidence-ts7.json"
+            ],
+            "exit": 0,
+            "seconds": 0.628,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "deadline-final-lint",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "scripts/e2e/gettok-native/runtimeDiagnostic.mts"
+            ],
+            "exit": 0,
+            "seconds": 1.973,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "deadline-final-format",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--check",
+              "scripts/e2e/gettok-native/runtimeDiagnostic.mts"
+            ],
+            "exit": 0,
+            "seconds": 1.018,
+            "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+          },
+          {
+            "name": "deadline-final-size",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "seconds": 0.767,
+            "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "deadline-final-diff",
+            "command": [
+              "git",
+              "diff",
+              "--check"
+            ],
+            "exit": 0,
+            "seconds": 0.017,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "final-main-lint",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "scripts/e2e/gettok-native-desktop.mts"
+            ],
+            "exit": 0,
+            "seconds": 1.871,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "published-doc-format",
+            "command": [
+              "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--check",
+              "docs/validation/gettok-native-r3-r9.md"
+            ],
+            "exit": 0,
+            "seconds": 0.72,
+            "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+          }
+        ],
+        "files": {
+          "docs/validation/gettok-native-r3-r9.md": "7780b9865a9db5558486f3dea927dadbaf65de67c43ac1dae15ae1b25b9cc828",
+          "scripts/e2e/gettok-native-desktop.mts": "f6798ff22ebd7765e7d459b5fb08f871fa8fa389532f1dc9ed002c19e29d7c5a",
+          "scripts/e2e/gettok-native/runtimeDiagnostic.mts": "068ee02cd55cd546626714faa19a06526531b04be64f55434c187bd61b7bed91",
+          "test/scripts/gettokNativeEvidence.test.mts": "21e01050302ccaa60b996760ec60688bae7f7ac4dfe32326b99a68829412ba86"
+        },
+        "scope": "Exact final source:15PASS0skip, strict complete harnessTS7, final formatter/fastlint/source-size/diff. New CLI diagnostic itself NOT RUN locally; actual joined and final mandatory CI still pending."
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 81.879,
+        "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-runtime-diagnostic-format/canonical.log",
+        "logSHA256": "0f9a765f83c4f2a957cb30dda170a14d9d6f7f1ed25783bfd9ecb8cfe9ddc37d",
+        "scope": "Canonical fmt/fmt-check/check-docs before publication; no build or runtime qualification."
+      }
+    },
+    "totalCompletionAndFinalWireFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "018fff761d1ed8dc9f4b6ffe0963498b3b9fee90",
+      "desktopSourceBaseRevision": "5a586d7612e2d5f29b894179ea6e4fb118e082a4",
+      "desktopRevision": "76d2cdbdf9c1decbb4cebacb9915c6384ef6347d",
+      "precedingActualCI": {
+        "normalRun": 47645878736,
+        "normalResult": "PASS all8 jobs",
+        "nativeRun": 47645878766,
+        "nativeJob": 146070576313,
+        "nativeResult": "FAIL joined240.60s; preparation PASS, A18PASS1.57s, two embedded callbacks PASS; separate native diagnostic FAIL native_request_timeout",
+        "artifactId": 15987085671,
+        "artifactEntriesVerified": 24,
+        "artifactSHA256": "d98426317489aa7cc7bfcb3a9290f899c125f8751e4ce21d3129a7a733f40952"
+      },
+      "changes": "Reviewed reasoning enum; canonical total output cap; explicit smaller preserved; null/dual/excessive rejected. Actual final JSON Chat/body cap/exact priced model validated before durable mark/network; exact bytes restored, once-only claim retained. Desktop final-wire oracle and bounded process observations. Terms, tariff, deadlines, financial oracle unchanged.",
+      "localChecks": "Go1.27.4 source projection red-to-green; final10 app+3 transport entrypoints PASS including real loopback HTTP. Billing sentinel/assertion dependency adapted only in projection: not whole app compilation. Actual app and architecture setup failed locally for missing modules; no canonical PASS claimed. Desktop17PASS0skip10.279s, strict full harnessTS7/format/fastlint/unchangedsizeguard PASS with retained dependencies.",
+      "independentReview": "Root plus runtime_failure accepted exact8path code-stable snapshot and tests; Desktop oracle/process observations/docs independently reviewed. Not formal approval or repeated independent test run.",
+      "nextRequired": "Full actual final-head app/architecture and complete financial joined CI. Queued and prior-head results do not qualify this source. Native runtime hang cause remains unknown; real Paddle and DeepInfra NOT RUN/NOT QUALIFIED.",
+      "localEvidenceSHA256": {
+        "/tmp/gettok-native-profile-tests-ea0a/red.log": "a2b37d21b424b502a9bc198177933e103099145df4c519c2bd3db396a29e030f",
+        "/tmp/gettok-native-profile-tests-ea0a/green.log": "a506580c19d5def83d9151f90647834a70be58484f82587e19c9fa33139af57c",
+        "/tmp/gettok-native-fence-tests-ea0a/green.log": "cb92ac35c15aed5bf053ea651faffae3d6a57815849fb1e561d394fd873002e0",
+        "/tmp/gettok-native-fence-tests-ea0a/sources.json": "76d9a9abfde0e44bba8a33a3c04ccbab1b5d9882061a4983954fe253788ce5ad",
+        "/tmp/gettok-native-fence-tests-ea0a/architecture.log": "7ea88ab8d3e7366517f0d1a33047efd2f0ce4c6eb4e67bb3b0072cd989e883ad"
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 80.542,
+        "logSHA256": "7ccf2f3a5002177b9ff709ef45233a48b572b2e100429d73d4029e7745d0a826",
+        "log": "/workspace/scratch/ea0a360b0b1e/evidence/gettok-total-cap/canonical.log"
+      },
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "a56dd5db2acf9762daedc265415e5811066a714fd05b4d872b99751e2a5c8fa2",
+        "backend/internal/app/native_gateway.go": "8c828a3bd0e293da35a19069e445f966cc1abb261d6358b393ee421b232c22ca",
+        "backend/internal/app/native_gateway_test.go": "4e1b2bcfd50da8efd4c1847c6420d2ed173038587f49128969888c89bc692d43",
+        "backend/internal/app/native_text_profile.go": "464b5973f868d5b8a05aad096555445ffbdb9ff7ad68f0ac32937cd8be06e879",
+        "backend/internal/gateway/provider/transport/native_transport.go": "3f6e630cf2244f3c436d2f2960d408bb42d234dedadc047e3c40ea2bc73a487f",
+        "backend/internal/gateway/provider/transport/native_transport_test.go": "807f88fbc6237cf11fd87141216a95955444ce8b3a741c4c0814382b57b2bb81",
+        "backend/internal/gateway/requeststate/native_dispatch.go": "7b03688a7f71f303ed811b02490b4f160b276815b0a73a2593893ffae5234480",
+        "docs/operations/index.md": "a707c8324b47e701be70d4d65ab30b320dbaf6b67dd3daa462a544ff6402ebb5",
+        "docs/operations/native_gettok_evidence/qualification_r10_review.md": "261ad934b8ab7da660f1137c26e0f1afb46b9a3c68f3c63bdb43889b11db05a1",
+        "docs/operations/native_gettok_subscriptions.md": "3d36c6be0e2c7694674ee48551facd85bac2aa2d8b6485b7eb142a4f12d6ef72",
+        "gettok/NATIVE_SUBSCRIPTIONS.md": "4fc474a185d6d270d846960342dd549d6b0c4e2dcc846743f54411a12f529d55",
+        "gettok/fork-boundary.json": "ac3fdfe579d1af56895b4e7b96020e5ee7d59043d33492e350ccaf9c509f8506",
+        "tools/architecture/catalog.go": "e082dbb075996375237b8aa241898a91354c836fca087b9c7e3f64333a09684a",
+        "tools/architecture/policy_test.go": "7410cf461844a9cc84b5286d7a26925247ad6c5bd3136ac644b488f6310ff79d",
+        "docs/operations/native_gettok_paddle_handoff.md": "57e81c9d1d6e94dbcf7c9f484c28043e408ee5decb0d2d406afb308db70f3c61"
+      },
+      "sourceDigest": "1397ba27aa839db09c9240e0ee2e4fecce85e6ca61d2aae94a3712cb2318f800",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded"
+    },
+    "syntheticCatalogFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "2bcbfac0892cbfde2ce4102d6e910dcfbb402f33",
+      "desktopRevision": "76d2cdbdf9c1decbb4cebacb9915c6384ef6347d",
+      "precedingActualCI": {
+        "normalRun": 47652616326,
+        "normalResult": "PASS, all eight jobs; fork, Security, Protocol and Shared Identity also PASS",
+        "nativeRun": 47652616367,
+        "nativeJob": 146091840759,
+        "nativeResult": "FAIL, joined 256.00 s at saved-team-first-launch; preparation PASS, A18 PASS in 1.26 s and both embedded callbacks PASS. Native recipients refused before upstream; two ordinary calls observed.",
+        "artifactId": 15988854091,
+        "artifactSHA256": "17148d590c8da10a53ed45f9290020af9c231b61ac01d0c52e93e26195d07209"
+      },
+      "finding": "A supplement cannot replace the embedded model tariff. The gpt-5.1 catalog retains commercial rates and two service-tier rules, which the native fixed-tariff admission rejects.",
+      "correction": "Fixture-only complete local v2 catalog with explicit synthetic prices; production loader/resolver regression and original paid-term preflight before Desktop. Existing joined assertions and production guards remain unchanged.",
+      "localProbe": {
+        "command": [
+          "/workspace/scratch/21a9d980bda1/toolchains/go/bin/go",
+          "run",
+          "."
+        ],
+        "exit": 0,
+        "seconds": 1.683,
+        "source": "Actual repository modelcatalog/pricing via internal symlink; no copied or substituted production functions",
+        "fixtureCatalogSHA256": "664defc2faae2a6c7bdafbb1b890385852b9b06756bdb2fcc13475aa09576097",
+        "scriptSHA256": "afec61a2880a992d7ecd5b1935f60a4befc0db4cb7509a608247d8717639bd32",
+        "logSHA256": "8c7e434e85e32f05cb0ed41ac7c6c2fa6499af36342d375c4e00519f37b80d85",
+        "scope": "Pure catalog parsing/card resolution/cost calculation; service startup/native paid terms still checked by new canonical integration test"
+      },
+      "localLimits": "Actual catalog service and whole application execution require absent local dependency modules; no local whole-service PASS is asserted. The canonical native workflow explicitly includes the new regression and full journey.",
+      "independentReview": "Root and runtime_failure accepted the exact fixture source and selector. Review covered catalog precedence, explicit zero prices, the fixture group without price cards, separate reader cleanup, original terms and unchanged guards. Source review is not formal GitHub approval.",
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 97.6,
+        "logSHA256": "1ce686f844fa2a2f64f56e90d36eec2a7ce126d0ed480c3c9141ea60911be0c1",
+        "log": "/workspace/scratch/ea0a360b0b1e/evidence/gettok-synthetic-catalog/canonical.log"
+      },
+      "nextRequired": "Final-head canonical catalog regression, complete financial joined journey and required repository CI. Real Paddle and DeepInfra remain NOT RUN / NOT QUALIFIED.",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "24e2be5c3679ecbf5f4ad22c4363d25c1c9df83e52a49715f95de29a2c57385b",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "8096026ff831e505b35ece72db5f2b0a9a82c5c67c791bc07d8580119acc53eb",
+        "docs/operations/native_gettok_evidence/qualification_r10_review.md": "dca1b2b4769b8ceb6321166e85819b78680b899a0fd8c6cffffaf137554e348d",
+        "docs/operations/native_gettok_subscriptions.md": "d22326bf61580541d6ccfc98ab882aae6eee222d5e15c09fe04ade1febc37943"
+      },
+      "sourceDigest": "5aeeb0c7aa2db3e60d33d008def9d9f3ede14806f8538d634bc9b67df986b08c",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded"
+    },
+    "nativeFailureCaptureFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "50793f6350ccd7afcd177696db90f854aa218701",
+      "desktopSourceBaseRevision": "76d2cdbdf9c1decbb4cebacb9915c6384ef6347d",
+      "desktopRevision": "4465d8edf9bb539cc245f6eb3816c069baf93999",
+      "desktopTree": "9f1285672950ac77b0793b7aef1c735745e04b54",
+      "precedingActualCI": {
+        "normalRun": 47655758873,
+        "normalResult": "PASS all eight jobs and four auxiliary workflows",
+        "nativeRun": 47655758829,
+        "nativeJob": 146101663228,
+        "nativeResult": "FAIL after 318.95 s at saved-team-first-launch",
+        "catalogRegression": "PASS in 0.23 s through the actual catalog service and billing resolver",
+        "originalPaidTermPreflight": "PASS local-v2 catalog and original-paid-grant terms before Desktop launch",
+        "nativeLead": "opencode_strict_launch_committed",
+        "actualNativeUpstreamCalls": 2,
+        "outputTokenControls": [
+          "max_completion_tokens"
+        ],
+        "requestedMaxOutputTokens": 32000,
+        "secondaryReadiness": "Managed and ordinary secondary attempts both fail on /session/status at the existing 15-second request timeout",
+        "mainPostFailureControl": "Unauthenticated endpoints still returned 401",
+        "separateRuntimeDiagnostic": "FAIL post_probe_authority_unavailable after one direct synthetic upstream call; runnable native process with increasing CPU ticks and control 401 responses followed by timeouts; custodian idle; exact owned cleanup complete",
+        "artifactId": 15990528047,
+        "artifactEntriesVerified": 25,
+        "artifactSHA256": "8e07b72db2ad429d24e5e6e8603e7b54b003a8edc56647406f90aad3f6b6a013",
+        "boundary": "The financial joined journey stopped before paid-turn, Usage, cancellation, exhaustion and final SQL acceptance. Main and diagnostic observations are separate executions; no runtime cause established."
+      },
+      "changes": "Pin reviewed Desktop failure capture and partial-launch cleanup; include both new focused tests in CI and the operational command. Diagnostic output uses exact-run observations, bounded nonblocking lifecycle reads and strict authority phase/class enums. GetTok application, financial and pricing source, runtime/engine pins, readiness requirements and request deadlines are unchanged.",
+      "desktopChecks": {
+        "node": "v26.12.1",
+        "testSummary": {
+          "tests": 36,
+          "passed": 36,
+          "failed": 0,
+          "skipped": 0,
+          "testSeconds": 11.425,
+          "commandSeconds": 11.539
+        },
+        "rows": [
+          {
+            "name": "focused",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "--test",
+              "--test-concurrency=1",
+              "test/scripts/gettokNativeFailure.test.mts",
+              "test/scripts/gettokNativeEvidence.test.mts",
+              "test/scripts/gettokNativeLaunchDiagnostics.test.mts",
+              "test/scripts/gettokNativeLifecycle.test.mts"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 11539,
+            "logSha256": "441533144c922c2035cf5c0a9b4f02b0cc2ac3e2af5630ae578ffde0aee362e4"
+          },
+          {
+            "name": "harness-ts7",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "scripts/tsconfig/tsconfig.desktop-e2e.json"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 2742,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "fast-lint",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "scripts/e2e/gettok-native-desktop.mts",
+              "scripts/e2e/gettok-native/runtimeDiagnostic.mts",
+              "scripts/e2e/gettok-native/nativeLifecycle.mts",
+              "scripts/e2e/gettok-native/launchDiagnostics.mts",
+              "scripts/e2e/gettok-native/teamFlow.mts",
+              "test/scripts/gettokNativeEvidence.test.mts",
+              "test/scripts/gettokNativeLifecycle.test.mts",
+              "test/scripts/gettokNativeLaunchDiagnostics.test.mts"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 4598,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "source-guard",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 476,
+            "logSha256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "format",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--check",
+              "scripts/e2e/gettok-native-desktop.mts",
+              "scripts/e2e/gettok-native/runtimeDiagnostic.mts",
+              "scripts/e2e/gettok-native/nativeLifecycle.mts",
+              "scripts/e2e/gettok-native/launchDiagnostics.mts",
+              "scripts/e2e/gettok-native/teamFlow.mts",
+              "scripts/tsconfig/tsconfig.desktop-e2e.json",
+              "test/scripts/gettokNativeEvidence.test.mts",
+              "test/scripts/gettokNativeLifecycle.test.mts",
+              "test/scripts/gettokNativeLaunchDiagnostics.test.mts"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 2884,
+            "logSha256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+          }
+        ],
+        "scope": "Focused harness validation only; actual native journey is not run by these checks"
+      },
+      "canonicalWorkspaceTypecheckAttempt": {
+        "command": [
+          "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+          "./node_modules/@typescript/native/bin/tsc",
+          "--noEmit"
+        ],
+        "exit": null,
+        "signal": "SIGKILL",
+        "milliseconds": 49377,
+        "diagnosticBytes": 0,
+        "result": "INTERRUPTED / NOT PASS; first root TS7 command was killed, and subsequent commands in the canonical workspace chain did not run"
+      },
+      "independentReview": "Root and ci_desktop accepted all nine Desktop paths, including nonblocking bounded log reads, exact-run evidence filtering and partial-launch cleanup. Source review is not formal GitHub approval or a native runtime qualification.",
+      "nextRequired": "Complete native financial journey and mandatory CI on the newly published exact pair. The preceding passing jobs do not qualify this snapshot. Actual Paddle sandbox and DeepInfra remain NOT RUN / NOT QUALIFIED.",
+      "fileDigests": {
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "f95fc4b70a81e189b43c9fd0c8b7efacd7c29b8ac083d3e1a8c41ef832e7bfc9",
+        "desktop/scripts/e2e/gettok-native/launchDiagnostics.mts": "b6eb1f465e08f7f3fba2470a6b1961b05597009e362e7e39042ecebefe1a9543",
+        "desktop/scripts/e2e/gettok-native/nativeLifecycle.mts": "56c839a775193aeb48e1ee6b9749685b0a32878493b43882fe4f2b9757468373",
+        "desktop/scripts/e2e/gettok-native/runtimeDiagnostic.mts": "90c2d2444c03233d0700d9632ba5229a7fb6bb7bbbdab88d35fcc15eae242a4d",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "83b74d898a802d83ca981920230c3ada75ed3d6a4983a9dcaad4ee98f4d467d5",
+        "desktop/scripts/tsconfig/tsconfig.desktop-e2e.json": "044ddaec8cd691bed50c7e3bf8022549da7f0b10efaaf8f896d7e7999312a170",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "0148ab590ae492f96652f9b72e10d8e49a201c20a215c046331bdde81068b3d1",
+        "desktop/test/scripts/gettokNativeLaunchDiagnostics.test.mts": "12d5ed663d24c4e265c983687114f32a76a966ec81b5ac6e399d4ea9d18aeb98",
+        "desktop/test/scripts/gettokNativeLifecycle.test.mts": "602cb0f8666f71df7149ab40f1f20375c1146acde49581685aff180cb0066d94",
+        "gettok/.github/workflows/native-subscriptions.yml": "0b47ba280c432b5d791fa753eb82fa60c2c23da790a006baffa94a3c089468c7",
+        "gettok/docs/operations/native_gettok_evidence/qualification_r10_review.md": "cd6b112aee6f1349c5c9580494e0247ddb002a2810e3db258b2666847fc7384f",
+        "gettok/docs/operations/native_gettok_subscriptions.md": "f2245605246fa7f749a0a315e6ca7d5d83088f7e121712f85dc5dc3d81f5e270"
+      },
+      "sourceDigest": "cc59fa807bb0737eb19ed1050a24cc0da4a45fe41554600b21139bd2af5ded4c",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded",
+      "canonicalGetTokChecks": {
+        "rows": [
+          {
+            "command": [
+              "make",
+              "fmt"
+            ],
+            "exit": 0,
+            "seconds": 38.727,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-native-diagnostics-followup/fmt.log",
+            "logSHA256": "759b94c4ffff0372597102e1e079ce83539b062aa606fbec974f82cb31771b42"
+          },
+          {
+            "command": [
+              "make",
+              "fmt-check",
+              "check-docs"
+            ],
+            "exit": 0,
+            "seconds": 49.595,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-native-diagnostics-followup/fmt-check-docs.log",
+            "logSHA256": "ed3ddf65829caf8985b3955eb218046767c00146459fc603628bc890591fbeeb"
+          }
+        ],
+        "totalSeconds": 88.322,
+        "toolchain": {
+          "node": "26.12.1",
+          "pnpm": "12.9.1",
+          "go": "1.27.4",
+          "golangci-lint": "2.14.0",
+          "prettier": "3.9.10"
+        },
+        "sourceUnchangedByFormatting": true,
+        "scope": "Canonical formatter and documentation checks for the four metadata/workflow paths. No changed Go source was selected. No build, app test or joined native execution was run locally for this follow-up."
+      }
+    }
+  }
+}
