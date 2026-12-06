@@ -1779,6 +1779,203 @@
       },
       "sourceDigest": "5aeeb0c7aa2db3e60d33d008def9d9f3ede14806f8538d634bc9b67df986b08c",
       "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded"
+    },
+    "nativeFailureCaptureFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "50793f6350ccd7afcd177696db90f854aa218701",
+      "desktopSourceBaseRevision": "76d2cdbdf9c1decbb4cebacb9915c6384ef6347d",
+      "desktopRevision": "4465d8edf9bb539cc245f6eb3816c069baf93999",
+      "desktopTree": "9f1285672950ac77b0793b7aef1c735745e04b54",
+      "precedingActualCI": {
+        "normalRun": 47655758873,
+        "normalResult": "PASS all eight jobs and four auxiliary workflows",
+        "nativeRun": 47655758829,
+        "nativeJob": 146101663228,
+        "nativeResult": "FAIL after 318.95 s at saved-team-first-launch",
+        "catalogRegression": "PASS in 0.23 s through the actual catalog service and billing resolver",
+        "originalPaidTermPreflight": "PASS local-v2 catalog and original-paid-grant terms before Desktop launch",
+        "nativeLead": "opencode_strict_launch_committed",
+        "actualNativeUpstreamCalls": 2,
+        "outputTokenControls": [
+          "max_completion_tokens"
+        ],
+        "requestedMaxOutputTokens": 32000,
+        "secondaryReadiness": "Managed and ordinary secondary attempts both fail on /session/status at the existing 15-second request timeout",
+        "mainPostFailureControl": "Unauthenticated endpoints still returned 401",
+        "separateRuntimeDiagnostic": "FAIL post_probe_authority_unavailable after one direct synthetic upstream call; runnable native process with increasing CPU ticks and control 401 responses followed by timeouts; custodian idle; exact owned cleanup complete",
+        "artifactId": 15990528047,
+        "artifactEntriesVerified": 25,
+        "artifactSHA256": "8e07b72db2ad429d24e5e6e8603e7b54b003a8edc56647406f90aad3f6b6a013",
+        "boundary": "The financial joined journey stopped before paid-turn, Usage, cancellation, exhaustion and final SQL acceptance. Main and diagnostic observations are separate executions; no runtime cause established."
+      },
+      "changes": "Pin reviewed Desktop failure capture and partial-launch cleanup; include both new focused tests in CI and the operational command. Diagnostic output uses exact-run observations, bounded nonblocking lifecycle reads and strict authority phase/class enums. GetTok application, financial and pricing source, runtime/engine pins, readiness requirements and request deadlines are unchanged.",
+      "desktopChecks": {
+        "node": "v26.12.1",
+        "testSummary": {
+          "tests": 36,
+          "passed": 36,
+          "failed": 0,
+          "skipped": 0,
+          "testSeconds": 11.425,
+          "commandSeconds": 11.539
+        },
+        "rows": [
+          {
+            "name": "focused",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "--test",
+              "--test-concurrency=1",
+              "test/scripts/gettokNativeFailure.test.mts",
+              "test/scripts/gettokNativeEvidence.test.mts",
+              "test/scripts/gettokNativeLaunchDiagnostics.test.mts",
+              "test/scripts/gettokNativeLifecycle.test.mts"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 11539,
+            "logSha256": "441533144c922c2035cf5c0a9b4f02b0cc2ac3e2af5630ae578ffde0aee362e4"
+          },
+          {
+            "name": "harness-ts7",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "scripts/tsconfig/tsconfig.desktop-e2e.json"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 2742,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "fast-lint",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "scripts/e2e/gettok-native-desktop.mts",
+              "scripts/e2e/gettok-native/runtimeDiagnostic.mts",
+              "scripts/e2e/gettok-native/nativeLifecycle.mts",
+              "scripts/e2e/gettok-native/launchDiagnostics.mts",
+              "scripts/e2e/gettok-native/teamFlow.mts",
+              "test/scripts/gettokNativeEvidence.test.mts",
+              "test/scripts/gettokNativeLifecycle.test.mts",
+              "test/scripts/gettokNativeLaunchDiagnostics.test.mts"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 4598,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "source-guard",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 476,
+            "logSha256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "format",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--check",
+              "scripts/e2e/gettok-native-desktop.mts",
+              "scripts/e2e/gettok-native/runtimeDiagnostic.mts",
+              "scripts/e2e/gettok-native/nativeLifecycle.mts",
+              "scripts/e2e/gettok-native/launchDiagnostics.mts",
+              "scripts/e2e/gettok-native/teamFlow.mts",
+              "scripts/tsconfig/tsconfig.desktop-e2e.json",
+              "test/scripts/gettokNativeEvidence.test.mts",
+              "test/scripts/gettokNativeLifecycle.test.mts",
+              "test/scripts/gettokNativeLaunchDiagnostics.test.mts"
+            ],
+            "exit": 0,
+            "signal": null,
+            "error": null,
+            "milliseconds": 2884,
+            "logSha256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+          }
+        ],
+        "scope": "Focused harness validation only; actual native journey is not run by these checks"
+      },
+      "canonicalWorkspaceTypecheckAttempt": {
+        "command": [
+          "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+          "./node_modules/@typescript/native/bin/tsc",
+          "--noEmit"
+        ],
+        "exit": null,
+        "signal": "SIGKILL",
+        "milliseconds": 49377,
+        "diagnosticBytes": 0,
+        "result": "INTERRUPTED / NOT PASS; first root TS7 command was killed, and subsequent commands in the canonical workspace chain did not run"
+      },
+      "independentReview": "Root and ci_desktop accepted all nine Desktop paths, including nonblocking bounded log reads, exact-run evidence filtering and partial-launch cleanup. Source review is not formal GitHub approval or a native runtime qualification.",
+      "nextRequired": "Complete native financial journey and mandatory CI on the newly published exact pair. The preceding passing jobs do not qualify this snapshot. Actual Paddle sandbox and DeepInfra remain NOT RUN / NOT QUALIFIED.",
+      "fileDigests": {
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "f95fc4b70a81e189b43c9fd0c8b7efacd7c29b8ac083d3e1a8c41ef832e7bfc9",
+        "desktop/scripts/e2e/gettok-native/launchDiagnostics.mts": "b6eb1f465e08f7f3fba2470a6b1961b05597009e362e7e39042ecebefe1a9543",
+        "desktop/scripts/e2e/gettok-native/nativeLifecycle.mts": "56c839a775193aeb48e1ee6b9749685b0a32878493b43882fe4f2b9757468373",
+        "desktop/scripts/e2e/gettok-native/runtimeDiagnostic.mts": "90c2d2444c03233d0700d9632ba5229a7fb6bb7bbbdab88d35fcc15eae242a4d",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "83b74d898a802d83ca981920230c3ada75ed3d6a4983a9dcaad4ee98f4d467d5",
+        "desktop/scripts/tsconfig/tsconfig.desktop-e2e.json": "044ddaec8cd691bed50c7e3bf8022549da7f0b10efaaf8f896d7e7999312a170",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "0148ab590ae492f96652f9b72e10d8e49a201c20a215c046331bdde81068b3d1",
+        "desktop/test/scripts/gettokNativeLaunchDiagnostics.test.mts": "12d5ed663d24c4e265c983687114f32a76a966ec81b5ac6e399d4ea9d18aeb98",
+        "desktop/test/scripts/gettokNativeLifecycle.test.mts": "602cb0f8666f71df7149ab40f1f20375c1146acde49581685aff180cb0066d94",
+        "gettok/.github/workflows/native-subscriptions.yml": "0b47ba280c432b5d791fa753eb82fa60c2c23da790a006baffa94a3c089468c7",
+        "gettok/docs/operations/native_gettok_evidence/qualification_r10_review.md": "cd6b112aee6f1349c5c9580494e0247ddb002a2810e3db258b2666847fc7384f",
+        "gettok/docs/operations/native_gettok_subscriptions.md": "f2245605246fa7f749a0a315e6ca7d5d83088f7e121712f85dc5dc3d81f5e270"
+      },
+      "sourceDigest": "cc59fa807bb0737eb19ed1050a24cc0da4a45fe41554600b21139bd2af5ded4c",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded",
+      "canonicalGetTokChecks": {
+        "rows": [
+          {
+            "command": [
+              "make",
+              "fmt"
+            ],
+            "exit": 0,
+            "seconds": 38.727,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-native-diagnostics-followup/fmt.log",
+            "logSHA256": "759b94c4ffff0372597102e1e079ce83539b062aa606fbec974f82cb31771b42"
+          },
+          {
+            "command": [
+              "make",
+              "fmt-check",
+              "check-docs"
+            ],
+            "exit": 0,
+            "seconds": 49.595,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-native-diagnostics-followup/fmt-check-docs.log",
+            "logSHA256": "ed3ddf65829caf8985b3955eb218046767c00146459fc603628bc890591fbeeb"
+          }
+        ],
+        "totalSeconds": 88.322,
+        "toolchain": {
+          "node": "26.12.1",
+          "pnpm": "12.9.1",
+          "go": "1.27.4",
+          "golangci-lint": "2.14.0",
+          "prettier": "3.9.10"
+        },
+        "sourceUnchangedByFormatting": true,
+        "scope": "Canonical formatter and documentation checks for the four metadata/workflow paths. No changed Go source was selected. No build, app test or joined native execution was run locally for this follow-up."
+      }
     }
   }
 }

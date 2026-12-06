@@ -19,7 +19,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: 76d2cdbdf9c1decbb4cebacb9915c6384ef6347d
+  GETTOK_DESKTOP_REVISION: 4465d8edf9bb539cc245f6eb3816c069baf93999
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -134,7 +134,7 @@ jobs:
         working-directory: desktop-fixture
         run: |
           node scripts/ci/install-dependencies-with-retry.mjs
-          node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts
+          node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
           pnpm typecheck:workspace
           pnpm build
       - name: Prepare browser inputs and source evidence

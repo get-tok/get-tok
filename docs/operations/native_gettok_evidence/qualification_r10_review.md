@@ -898,3 +898,54 @@ checked catalog precedence, explicit zero preservation, the group without price
 cards, the separate catalog reader lifecycle and the original paid-term read.
 No production admission or financial guard changed. Canonical service execution
 is still required; source review does not establish that result.
+
+### Native readiness failure diagnostics
+
+| Observed boundary | Result on GetTok `50793f6350ccd7afcd177696db90f854aa218701` and Desktop `76d2cdbdf9c1decbb4cebacb9915c6384ef6347d` |
+| --- | --- |
+| Normal repository CI | [47655758873](https://github.com/get-tok/get-tok/actions/runs/47655758873) passed all eight jobs; the four auxiliary workflows also passed |
+| Joined native workflow | [47655758829 / job 146101663228](https://github.com/get-tok/get-tok/actions/runs/47655758829/job/146101663228) failed after 318.95 s at `saved-team-first-launch` |
+| Catalog and paid terms | The actual catalog regression passed in 0.23 s; the joined preflight passed against the original paid grant before Desktop started |
+| Native launch and final wire | The lead reached `opencode_strict_launch_committed`; two actual upstream requests each carried the sole `max_completion_tokens` control with value 32000 |
+| Secondary readiness | Both the managed and ordinary secondary attempts failed on `/session/status` with the existing 15-second timeout |
+| Retained artifact | Artifact 15990528047, 25 entries, ZIP SHA256 `8e07b72db2ad429d24e5e6e8603e7b54b003a8edc56647406f90aad3f6b6a013` |
+
+The main journey's post-failure control listener still answered unauthenticated
+requests with 401. The separate failure-only diagnostic returned
+`post_probe_authority_unavailable` after one direct synthetic upstream request.
+In that diagnostic, the native process remained runnable with increasing CPU
+ticks as control requests changed from 401 responses to timeouts; the custodian
+remained idle, and cleanup confirmed both process identities had exited. These
+observations come from different executions and do not establish a runtime cause.
+The main journey stopped before its paid-turn, Usage, cancellation, exhaustion
+and final SQL acceptance assertions.
+
+The next workflow pins Desktop
+`4465d8edf9bb539cc245f6eb3816c069baf93999`. It captures bounded launch observations
+for the exact accepted run before cleanup, projects native lifecycle milestones
+from fixture-owned logs, and retains authority exception phase and class only
+when the complete diagnostic string matches the reviewed closed vocabulary.
+Unknown or contaminated text cannot supply those enum fields. Private log text,
+credentials, paths and headers are excluded from the new projections.
+
+The harness records cleanup responsibility before each owned team launch, so an
+accepted partial launch still reaches the existing team-stop cleanup. The change
+adds failure evidence and corrects that cleanup path; it makes no runtime repair
+claim. The runtime and engine pins, readiness requirements, request deadlines and
+financial acceptance conditions are unchanged. GetTok's application, pricing and
+financial source is unchanged in this follow-up.
+
+The exact Desktop snapshot passed all 36 focused tests with zero skips on
+Node 26.12.1 in 11.425 s (11.539 s for the command). Genuine strict native TS7
+passed the complete E2E harness import graph. Fast lint, formatting and the
+unchanged source-size guard passed. The canonical workspace typecheck was also
+attempted: its first root TS7 process ended with SIGKILL after 49.377 s and emitted
+no diagnostics. That attempt is interrupted, not a PASS; subsequent commands in
+that typecheck chain did not run.
+
+Root and independent review accepted the nine Desktop paths, including the
+bounded nonblocking log reader, exact-run evidence filtering and partial-launch
+cleanup. The workflow and operational reproduction command include the new
+launch-diagnostic and lifecycle test files. The newly published source pair still
+requires the complete native journey and all mandatory repository gates. Actual
+Paddle sandbox and DeepInfra qualification remain NOT RUN / NOT QUALIFIED.

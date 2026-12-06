@@ -242,7 +242,7 @@ node frontend/scripts/test-native-checkout-tls.mjs 2>&1 | tee "$RUNNER_TEMP/nati
 (
   cd desktop-fixture
   node scripts/ci/install-dependencies-with-retry.mjs
-  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts
+  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
   pnpm typecheck:workspace
   pnpm build
   export GETTOK_NATIVE_E2E_PNPM="$(command -v pnpm)"
