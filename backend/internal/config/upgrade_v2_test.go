@@ -531,7 +531,7 @@ func TestUpgradeV2CurrentKeysHaveSources(t *testing.T) {
 		"native_payments.manual.enabled":                  true,
 		"native_payments.manual.checkout_enabled":         true,
 		"native_payments.manual.payment_account_id":       true,
-		"native_payments.manual.producer_namespace":      true,
+		"native_payments.manual.producer_namespace":       true,
 		"native_payments.manual.service_secret_env":       true,
 		"native_payments.manual.callback_secret_env":      true,
 		"native_payments.manual.catalog_file":             true,
