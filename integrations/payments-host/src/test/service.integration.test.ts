@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { MockAgent, getGlobalDispatcher, install, setGlobalDispatcher } from 'undici';
+import { createNowPaymentsProvider } from '@agent-teams/payments-nowpayments';
 import { eventFixture, fixturePeriod, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
 import { PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
 import type { PaymentRecoverySession, RecoveryCheckpoint } from '@agent-teams/payments-postgres';
@@ -19,9 +20,9 @@ import { migrateHost, openRecovery, startRuntime } from '../runtime.js';
 import type { HostNamespace } from '../runtime.js';
 
 // service.integration.test.ts qualifies the installed service through actual
-// Go HTTP commands, official Paddle decoding, SDK PostgreSQL workers and native
-// financial commits. Synthetic provider responses stay inside an intercepted
-// sandbox transport; no external payment credentials or real charges are used.
+// Go HTTP commands, Paddle recurring and NOWPayments fixed-quote decoding, SDK
+// PostgreSQL workers and native financial commits. Synthetic provider responses
+// stay inside intercepted transports; no external credentials or real charges are used.
 //
 // Both owners run beside a disposable PostgreSQL primary. Complete owner dumps
 // model independent restore under an explicit stopped-and-drained deployment
@@ -34,6 +35,9 @@ const bridgeSecret = 'synthetic-native-bridge-secret-000000000000';
 const callbackSecret = 'synthetic-native-callback-secret-000000000';
 const serviceSecret = 'synthetic-native-service-secret-0000000000';
 const webhookSecret = 'synthetic-native-paddle-webhook-secret';
+const manualServiceSecret = 'synthetic-native-manual-service-secret-0000000000';
+const manualCallbackSecret = 'synthetic-native-manual-callback-secret-0000000000';
+const manualWebhookSecret = 'synthetic-nowpayments-webhook-secret-0000000000';
 const consumerId = 'gettok-native';
 const audit = { actorId: 'synthetic-operator', auditRef: 'qualification-independent-restore', reason: 'Compare original owner custody while actual runtime ingress is stopped' };
 const execute = promisify(execFile);
@@ -59,12 +63,12 @@ async function bridgeCall<T>(info: BridgeInfo, path: string, body?: unknown): Pr
 }
 
 /** startBridge launches the actual Go test binary under the same disposable database process tree.
- * Its readiness record contains native identities without credentials. A lost initial checkout response
- * is modeled inside that owner, and parent cleanup joins the process before removing fixture archives.
+ * Its profile selects recurring Paddle or one-time NOWPayments. Readiness contains native identities without
+ * credentials, while parent cleanup joins the process before removing fixture archives.
  */
-async function startBridge(binary: string) {
+async function startBridge(binary: string, profile: 'monthly' | 'one_time' = 'monthly') {
   const child = spawn(binary, ['-test.run=^TestNativePaymentsServiceBridge$'], {
-    env: { ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true' }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true', GETTOK_NATIVE_SERVICE_BRIDGE_PROFILE: profile }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const lines = createInterface({ input: child.stdout });
   let diagnostic = '';
@@ -96,11 +100,11 @@ async function startBridge(binary: string) {
   } };
 }
 
-/** emulatePaddle intercepts only provider transport while allowing actual loopback service traffic.
- * The official Paddle adapter still builds requests and decodes every response and signed webhook.
- * Restoring the original global descriptors and dispatcher keeps this fixture isolated from other tests.
+/** emulateProviderTransports intercepts both sandbox providers while allowing actual loopback service traffic.
+ * Each official adapter still builds requests, verifies its own signature and decodes its own responses.
+ * Restoring global descriptors and the previous dispatcher keeps both fixtures isolated from other tests.
  */
-function emulatePaddle() {
+function emulateProviderTransports() {
   const names = ['fetch', 'Headers', 'Response', 'Request', 'FormData', 'WebSocket', 'CloseEvent', 'ErrorEvent', 'MessageEvent', 'EventSource'] as const;
   const descriptors = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
   const previous = getGlobalDispatcher();
@@ -109,7 +113,10 @@ function emulatePaddle() {
   agent.disableNetConnect();
   agent.enableNetConnect(/^127\.0\.0\.1(?::|$)/u);
   setGlobalDispatcher(agent);
-  return { api: agent.get('https://sandbox-api.paddle.com'), async close() {
+  return {
+    paddle: agent.get('https://sandbox-api.paddle.com'),
+    nowpayments: agent.get('https://api-sandbox.nowpayments.io'),
+    async close() {
     setGlobalDispatcher(previous);
     await agent.close();
     for (const [name, descriptor] of descriptors) {
@@ -186,7 +193,7 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
   const postgres = process.env['GETTOK_POSTGRES_BIN'];
   assert.ok(binary && connectionString && nativeConnectionString && postgres, 'Use the native PostgreSQL qualification launcher');
   const directory = await mkdtemp(join(tmpdir(), 'gettok-service-restore-'));
-  const paddle = emulatePaddle();
+  const providers = emulateProviderTransports();
   const bridge = await startBridge(binary);
   const { info } = bridge;
   let pool = new Pool({ connectionString, max: 6 });
@@ -208,7 +215,7 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
       webhook: { endpointId: 'synthetic-native-endpoint', secret: webhookSecret, apiVersion: 1 } } });
   let providerMutations = 0;
   let intentId = '';
-  paddle.api.intercept({ path: /^\/transactions\??$/u, method: 'POST' }).reply((request) => {
+  providers.paddle.intercept({ path: /^\/transactions\??$/u, method: 'POST' }).reply((request) => {
     const command = JSON.parse(String(request.body)) as { custom_data: { payments: { intentId: string } } };
     intentId = command.custom_data.payments.intentId;
     providerMutations++;
@@ -321,8 +328,191 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     finally {
       await pool.end();
       await bridge.close();
-      await paddle.close();
+      await providers.close();
       await rm(directory, { recursive: true, force: true });
+    }
+  }
+});
+
+
+/** The installed NOWPayments profile preserves one fixed quote through authenticated read and native SQL.
+ * An intercepted sandbox also exercises a lost evidence ACK without allowing another provider mutation.
+ */
+await test('NOWPayments fixed quote reaches one native paid cycle through the installed SDK and Go owner', {
+  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 300_000,
+}, async (t) => {
+  const binary = process.env['GETTOK_NATIVE_SERVICE_BINARY'];
+  const connectionString = process.env['GETTOK_PAYMENTS_TEST_DATABASE_URL'];
+  assert.ok(binary && connectionString, 'Use the native PostgreSQL qualification launcher');
+  const providers = emulateProviderTransports();
+  const bridge = await startBridge(binary, 'one_time');
+  const { info } = bridge;
+  const pool = new Pool({ connectionString, max: 8 });
+  const database = createNodePostgresPaymentDatabase(pool);
+  const prefix = \`native_nowpayments_\${randomUUID().replaceAll('-', '').slice(0, 16)}\`;
+  const workerErrors: string[] = [];
+  const primaryScope: PaymentScope = {
+    ...info.scope,
+    provider: 'paddle',
+    paymentAccountId: 'unused-paddle-manual-fixture',
+  };
+  const primaryNamespace: HostNamespace = {
+    database,
+    paymentSchema: prefix + '_primary_payments',
+    jobSchema: prefix + '_primary_jobs',
+    scope: primaryScope,
+    producerNamespace: info.producerNamespace + '-paddle',
+    consumerId: consumerId + '-paddle',
+    onError(error) { workerErrors.push(error.message); },
+  };
+  const manualNamespace: HostNamespace = {
+    database,
+    paymentSchema: prefix + '_manual_payments',
+    jobSchema: prefix + '_manual_jobs',
+    scope: info.scope,
+    producerNamespace: info.producerNamespace,
+    consumerId,
+    onError(error) { workerErrors.push(error.message); },
+  };
+  const primaryOffer: OfferSnapshot = {
+    ...info.offer,
+    offerId: 'unused-paddle-monthly',
+    profile: 'monthly',
+    lines: [{ providerPriceRef: 'price_unused', benefitSlotId: 'native_allowance', quantity: 1 }],
+  };
+  let host: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  const transactionRef = 'pay_' + randomUUID().replaceAll('-', '').slice(0, 24);
+  const transferAddress = 'syntheticTRONaddress123456789';
+  let intentId = '';
+  let providerMutations = 0;
+  let providerReads = 0;
+
+  providers.nowpayments.intercept({ path: '/v1/payment', method: 'POST' }).reply((request) => {
+    const command = JSON.parse(String(request.body)) as Record<string, unknown>;
+    assert.equal(command['price_amount'], '10.00');
+    assert.equal(command['price_currency'], 'usd');
+    assert.equal(command['pay_currency'], 'usdttrc20');
+    assert.equal(command['is_fixed_rate'], true);
+    assert.equal(command['is_fee_paid_by_user'], true);
+    intentId = String(command['order_id']);
+    providerMutations++;
+    return {
+      statusCode: 201,
+      data: {
+        payment_id: transactionRef,
+        order_id: intentId,
+        pay_address: transferAddress,
+        pay_amount: 0.25,
+        price_amount: 10,
+        price_currency: 'usd',
+        pay_currency: 'usdttrc20',
+        network: 'trx',
+        payment_status: 'waiting',
+        updated_at: new Date().toISOString(),
+      },
+    };
+  });
+
+  const settled = {
+    payment_id: transactionRef,
+    order_id: '',
+    payment_status: 'finished',
+    price_amount: 10,
+    price_currency: 'usd',
+    pay_currency: 'usdttrc20',
+    network: 'trx',
+    pay_amount: 0.25,
+    actually_paid: 0.25,
+    actually_paid_at_fiat: 10,
+    updated_at: new Date().toISOString(),
+  };
+  providers.nowpayments.intercept({ path: \`/v1/payment/\${transactionRef}\`, method: 'GET' }).reply(() => {
+    providerReads++;
+    return { statusCode: 200, data: { ...settled, order_id: intentId } };
+  });
+
+  try {
+    await migrateHost(primaryNamespace);
+    await migrateHost(manualNamespace);
+    host = await startRuntime({
+      ...primaryNamespace,
+      offers: [primaryOffer],
+      serviceSecret,
+      callbackSecret,
+      callbackUrl: info.url + '/internal/payments/evidence',
+      paddle: {
+        apiKey: 'synthetic-unused-paddle-key',
+        apiVersion: 1,
+        webhook: { endpointId: 'synthetic-unused-paddle-endpoint', secret: webhookSecret, apiVersion: 1 },
+      },
+      manual: {
+        ...manualNamespace,
+        offers: [info.offer],
+        serviceSecret: manualServiceSecret,
+        callbackSecret: manualCallbackSecret,
+        callbackUrl: info.url + '/internal/payments/evidence',
+        provider: createNowPaymentsProvider({
+          scope: info.scope,
+          transport: fetch,
+          apiKey: 'synthetic-nowpayments-api-key',
+          webhook: { endpointId: 'synthetic-nowpayments-endpoint', secret: manualWebhookSecret },
+        }),
+      },
+    });
+
+    const checkout = await bridgeCall<{
+      kind: string;
+      value?: { intentId: string; checkout: { transfer?: { address: string; asset: string; amount: string } } };
+    }>(info, '/purchase', { hostUrl: \`http://127.0.0.1:\${host.port}\` });
+    assert.equal(checkout.kind, 'succeeded', JSON.stringify(checkout));
+    assert.ok(checkout.value);
+    assert.equal(checkout.value.intentId, intentId);
+    assert.deepEqual(checkout.value.checkout.transfer, {
+      address: transferAddress,
+      asset: 'usdttrc20',
+      amount: '0.25',
+    });
+
+    const repeated = await bridgeCall<typeof checkout>(info, '/purchase', { hostUrl: \`http://127.0.0.1:\${host.port}\` });
+    assert.deepEqual(repeated, checkout);
+    assert.equal(providerMutations, 1, 'Repeated native request must reuse the original NOWPayments intent');
+    assert.equal((await bridgeCall<NativeState>(info, '/state')).sdkIntentId, '');
+
+    const callback = { ...settled, order_id: intentId };
+    const callbackBody = JSON.stringify(callback);
+    // The provider profile signs sorted flat JSON; monetary number lexemes remain unchanged.
+    const canonical = \`{\${Object.keys(callback).sort().map((key) => \`\${JSON.stringify(key)}:\${JSON.stringify(callback[key as keyof typeof callback])}\`).join(',')}}\`;
+    const signature = createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex');
+    const accepted = await fetch(\`http://127.0.0.1:\${host.port}/webhooks/nowpayments\`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nowpayments-sig': signature },
+      body: callbackBody,
+    });
+    assert.equal(accepted.status, 200, await accepted.text());
+
+    const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
+    assert.equal(paid.orders, 1);
+    assert.equal(paid.sdkIntentId, intentId);
+    assert.equal(paid.bindingId, '');
+    assert.equal(paid.cycles.length, 1);
+    assert.equal(paid.lostAck, true);
+    assert.equal(providerMutations, 1);
+    assert.ok(providerReads >= 1, 'Signed notification must be followed by an independent authenticated payment read');
+    const checkpoints = await nativeCheckpoints(info);
+    assert.ok(checkpoints.length > 0);
+    t.diagnostic('SYNTHETIC: NOWPayments fixed USD quote → signed IPN → authenticated API read → SDK PostgreSQL custody → Go native receipt and one paid cycle; lost ACK replayed without another provider mutation. No live sandbox or production qualification.');
+  } catch (error) {
+    t.diagnostic(\`NOWPayments worker observations: \${JSON.stringify(workerErrors)}\`);
+    throw error;
+  } finally {
+    try { if (host !== undefined) await host.close(); }
+    finally {
+      try { await pool.end(); }
+      finally {
+        try { await bridge.close(); }
+        finally { await providers.close(); }
+      }
     }
   }
 });
