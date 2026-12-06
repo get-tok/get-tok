@@ -165,7 +165,7 @@ jobs:
           native_keyring_pid=$!
           trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
           gdbus wait --session --timeout 20 org.freedesktop.secrets
-          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNativeSubscriptionDesktopJourney$' -test.v -test.timeout 25m
+          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
           NATIVE_RUN
       - name: Retain qualification evidence
         if: always()

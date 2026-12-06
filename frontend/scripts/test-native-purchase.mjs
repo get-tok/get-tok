@@ -13,8 +13,8 @@ import { chromium } from 'playwright'
 // The surrounding Go fixture supplies an owner-readable credential file and
 // exact loopback origins. A disposable HTTPS checkout certificate is trusted
 // only inside this isolated test context, whose network access is restricted to
-// those two origins. Failure reports identify a phase without recording secret
-// inputs, request bodies, cookies, authorization callbacks or browser traces.
+// those two origins. Failure reports identify a phase and confirmation HTTP status
+// without recording secret inputs, bodies, cookies, callbacks or browser traces.
 
 // Test input and exact destinations belong to one disposable process tree.
 // They cannot select a remote account, provider, or public payment endpoint.
@@ -34,9 +34,10 @@ assert.ok(fixture.email.endsWith('@example.invalid'))
 assert.ok(fixture.password.length >= 32)
 assert.ok(!process.env.DEBUG && !process.env.PWDEBUG, 'Secret diagnostics must be disabled')
 
-// The phase is the only failure detail retained by the outer test reporter.
+// The phase and bounded confirmation status are the only retained failure details.
 // This process closes its browser on completion, error, or parent cancellation.
 let phase = 'launch'
+let confirmationStatus = null
 let browser
 
 // closeBrowser releases the owned browser after parent cancellation or completion.
@@ -80,14 +81,25 @@ try {
   await panel.getByRole('button', { name: 'Subscribe', exact: true }).first().click()
   const link = panel.getByRole('link', { name: 'Continue to secure payment', exact: true })
   await link.waitFor({ state: 'visible' })
-  assert.equal(new URL(await link.getAttribute('href')).origin, checkout.origin)
+  const checkoutUrl = new URL(await link.getAttribute('href'))
+  assert.equal(checkoutUrl.origin, checkout.origin)
   // Observe the actual anchor-created page before clicking, preserving the
   // browser navigation boundary and preventing a fast popup from being missed.
-  const opened = context.waitForEvent('page')
-  await link.click()
-  const confirmation = await opened
+  const [confirmation] = await Promise.all([context.waitForEvent('page'), link.click()])
   phase = 'signed-payment-confirmation'
-  await confirmation.getByTestId('native-synthetic-confirm').click()
+  // Register the exact POST witness before submitting the real checkout form.
+  // Joining both promises handles either failure without orphaning its deadline.
+  const [confirmed] = await Promise.all([
+    confirmation.waitForResponse(
+      (response) =>
+        response.url() === checkoutUrl.toString() &&
+        response.request().method() === 'POST' &&
+        response.request().isNavigationRequest(),
+    ),
+    confirmation.getByTestId('native-synthetic-confirm').click(),
+  ])
+  confirmationStatus = confirmed.status()
+  assert.equal(confirmationStatus, 200, 'Synthetic payment evidence was not durably admitted')
 
   phase = 'native-fulfillment'
   const active = panel.getByText('Active', { exact: true })
@@ -101,7 +113,9 @@ try {
   assert.ok(await active.isVisible(), 'Native payment fulfillment did not become active')
   process.stdout.write(`${JSON.stringify({ nativePurchaseBrowser: 'passed' })}\n`)
 } catch {
-  process.stderr.write(`${JSON.stringify({ nativePurchaseBrowser: 'failed', phase })}\n`)
+  process.stderr.write(
+    `${JSON.stringify({ nativePurchaseBrowser: 'failed', phase, confirmationStatus })}\n`,
+  )
   process.exitCode = 1
 } finally {
   await closeBrowser()

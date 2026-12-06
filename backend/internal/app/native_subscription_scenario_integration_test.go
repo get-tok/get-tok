@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -27,6 +29,7 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
@@ -35,6 +38,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
+	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/postgrescontainer"
 	"github.com/TokenFlux/TokenRouter/internal/web"
@@ -76,6 +80,79 @@ type nativeJoinedPayment struct {
 	Scope             payment.NativePaymentScope `json:"scope"`             // original fixed financial namespace
 	ProducerNamespace string                     `json:"producerNamespace"` // SDK delivery producer identity
 	CheckoutOrigin    string                     `json:"checkoutOrigin"`    // isolated synthetic HTTPS destination
+}
+
+// nativeJoinedEvidenceReceive supplies only the receipt port for the HTTP
+// assembly regression. It records ingress bytes without inserting any native
+// financial state; the joined browser journey separately requires real custody.
+type nativeJoinedEvidenceReceive func(context.Context, []byte, string, string) (payment.NativeEvidenceReceipt, error)
+
+// nativeJoinedPublicSettings supplies empty public browser data to the embedded middleware regression.
+type nativeJoinedPublicSettings struct{}
+
+// Receive delegates to the explicit test observation of the actual handler's authenticated ingress.
+func (receive nativeJoinedEvidenceReceive) Receive(ctx context.Context, raw []byte, digest, key string) (payment.NativeEvidenceReceipt, error) {
+	return receive(ctx, raw, digest, key)
+}
+
+// GetPublicSettingsForInjection permits the pre-fix SPA branch to render normally so it cannot mask a routing regression with a panic.
+func (nativeJoinedPublicSettings) GetPublicSettingsForInjection(context.Context) (any, error) {
+	return map[string]any{}, nil
+}
+
+// TestNativePaymentEvidenceEmbeddedRoutes assembles both frontend middleware
+// modes with the actual private evidence handler. Browser or missing authority
+// must reach that handler's rejection, and only the separate service bearer can
+// pass original bytes, digest and detached correlation to the receipt port.
+// This boundary test proves no financial effect; the real journey below still
+// requires the SDK delivery and native SQL commit before an active allowance.
+func TestNativePaymentEvidenceEmbeddedRoutes(t *testing.T) {
+	frontend, err := web.NewFrontendServer(nativeJoinedPublicSettings{})
+	require.NoError(t, err)
+	const raw = "{\n  \"messageId\": \"synthetic-receipt-boundary\"\n}\n"
+	const key = "native:1:synthetic-receipt-boundary"
+	const secret = "synthetic-private-callback-secret-0000000000"
+	sum := sha256.Sum256([]byte(raw))
+	digest := hex.EncodeToString(sum[:])
+	receipt := payment.NativeEvidenceReceipt{MessageID: "synthetic-receipt-boundary", BodyDigest: digest, Disposition: "observed"}
+	for name, middleware := range map[string]gin.HandlerFunc{"injected": frontend.Middleware(), "static": web.ServeEmbeddedFrontend()} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			receiver := nativeJoinedEvidenceReceive(func(_ context.Context, body []byte, receivedDigest, receivedKey string) (payment.NativeEvidenceReceipt, error) {
+				calls++
+				require.Equal(t, raw, string(body))
+				require.Equal(t, digest, receivedDigest)
+				require.Equal(t, key, receivedKey)
+				return receipt, nil
+			})
+			handler := paymenthttp.NewNativePaymentsHandler(nil, receiver, secret)
+			router := gin.New()
+			router.Use(middleware)
+			router.POST("/internal/payments/evidence", handler.Evidence)
+			for _, bearer := range []string{"", "Bearer synthetic-browser-credential", "Bearer " + secret} {
+				request := httptest.NewRequest(http.MethodPost, "/internal/payments/evidence", strings.NewReader(raw))
+				request.Header.Set("Authorization", bearer)
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("X-Payments-Contract", "1")
+				request.Header.Set("X-Payments-Body-Digest", digest)
+				request.Header.Set("X-GetTok-Purchase-Key", base64.RawURLEncoding.EncodeToString([]byte(key)))
+				response := httptest.NewRecorder()
+				router.ServeHTTP(response, request)
+				require.Equal(t, "1", response.Header().Get("X-Payments-Contract"))
+				if bearer != "Bearer "+secret {
+					require.Equal(t, http.StatusUnauthorized, response.Code)
+					require.Zero(t, calls, "unauthorized evidence must never reach native custody")
+					continue
+				}
+				require.Equal(t, http.StatusOK, response.Code)
+				require.Contains(t, response.Header().Get("Content-Type"), "application/json")
+				var actual payment.NativeEvidenceReceipt
+				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &actual))
+				require.Equal(t, receipt, actual)
+				require.Equal(t, 1, calls)
+			}
+		})
+	}
 }
 
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
