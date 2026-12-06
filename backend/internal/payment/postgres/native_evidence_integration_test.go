@@ -564,3 +564,74 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 		t.Fatalf("concurrent collection allowed: %v", err)
 	}
 }
+
+
+// nativeManualPaymentHostFixture returns stable synthetic transfer instructions for one-time dispatch tests.
+type nativeManualPaymentHostFixture struct {
+	calls     int    // Number of idempotent host dispatch attempts.
+	requestKey string // First native request identity observed by the fixture.
+}
+
+// Start accepts only the retained one-time NOWPayments quote and returns stable synthetic transfer instructions.
+// Repeated calls keep the original request identity and intent so the coordinator exercises its recovery path.
+func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payment.NativePurchase) (payment.NativeCheckout, error) {
+	if purchase.Scope.Provider != "nowpayments" || purchase.Scope.Environment != "sandbox" ||
+		purchase.Catalog.Offer.Profile != "one_time" || purchase.Catalog.Offer.FixedQuote == nil ||
+		purchase.Catalog.Offer.FixedQuote.Amount.MinorUnits != "1000" {
+		return payment.NativeCheckout{}, errors.New("manual host received an unqualified purchase")
+	}
+	if h.requestKey == "" {
+		h.requestKey = purchase.RequestKey
+	} else if h.requestKey != purchase.RequestKey {
+		return payment.NativeCheckout{}, errors.New("manual host received a replacement request key")
+	}
+	h.calls++
+	return payment.NativeCheckout{
+		State:    "succeeded",
+		IntentID: "intent-" + strconv.FormatInt(purchase.UserID, 10),
+		Transfer: &payment.NativeTransfer{Address: "syntheticTRONaddress123456789", Asset: "usdttrc20", Amount: "0.25"},
+	}, nil
+}
+
+// Manage rejects recurring actions because a one-time fixture has no subscription binding.
+func (h *nativeManualPaymentHostFixture) Manage(context.Context, payment.NativePurchase, string, string) (payment.NativeCheckout, error) {
+	return payment.NativeCheckout{}, errors.New("one-time payment does not support recurring management")
+}
+
+// TestNativePaymentsManualPurchaseDispatch persists the one-time quote and transfer before any payment evidence.
+// Repeated checkout requests retain the same host identity, while only a later paid receipt creates the allowance.
+func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	host := &nativeManualPaymentHostFixture{}
+	service, err := payment.NewNativeRecurring(f.store, host, f.scope, []payment.NativeCatalogOffer{f.purchase.Catalog}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purchase, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, "financial-test-order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if purchase.State != "pending" || purchase.SDKIntentID != "intent-"+strconv.FormatInt(f.purchase.UserID, 10) ||
+		purchase.CheckoutTransfer == nil || purchase.CheckoutTransfer.Address != "syntheticTRONaddress123456789" ||
+		purchase.CheckoutTransfer.Asset != "usdttrc20" || purchase.CheckoutTransfer.Amount != "0.25" {
+		t.Fatalf("manual checkout was not retained: %+v", purchase)
+	}
+	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("checkout instructions created a paid allowance")
+	}
+	repeated, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, "financial-test-order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.calls != 2 || host.requestKey != f.purchase.RequestKey ||
+		repeated.SDKIntentID != purchase.SDKIntentID || repeated.CheckoutTransfer == nil ||
+		*repeated.CheckoutTransfer != *purchase.CheckoutTransfer {
+		t.Fatalf("repeated purchase changed its original intent: calls=%d first=%+v repeated=%+v", host.calls, purchase, repeated)
+	}
+	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("manual paid receipt: %+v", got)
+	}
+	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`) != 1 {
+		t.Fatal("verified one-time payment did not create exactly one native paid cycle")
+	}
+}
