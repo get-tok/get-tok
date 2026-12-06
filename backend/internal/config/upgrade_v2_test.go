@@ -511,9 +511,9 @@ func TestUpgradeV2CurrentKeysHaveSources(t *testing.T) {
 		"billing.shared_usage_shadow.base_url":         true,
 		"billing.shared_usage_shadow.api_key":          true,
 		"billing.shared_usage_shadow.environment_id":   true,
-		// Native authority and recurring payments are explicit v2 deployment inputs.
-		// Their zero defaults keep both profiles disabled; no legacy source or
-		// implicit environment binding may activate them.
+		// Native authority and payment profiles are explicit v2 deployment inputs.
+		// Their zero defaults keep both scopes disabled; no legacy source or implicit
+		// environment binding may activate either profile.
 		"native_client.enabled":                 true,
 		"native_client.origin":                  true,
 		"native_client.authority_epoch":         true,
@@ -526,8 +526,16 @@ func TestUpgradeV2CurrentKeysHaveSources(t *testing.T) {
 		"native_payments.producer_namespace":    true,
 		"native_payments.service_secret_env":    true,
 		"native_payments.callback_secret_env":   true,
-		"native_payments.catalog_file":          true,
-		"native_payments.qualification_profile": true,
+		"native_payments.catalog_file":                    true,
+		"native_payments.qualification_profile":           true,
+		"native_payments.manual.enabled":                  true,
+		"native_payments.manual.checkout_enabled":         true,
+		"native_payments.manual.payment_account_id":       true,
+		"native_payments.manual.producer_namespace":      true,
+		"native_payments.manual.service_secret_env":       true,
+		"native_payments.manual.callback_secret_env":      true,
+		"native_payments.manual.catalog_file":             true,
+		"native_payments.manual.qualification_profile":   true,
 		// Shared identity is native to v2 and has no legacy environment import.
 		"central_identity.enabled":                   true,
 		"central_identity.origin":                    true,
