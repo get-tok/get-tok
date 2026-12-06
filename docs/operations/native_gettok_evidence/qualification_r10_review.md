@@ -167,3 +167,31 @@ passed all eight financial SQL scenarios, four calendar subcases, source SDK/Go
 recovery in 39.412 seconds, the clean installed-consumer recovery in 38.337
 seconds, and native-client generation/installed/archive checks. Its later G702
 failure occurred before the actual joined application or Desktop execution.
+
+## Actual application gate and Desktop fixture typing recheck
+
+The reviewer directly read completed
+[job 145954876474](https://github.com/get-tok/get-tok/actions/runs/47609244913/job/145954876474)
+on GetTok `31989247255a4c6fa0913011d5264f92d14393d5`. The unchanged exact
+`integration,native_subscriptions,embed` lint reported **0 issues**, then the
+normal application test binary compiled successfully. This closes the observed
+G702 lint/compile failure. Execution of the compiled fixture and R10-03's actual
+exhaustion journey remain pending: the next Desktop workspace typecheck stopped
+on two incomplete cost literals in its retained-funding repository test.
+
+The independently reviewed correction supplies that existing DTO's required
+billable/API-equivalent fields and `api` billing mode for the synthetic 3-to-5
+gateway values. It also checks the complete retained cost-5 object while keeping
+the single-event, restart and immutable-funding assertions. Production code,
+the joined harness, application fixture and gate configuration are unchanged.
+The owner ran all 17 tests in that repository-test file successfully and its
+focused TypeScript 7 check passed. The reviewer inspected the source and test
+transcript; the local test runner's dependency-metadata warning means this is
+recorded as a focused recheck, not a clean installed-workspace qualification.
+
+The next workflow pins the published test-only correction
+`cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313`. Its workflow SHA-256 is
+`22f847c210c97dd715ab3dc59aafba0326866e2eadfe3fe9f88f80088c010b84`;
+the application fixture remains `4cd73971770020cfcf5bef6a43935ad21551759cc42fc490ac30f3ea2d546f21`.
+The frozen canonical Desktop gate and actual joined runtime still require their
+next CI result. No browser, Electron, OpenCode or exhaustion pass is inferred.

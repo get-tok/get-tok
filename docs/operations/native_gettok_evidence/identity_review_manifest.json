@@ -264,7 +264,25 @@
         "passed": "Eight native SQL scenarios, four calendar subcases, source SDK/Go39.412s, actual installed archive38.337s, native-client generation/installed/archive comparison.",
         "failed": "Later exact application-tag lint G702; joined application/Desktop execution did not start."
       },
-      "execution": "PENDING actual next exact-tag and full joined qualification; source review and SQL PREPARE do not claim a browser/Electron/OpenCode journey."
+      "execution": "PENDING actual next exact-tag and full joined qualification; source review and SQL PREPARE do not claim a browser/Electron/OpenCode journey.",
+      "actualApplicationGateRecheck": {
+        "getTokRevision": "31989247255a4c6fa0913011d5264f92d14393d5",
+        "workflowRun": 47609244913,
+        "job": 145954876474,
+        "observed": "Independent direct completed-log read: exact integration,native_subscriptions,embed lint0issues and application test binary compilation succeeded. Later canonical Desktop workspace TS7 failed two incomplete test cost literals; joined execution did not start.",
+        "nextDesktopRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+        "nextWorkflowSHA256": "22f847c210c97dd715ab3dc59aafba0326866e2eadfe3fe9f88f80088c010b84",
+        "unchangedReviewedSources": "All nine other files in the preceding10-file snapshot are byte-identical. Workflow change only updates the immutable Desktop pin.",
+        "testOnlyCorrection": {
+          "path": "desktop/src/features/token-usage/main/infrastructure/__tests__/JsonTokenUsageLedgerRepository.test.ts",
+          "sha256": "2f0f579fa8c258b9d24f7e254e55f1b4c404f588c6738cf80314fd176ba34cf2",
+          "independentReview": "Accepted complete existing gateway cost DTO values3 then5, with whole retained cost5 assertion; one event, restart, GetTok funding and rejected funding rewrite are retained. No production/harness/gate change.",
+          "focusedRecheck": "Owner17/17 repository tests passed; reviewer read the transcript. Owner focused TS7 passed. Local pnpm warned about dependency metadata, so this is not a clean installed-workspace or canonical full typecheck result.",
+          "testTranscriptSHA256": "01fd22495493cce1c612e41997ecb1acf9ade540d424c125b37818ee4c3af904"
+        },
+        "workflowSyntax": "PASS parsed final workflow and bash -n for all13 shell steps; no commands executed.",
+        "execution": "R10-04 observed lint/compile failure CLOSED. Direct compiled-fixture execution and R10-03 actual exhaustion remain PENDING next canonical/complete joined CI."
+      }
     }
   }
 }
