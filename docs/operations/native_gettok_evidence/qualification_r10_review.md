@@ -867,3 +867,34 @@ passed in 80.542 s with the pinned tools. Desktop passed 17 focused cases withou
 skips, genuine strict harness TS7, formatting, fast lint and the unchanged size
 guard. Actual final-head full-package, architecture and complete joined financial
 qualification remain mandatory; the preceding runtime failure is unresolved.
+
+### Synthetic catalog and paid-term preflight
+
+The joined fixture requires a complete local models.dev v2 catalog to establish
+its synthetic tariff. A supplement only fills missing fields in the loaded
+catalog. The embedded `gpt-5.1` record already supplies commercial token prices
+and two service-tier rules, so the former supplement left a tariff that native
+admission correctly refuses. The correction changes fixture input only; pricing
+resolution, admission limits and final-dispatch validation retain their existing
+production behavior.
+
+The catalog regression exercises both configurations through the ordinary
+catalog service and billing resolver. The joined scenario separately reads the
+original paid terms from the SDK-created purchase and grant before Desktop
+starts. It checks exact token prices, explicit free cache/output buckets, the
+purchased exposure ceiling and the independent $3, $5 and $10 cost expectations.
+These checks create no inference admission or financial effect. The complete
+journey still owns the actual upstream, Usage, cancellation, exhaustion and final
+SQL assertions.
+
+The local diagnostic used actual repository catalog and pricing packages with
+Go 1.27.4. It confirmed the embedded service-tier collision and the corrected
+fixture's exact prices through catalog parsing, card resolution and production
+cost calculation. It did not execute the full application or service lifecycle;
+the new canonical regression and complete joined scenario remain required in CI.
+
+Root and independent review accepted the fixture and workflow selector. Review
+checked catalog precedence, explicit zero preservation, the group without price
+cards, the separate catalog reader lifecycle and the original paid-term read.
+No production admission or financial guard changed. Canonical service execution
+is still required; source review does not establish that result.

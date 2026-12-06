@@ -35,6 +35,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -57,6 +59,29 @@ import (
 // Browser purchase precedes Desktop authorization. Children finish before the
 // application drains and disposable storage closes. A missing real OS keychain
 // fails qualification; the fixture never substitutes an insecure credential store.
+
+// nativeJoinedModelCatalog fixes the synthetic tariff in the ordinary catalog
+// source. Explicit free output and cache buckets cannot inherit commercial rates.
+const nativeJoinedModelCatalog = `{
+  "openai": {
+    "id": "openai",
+    "models": {
+      "gpt-5.1": {
+        "id": "gpt-5.1", "type": "chat", "name": "Native synthetic gpt-5.1",
+        "capabilities": {
+          "tools": {"supported": true},
+          "reasoning": {"supported": true, "effort": ["none", "low", "medium", "high"]}
+        },
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 400000, "input": 272000, "output": 128000},
+        "cost": {"text": {
+          "input": {"price": 1000, "cache": {"read": 0, "write": 0}},
+          "output": {"price": 0}
+        }}
+      }
+    }
+  }
+}`
 
 // nativeJoinedFixture gives the browser and Desktop synthetic user inputs only.
 type nativeJoinedFixture struct {
@@ -155,6 +180,38 @@ func TestNativePaymentEvidenceEmbeddedRoutes(t *testing.T) {
 	}
 }
 
+// TestNativeSubscriptionFixtureCatalog distinguishes a supplement from a catalog
+// source. The commercial fallback remains unqualified, while the fixture's local
+// publication must establish its exact charge amounts through ordinary billing.
+func TestNativeSubscriptionFixtureCatalog(t *testing.T) {
+	groupID := int64(1)
+	terms := billing.NativePaidTerms{
+		PlanName: "Catalog regression", OfferID: "catalog-regression", OfferVersion: "1", PolicyVersion: "1",
+		GroupIDs: []int64{groupID}, GroupRates: map[int64]float64{groupID: 1}, Models: []string{"gpt-5.1"},
+		MaxInputBytes: 10000, MaxOutputTokens: 32, MaxAccepted: 1, MaxRequestCostUSD: 10,
+	}
+	require.NoError(t, terms.Validate())
+	t.Run("supplement retains commercial tariff", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Storage.Dir = t.TempDir()
+		cfg.ModelCatalog.SupplementFile = filepath.Join(cfg.Storage.Dir, "synthetic-prices.json")
+		require.NoError(t, os.WriteFile(cfg.ModelCatalog.SupplementFile, []byte(`{"gpt-5.1":{"input_cost_per_token":0.001,"output_cost_per_token":0,"cache_read_input_token_cost":0,"cache_creation_input_token_cost":0}}`), 0o400))
+		resolved := nativeJoinedPriceResolver(t, cfg).Resolve(t.Context(), billing.PricingInput{Model: "gpt-5.1", GroupID: &groupID})
+		require.NotNil(t, resolved.BasePricing)
+		require.NotEqual(t, 0.001, resolved.BasePricing.InputPricePerToken)
+		require.NotEmpty(t, resolved.BasePricing.ServiceTierPrices)
+		_, err := billing.NativeTextCostUpperBound(resolved, terms, groupID)
+		require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+	})
+	t.Run("local catalog establishes synthetic tariff", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Storage.Dir = t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Storage.Dir, "models_dev_catalog_v2.json"), []byte(nativeJoinedModelCatalog), 0o400))
+		resolved := nativeJoinedPriceResolver(t, cfg).Resolve(t.Context(), billing.PricingInput{Model: "gpt-5.1", GroupID: &groupID})
+		nativeJoinedAssertTariff(t, resolved, terms, groupID)
+	})
+}
+
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
 // application, then lets actual Desktop authorize and execute its recipients.
 // Native SQL observations verify fulfillment, settlement and final withdrawal.
@@ -231,6 +288,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	require.Contains(t, browser.output.text(), `"nativePurchaseBrowser":"passed"`)
 	require.NoError(t, db.QueryRow(`SELECT cycle.grant_id::text FROM gettok_native_paid_cycles cycle JOIN gettok_native_purchases purchase ON purchase.id=cycle.purchase_id WHERE purchase.user_id=$1 AND purchase.state='active'`, fixture.UserID).Scan(&fixture.SubscriptionID))
 	paidIdentity := nativeJoinedPaidIdentity(t, db, fixture)
+	nativeJoinedPaidTariff(t, cfg, fixture, paidIdentity)
 	fixtureFile = filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
@@ -315,6 +373,8 @@ func nativeJoinedWrite(t *testing.T, path string, value nativeJoinedFixture) {
 // nativeJoinedConfig selects the ordinary runtime with disposable loopback owners.
 // Its immutable local tariff remains fixed until application drain. Separate
 // credentials authenticate the SDK command and native evidence boundaries.
+// The model catalog supplies prices directly because supplements fill gaps and
+// cannot override commercial rates already present in the embedded publication.
 func nativeJoinedConfig(t *testing.T, db *sql.DB, admin *url.URL, directory string, port int, host nativeJoinedPayment) *config.Config {
 	t.Helper()
 	redisBinary, err := exec.LookPath("redis-server")
@@ -340,8 +400,7 @@ func nativeJoinedConfig(t *testing.T, db *sql.DB, admin *url.URL, directory stri
 	databasePort, err := strconv.Atoi(admin.Port())
 	require.NoError(t, err)
 	password, _ := admin.User.Password()
-	prices := filepath.Join(directory, "synthetic-prices.json")
-	require.NoError(t, os.WriteFile(prices, []byte(`{"gpt-5.1":{"input_cost_per_token":0.001,"output_cost_per_token":0,"cache_read_input_token_cost":0,"cache_creation_input_token_cost":0}}`), 0o400))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "models_dev_catalog_v2.json"), []byte(nativeJoinedModelCatalog), 0o400))
 	var secrets [96]byte
 	_, err = rand.Read(secrets[:])
 	require.NoError(t, err)
@@ -350,7 +409,7 @@ func nativeJoinedConfig(t *testing.T, db *sql.DB, admin *url.URL, directory stri
 		"server":          map[string]any{"host": "127.0.0.1", "port": port, "mode": "release"},
 		"database":        map[string]any{"host": "127.0.0.1", "port": databasePort, "user": admin.User.Username(), "password": password, "dbname": databaseName, "sslmode": "disable", "max_open_conns": 24, "max_idle_conns": 2},
 		"redis":           map[string]any{"host": "127.0.0.1", "port": redisPort, "pool_size": 16, "min_idle_conns": 0},
-		"model_catalog":   map[string]any{"catalog_url": "", "supplement_file": prices},
+		"model_catalog":   map[string]any{"catalog_url": "", "supplement_file": ""},
 		"auth":            map[string]any{"jwt": map[string]any{"secret": base64.RawURLEncoding.EncodeToString(secrets[:32])}},
 		"security":        map[string]any{"secret_encryption_key": hex.EncodeToString(secrets[32:64]), "url_allowlist": map[string]any{"enabled": false, "allow_insecure_http": true, "allow_private_hosts": true}},
 		"storage":         map[string]any{"dir": directory},
@@ -370,6 +429,71 @@ func nativeJoinedConfig(t *testing.T, db *sql.DB, admin *url.URL, directory stri
 	loaded, err := config.Load()
 	require.NoError(t, err)
 	return loaded
+}
+
+// nativeJoinedPriceResolver loads the same configured catalog as the application.
+// The fixture has no group price cards; ordinary catalog resolution therefore
+// supplies the effective tariff without starting a refresh loop or spending funds.
+func nativeJoinedPriceResolver(t *testing.T, cfg *config.Config) *billing.PriceResolver {
+	t.Helper()
+	require.Empty(t, cfg.ModelCatalog.CatalogURL, "synthetic qualification must retain its local catalog")
+	catalog, err := provideModelCatalogService(cfg, nil)
+	require.NoError(t, err)
+	require.NoError(t, catalog.Initialize())
+	t.Cleanup(catalog.Stop)
+	require.Empty(t, catalog.AttributesSnapshot().LastError, "catalog fallback must not hide an invalid fixture source")
+	calculator := billing.NewCalculator(catalog, billing.CalculatorOptions{})
+	return billing.NewPriceResolver(nil, calculator, nil, nil)
+}
+
+// nativeJoinedPaidTariff checks the original paid terms before Desktop launches.
+// The snapshot comes from the SDK-created purchase and grant, so this check
+// cannot replace purchased limits or consume an admission while diagnosing prices.
+func nativeJoinedPaidTariff(t *testing.T, cfg *config.Config, fixture nativeJoinedFixture, paidIdentity string) {
+	t.Helper()
+	var paid struct {
+		Terms billing.NativePaidTerms `json:"terms"` // original evidence-issued paid terms
+	}
+	require.NoError(t, json.Unmarshal([]byte(paidIdentity), &paid))
+	require.NoError(t, paid.Terms.Validate())
+	groupID, err := strconv.ParseInt(fixture.GroupID, 10, 64)
+	require.NoError(t, err)
+	require.Contains(t, paid.Terms.GroupIDs, groupID)
+	require.Contains(t, paid.Terms.Models, fixture.ModelID)
+	resolved := nativeJoinedPriceResolver(t, cfg).Resolve(t.Context(), billing.PricingInput{Model: fixture.ModelID, GroupID: &groupID})
+	nativeJoinedAssertTariff(t, resolved, paid.Terms, groupID)
+	t.Log(`{"nativeSyntheticTariff":"passed","catalog":"local-v2","terms":"original-paid-grant"}`)
+}
+
+// nativeJoinedAssertTariff checks admission exposure and the joined cost witnesses.
+// Explicit zero output and cache prices must survive catalog conversion. The
+// production cost calculator supplies both the purchased ceiling and the measured
+// amounts; this assertion does not create a parallel pricing implementation.
+func nativeJoinedAssertTariff(t *testing.T, resolved *billing.ResolvedPricing, terms billing.NativePaidTerms, groupID int64) {
+	t.Helper()
+	require.Equal(t, billing.PricingSourceCatalog, resolved.Source)
+	require.NotNil(t, resolved.BasePricing)
+	base := resolved.BasePricing
+	require.Equal(t, 0.001, base.InputPricePerToken)
+	require.Zero(t, base.OutputPricePerToken)
+	require.Zero(t, base.CacheReadPricePerToken)
+	require.Zero(t, base.CacheCreationPricePerToken)
+	require.True(t, base.CacheCreationPriceExplicit)
+	require.Empty(t, base.ServiceTierPrices)
+	require.Empty(t, base.ContextPrices)
+	maximum, err := billing.NativeTextCostUpperBound(resolved, terms, groupID)
+	require.NoError(t, err)
+	require.LessOrEqual(t, maximum, terms.MaxRequestCostUSD)
+	require.Equal(t, 1.0, terms.GroupRates[groupID])
+	for tokens, expected := range map[int]float64{3000: 3, 5000: 5, 10000: 10} {
+		cost, err := pricing.CalculateCost(resolved, pricing.CostInput{
+			Model: "gpt-5.1", Tokens: pricing.UsageTokens{InputTokens: tokens, OutputTokens: 1, CacheReadTokens: 1, CacheCreationTokens: 1},
+			RateMultiplier: terms.GroupRates[groupID], ReasoningEffort: "medium",
+		})
+		require.NoError(t, err)
+		require.Equal(t, expected, cost.TotalCost)
+		require.Equal(t, expected, cost.ActualCost)
+	}
 }
 
 // nativeJoinedReady waits for the actual HTTP lifecycle to accept requests.

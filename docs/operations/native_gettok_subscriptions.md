@@ -131,6 +131,14 @@ installed-consumer checks and builds. Exact source baselines, requirement owners
 synthetic parameters and outstanding qualification are recorded in
 [the implementation manifest](../../gettok/NATIVE_SUBSCRIPTIONS.md).
 
+The joined fixture loads its fixed synthetic rates through a complete local
+models.dev v2 catalog. Supplemental files only fill missing catalog fields, so
+they cannot override shipped prices or service tiers. Before Desktop starts,
+the fixture reads the original paid terms and checks the effective rates and
+exposure through the production pricing functions. See the
+[catalog precedence rules](../interfaces/model_catalog_and_marketplace.md#目录价格换算)
+when changing these inputs.
+
 Local fixtures do not qualify a real merchant, actual provider notification
 configuration or live model route. Record external results separately and leave
 them **NOT RUN / NOT QUALIFIED** when authorized sandbox inputs are unavailable.
@@ -265,7 +273,7 @@ printf '%s' 'synthetic-native-keyring-password' | gnome-keyring-daemon --foregro
 native_keyring_pid=$!
 trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 20 org.freedesktop.secrets
-tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
 NATIVE_RUN
 ) 2>&1 | tee "$RUNNER_TEMP/native-joined-qualification.log"
 ```

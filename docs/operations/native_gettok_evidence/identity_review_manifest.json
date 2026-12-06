@@ -1725,6 +1725,60 @@
       },
       "sourceDigest": "1397ba27aa839db09c9240e0ee2e4fecce85e6ca61d2aae94a3712cb2318f800",
       "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded"
+    },
+    "syntheticCatalogFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "2bcbfac0892cbfde2ce4102d6e910dcfbb402f33",
+      "desktopRevision": "76d2cdbdf9c1decbb4cebacb9915c6384ef6347d",
+      "precedingActualCI": {
+        "normalRun": 47652616326,
+        "normalResult": "PASS, all eight jobs; fork, Security, Protocol and Shared Identity also PASS",
+        "nativeRun": 47652616367,
+        "nativeJob": 146091840759,
+        "nativeResult": "FAIL, joined 256.00 s at saved-team-first-launch; preparation PASS, A18 PASS in 1.26 s and both embedded callbacks PASS. Native recipients refused before upstream; two ordinary calls observed.",
+        "artifactId": 15988854091,
+        "artifactSHA256": "17148d590c8da10a53ed45f9290020af9c231b61ac01d0c52e93e26195d07209"
+      },
+      "finding": "A supplement cannot replace the embedded model tariff. The gpt-5.1 catalog retains commercial rates and two service-tier rules, which the native fixed-tariff admission rejects.",
+      "correction": "Fixture-only complete local v2 catalog with explicit synthetic prices; production loader/resolver regression and original paid-term preflight before Desktop. Existing joined assertions and production guards remain unchanged.",
+      "localProbe": {
+        "command": [
+          "/workspace/scratch/21a9d980bda1/toolchains/go/bin/go",
+          "run",
+          "."
+        ],
+        "exit": 0,
+        "seconds": 1.683,
+        "source": "Actual repository modelcatalog/pricing via internal symlink; no copied or substituted production functions",
+        "fixtureCatalogSHA256": "664defc2faae2a6c7bdafbb1b890385852b9b06756bdb2fcc13475aa09576097",
+        "scriptSHA256": "afec61a2880a992d7ecd5b1935f60a4befc0db4cb7509a608247d8717639bd32",
+        "logSHA256": "8c7e434e85e32f05cb0ed41ac7c6c2fa6499af36342d375c4e00519f37b80d85",
+        "scope": "Pure catalog parsing/card resolution/cost calculation; service startup/native paid terms still checked by new canonical integration test"
+      },
+      "localLimits": "Actual catalog service and whole application execution require absent local dependency modules; no local whole-service PASS is asserted. The canonical native workflow explicitly includes the new regression and full journey.",
+      "independentReview": "Root and runtime_failure accepted the exact fixture source and selector. Review covered catalog precedence, explicit zero prices, the fixture group without price cards, separate reader cleanup, original terms and unchanged guards. Source review is not formal GitHub approval.",
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 97.6,
+        "logSHA256": "1ce686f844fa2a2f64f56e90d36eec2a7ce126d0ed480c3c9141ea60911be0c1",
+        "log": "/workspace/scratch/ea0a360b0b1e/evidence/gettok-synthetic-catalog/canonical.log"
+      },
+      "nextRequired": "Final-head canonical catalog regression, complete financial joined journey and required repository CI. Real Paddle and DeepInfra remain NOT RUN / NOT QUALIFIED.",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "24e2be5c3679ecbf5f4ad22c4363d25c1c9df83e52a49715f95de29a2c57385b",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "8096026ff831e505b35ece72db5f2b0a9a82c5c67c791bc07d8580119acc53eb",
+        "docs/operations/native_gettok_evidence/qualification_r10_review.md": "dca1b2b4769b8ceb6321166e85819b78680b899a0fd8c6cffffaf137554e348d",
+        "docs/operations/native_gettok_subscriptions.md": "d22326bf61580541d6ccfc98ab882aae6eee222d5e15c09fe04ade1febc37943"
+      },
+      "sourceDigest": "5aeeb0c7aa2db3e60d33d008def9d9f3ede14806f8538d634bc9b67df986b08c",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded"
     }
   }
 }
