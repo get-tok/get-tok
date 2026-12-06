@@ -1004,6 +1004,485 @@
         }
       ],
       "canonicalDesktopScope": "All18 changed paths formatted;17TS/JS fastlint zero errors/four existing warnings; unchanged source-size/runtime-artifact/provisioning architecture guards pass. Complete evidence import graph genuine strict TS7 passes. All16 previously frozen owner source hashes unchanged; retained local dependency preflight only."
+    },
+    "projectContextFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "724e918879d1680cc6218ada69f05f24ec86ca2e",
+      "desktopSourceBaseRevision": "f0ad704356cd01d8c1e7e1cda96f87e8e440ddfc",
+      "desktopRevision": "fa64ed31823438c266e5f19321131ad7623d8242",
+      "fileDigests": {
+        "desktop/docs/validation/gettok-native-r3-r9.md": "0bb2453688426ec48a59a97ea3db35b79703a6be8368e3deb66b6d38b4b6ae76",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "8fb8f7a41da793a890464eb0501047e64ce0c18d4069df403b53c507102e990b",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "1fcad96a0ac8236a23b9e4a5881532490c314bf8f62875c80011e0efd8ccec02",
+        "desktop/scripts/e2e/gettok-native/usageProof.mts": "d95ea58420542642c4da3f04adfe754b67d8be2081ebd7d6e5c417a25397522f",
+        "desktop/src/features/token-usage/core/application/TokenUsageAnalyticsService.ts": "e58d9885f747b4163f5364c06cb283162d54833cf9bf4adc15902576c969dbec",
+        "desktop/src/features/token-usage/core/application/__tests__/TokenUsageAnalyticsService.test.ts": "5e243f0eeee8547b953efccb61ab119dc793ef66a254f7c434de20f797c489f5",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.test.ts": "3efdef62ef02f3f1d9faf8e378f750d640007282334fd292dfd36067c3dc5969",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.ts": "b907e1cdccf3de88103ce915b0a882300419e0c9d5f99f58e2c2be0a6687fb89",
+        "desktop/src/renderer/components/team/TeamDetailView.tsx": "85d61ca4fef2c7affbad5d75c9070a954165d9cf989dcb4ff03321bc92c46db6",
+        "desktop/src/renderer/components/team/dialogs/AddMemberDialog.tsx": "aa6a0103b239aef152289e56f559e94253f1e12ba08ff564a359371f4de81a7a",
+        "desktop/src/renderer/components/team/dialogs/CreateTeamDialog.tsx": "8299717e5c508dfefe0ff9e0280e341e2544a6acb0f4f3f03cbdd8799889845e",
+        "desktop/src/renderer/components/team/dialogs/EditTeamDialog.tsx": "eeadda26909c4307b4700f0f5b042e516b71be1098d05dbb5693111a815c4af1",
+        "desktop/src/renderer/components/team/dialogs/LaunchTeamDialog.tsx": "f7745d3e80adf1c88b3adbed054ec6b2df3de6c5b89bbdc0491393ab9c6c69d5",
+        "desktop/src/renderer/components/team/members/membersEditorUtils.ts": "c7c324d0f78dbb7d348e950c7e80e3209ff8b084d7d0849ceb9f0ce02bdc8390",
+        "desktop/test/renderer/components/team/members/membersEditorUtils.test.ts": "ad35e67fa63656f490da0234b662455700a2f119b2e54b07f288e0a3a6646410",
+        "gettok/.github/workflows/native-subscriptions.yml": "f4a2724e05397139195b728a5f1a9ffc592fda9996050dee908970578ad0500e"
+      },
+      "sourceDigest": "1dfa9060f975b851a6096ec4779cb56c77c14f5dfff7acd78886e02330323236",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "normalRun": 47635561414,
+        "integrationJob": 146037780901,
+        "testedMergeRevision": "a01fb9b103ad5bea820997a318e3c801a7331ae1",
+        "testedSourceTree": "2979b64eb21831b9a606346c1994d840331346b0",
+        "normalResult": "PASS all eight jobs. Actual unfiltered make test-integration with GOFLAGS=-count=1: internal/app373.186s, internal/identity/postgres204.007s, tests/integration/migrations46.366s. Mandatory ordinary witnesses unchanged and included by exact source/package outcome; no invented individual timing.",
+        "integrationLogSHA256": "3aee3b3192c632e20476135c53d68345f31cd031c11ca11c8edbc3f92b125706",
+        "auxiliaryResult": "PASS fork47635561377/Security47635561384/Protocol47635561386/Identity47635561356.",
+        "nativeRun": 47635561437,
+        "nativeJob": 146037780840,
+        "nativeResult": "FAIL parent TestNativeSubscriptionDesktopJourney364.54s at invalid harness canonical-route assertion on logical saved definition. All prior23steps PASS, including clean frozen Desktop f0ad/full unchanged TS7/build and source/installed payment recovery4each0skip. Withinstep24 A18PASS1.52s and both embedded-route casesPASS before parent.",
+        "artifactId": 15982008715,
+        "artifactSHA256": "128ddd80fa8b09a39466c47bab2c644169fc89cb9fc5c1d5a0a06faf91dff461",
+        "artifactEntriesVerified": 20,
+        "jobLogSHA256": "d80e89d0f99440563dfeb6d2207b0d0e0e2f707c4e9046e1c7ea1fcefa11d40b",
+        "acceptedLaunchSHA256": "b9df5fac91086b4e81c8051cd0e5656be16809d99be9ff384eaeed97b30adefc",
+        "savedBindingSHA256": "132f9012c7035e5084f2d4efa504d9fc9ab6b2a0a31c907d01a6473644960bd7",
+        "joinedObserved": "Genuine gnome_libsecret/Desktop/browser PKCE/shared status/mixed-provider UI; exact saved lead/member sources and keys preserved; accepted logical lead raw-model=true/canonical-route=false; owned process group exited.",
+        "joinedMissing": "No runtime-progress because invalid assertion preceded readiness poll; no new primary-runtime observation, paid turn, tools, cancellation, Usage, restart, exhaustion or finalSQL. Not a joined pass."
+      },
+      "projectGateway": {
+        "fix": "Existing app-shell gateway integration resolves physical execution alias only through current-root profile-owned registry, exact current context and materialized reserved-directory proof. Credential/model route/source remain logical participant-owned; launch/session metadata remains physical. No copied binding, key, source or new owner.",
+        "baseline": {
+          "failed": 3,
+          "passed": 7,
+          "skipped": 0,
+          "logSHA256": "25c62e21cb41531a9e80b4c9698685f6a14c4a5c81e8a63f90ad7c096d71e762"
+        },
+        "tests": {
+          "passed": 16,
+          "skipped": 0,
+          "logSHA256": "40e32d3ea28c246561aff10833e09778419600c029cfe78b65ff93b9d40fa0f6"
+        },
+        "checks": [
+          {
+            "name": "format",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--write",
+              "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 1.067,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-format.log",
+            "logSha256": "8c7cac6edc2fc74fac53cfa4cd0cfe707cdf2b79026ab5e5e5e77662f2bcb751"
+          },
+          {
+            "name": "tests",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/vitest/vitest.mjs",
+              "run",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts",
+              "--maxWorkers=1",
+              "--minWorkers=1",
+              "--reporter=verbose"
+            ],
+            "exit": 0,
+            "seconds": 5.685,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-tests.log",
+            "logSha256": "40e32d3ea28c246561aff10833e09778419600c029cfe78b65ff93b9d40fa0f6"
+          },
+          {
+            "name": "types",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/tsconfig.context.json"
+            ],
+            "exit": 0,
+            "seconds": 6.935,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-types.log",
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "lint",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 2.027,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-lint.log",
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "size",
+            "command": [
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "seconds": 0.416,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-size.log",
+            "logSha256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "diff",
+            "command": [
+              "git",
+              "diff",
+              "--check",
+              "--",
+              "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+              "src/main/services/gateway/createGatewayLaunchRuntime.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 0.009,
+            "log": "/workspace/scratch/78b029678eb0/checkpoints/desktop-project-gateway/final-diff.log",
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "independentReview": "desktop_n0 author; root and payments_n0 accepted final two hashes."
+      },
+      "memberSerialization": {
+        "fix": "Existing serializer and four Create/Launch/Add/Edit callers preserve selected raw native model only with current exact same-team/member/model GetTok receipt and explicit matching OpenCode runtime. Ordinary/inherited/pending/failed/foreign validation remains. Ten pre-existing any casts in touched test replaced with actual parameter type; fixture values/assertions unchanged.",
+        "baseline": {
+          "failed": 2,
+          "passed": 33,
+          "skipped": 0,
+          "logSHA256": "928a8c185c306ea953a329a91a048d50dcb76ff51f2158a05d78604a4533ca1a"
+        },
+        "tests": {
+          "passed": 35,
+          "skipped": 0
+        },
+        "checks": [
+          {
+            "name": "fixture-format",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "60s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--write",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts"
+            ],
+            "exit": 0,
+            "seconds": 1.474,
+            "logSHA256": "5c32a769d7c2456773962edd81c6e0db04fac4eff057e36a5c81e5d0871ea4f6"
+          },
+          {
+            "name": "format-check",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "60s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/prettier/bin/prettier.cjs",
+              "--check",
+              "src/renderer/components/team/members/membersEditorUtils.ts",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/AddMemberDialog.tsx"
+            ],
+            "exit": 0,
+            "seconds": 2.071,
+            "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+          },
+          {
+            "name": "tests",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "120s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/vitest/vitest.mjs",
+              "run",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "--maxWorkers=1",
+              "--minWorkers=1"
+            ],
+            "exit": 0,
+            "seconds": 14.948,
+            "logSHA256": "865e14447d1d4a0b7edf8e9b2fe154502dc0a354656278358d2058464360f9a1"
+          },
+          {
+            "name": "lint",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "120s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/eslint/bin/eslint.js",
+              "--config",
+              "eslint.fast.config.js",
+              "src/renderer/components/team/members/membersEditorUtils.ts",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/AddMemberDialog.tsx"
+            ],
+            "exit": 0,
+            "seconds": 4.681,
+            "logSHA256": "085fceb5e7d950b10956a22d9c2ccf251d564a23024099fce5a45f603ef0e72e"
+          },
+          {
+            "name": "source-size",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "60s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "scripts/ci/check-source-file-size.mjs"
+            ],
+            "exit": 0,
+            "seconds": 0.217,
+            "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+          },
+          {
+            "name": "diff",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "30s",
+              "git",
+              "diff",
+              "--check",
+              "--",
+              "src/renderer/components/team/members/membersEditorUtils.ts",
+              "test/renderer/components/team/members/membersEditorUtils.test.ts",
+              "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+              "src/renderer/components/team/dialogs/AddMemberDialog.tsx"
+            ],
+            "exit": 0,
+            "seconds": 0.013,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "fixture-types",
+            "command": [
+              "timeout",
+              "--kill-after=5s",
+              "180s",
+              "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+              "node_modules/@typescript/native/bin/tsc",
+              "--noEmit",
+              "-p",
+              "/workspace/scratch/78b029678eb0/checkpoints/desktop-native-member-serialization/tsconfig.serialization-test.json"
+            ],
+            "exit": 0,
+            "seconds": 157.663,
+            "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "priorAllCallerTypes": {
+          "name": "types",
+          "command": [
+            "timeout",
+            "--kill-after=5s",
+            "300s",
+            "/workspace/scratch/04e35d89e30d/audit-toolchain/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/@typescript/native/bin/tsc",
+            "--noEmit",
+            "-p",
+            "/workspace/scratch/78b029678eb0/checkpoints/desktop-native-member-serialization/tsconfig.serialization.json"
+          ],
+          "exit": 0,
+          "seconds": 290.258,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "independentReview": "gettok_n0 author; root and desktop_n0 accepted final six hashes."
+      },
+      "logicalUsageScope": {
+        "fix": "Read-only logical query expansion using existing verified alias owner. Physical-only and canonical/empty/all filters preserved; physical run/session and logical daily-bucket identities untouched. Error/unresolved scope is degraded. No importer/DTO/ledger or credential change.",
+        "baseline": {
+          "failed": 6,
+          "filtered": 9,
+          "productionChanged": false,
+          "logSHA256": "98ea8ce1043b71bc97d386ef21ebdf6bbae7dc79cbb84cc89c568c8ed3b45864"
+        },
+        "tests": {
+          "passed": 15,
+          "skipped": 0,
+          "logSHA256": "990e1f86d487dc5108a78bb231238eb9701df600e4b38d04774fb7a1446adc81"
+        },
+        "checks": {
+          "receipt": "final-quality.json",
+          "format": "3 paths canonical Prettier PASS",
+          "lint": "3 paths existing fast config PASS, 0 errors / 3 pre-existing TeamDetail hook warnings",
+          "guards": "source-file-size and git diff --check PASS",
+          "initialLint": "one type-import order error fixed via scoped layout-only import sort; original failed receipt retained"
+        },
+        "types": "Strict canonical-options installed native TS7 analytics owner+test projection PASS, zero diagnostics",
+        "postTestDelta": "Only the type-only TokenUsageAnalyticsServiceDeps import moved into canonical import order; exact diff retained in import-order-only.diff. Production hashes did not change after executed tests/types.",
+        "limits": "Retained dependencies with known patchedDependencies metadata warning; no clean-install, whole-workspace typecheck or joined-runtime pass. Renderer action awaits canonical whole-workspace CI and actual joined UI.",
+        "independentReview": "payments_n0 author; root and desktop_n0 accepted final three hashes."
+      },
+      "harness": {
+        "fix": "Assert exact saved native teammate raw model/runtime; retain source/key comparison observations. After original actual readiness, resolve ready physical execution through public getProjectContextView. Public runtime snapshot must identify exact physical team and accepted parent run, current qualified funded runtimeModel, explicit OpenCode provider and materialized session. Actual send/log/refusal use physical identity; logical funding/stop/bucket and original wire, cost, cancellation and final SQL assertions remain. Usage compares physical known sessions with logical scoped snapshots. Same context reused after relaunch.",
+        "reviewCorrection": "Both logical and physical authored saved models are unsuitable universal runtime-route witnesses. The existing persistence owner intentionally retains member intent and relaunch can restore raw lead metadata. The proposed physical persistence assertions were removed before publication; no persistence/readiness contract changed.",
+        "sourceExplanationLimit": "The per-project lookup mismatch and serializer model omission explain the previous 6f57 primary raw-model failure at source level. Exact private request bytes were not retained; secondary ordinary bootstrap is not native paid inference proof.",
+        "independentReview": "Root author; desktop_n0 and gettok_n0 accepted final formatted three harness paths, documentation and all fifteen source hashes. Payments reviewed the actual724e evidence separately."
+      },
+      "canonicalDesktopChecks": [
+        {
+          "name": "format-write",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/prettier/bin/prettier.cjs",
+            "--write",
+            "docs/validation/gettok-native-r3-r9.md",
+            "scripts/e2e/gettok-native-desktop.mts",
+            "scripts/e2e/gettok-native/teamFlow.mts",
+            "scripts/e2e/gettok-native/usageProof.mts"
+          ],
+          "exit": 0,
+          "seconds": 1.72,
+          "logSHA256": "fc21d64faee2473a3fac4a094110ed4876c1d84f245d219a55ee9c991ddaf191"
+        },
+        {
+          "name": "format-check",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/prettier/bin/prettier.cjs",
+            "--check",
+            "docs/validation/gettok-native-r3-r9.md",
+            "scripts/e2e/gettok-native-desktop.mts",
+            "scripts/e2e/gettok-native/teamFlow.mts",
+            "scripts/e2e/gettok-native/usageProof.mts",
+            "src/features/token-usage/core/application/TokenUsageAnalyticsService.ts",
+            "src/features/token-usage/core/application/__tests__/TokenUsageAnalyticsService.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+            "src/renderer/components/team/TeamDetailView.tsx",
+            "src/renderer/components/team/dialogs/AddMemberDialog.tsx",
+            "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+            "src/renderer/components/team/members/membersEditorUtils.ts",
+            "test/renderer/components/team/members/membersEditorUtils.test.ts"
+          ],
+          "exit": 0,
+          "seconds": 3.124,
+          "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+        },
+        {
+          "name": "evidence-ts7",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/@typescript/native/bin/tsc",
+            "--noEmit",
+            "-p",
+            "/workspace/scratch/78b029678eb0/checkpoints/desktop-followup-evidence-ts7.json"
+          ],
+          "exit": 0,
+          "seconds": 0.973,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "fastlint",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "node_modules/eslint/bin/eslint.js",
+            "--config",
+            "eslint.fast.config.js",
+            "--cache",
+            "--cache-location",
+            ".eslintcache-fast",
+            "--cache-strategy",
+            "content",
+            "scripts/e2e/gettok-native-desktop.mts",
+            "scripts/e2e/gettok-native/teamFlow.mts",
+            "scripts/e2e/gettok-native/usageProof.mts",
+            "src/features/token-usage/core/application/TokenUsageAnalyticsService.ts",
+            "src/features/token-usage/core/application/__tests__/TokenUsageAnalyticsService.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.test.ts",
+            "src/main/services/gateway/createGatewayLaunchRuntime.ts",
+            "src/renderer/components/team/TeamDetailView.tsx",
+            "src/renderer/components/team/dialogs/AddMemberDialog.tsx",
+            "src/renderer/components/team/dialogs/CreateTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/EditTeamDialog.tsx",
+            "src/renderer/components/team/dialogs/LaunchTeamDialog.tsx",
+            "src/renderer/components/team/members/membersEditorUtils.ts",
+            "test/renderer/components/team/members/membersEditorUtils.test.ts"
+          ],
+          "exit": 0,
+          "seconds": 6.587,
+          "logSHA256": "b88ef285fa63fae23e920a1d615e27888dfae3966124fb0c2e1a3daaaa542845"
+        },
+        {
+          "name": "source-size",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "scripts/ci/check-source-file-size.mjs"
+          ],
+          "exit": 0,
+          "seconds": 0.587,
+          "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+        },
+        {
+          "name": "runtime-artifacts",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "scripts/ci/forbid-runtime-artifacts.cjs"
+          ],
+          "exit": 0,
+          "seconds": 0.115,
+          "logSHA256": "bb550a3cc9a3f1485a69146144994a22dd4698b2e3505e9231006e6cae0ae51b"
+        },
+        {
+          "name": "provisioning-architecture",
+          "command": [
+            "/workspace/scratch/291230f5ca7a/tooling/node-v26.12.1-linux-x64/bin/node",
+            "scripts/ci/check-team-provisioning-architecture.mjs"
+          ],
+          "exit": 0,
+          "seconds": 0.165,
+          "logSHA256": "0f72f211f9285332305dc9d63650e47a7d741f2216f712df043bdccbc02f473d"
+        },
+        {
+          "name": "diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit": 0,
+          "seconds": 0.032,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "canonicalDesktopScope": "All 15 changed paths: canonical format; all 14 TypeScript fast lint; complete evidence-import-graph strict native TS7; unchanged file-size/runtime-artifact/provisioning guards. Eleven frozen owner files unchanged. Retained local dependency tree preflight, not clean canonical final-head qualification.",
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 81.471,
+        "log": "/workspace/scratch/78b029678eb0/checkpoints/gettok-project-context-format/canonical.log",
+        "logSHA256": "f05950be85ecd3066ddb6110c92b728ea5d3c79fc98dd124b0d6ec5f2477ebc0",
+        "scope": "Canonical unchanged fmt/fmt-check/check-docs before paired publication; not build or runtime proof."
+      },
+      "execution": "PENDING complete actual next published-pair joined journey and all mandatory final-head repository gates. Desktop f0ad plan/classifier succeeded, downstream required jobs queued at latest read; not full qualification or waived.",
+      "record": "qualification_r10_review.md"
     }
   }
 }
