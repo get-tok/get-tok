@@ -241,9 +241,23 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     host = await open([{ ...info.offer, version: '2' }]);
     assert.deepEqual(await bridgeCall(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` }), checkout);
     assert.equal(providerMutations, 1, 'Catalog deployment cannot replace an existing purchase');
-    const event = JSON.stringify(eventFixture('transaction.completed', transactionFixture({ id: providerRefs.transaction,
+    const completion = eventFixture('transaction.completed', transactionFixture({ id: providerRefs.transaction,
       subscriptionRef: providerRefs.subscription, customerRef: providerRefs.customer,
-      intentId, applicationId: info.scope.applicationId }), providerRefs.event));
+      intentId, applicationId: info.scope.applicationId }), providerRefs.event);
+    let providerReads = 0;
+    paddle.api.intercept({ path: /^\/events\?/u, method: 'GET' }).reply(() => {
+      providerReads++;
+      return { statusCode: 200, data: responseFixture([completion]) };
+    }).persist();
+    // Match the observed sandbox omission without inventing a false raw field.
+    // Only the independently acquired, official-SDK-mapped API event can qualify
+    // the payment; this scenario never calls an operator refresh or scan method.
+    const rawCompletion = structuredClone(completion);
+    const completedData = rawCompletion['data'] as Record<string, unknown>;
+    const details = completedData['details'] as Record<string, unknown>;
+    const rawLines = details['line_items'] as Record<string, unknown>[];
+    for (const line of rawLines) delete line['proration'];
+    const event = JSON.stringify(rawCompletion);
     const ts = Math.floor(Date.now()/1000);
     const signature = `ts=${ts};h1=${createHmac('sha256',webhookSecret).update(`${ts}:${event}`).digest('hex')}`;
     const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json', 'paddle-signature': signature }, body: event });
@@ -259,6 +273,7 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     assert.equal(paid.cycles[0]?.startsAt, fixturePeriod.starts_at);
     assert.equal(paid.cycles[0]?.endsAt, fixturePeriod.ends_at);
     assert.equal(providerMutations, 1);
+    assert.ok(providerReads > 0, 'Incomplete raw completion requires automatic authenticated API acquisition');
     const originalCheckpoints = await nativeCheckpoints(info);
     assert.ok(originalCheckpoints.length > 0);
     await host.close(); host = undefined;

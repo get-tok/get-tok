@@ -62,6 +62,17 @@ Migration installs SDK correctness and worker schemas. Normal startup qualifies 
 
 Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event/adjustment scans. Their immutable queries/cursors belong to existing SDK custody and queue workers. Operators schedule overlapping required-type windows, wider retention sweeps and relevant adjustment scans only under a qualified API profile. Gaps remain visible; exhausted queries do not prove complete provider history. The default synthetic profile claims no live polling qualification.
 
+After durable intake of a verified `transaction.completed` webhook, the host
+admits a bounded event scan before acknowledging the notification. Its stable
+checkpoint uses the original event ID and overlapping exclusive time bounds.
+Existing SDK workers acquire authenticated API evidence, including when raw
+proration fields are missing. A scan-admission failure returns a retryable HTTP
+response without discarding the already retained webhook. The HTTP handler
+performs no provider read or payment mutation. Periodic scans still cover delayed
+API visibility and explicit gaps; immediate grant availability is not guaranteed.
+The Paddle API credential needs `notification.read` for event acquisition;
+missing permission leaves a visible scan gap and never authorizes fulfillment.
+
 ## Independent restore
 
 Use exported `openRecovery(namespace)` and native `NativeStore.ExportReceipts` outside buyer HTTP. Before restoring either database, stop and drain both normal owners and maintain an external deployment fence across process restarts. Keep original scopes, producer namespace, consumer IDs and receipt/effect identities. Restore each complete correctness unit: native orders, purchases, receipts/conflicts, cycles, grants, admissions, settlements and usage together; all SDK correctness tables and durable obligations together.
