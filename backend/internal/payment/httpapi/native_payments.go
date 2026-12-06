@@ -110,6 +110,7 @@ func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
 	httpx.Success(c, gin.H{
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
+		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
 	})
 }
 
@@ -123,7 +124,7 @@ func (h *NativePaymentsHandler) offers(c *gin.Context) {
 	for _, offer := range catalog {
 		offers = append(offers, gin.H{
 			"id": offer.Offer.OfferID, "name": offer.Terms.PlanName, "currency": offer.Offer.Currency,
-			"amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
+			"profile": offer.Offer.Profile, "amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
 		})
 	}
 	httpx.Success(c, gin.H{"enabled": enabled, "offers": offers})

@@ -59,14 +59,14 @@ type NativeFixedQuote struct {
 
 // NativeOffer retains the public offer purchased by this native order.
 type NativeOffer struct {
-	ApplicationID  string            `json:"applicationId"`  // owning payment application
-	OfferID        string            `json:"offerId"`        // immutable catalog offer
-	Version        string            `json:"version"`        // purchased offer revision
-	PolicyVersion  string            `json:"policyVersion"`  // purchased policy revision
-	Profile        string            `json:"profile"`        // supported monthly profile
-	Currency       string            `json:"currency"`       // exact checkout currency
-	AllowZeroTotal bool              `json:"allowZeroTotal"` // explicit zero-payment policy
-	Lines          []NativeOfferLine `json:"lines"`          // purchased commercial lines
+	ApplicationID  string            `json:"applicationId"`        // owning payment application
+	OfferID        string            `json:"offerId"`              // immutable catalog offer
+	Version        string            `json:"version"`              // purchased offer revision
+	PolicyVersion  string            `json:"policyVersion"`        // purchased policy revision
+	Profile        string            `json:"profile"`              // supported monthly profile
+	Currency       string            `json:"currency"`             // exact checkout currency
+	AllowZeroTotal bool              `json:"allowZeroTotal"`       // explicit zero-payment policy
+	Lines          []NativeOfferLine `json:"lines"`                // purchased commercial lines
 	FixedQuote     *NativeFixedQuote `json:"fixedQuote,omitempty"` // local one-time quote; absent for recurring
 }
 

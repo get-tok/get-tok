@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,121 @@ type NativeCatalogOffer struct {
 	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
 }
 
+// NativeTransfer is an exact synthetic checkout instruction, not a paid fact.
+// This profile deliberately accepts only non-payable fixture destinations.
+type NativeTransfer struct {
+	Address string `json:"address"`
+	Asset   string `json:"asset"`
+	Amount  string `json:"amount"`
+}
+
+var syntheticTransferAddress = regexp.MustCompile(`^synthetic[A-Za-z0-9]{1,247}package payment
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+)
+
+// native_recurring.go coordinates the bounded native subscription purchase and
+// management flow. GetTok snapshots a permitted offer before the Payments SDK
+// owns any provider mutation. A repeated request keeps that original identity
+// and quote; an uncertain response remains recoverable without creating another
+// checkout or falling back to a different payment writer.
+//
+// The repository serializes payer purchases and keeps native orders alongside
+// their immutable grant terms. Payment completion arrives independently through
+// the durable evidence receiver, so returning from checkout cannot issue quota.
+// Browser management requests remain scoped to the payer's recorded recurring
+// binding. The native paid grant and accepted usage survive cancellation of
+// future collection; this coordinator never adjusts balances or grant periods.
+
+var (
+	// Native purchase errors preserve unavailable configuration, conflicting payer
+	// ownership and an existing recurring commitment as distinct application refusals.
+	ErrNativePaymentsDisabled = errors.New("native subscription checkout is unavailable")
+	ErrNativePurchaseConflict = errors.New("native subscription purchase conflicts with retained terms")
+	ErrNativePurchaseExists   = errors.New("a recurring purchase already exists for this payer")
+	ErrNativePurchaseNotFound = errors.New("native subscription purchase not found")
+)
+
+// NativeCatalogOffer combines immutable checkout terms and native allowance policy.
+type NativeCatalogOffer struct {
+	PlanID             int64                   `json:"planId"`                   // existing native plan
+	Offer              NativeOffer             `json:"offer"`                    // immutable SDK offer
+	Terms              billing.NativePaidTerms `json:"terms"`                    // purchased inference profile
+	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact inclusive checkout total
+	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
+	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
+	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
+}
+
+)
+var syntheticTransferAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?package payment
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+)
+
+// native_recurring.go coordinates the bounded native subscription purchase and
+// management flow. GetTok snapshots a permitted offer before the Payments SDK
+// owns any provider mutation. A repeated request keeps that original identity
+// and quote; an uncertain response remains recoverable without creating another
+// checkout or falling back to a different payment writer.
+//
+// The repository serializes payer purchases and keeps native orders alongside
+// their immutable grant terms. Payment completion arrives independently through
+// the durable evidence receiver, so returning from checkout cannot issue quota.
+// Browser management requests remain scoped to the payer's recorded recurring
+// binding. The native paid grant and accepted usage survive cancellation of
+// future collection; this coordinator never adjusts balances or grant periods.
+
+var (
+	// Native purchase errors preserve unavailable configuration, conflicting payer
+	// ownership and an existing recurring commitment as distinct application refusals.
+	ErrNativePaymentsDisabled = errors.New("native subscription checkout is unavailable")
+	ErrNativePurchaseConflict = errors.New("native subscription purchase conflicts with retained terms")
+	ErrNativePurchaseExists   = errors.New("a recurring purchase already exists for this payer")
+	ErrNativePurchaseNotFound = errors.New("native subscription purchase not found")
+)
+
+// NativeCatalogOffer combines immutable checkout terms and native allowance policy.
+type NativeCatalogOffer struct {
+	PlanID             int64                   `json:"planId"`                   // existing native plan
+	Offer              NativeOffer             `json:"offer"`                    // immutable SDK offer
+	Terms              billing.NativePaidTerms `json:"terms"`                    // purchased inference profile
+	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact inclusive checkout total
+	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
+	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
+	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
+}
+
+)
+
+// Valid checks the bounded synthetic instruction without converting asset units to floating point.
+func (t NativeTransfer) Valid() bool {
+	return syntheticTransferAddress.MatchString(t.Address) && t.Asset == "usdttrc20" &&
+		syntheticTransferAmount.MatchString(t.Amount) && strings.Trim(t.Amount, "0.") != ""
+}
+
 // NativePurchase retains the native order and original external operation identities.
 type NativePurchase struct {
 	ID                      string             `json:"id"`                                // native recurring purchase
@@ -60,6 +176,8 @@ type NativePurchase struct {
 	ProviderSubscriptionRef string             `json:"-"`                                 // original provider recurring stream
 	State                   string             `json:"state"`                             // authoritative native lifecycle state
 	CheckoutURL             string             `json:"checkoutUrl,omitempty"`             // verified checkout destination
+	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact synthetic instruction
+	PaidUntil               *time.Time         `json:"paidUntil,omitempty"`               // retained paid interval end
 	CancellationEffectiveAt *time.Time         `json:"cancellationEffectiveAt,omitempty"` // scheduled collection end
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
 	SubscriptionVersion     string             `json:"-"`                                 // original provider lifecycle version
@@ -68,12 +186,13 @@ type NativePurchase struct {
 
 // NativeCheckout preserves a provider operation result without asserting payment.
 type NativeCheckout struct {
-	State       string     // succeeded, pending, rejected or unknown
-	IntentID    string     // original SDK purchase intent
-	OperationID string     // durable SDK operation identity
-	BindingID   string     // stable SDK recurring owner
-	CheckoutURL string     // trusted provider checkout URL
-	EffectiveAt *time.Time // observed cancellation effective time
+	State       string          // succeeded, pending, rejected or unknown
+	IntentID    string          // original SDK purchase intent
+	OperationID string          // durable SDK operation identity
+	BindingID   string          // stable SDK recurring owner
+	CheckoutURL string          // trusted provider checkout URL
+	Transfer    *NativeTransfer // exact synthetic transfer instruction
+	EffectiveAt *time.Time      // observed cancellation effective time
 }
 
 // NativePaymentHost owns external mutation dispatch for the bounded native profile.
@@ -127,6 +246,15 @@ func ValidNativePaymentScope(scope NativePaymentScope) bool {
 		(scope.Environment == "sandbox" || (scope.Environment == "production" && scope.Provider == "paddle"))
 }
 
+// ValidNativeOfferScope enforces the synthetic-only one-time quote boundary for both service and custody.
+func ValidNativeOfferScope(scope NativePaymentScope, offer NativeCatalogOffer) bool {
+	if !ValidNativePaymentScope(scope) || offer.Offer.ApplicationID != scope.ApplicationID || !sameNativeOffer(offer.Offer, offer.Offer) {
+		return false
+	}
+	return offer.Offer.Profile != "one_time" || (scope.Environment == "sandbox" &&
+		offer.Offer.FixedQuote.Amount.MinorUnits == offer.ExpectedMinorUnits)
+}
+
 // NewNativeRecurring validates and copies the selected bounded catalog.
 // Disabled checkout still permits authoritative reads and completion recovery.
 // The composition owner retains host and repository resource lifetime.
@@ -136,15 +264,12 @@ func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, 
 	}
 	catalog := make(map[string]NativeCatalogOffer, len(offers))
 	for _, offer := range offers {
-		if offer.PlanID <= 0 || offer.Offer.ApplicationID != scope.ApplicationID || !sameNativeOffer(offer.Offer, offer.Offer) ||
+		if offer.PlanID <= 0 || !ValidNativeOfferScope(scope, offer) ||
 			offer.Terms.Validate() != nil || !nativeMoneyPattern.MatchString(offer.ExpectedMinorUnits) || offer.ExpectedMinorUnits == "0" ||
 			offer.AllowanceUSD <= 0 || math.IsNaN(offer.AllowanceUSD) || math.IsInf(offer.AllowanceUSD, 0) ||
 			!nativeOptionalLimit(offer.DailyLimitUSD) || !nativeOptionalLimit(offer.WeeklyLimitUSD) ||
 			offer.Terms.OfferID != offer.Offer.OfferID || offer.Terms.OfferVersion != offer.Offer.Version ||
 			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion {
-			return nil, ErrNativePurchaseConflict
-		}
-		if offer.Offer.Profile == "one_time" && (scope.Environment != "sandbox" || offer.Offer.FixedQuote.Amount.MinorUnits != offer.ExpectedMinorUnits) {
 			return nil, ErrNativePurchaseConflict
 		}
 		if _, exists := catalog[offer.Offer.OfferID]; exists {

@@ -257,6 +257,7 @@
     "backend/migrations/323_gettok_shared_billing_shadow.sql": "A",
     "backend/migrations/324_gettok_native_client.sql": "A",
     "backend/migrations/325_gettok_native_paid_cycles.sql": "A",
+    "backend/migrations/326_gettok_native_manual_cycles.sql": "A",
     "backend/migrations/product_brand_integration_test.go": "M",
     "backend/shared-billing/README.md": "A",
     "backend/shared-billing/billing.go": "A",

@@ -6,6 +6,8 @@ ALTER TABLE gettok_native_paid_cycles ADD CONSTRAINT gettok_native_paid_cycles_s
 CREATE UNIQUE INDEX gettok_native_paid_cycles_one_manual_purchase
     ON gettok_native_paid_cycles(purchase_id) WHERE provider_subscription_ref IS NULL;
 
+ALTER TABLE gettok_native_purchases ADD COLUMN checkout_transfer JSONB;
+
 ALTER TABLE gettok_native_purchases DROP CONSTRAINT gettok_native_purchases_state_check;
 ALTER TABLE gettok_native_purchases ADD CONSTRAINT gettok_native_purchases_state_check
     CHECK (state IN ('pending','unknown','active','cancel_scheduled','past_due','canceled','held','rejected','expired'));

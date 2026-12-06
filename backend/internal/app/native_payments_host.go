@@ -35,6 +35,9 @@ func (h nativePaymentsHost) Start(ctx context.Context, p payment.NativePurchase)
 	if response.Kind == "succeeded" && response.Value != nil {
 		result.IntentID = response.Value.IntentID
 		result.CheckoutURL = response.Value.Checkout.URL
+		if transfer := response.Value.Checkout.Transfer; transfer != nil {
+			result.Transfer = &payment.NativeTransfer{Address: transfer.Address, Asset: transfer.Asset, Amount: transfer.Amount}
+		}
 		read, err := h.client.ReadPurchase(ctx, nativehost.PurchaseQuery{BuyerID: buyer, IntentID: result.IntentID})
 		if err != nil {
 			return result, nil
