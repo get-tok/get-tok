@@ -494,3 +494,94 @@ at the latest review. New c532 review6209581250 claims about auth cleanup,
 draft ownership and infrequent Usage repair are independently under review and
 correction; this follow-up does not claim their closure. No required gate is
 waived, and queued/running/skipped results are not passed.
+
+## Actual 6f57 execution and Desktop ownership follow-up
+
+GetTok `6f57d042fd1e27be5b6e6e83edcf452c9269da1b` with Desktop
+`446d58154653b961eb4035f5f7d6de842b48ed18` ran in native qualification
+[47631235197](https://github.com/get-tok/get-tok/actions/runs/47631235197).
+All 23 preceding steps passed, including source and installed payment SDK
+recovery, generated/native-client archive equality, both embedded-route cases,
+clean frozen Desktop installation, unchanged full workspace TS7 and build.
+The installed public-client Go boundary passed in 1.39 s through the documented
+launcher's authorized PostgreSQL selection. The unchanged disposable fixture
+still creates/migrates its own random database and cleans up that database.
+
+The actual saved-draft first launch was accepted. Desktop startup, genuine
+gnome_libsecret custody, browser PKCE, shared status, distinct managed lead/member
+credentials and the mixed-provider picker/same-runtime detach segment completed.
+Primary OpenCode readiness then rejected selectedModel as not provider-qualified.
+The parent joined Go case failed in 363.98 s; secondary bootstrap proofs did not
+produce a usable primary lead or qualify actual paid inference. Tools,
+cancellation, cumulative Usage, Desktop process restart, exhaustion and final
+financial SQL were not reached. Artifact 15980592318 contains 20 verified entries
+and has SHA256
+`cefa84b2fea70712a47dfa9d1b56282d55e955828f6016164d49e93033f6299c`.
+The exact runtime-progress entry has SHA256
+`b94aad02f642acdf5103403e32e6ed5f853fe721c078e648e6e8a6c48b1f9c5b`.
+This is an observed failed journey, not a completed financial witness.
+
+All eight normal CI jobs passed in
+[47631235225](https://github.com/get-tok/get-tok/actions/runs/47631235225).
+The tested merge fcdf0315cbad97b7469abf90e8dd6e09d592f2b5 has the same
+tree 755bedd94c0a3a95691f3c156584e24ec38842c6 as published 6f57. Actual
+unfiltered uncached integration passed for app 503.773 s, identity/postgres 263.423 s
+and tests/integration/migrations 74.319 s. The ordinary non-skipping A12, Q14 successor, completion
+recovery, revocation recovery and populated legacy-upgrade witnesses are included
+by those package results and exact source; no verbose individual timing is
+invented. Fork inventory 47631235223, Security 47631235177,
+Protocol Lab 47631235194 and Shared Identity 47631235246 also passed.
+
+The subsequent Desktop review 6209581250 corrections preserve the existing
+authentication, renderer-draft and Usage owners. Queued revocation rereads
+current custody and fences the exact dispatched grant; post-custody cleanup
+cannot restore obsolete sign-in state. Fresh durable JSON confirmation no
+longer rewrites a previously read snapshot, and first installation identity is
+created exclusively. Saved funding is keyed by source identity; ordinary detach
+updates that baseline. Failed provisional cleanup remains exact, observable
+after remount and retryable, while cleanup/query pending blocks stale saves.
+The literal backend save/remove ordering claimed in 4815955538 was not confirmed
+because the operations share a configuration lock; the related renderer stale
+submission was reproduced and corrected. Historical Usage repair now persists
+a fixed sweep endpoint so a moving UTC date cannot indefinitely delay wrap.
+Missing observations are still not treated as zero.
+
+The final full nearest-file runs passed 44 authentication/store/composition,
+95 draft/picker/MemberDraftRow and 43 importer/JSON-repository cases, all without
+skips. New regressions failed first on unchanged production source. All fourteen
+changed paths passed scoped canonical formatting, genuine strict TS7 projections
+and unchanged fast ESLint; the existing source-size guard passed. Root and
+independent owner reviewers checked final source hashes and observed receipts.
+These retained-dependency checks do not replace clean final-head qualification.
+Desktop's existing R3/R9 record gives the per-comment disposition.
+
+The remaining primary-readiness defect must be corrected and verified through
+the real owner before the next publication is accepted. The full joined run and
+mandatory repository checks must then pass on that final pair. Desktop Full
+qualification and selected packaged runs remained queued at the latest review;
+the successful GetTok checks do not waive them.
+
+### Saved draft custody and bounded primary observations
+
+Independent investigation reproduced a separate Desktop recovery defect: a
+committed config-only draft has team metadata and teammate rows, but no explicit
+lead row or runtime config. Main gateway recovery consequently retired the saved
+lead after document closure or startup. The existing roster reader now uses the
+canonical TeamMetaStore existence check and strict reader for that implicit lead
+only, preserving member metadata, tombstone, runtime-config and trash guards.
+Unreadable metadata retains uncertain custody instead of implying abandonment.
+Four regressions failed against unchanged production; the final complete recovery
+and IPC files passed all 29 cases without skips, with strict TS7, formatting and
+fast ESLint passing without diagnostics. Root and the independent Desktop reviewer
+accepted the final two source hashes. This is a confirmed owner-close/restart
+correction, not an established explanation for the preceding first-launch failure.
+
+Actual constructed-service diagnostics on unchanged production captured the
+correct qualified route through preparation, createTeam persistence, aggregate
+launch and primary adapter input when the managed binding exists. The runtime
+boundary was intercepted; no real CLI success is claimed. The joined harness
+adds bounded observations of real saved bindings and model comparison flags,
+requiring the same selected lead/member sources after save and the canonical lead
+route after acceptance. It does not change launch inputs, runtime readiness or
+any financial assertion. Actual diagnosis and complete qualification still depend
+on the next published-pair execution.

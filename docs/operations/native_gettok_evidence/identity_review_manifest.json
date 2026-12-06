@@ -690,6 +690,320 @@
       },
       "execution": "PENDING complete joined run and mandatory final-head repository gates on new published pair. Desktop Full qualification/selected packaged still queued at latest read, not PASS.",
       "record": "qualification_r10_review.md"
+    },
+    "custodyAndPrimaryReadinessFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "6f57d042fd1e27be5b6e6e83edcf452c9269da1b",
+      "desktopSourceBaseRevision": "446d58154653b961eb4035f5f7d6de842b48ed18",
+      "desktopRevision": "f0ad704356cd01d8c1e7e1cda96f87e8e440ddfc",
+      "fileDigests": {
+        "desktop/docs/validation/gettok-native-r3-r9.md": "188274d869be7a44dac27e1287d0c41adc6fe34e5f25492f5dae445d3e56399d",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "9d99f93df6e7a6bfdd71809e7bd08ce92f340aad6f78b7d6d398bc30d6fab7f3",
+        "desktop/src/features/gateway-provider/__tests__/GatewayDraftRecovery.test.ts": "90a435e464582ced118370c5857dce4c459247fc92acf2048babd6048117c082",
+        "desktop/src/features/gateway-provider/__tests__/native/GetTokConnectionController.test.ts": "30d419dcfb039171024642e1ea62835cd784edd55da448ef39e5b4b9761a83c8",
+        "desktop/src/features/gateway-provider/__tests__/native/JsonGetTokConnectionStore.test.ts": "533365c851d3d8631239b5729db812fa14b2203b88fb234b87ff766aed74f549",
+        "desktop/src/features/gateway-provider/main/application/GetTokConnectionController.ts": "a27b449f5dfb0e3dea41bf447bc5060cce6a8be13b7b6909db5735dd148e4136",
+        "desktop/src/features/gateway-provider/main/infrastructure/JsonGetTokConnectionStore.ts": "b89c2a1a595ce84c0aa015392902ac24bce7d7a79c6277cdc32ec84bbdaaa813",
+        "desktop/src/features/gateway-provider/renderer/hooks/GatewayBindingDraft.ts": "b2cd3fd4fa25422f55c4512489c83e379402c62cdc958ba87e67811536550d08",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/GatewayBindingDraft.test.ts": "61eaaebfe478f57183edb4e6425ae4234651a1105619cca1f4fc2b6f92c6b615",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/useGatewayMemberBindings.lifecycle.test.tsx": "b7a46fdf17d12c5dd66c954475125581788c55c1e5ab587fa320ee624a0e5c58",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/useGetTokModelPicker.test.tsx": "68cfafc1abce923190dec3eadf77dbf57995211f4dcb6f56f9963c0870f29743",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGatewayMemberBindings.ts": "8e6b26f84a8189cbe1987f1208d4d3af813ab8a7961bfe624b3377b07b1e5923",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGetTokModelPicker.ts": "c340cdc773178f73ff9634616625145e9ea808b7be9aa3cd25c530b832a65119",
+        "desktop/src/features/token-usage/contracts/dto.ts": "710ed8caf2bede50f437e81611582269bf96b83b54886e3a6a1d071819086e7b",
+        "desktop/src/features/token-usage/main/infrastructure/GatewayUsageImporter.ts": "40188011255724304f1da1522e2d19c9080e6434b801c4a9e0c574e28bee60c9",
+        "desktop/src/features/token-usage/main/infrastructure/JsonTokenUsageLedgerRepository.ts": "7ae614344b5d04ea6217996a5637e81837ed75bf2ce1877addc3e16c3e5c140e",
+        "desktop/src/features/token-usage/main/infrastructure/__tests__/GatewayUsageImporter.test.ts": "67ff5219447c6d49966579c717f3c1ba0a593ed196d6669b8b4426e286dd17d0",
+        "desktop/src/main/services/gateway/GatewayDraftRoster.ts": "737b80b32a4c4e888c15d26c66e6a4b8de527f7db305ce065e67a78ac0b9e89e",
+        "gettok/.github/workflows/native-subscriptions.yml": "2664b408e17ab3d5edb30cb091951345fb655badcd82dad959e6648637852665"
+      },
+      "sourceDigest": "3853aab09fb50fd14c0d6fa6f7d58a5204223787c4929e8c987ba552617e40fd",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "normalRun": 47631235225,
+        "integrationJob": 146024015812,
+        "testedMergeRevision": "fcdf0315cbad97b7469abf90e8dd6e09d592f2b5",
+        "testedSourceTree": "755bedd94c0a3a95691f3c156584e24ec38842c6",
+        "normalResult": "PASS all eight jobs. Unfiltered uncached integration: internal/app503.773s, internal/identity/postgres263.423s, tests/integration/migrations74.319s. Ordinary non-skipping A12/Q14/completion recovery/retirement recovery/populated legacy upgrade included by actual package execution and exact source; no invented verbose per-case timings.",
+        "integrationLogSHA256": "f80f7b0812e7a067ab4aa08e81f1dd94cd032eada2af64e869f5ad233821185b",
+        "auxiliaryResult": "PASS fork47631235223/Security47631235177/Protocol47631235194/Identity47631235246.",
+        "nativeRun": 47631235197,
+        "nativeJob": 146024015514,
+        "nativeResult": "FAIL parent TestNativeSubscriptionDesktopJourney363.98s at primary OpenCode readiness. All preceding23steps PASS including actual source/installed payment SDK recovery, client archive equality, embedded routes, clean frozen Desktop install/full unchanged TS7/build. A18 new authorized launcher DSN path PASS1.39s.",
+        "artifactId": 15980592318,
+        "artifactSHA256": "cefa84b2fea70712a47dfa9d1b56282d55e955828f6016164d49e93033f6299c",
+        "artifactEntriesVerified": 20,
+        "runtimeProgressSHA256": "b94aad02f642acdf5103403e32e6ed5f853fe721c078e648e6e8a6c48b1f9c5b",
+        "joinedObserved": "Ready actual Desktop/CDP; genuine gnome_libsecret; browser PKCE/shared status; active native paid grant; distinct lead/member bindings; mixed-provider/same-runtime ordinary detach; first saved-draft ordinary launch accepted. Secondary bootstrap proofs completed but primary readiness rejected non-provider-qualified selectedModel.",
+        "joinedMissing": "No qualified primary or paid user turn, tools, cancellation, cumulative Usage, Desktop restart, exhaustion or final financial SQL. No joined pass."
+      },
+      "review": {
+        "reviewId": 6209581250,
+        "inlineComments": 8,
+        "distinctClaims": 9,
+        "authentication": {
+          "comments": [
+            4815955525,
+            4815955529,
+            4815955533
+          ],
+          "fix": "Queued withdrawal rereads current receipt; exact dispatched-grant fence preserves uncertainty without selecting a revoking grant. Post-custody cleanup cannot republish a predecessor sign-in view; recovery rechecks after reads. Durable cancellation failure leaves recoverable non-authorizing state. Fresh store confirmation syncs rather than rewriting a stale snapshot; missing installation uses exclusive atomic create/readback, not general cross-process mutation serialization.",
+          "baseline": "Six clean assertion failures against unchanged production source; earlier diagnostic teardown errors retained separately.",
+          "tests": {
+            "files": 3,
+            "passed": 44,
+            "skipped": 0,
+            "logSHA256": "d353793a3a6d914e2b4a9644561d127550790b41854781740952277b0ba0e752"
+          },
+          "checks": [
+            {
+              "name": "format",
+              "exit": 0,
+              "seconds": 1.727,
+              "logSHA256": "fd093851eb8596f01be6486249dd7c7a727710503b5daef5e2a19efa7a3c0b3d"
+            },
+            {
+              "name": "tests",
+              "exit": 0,
+              "seconds": 6.599,
+              "logSHA256": "d353793a3a6d914e2b4a9644561d127550790b41854781740952277b0ba0e752"
+            },
+            {
+              "name": "ts7",
+              "exit": 0,
+              "seconds": 1.62,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "fastlint",
+              "exit": 0,
+              "seconds": 4.494,
+              "logSHA256": "ef0f32389c1203d6a9a338a3bb564bba71d06454f7405f81a7fce10737ad6324"
+            }
+          ],
+          "independentReview": "gettok_n0 author; root and payments_n0 accepted final source and receipts."
+        },
+        "draftAndPicker": {
+          "comments": [
+            4815955538,
+            4815955540,
+            4815955548,
+            4815955552
+          ],
+          "fix": "Saved baseline follows source identity; repeated same-source receipt renewal preserves saved status and exact ordinary detach updates baseline. Cleanup custody/error survives query success and remount; Refresh retries exact receipt; pending/revision requires fresh query. Related renderer remove/re-add stale save is refused until cleanup resolves.",
+          "qualification": "Literal backend removal-after-later-save ordering in5538 not reproduced: actual operations share team identity/configuration lock. Related renderer stale submission confirmed and corrected.",
+          "baseline": "Seven invariant failures against unchanged production; two expected console-warning diagnostics were later explicitly asserted without changing the console gate.",
+          "tests": {
+            "files": 5,
+            "passed": 95,
+            "failed": 0,
+            "skipped": 0
+          },
+          "checks": [
+            {
+              "name": "format-write",
+              "exit": 0,
+              "seconds": 1.772,
+              "logSHA256": "86792f989fd6c0070cc0fdf3a4d1ac54c3440ad57fa9d8814bf5608460c4088a"
+            },
+            {
+              "name": "format-check",
+              "exit": 0,
+              "seconds": 1.948,
+              "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+            },
+            {
+              "name": "tests",
+              "exit": 0,
+              "seconds": 11.749,
+              "logSHA256": "ed88c370b840e2e129546c35282e4696e625ac691946c4a324943d91cfe4cafc"
+            },
+            {
+              "name": "fastlint",
+              "exit": 0,
+              "seconds": 3.575,
+              "logSHA256": "5f53c2d76f987396172409ca2d6c3afdc14b3547769c42b740f1b126935a64c3"
+            },
+            {
+              "name": "ts7",
+              "exit": 0,
+              "seconds": 162.536,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "source-size",
+              "exit": 0,
+              "seconds": 0.667,
+              "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+            },
+            {
+              "name": "diff-check",
+              "exit": 0,
+              "seconds": 0.017,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "independentReview": "desktop_n0 author; root, payments_n0 and gettok_n0 accepted final source and receipts."
+        },
+        "historicalUsage": {
+          "comments": [
+            4815955558
+          ],
+          "fix": "One historical request per refresh; a persisted fixed sweep end permits eventual wrap despite moving UTC. Legacy absent end preserves a valid cursor. Invalid calendar/source/stable-history bounds are reset. No omission-zero inference; immutable event/source identity and unresolved reason/freshness preserved.",
+          "baseline": "Two daily/every-third-day real JSON restart cases failed at amount3 instead of5 before production correction;19 other cases filtered on that baseline only.",
+          "tests": {
+            "files": 2,
+            "passed": 43,
+            "skipped": 0,
+            "logSHA256": "2760640de266d6cb0f8dbdc0fa3397907324a1a8a56e4d1ea2fbc35ff1213c44"
+          },
+          "checks": {
+            "formatAndTestsReceipt": "final-format-tests.json",
+            "typeAndLintReceipt": "final-types-lint.json",
+            "tests": "43PASS0skip: importer26 + JSON repository17",
+            "format": "four-path canonical Prettier PASS",
+            "types": "strict installed native TS7.0.2 focused canonical-options projection PASS, zero diagnostics",
+            "lint": "four-path existing fast ESLint config PASS, zero diagnostics",
+            "testsLogSha256": "2760640de266d6cb0f8dbdc0fa3397907324a1a8a56e4d1ea2fbc35ff1213c44"
+          },
+          "independentReview": "payments_n0 author; root and desktop_n0 accepted final source and receipts."
+        }
+      },
+      "primaryReadinessInvestigation": {
+        "actualFailure": "Pinned runtime0.0.161 rejects an explicit selectedModel that fails provider-qualified parsing, before configuration lookup. Exact invalid request bytes not retained.",
+        "negativeSourceEvidence": "Unchanged real constructed Desktop service preparation and full createTeam/persistence/aggregate path capture the correct qualified primary adapter input for an extant managed binding. The runtime boundary was deliberately intercepted; this is not real CLI success and does not explain the actual first-launch failure.",
+        "nextEvidence": "Reviewed final harness adds actual post-save/pre-launch/post-acceptance binding identity and saved-model flags. Same lead/member sources and persisted canonical route required; original launch inputs, runtime readiness and all financial assertions retained. Canonical format/fastlint/strict evidence TS7 PASS. Actual next execution remains mandatory.",
+        "diagnostics": {
+          "composition-diagnostic-registered": {
+            "exit": 0,
+            "seconds": 12.968,
+            "logSHA256": "28bc4dd9f46edab674a9a2dc3fcfa5e8afb580d0e4981e8cfb4e648448dd471d",
+            "scope": "Temporary owner diagnostic; not full runtime evidence"
+          },
+          "full-creation-diagnostic-final": {
+            "exit": 0,
+            "seconds": 13.104,
+            "logSHA256": "8b13c132c96df765a1c20b264b076b3f2db9f8b5c7b82d72c658ac90b860fa90",
+            "scope": "Temporary full creation through primary adapter input diagnostic; no real CLI"
+          },
+          "primaryAdapterInputSHA256": "aabb9d419baafb33c6c23be9c34670b209232ae68997d834095852683849b367",
+          "historicalFixtureFailures": "First preparation probe lacked registered adapter; first full-creation probe raced its own filesystem teardown. Corrected temporary diagnostic fixtures passed; no production defect or runtime pass inferred from those fixture failures."
+        }
+      },
+      "draftRecoveryFollowup": {
+        "fix": "Existing GatewayDraftRoster recognizes canonical implicit lead from validated members metadata and complete non-trashed config-only team metadata, with no runtime config or lead tombstone. Uses existing TeamMetaStore.metadataFileExists followed by strict getMeta; unreadable metadata keeps recovery pending.",
+        "baseline": {
+          "failed": 4,
+          "passed": 15,
+          "scope": "Actual createDraftTeamConfig and real metadata stores; document-close/restart lost lead, two invalid metadata cases deleted uncertain custody. Five new negatives already pass."
+        },
+        "tests": {
+          "files": 2,
+          "passed": 29,
+          "skipped": 0,
+          "logSHA256": "e2499082fef4608e45394a4321631569d620ecac9b6571088520c7ccf756fdab"
+        },
+        "checks": [
+          {
+            "name": "format",
+            "exit": 0,
+            "seconds": 1.602,
+            "logSha256": "1f6bf37b78af6f319590f685788c1d1dfe8c3361073dcd032867ce7f35ca7b09"
+          },
+          {
+            "name": "tests",
+            "exit": 0,
+            "seconds": 14.075,
+            "logSha256": "e2499082fef4608e45394a4321631569d620ecac9b6571088520c7ccf756fdab"
+          },
+          {
+            "name": "types",
+            "exit": 0,
+            "seconds": 16.786,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "lint",
+            "exit": 0,
+            "seconds": 2.135,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "diff",
+            "exit": 0,
+            "seconds": 0.009,
+            "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "independentReview": "gettok_n0 author; root and desktop_n0 accepted final two source hashes; payments_n0 reviewed the factual record.",
+        "scope": "Confirmed owner-close/restart defect; successful same-document create/reset does not trigger recovery. Not established as cause of preceding first-launch failure."
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 104.979,
+        "logSHA256": "8ac1b2ae1ad00caf96266011575bef100f4dfeb65dc96c9b812f82abcc7451e6",
+        "scope": "Canonical unchanged format/fmt-check/check-docs before publication; no application build or test claim."
+      },
+      "execution": "PENDING actual next complete joined run and mandatory final-head repository gates. Desktop Full qualification/selected packaged queued at latest read; not PASS or waived.",
+      "record": "qualification_r10_review.md",
+      "canonicalDesktopChecks": [
+        {
+          "name": "format-write",
+          "exit": 0,
+          "seconds": 1.723,
+          "logSHA256": "2b3eed263b9be566b0b3bf9ead35fb4886eaf7da68b8b8a4fde71460a8eb1d07"
+        },
+        {
+          "name": "format-check",
+          "exit": 0,
+          "seconds": 3.439,
+          "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+        },
+        {
+          "name": "evidence-ts7",
+          "exit": 0,
+          "seconds": 0.917,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "fastlint",
+          "exit": 0,
+          "seconds": 3.336,
+          "logSHA256": "59de7b64764612f3919f99e64098b996d08dd68c51fff831775b264b7a76d56e"
+        },
+        {
+          "name": "source-size",
+          "exit": 0,
+          "seconds": 0.566,
+          "logSHA256": "a8efb9ad86475cacd406ea80424478e83d254310a6b56f29300ad260e105183d"
+        },
+        {
+          "name": "runtime-artifacts",
+          "exit": 0,
+          "seconds": 0.115,
+          "logSHA256": "bb550a3cc9a3f1485a69146144994a22dd4698b2e3505e9231006e6cae0ae51b"
+        },
+        {
+          "name": "provisioning-architecture",
+          "exit": 0,
+          "seconds": 0.221,
+          "logSHA256": "0f72f211f9285332305dc9d63650e47a7d741f2216f712df043bdccbc02f473d"
+        },
+        {
+          "name": "diff-check",
+          "exit": 0,
+          "seconds": 0.037,
+          "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "canonicalDesktopScope": "All18 changed paths formatted;17TS/JS fastlint zero errors/four existing warnings; unchanged source-size/runtime-artifact/provisioning architecture guards pass. Complete evidence import graph genuine strict TS7 passes. All16 previously frozen owner source hashes unchanged; retained local dependency preflight only."
     }
   }
 }
