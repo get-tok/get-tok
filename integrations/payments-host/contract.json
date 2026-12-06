@@ -7,9 +7,10 @@
   },
   "x-sdk-source": {
     "repository": "https://github.com/agent-teams-ai/payments-sdk",
-    "revision": "83d8a68fb6b65d4f745368021a374b38e9c311e0",
-    "version": "0.5.0",
-    "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection"
+    "revision": "4feb9c5c9d8a43ba3837725f3491e5fc90a73b92",
+    "version": "0.5.1",
+    "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
+    "kind": "unreleased_source_candidate"
   },
   "x-qualification": "SYNTHETIC fixed USD inclusive price, no discount, one monthly quantity-one line. Production collection is not qualified.",
   "paths": {

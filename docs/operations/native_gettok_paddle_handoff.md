@@ -21,7 +21,7 @@
 | [Desktop PR #1362](https://github.com/777genius/agent-teams-ai/pull/1362) | Ветка `feat/gettok-native-subscriptions`; head при подготовке `76d2cdbdf9c1decbb4cebacb9915c6384ef6347d`. Зафиксировать согласованную пару Desktop/GetTok и состояние qualification |
 | [Payments SDK](https://github.com/agent-teams-ai/payments-sdk/tree/83d8a68fb6b65d4f745368021a374b38e9c311e0) | `83d8a68fb6b65d4f745368021a374b38e9c311e0`; публичные роли, Paddle adapter, обязательные события и recovery. Сверить архивы с `integrations/payments-host/vendor/source.json` |
 
-Не обновляй SDK автоматически. Читай правила репозитория и локальные навыки перед правками. Работай в отдельном checkout/ветке. Основной агент сейчас меняет native gateway/transport, Desktop E2E и runtime diagnostics: эти файлы не редактируй параллельно без согласования владения. PR #982 в эту задачу не входит.
+Владелец отдельно разрешил обновить SDK и исправить Desktop launch для завершения E2E. Текущий источник SDK и SHA256 архивов задаёт `integrations/payments-host/vendor/source.json`; непубликованный source candidate нельзя называть выпущенной npm-версией. Читай правила репозитория и локальные навыки перед правками. Работай в отдельном checkout/ветке и сохраняй согласованное владение native gateway/transport, Desktop E2E и runtime diagnostics. Подтягивай изменения PR #982 только при подтверждённой зависимости сценария.
 
 ## 3. Текущая зависимость: внешний профиль checkout
 

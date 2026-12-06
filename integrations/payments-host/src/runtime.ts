@@ -225,15 +225,18 @@ export async function startRuntime(options: RuntimeOptions) {
       verifyWebhook: provider.verifyWebhook.bind(provider),
       /** scheduleWebhookReconciliation persists a read-only SDK scan after raw custody.
        * The verified event supplies identity and time, while the configured reconciler
-       * supplies financial scope. Admission uses no provider network call and finishes
-       * before the HTTP acknowledgement. Existing workers acquire authenticated facts
+       * supplies financial scope. Unsupported observations, including simulator
+       * diagnostics, cannot schedule financial recovery. Admission uses no provider
+       * network call and finishes before the HTTP acknowledgement. Existing
+       * workers acquire authenticated facts
        * and retain failures or gaps. Repeated notifications reuse the exact checkpoint;
        * periodic overlapping scans remain necessary when the event is not yet visible
        * through Paddle's event listing.
        */
       async scheduleWebhookReconciliation(input) {
         const source = input.source;
-        if (source.kind !== 'verified_webhook' || source.eventType !== 'transaction.completed') return;
+        if (source.kind !== 'verified_webhook' || source.eventType !== 'transaction.completed' ||
+            input.observation.kind === 'unsupported') return;
         if (source.eventId === undefined || source.occurredAt === undefined) {
           throw new Error('Completed webhook reconciliation identity unavailable');
         }

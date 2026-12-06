@@ -17,7 +17,8 @@ payment and inference transports. It does not authorize production activation.
 
 The open Desktop runtime migration and Payments SDK adoption PRs are related
 work, not assumed merged dependencies. The host vendors reproducible public SDK
-packages from the inspected source. Foundation remains a development dependency.
+packages pinned by [its artifact manifest](../integrations/payments-host/vendor/source.json).
+Foundation remains a development dependency.
 
 | Requirement | Existing owner | Bounded change | Verification boundary |
 | --- | --- | --- | --- |

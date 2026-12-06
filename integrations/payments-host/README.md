@@ -6,7 +6,7 @@ The first profile is **SYNTHETIC USD monthly, one fixed price, quantity one, inc
 
 ## Artifacts and Foundation workflow
 
-The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `83d8a68fb6b65d4f745368021a374b38e9c311e0`. Three public package archives are version `0.5.0`, built by that repository's native build/pack commands because this source generation is not available as an equivalent registry release. `vendor/source.json` records source, toolchain and archive SHA-256. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
+The dependency owner is `agent-teams-ai/payments-sdk`. `vendor/source.json` pins the reviewed `0.5.1` source candidate, toolchain and archive SHA-256 from [SDK PR #34](https://github.com/agent-teams-ai/payments-sdk/pull/34). It includes the official Paddle SDK `3.13.0` and decoder3. These are qualified source-candidate archives, not a published npm or tagged SDK release. The original SDK Drizzle patch is unchanged; the host uses public package exports without private source imports.
 
 Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.25.0`, TypeScript `7.0.2`. Foundation `4.2.2` is an exact development dependency. This is a private **Service** with one GetTok-owned REST contract, `contract.json`, an authored TS host facade and an authored Go client at `backend/internal/payment/nativehost`. There are no generated leaves, second IDL or placeholder generator.
 
@@ -62,7 +62,7 @@ Migration installs SDK correctness and worker schemas. Normal startup qualifies 
 
 Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event/adjustment scans. Their immutable queries/cursors belong to existing SDK custody and queue workers. Operators schedule overlapping required-type windows, wider retention sweeps and relevant adjustment scans only under a qualified API profile. Gaps remain visible; exhausted queries do not prove complete provider history. The default synthetic profile claims no live polling qualification.
 
-After durable intake of a verified `transaction.completed` webhook, the host
+After durable intake of a supported verified `transaction.completed` webhook, the host
 admits a bounded event scan before acknowledging the notification. Its stable
 checkpoint uses the original event ID and overlapping exclusive time bounds.
 Existing SDK workers acquire authenticated API evidence, including when raw
@@ -72,6 +72,11 @@ performs no provider read or payment mutation. Periodic scans still cover delaye
 API visibility and explicit gaps; immediate grant availability is not guaranteed.
 The Paddle API credential needs `notification.read` for event acquisition;
 missing permission leaves a visible scan gap and never authorizes fulfillment.
+
+Signed Paddle simulator events are retained as nonfinancial diagnostics. They
+create no payment, grant, adverse route or immediate financial reconciliation
+scan, including when a payload names an existing paid transaction. Simulator
+delivery success does not establish an actual charge or elapsed renewal.
 
 ## Independent restore
 

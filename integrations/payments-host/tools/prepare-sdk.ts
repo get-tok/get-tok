@@ -8,8 +8,9 @@ import { join, resolve } from 'node:path';
 // ordinary package exports because this SDK version has no published registry
 // release. Source and artifact hashes remain available for independent review.
 
-/** sdkRevision and packageNames identify the inspected upstream inputs and the exact runtime package boundary. */
-const sdkRevision = '83d8a68fb6b65d4f745368021a374b38e9c311e0';
+/** sdkRevision, sdkVersion and packageNames identify the reviewed source, artifact version and exact runtime package boundary. */
+const sdkRevision = '4feb9c5c9d8a43ba3837725f3491e5fc90a73b92';
+const sdkVersion = '0.5.1';
 const packageNames = ['core', 'paddle', 'postgres'] as const;
 
 /** command invokes one native build tool without a shell and returns its bounded standard output. */
@@ -38,13 +39,13 @@ async function prepareSdk(): Promise<void> {
   const artifacts: Record<string, string> = {};
   for (const name of packageNames) {
     command(process.execPath, [pnpm, 'pack', '--pack-destination', target], join(sdk, 'packages', `payments-${name}`));
-    const file = `agent-teams-payments-${name}-0.5.0.tgz`;
+    const file = `agent-teams-payments-${name}-${sdkVersion}.tgz`;
     artifacts[file] = createHash('sha256').update(await readFile(join(target, file))).digest('hex');
   }
   const patch = 'drizzle-orm@1.0.0-rc.5.patch';
   await copyFile(join(sdk, 'patches', patch), join(target, patch));
   artifacts[patch] = createHash('sha256').update(await readFile(join(target, patch))).digest('hex');
-  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: '0.5.0', node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
+  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: sdkVersion, kind: 'unreleased_source_candidate', npmPublished: false, node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
 }
 
 await prepareSdk();

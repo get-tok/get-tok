@@ -62,7 +62,7 @@ try {
   await command('tar', ['-xf', archive, '-C', artifacts], artifacts);
   const vendor = join(artifacts, 'package', 'vendor');
   const sdk = Object.fromEntries(['core', 'paddle', 'postgres'].map((name) => [
-    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.5.0.tgz`)}`,
+    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.5.1.tgz`)}`,
   ]));
   await writeFile(join(consumer, 'package.json'), JSON.stringify({
     name: 'native-host-installed-consumer', private: true, type: 'module', packageManager: 'pnpm@11.25.0',
