@@ -561,6 +561,135 @@
         "completeEvidenceStrictTypes": "PASS exit0 without diagnostics",
         "scope": "Focused retained-dependency preflight; unchanged final-head full qualification and real joined execution remain required."
       }
+    },
+    "draftLaunchFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "e0873f12a82ae1cf35e5595968cc28be9d4e3e93",
+      "desktopSourceBaseRevision": "c53245f26eca293099b17e4a7270c327b8cca5ca",
+      "desktopRevision": "446d58154653b961eb4035f5f7d6de842b48ed18",
+      "fileDigests": {
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "fadbd6d7e7f289f933508e1fca1da50fc4665a8761c6b37f500eff6333affbb8",
+        "desktop/scripts/e2e/gettok-native/teamFlow.mts": "aac9c11297676208623421fd843d83eea58d437a89d278743560a2237623d252",
+        "desktop/src/features/gateway-provider/contracts/index.ts": "7051ea634a63f94f4f46c79a954cb7a83a814c87185402936d42b7e83ffe7b85",
+        "desktop/src/features/gateway-provider/main/application/GatewayProviderService.ts": "bd5e928efe0957c6c1352a5efe576e1905d64559077f8ddb63336b4d4d2682e7",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.test.ts": "f1f5d71be3d61c116f82fc44b5f37ab36ad7f4e05517bbfdb284a0079ff45ab6",
+        "desktop/src/renderer/components/team/dialogs/memberModelScope.test.ts": "ad773899f1844faf45eb22446782d7c3c56bb33693c05ddd19714b4e20eaf55f",
+        "desktop/src/renderer/components/team/dialogs/memberModelScope.ts": "571e023d460657d229809c6b5a54d8244162c249b3aebd789bd6b3b916d9228c",
+        "desktop/src/renderer/components/team/dialogs/useDialogMemberModelScope.ts": "321b0e6230de043992e9eaf937a050403f2f9c5eaf6fa221732368b72e9ce77c",
+        "gettok/.github/workflows/native-subscriptions.yml": "d0c19b181f1471f878d81ab9d83824372335571b85e9dbb3a869027a75ea995f",
+        "gettok/backend/internal/app/native_client_scenario_integration_test.go": "9d238143dac8578e35ca4787d001a79fa1c3230563a222f9aad4015769a9a877"
+      },
+      "sourceDigest": "c48251b6898e42ef62c801a1327084bab2a2d7c5a8cb6b1f984ae5ad90c00af1",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "normalRun": 47628464913,
+        "testedMergeRevision": "93343dba295ca73d767382af6ed64f2b879c605f",
+        "testedSourceTree": "a549c44eba32f88eb2d2b2f7bb0d660b9ef386f3",
+        "normalResult": "PASS all8 jobs. Unfiltered uncached integration packages app490.043s, identity/postgres258.688s, migrations73.402s. Exact ordinary non-skipping A12/Q14/completion-recovery/retirement-recovery/populated-upgrade source establishes inclusion; no fabricated verbose case receipt.",
+        "integrationLogSHA256": "3c7b641690eabcb46e365ca49f719efdf0ae936f11312f7a9735dee61f7a5c3f",
+        "auxiliaryResult": "PASS fork47628464956/security47628464853/protocol47628464798/identity47628464797.",
+        "nativeRun": 47628464806,
+        "nativeJob": 146015242283,
+        "nativeResult": "FAIL parent joined case111.62s at first config-only draft launch. All preceding23steps passed, including actual source/installed payment SDK recovery, client archive comparison, embedded routes, clean Desktop install/full TS7/build. A18 passed10.54s through preceding default Docker selection.",
+        "artifactId": 15979406408,
+        "artifactSHA256": "76e8c97b05b089ecc5bcddf43d32a854ebd0078641b116b14fab8d0455c3a79d",
+        "joinedObserved": "Actual Desktop ready/main/preload/runtime/CDP; gnome_libsecret custody; browserPKCE/sharedstatus; active native paid grant limit10/used0; distinct lead/member recipients; mixed-provider picker and same-runtime detach completed.",
+        "joinedMissing": "Runtime provisioning, inference, Usage progression/tools/cancellation/process restart/exhaustion/final SQL not reached. No joined pass."
+      },
+      "changes": {
+        "savedLeadRoute": {
+          "finding": 4815903696,
+          "fix": "Existing main binding owner projects canonical managed model route; existing OpenCode scope accepts current raw model or exact route, preserving wrong source/model/runtime refusal. No new owner or IPC.",
+          "review": "desktop_n0 author; root and payments_n0 independent acceptance of final six hashes.",
+          "tests": {
+            "files": 3,
+            "passed": 26,
+            "failed": 0,
+            "skipped": 0,
+            "exit": 0,
+            "logSha256": "55f0912340186cff1ce460e43aee88abb5956ba71c2d5388ee46c72cca24a57c"
+          }
+        },
+        "firstDraftLaunch": {
+          "fix": "Read actual saved request and require empty prompt; first ordinary launch materializes config-only draft through existing owner. Both later launches retain bootstrapOnly. Fixed request/accepted receipts and phase labels preserve privacy/readiness assertions.",
+          "review": "root author; gettok_n0 and payments_n0 independently accepted both final hashes against IPC/draft/HTTP contracts.",
+          "existingHttpCasesPassed": 53,
+          "skipped": 0,
+          "checks": [
+            {
+              "name": "format-write",
+              "exit": 0,
+              "seconds": 1.9,
+              "logSHA256": "4d29208241e1d8cafbee31c0eb57548ce8c79007ca10264b560dcacdee8e3d54"
+            },
+            {
+              "name": "format-check",
+              "exit": 0,
+              "seconds": 1.071,
+              "logSHA256": "17aa973d3f004560237d9a95171210b0671deff23d61628eecf7322ff5938f20"
+            },
+            {
+              "name": "http-contracts",
+              "exit": 0,
+              "seconds": 5.367,
+              "logSHA256": "fce00c753aa498a651c30b45e333e06e2ed38d55d6d95e76f64cd726c1157b32"
+            },
+            {
+              "name": "ts7",
+              "exit": 0,
+              "seconds": 0.651,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "fastlint",
+              "exit": 0,
+              "seconds": 2.852,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            {
+              "name": "diff-check",
+              "exit": 0,
+              "seconds": 0.014,
+              "logSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ]
+        },
+        "installedClientDatabaseSelection": {
+          "fix": "Require explicit synthetic enablement and authorized loopback *_test DSN before selecting existing postgrescontainer owner. Existing strict URL validation, random migrated clone and owned cleanup remain unchanged.",
+          "review": "payments_n0 author; root and gettok_n0 independent acceptance.",
+          "execution": "PENDING actual new DSN path in next native CI. Original Docker-backed A18 PASS is historical only."
+        }
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 122.168,
+        "logSHA256": "bc0cc7758c0a569569943370424467943d4e4bd3a4b2ab43141f516c6f860895",
+        "A18SourceSHA256": "9d238143dac8578e35ca4787d001a79fa1c3230563a222f9aad4015769a9a877"
+      },
+      "desktopChecks": "Route26PASS and HTTP53PASS zero skips; final genuine strict TS7 projections, scoped format and fast ESLint pass. Source-size guard passed for route delta. Retained dependencies are preflight, not final clean qualification.",
+      "newReview": {
+        "reviewId": 6209581250,
+        "commentIds": [
+          4815955525,
+          4815955529,
+          4815955533,
+          4815955538,
+          4815955540,
+          4815955548,
+          4815955552,
+          4815955558
+        ],
+        "status": "Independent validation and correction in progress; this publication does not claim closure."
+      },
+      "execution": "PENDING complete joined run and mandatory final-head repository gates on new published pair. Desktop Full qualification/selected packaged still queued at latest read, not PASS.",
+      "record": "qualification_r10_review.md"
     }
   }
 }

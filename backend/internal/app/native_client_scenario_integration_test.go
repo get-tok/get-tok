@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,8 +54,17 @@ import (
 
 // TestNativeInstalledClientGoBoundary proves actual installed-client HTTP success
 // and refusal semantics. A lost committed refresh remains uncertain to its
-// caller while the original credential becomes unusable exactly once.
+// caller while the original credential becomes unusable exactly once. The
+// explicitly enabled synthetic launcher supplies the validated loopback database.
 func TestNativeInstalledClientGoBoundary(t *testing.T) {
+	require.Equal(t, "true", os.Getenv("GETTOK_NATIVE_SUBSCRIPTIONS_E2E"), "explicit synthetic qualification enablement is required")
+	adminURL, err := url.Parse(os.Getenv("GETTOK_NATIVE_DATABASE_URL"))
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1", adminURL.Hostname())
+	require.True(t, strings.HasSuffix(adminURL.Path, "_test"))
+	// Select the authorized launcher database before opening the shared fixture,
+	// so its default Docker branch cannot start a separate database owner.
+	t.Setenv("TOKENROUTER_TEST_POSTGRES_DSN", adminURL.String())
 	db := postgrescontainer.New(t)
 	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
@@ -66,7 +76,7 @@ func TestNativeInstalledClientGoBoundary(t *testing.T) {
 	const epoch = "native-client-go-authority-00000001"
 	const verifier = "native-client-go-verifier-00000000000000000000001"
 	const callback = "http://127.0.0.1:49152/gettok/callback"
-	_, err := db.ExecContext(ctx, `INSERT INTO users(id,email,password_hash,status,balance) VALUES($1,'native-client-go@example.invalid','synthetic-password','active',100)`, userID)
+	_, err = db.ExecContext(ctx, `INSERT INTO users(id,email,password_hash,status,balance) VALUES($1,'native-client-go@example.invalid','synthetic-password','active',100)`, userID)
 	require.NoError(t, err)
 	users := identitypostgres.NewUserStore(client, db)
 	subscriptions := billingpostgres.NewUserSubscriptionRepository(client)

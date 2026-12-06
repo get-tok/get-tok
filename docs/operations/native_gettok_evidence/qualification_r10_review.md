@@ -416,3 +416,81 @@ reviewed corrections and is the immutable workflow input. GetTok's canonical
 These focused local results do not replace the final published full repository
 or joined gates. The publication manifest retains the pending execution status
 until actual CI and the complete journey finish.
+
+## Actual e087 results and draft launch follow-up
+
+GetTok `e0873f12a82ae1cf35e5595968cc28be9d4e3e93` and Desktop
+`c53245f26eca293099b17e4a7270c327b8cca5ca` reached actual Electron
+authorization in native run
+[47628464806](https://github.com/get-tok/get-tok/actions/runs/47628464806).
+The source and installed Payments SDK recovery suites each passed all four
+cases without skips. The native SQL payment suite and calendar boundaries,
+native-client generation/archive comparison, browser checkout TLS, exact-tag
+application lint/compile, both embedded-route cases, clean Desktop install,
+full unchanged workspace TS7 and build also passed.
+
+The installed public-client Go boundary passed in 10.54s. Its preceding source
+selected the default Docker fixture. Independent review then found that the
+documented native PostgreSQL launcher did not select that same fixture for A18.
+The existing A18 entry now requires explicit synthetic enablement and the
+authorized loopback *_test DSN before setting TOKENROUTER_TEST_POSTGRES_DSN.
+The shared fixture still validates the URL, creates and migrates a fresh random
+database, and cleans up only its own database. No SQL assertion or application
+contract changed. The new DSN-selection path requires the next actual native
+CI; the preceding Docker-backed pass does not establish its execution.
+
+### Actual joined failure and correction
+
+The bounded artifact15979406408 has SHA256
+`76e8c97b05b089ecc5bcddf43d32a854ebd0078641b116b14fab8d0455c3a79d`.
+It records ready main/preload/renderer/runtime/CDP, actual gnome_libsecret
+custody, browser PKCE authorization, the shared status UI, one active native
+paid grant and distinct lead/teammate credentials. Same-runtime ordinary detach
+and the mixed-provider picker segment completed. The paid window was still
+limit10/used0/remaining10; this is not final financial evidence.
+
+The parent joined Go case failed in 111.62s before provisioning any team
+runtime. Source inspection established that the harness saved a config-only
+draft and called bootstrapOnly, which reaches the existing Desktop owner's
+“Finish team setup first” refusal. The private error itself was not retained
+in the bounded artifact; this diagnosis comes from the actual request and owner.
+The corrected harness reads and requires an empty saved prompt, then uses the
+ordinary launch owner to materialize the first draft. Both later launches retain
+bootstrapOnly. Fixed request/acceptance receipts and phase labels expose this
+boundary without private request contents or changed runtime readiness checks.
+Actual inference, cumulative Usage, tools, cancellation, process restart,
+exhaustion and final SQL remain unqualified until the next complete run.
+
+Desktop `446d58154653b961eb4035f5f7d6de842b48ed18` contains this correction
+and the independently reproduced saved-lead model-route correction. The main
+binding owner projects its exact canonical route; the existing launch scope
+accepts the current raw model or that exact route and rejects another binding,
+model or runtime. The three nearest test files passed all26 cases. The harness
+passed all53 existing HTTP team-route cases, including saved-draft materialization
+and bootstrap-only refusal. Both lanes passed genuine strict TS7 projections,
+canonical formatting and fast ESLint without diagnostics. GetTok and payment
+reviewers independently accepted the final harness hashes, and root/payment
+review accepted the final route projection. Retained local dependencies are
+preflight evidence, not the next published full qualification.
+
+### Actual normal CI and remaining execution
+
+All eight jobs passed in
+[47628464913](https://github.com/get-tok/get-tok/actions/runs/47628464913).
+Its tested merge93343dba295ca73d767382af6ed64f2b879c605f has the same source
+tree as e087. Unfiltered uncached integration passed for app490.043s,
+identity/postgres258.688s and migration integration73.402s. The exact sources
+contain ordinary non-skipping A12, Q14 successor, completion recovery,
+revocation recovery and populated legacy-upgrade tests. The package summaries
+establish their execution; no nonexistent verbose per-case timing is claimed.
+Fork inventory, Security, Protocol Lab and Shared Identity also passed on e087.
+
+The A18 correction passed canonical
+`make GOTOOLCHAIN=local fmt fmt-check check-docs` in122.168s without source
+drift. The new Desktop SHA is pinned immutably in native qualification. Final
+published-pair native execution and required repository gates remain pending.
+The Desktop Full qualification and selected packaged runs were still queued
+at the latest review. New c532 review6209581250 claims about auth cleanup,
+draft ownership and infrequent Usage repair are independently under review and
+correction; this follow-up does not claim their closure. No required gate is
+waived, and queued/running/skipped results are not passed.
