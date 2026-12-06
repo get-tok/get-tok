@@ -50,8 +50,7 @@ type nativeScanner interface {
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
 func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer string) (*NativeStore, error) {
-	if db == nil || scope.ApplicationID == "" || scope.Provider != "paddle" || scope.PaymentAccountID == "" || producer == "" ||
-		(scope.Environment != "sandbox" && scope.Environment != "production") {
+	if db == nil || !payment.ValidNativePaymentScope(scope) || producer == "" {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	return &NativeStore{db: db, scope: scope, producer: producer}, nil
@@ -122,7 +121,7 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 	}
 	existing, err := scanNativePurchase(tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 AND p.request_key=$2`, userID, key))
 	if err == nil {
-		if existing.Catalog.Offer.OfferID != catalog.Offer.OfferID {
+		if existing.Scope != scope || existing.Catalog.Offer.OfferID != catalog.Offer.OfferID {
 			return nil, payment.ErrNativePurchaseConflict
 		}
 		return existing, tx.Commit()
@@ -130,8 +129,17 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 	if !errors.Is(err, payment.ErrNativePurchaseNotFound) {
 		return nil, err
 	}
+	// Only a completed manual cycle with no reconciliation hold can release its payer slot.
+	// The payer lock covers both this retirement and admission of the next purchase.
+	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases p SET state='expired',updated_at=clock_timestamp()
+WHERE p.user_id=$1 AND p.state='active' AND p.offer->>'profile'='one_time'
+AND EXISTS(SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id=c.grant_id
+WHERE c.purchase_id=p.id AND c.provider_subscription_ref IS NULL AND c.ends_at<=clock_timestamp()
+AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL)`, userID); err != nil {
+		return nil, err
+	}
 	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected'))
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired'))
 OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp())`, userID).Scan(&occupied); err != nil {
 		return nil, err
 	}
@@ -188,15 +196,19 @@ func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog pa
 	if err != nil {
 		return 0, err
 	}
+	method := "paddle_native"
+	if catalog.Offer.Profile == "one_time" {
+		method = "crypto_native"
+	}
 	var id int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO payment_orders
 (user_id,user_email,user_name,amount,pay_amount,payment_type,payment_trade_no,order_type,plan_id,provider_key,status,
 expires_at,paid_at,completed_at,plan_snapshot,billing_snapshot,out_trade_no)
-SELECT id,email,username,$2::numeric/100,$2::numeric/100,'paddle_native',$3,'native_recurring',$4,'payments_sdk',$5::text,
+SELECT id,email,username,$2::numeric/100,$2::numeric/100,$9,$3,'native_recurring',$4,'payments_sdk',$5::text,
 COALESCE($6::timestamptz,clock_timestamp()+interval '24 hours'),
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,$7,$7,$8 FROM users WHERE id=$1 RETURNING id`,
-		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity).Scan(&id)
+		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
 	return id, err
 }
 

@@ -44,6 +44,12 @@ type nativeFinancialFixture struct {
 // Cleanup closes only this fixture's pool and leaves assertions' durable rows intact.
 func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 	t.Helper()
+	return newNativeFinancialProfileFixture(t, "monthly")
+}
+
+// newNativeFinancialProfileFixture retains a distinct payer and one selected sandbox catalog profile.
+func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinancialFixture {
+	t.Helper()
 	dsn := os.Getenv("GETTOK_NATIVE_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("run the native PostgreSQL qualification launcher")
@@ -72,6 +78,9 @@ func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 		t.Fatal(err)
 	}
 	scope := payment.NativePaymentScope{ApplicationID: "native-test", Provider: "paddle", PaymentAccountID: "merchant-fixture", Environment: "sandbox"}
+	if profile == "one_time" {
+		scope.Provider = "nowpayments"
+	}
 	producer := "native-fixture-" + identity
 	store, err := NewNativeStore(db, scope, producer)
 	if err != nil {
@@ -81,6 +90,11 @@ func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 		PlanID: planID, ExpectedMinorUnits: "1000", AllowanceUSD: 10,
 		Offer: payment.NativeOffer{ApplicationID: scope.ApplicationID, OfferID: "monthly-v1", Version: "1", PolicyVersion: "q4a-1", Profile: "monthly", Currency: "USD", Lines: []payment.NativeOfferLine{{ProviderPriceRef: "pri_01j00000000000000000000001", BenefitSlotID: "native_allowance", Quantity: 1}}},
 		Terms: billing.NativePaidTerms{PlanName: "Native fixture", OfferID: "monthly-v1", OfferVersion: "1", PolicyVersion: "q4a-1", GroupIDs: []int64{groupID}, GroupRates: map[int64]float64{groupID: 1}, Models: []string{"gpt-5.1"}, MaxInputBytes: 65536, MaxOutputTokens: 128, MaxAccepted: 1, MaxRequestCostUSD: 1},
+	}
+	if profile == "one_time" {
+		catalog.Offer.Profile = "one_time"
+		catalog.Offer.Lines = []payment.NativeOfferLine{}
+		catalog.Offer.FixedQuote = &payment.NativeFixedQuote{QuoteID: "quote-fixture", BenefitSlotID: "native_allowance", Amount: payment.NativeMoney{Currency: "USD", MinorUnits: "1000"}}
 	}
 	if _, err := payment.NewNativeRecurring(store, nil, scope, []payment.NativeCatalogOffer{catalog}, false); err != nil {
 		t.Fatal(err)
@@ -493,5 +507,60 @@ func TestNativePaymentsPastDueDoesNotRenew(t *testing.T) {
 	}
 	if used != 3 || limit != 10 {
 		t.Fatal("failed renewal changed paid allowance or usage")
+	}
+}
+
+// manualCompletion models the independent SDK's authenticated fixed-quote evidence without a fabricated subscription or paid line.
+func (f *nativeFinancialFixture) manualCompletion(t *testing.T, index int, revision int64) *payment.NativeEvidenceEnvelope {
+	t.Helper()
+	message := f.complete(t, index, revision)
+	message.Completion.Classification = "one_time"
+	message.Completion.SubscriptionBasisID = ""
+	message.Completion.ProviderSubscriptionRef = ""
+	message.Completion.Lines = []payment.NativeCompletionLine{}
+	message.Completion.Source.Kind = "authenticated_api"
+	return message
+}
+
+// TestNativeManualPaymentCustody verifies one paid cycle, exact repeat delivery and duplicate-payment hold in PostgreSQL.
+// A different provider cannot occupy the payer while the original paid interval remains active.
+func TestNativeManualPaymentCustody(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	message := f.manualCompletion(t, 0, 1)
+	if got := f.receive(t, message); got.Disposition != "applied" {
+		t.Fatalf("manual first payment: %+v", got)
+	}
+	if got := f.receive(t, message); got.Disposition != "applied" {
+		t.Fatalf("manual duplicate: %+v", got)
+	}
+	if got := f.receive(t, f.manualCompletion(t, 0, 2)); got.Disposition != "applied" {
+		t.Fatalf("manual repeated revision: %+v", got)
+	}
+	if got := f.receive(t, f.manualCompletion(t, 1, 1)); got.Disposition != "held" {
+		t.Fatalf("manual different transaction: %+v", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 1 {
+		t.Fatalf("manual grants: %d", got)
+	}
+	var start, end time.Time
+	var stream sql.NullString
+	if err := f.db.QueryRowContext(f.ctx, `SELECT starts_at,ends_at,provider_subscription_ref FROM gettok_native_paid_cycles WHERE purchase_id=$1`, f.purchase.ID).Scan(&start, &end, &stream); err != nil {
+		t.Fatal(err)
+	}
+	if stream.Valid || end.Sub(start) < 27*24*time.Hour || end.Sub(start) > 32*24*time.Hour {
+		t.Fatalf("manual cycle: %s %s %+v", start, end, stream)
+	}
+	other := f.scope
+	other.Provider = "paddle"
+	store, err := NewNativeStore(f.db, other, "paddle-"+f.producer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := f.purchase.Catalog
+	catalog.Offer.Profile = "monthly"
+	catalog.Offer.FixedQuote = nil
+	catalog.Offer.Lines = []payment.NativeOfferLine{{ProviderPriceRef: "price-fixture", BenefitSlotID: "native_allowance", Quantity: 1}}
+	if _, err := store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-other", other, catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("concurrent collection allowed: %v", err)
 	}
 }

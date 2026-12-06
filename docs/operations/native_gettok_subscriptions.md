@@ -422,3 +422,17 @@ model name or its fixture prices identify any DeepInfra product.
    recipients and revoke only the test provider credential. Retain exact source,
    profile, provider observations and pass/fail/unsupported outcomes. Production
    route enablement remains a separate decision outside this task.
+
+
+## Manual one-time sandbox qualification
+
+The manual profile reuses native purchases, receipts, paid cycles and grants. It
+accepts a fixed USD quote and authenticated collection evidence only in sandbox.
+The first retained qualifying receipt anchors one UTC calendar month; later
+revisions reuse that interval. No external subscription reference is synthesized.
+The original payer lock and unique native purchase slot apply across collection
+methods. An extra transaction for an already fulfilled manual purchase is held.
+After a completed, unheld manual period expires, the next purchase can retire its
+occupied slot under the same payer lock. Production remains disabled for this
+profile. The provider's external sandbox and production fee/finality policies
+require separate qualification.

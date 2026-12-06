@@ -120,12 +120,18 @@ type NativeRecurring struct {
 	enabled bool                          // new financial intent admission
 }
 
+// ValidNativePaymentScope reports whether the configured financial connection is admitted.
+// The existing production profile remains Paddle-only; additional providers can be qualified in sandbox without changing production admission.
+func ValidNativePaymentScope(scope NativePaymentScope) bool {
+	return scope.ApplicationID != "" && scope.Provider != "" && scope.PaymentAccountID != "" &&
+		(scope.Environment == "sandbox" || (scope.Environment == "production" && scope.Provider == "paddle"))
+}
+
 // NewNativeRecurring validates and copies the selected bounded catalog.
 // Disabled checkout still permits authoritative reads and completion recovery.
 // The composition owner retains host and repository resource lifetime.
 func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, scope NativePaymentScope, offers []NativeCatalogOffer, enabled bool) (*NativeRecurring, error) {
-	if store == nil || scope.ApplicationID == "" || scope.Provider != "paddle" || scope.PaymentAccountID == "" ||
-		(scope.Environment != "sandbox" && scope.Environment != "production") {
+	if store == nil || !ValidNativePaymentScope(scope) {
 		return nil, ErrNativePurchaseConflict
 	}
 	catalog := make(map[string]NativeCatalogOffer, len(offers))
@@ -136,6 +142,9 @@ func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, 
 			!nativeOptionalLimit(offer.DailyLimitUSD) || !nativeOptionalLimit(offer.WeeklyLimitUSD) ||
 			offer.Terms.OfferID != offer.Offer.OfferID || offer.Terms.OfferVersion != offer.Offer.Version ||
 			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion {
+			return nil, ErrNativePurchaseConflict
+		}
+		if offer.Offer.Profile == "one_time" && (scope.Environment != "sandbox" || offer.Offer.FixedQuote.Amount.MinorUnits != offer.ExpectedMinorUnits) {
 			return nil, ErrNativePurchaseConflict
 		}
 		if _, exists := catalog[offer.Offer.OfferID]; exists {
@@ -180,7 +189,7 @@ func (s *NativeRecurring) Purchase(ctx context.Context, userID int64, offerID, r
 	if err != nil {
 		return nil, err
 	}
-	if purchase.Catalog.Offer.OfferID != offerID {
+	if purchase.Scope != s.scope || purchase.Catalog.Offer.OfferID != offerID {
 		return nil, ErrNativePurchaseConflict
 	}
 	if purchase.State != "pending" && purchase.State != "unknown" {
@@ -222,7 +231,7 @@ func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requ
 	if err != nil {
 		return NativeCheckout{}, err
 	}
-	if purchase.SDKBindingID == "" {
+	if purchase.Scope != s.scope || purchase.Catalog.Offer.Profile != "monthly" || purchase.SDKBindingID == "" {
 		return NativeCheckout{}, ErrNativePurchaseConflict
 	}
 	key, err := s.store.SaveManagement(ctx, *purchase, action, requestKey)
