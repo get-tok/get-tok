@@ -207,6 +207,7 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Old payer plan')
     expect(wrapper?.find('a').exists()).toBe(false)
   })
+
   it('displays exact synthetic transfer without a payable link or recurring controls', async () => {
     const retained = {
       purchaseId: 'manual-one',
@@ -235,5 +236,4 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Update payment method')
     expect(wrapper?.text()).not.toContain('Cancel renewal at period end')
   })
-
 })

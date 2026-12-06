@@ -26,20 +26,22 @@ import (
 // committed by the callback. Management request keys retain separate user intents
 // while cancellation leaves existing grants and accepted usage unchanged.
 
-// manualCycleElapsed defines when the already funded manual period can release its payer slot.
-// No uncertain or held purchase is retired by a clock alone.
-const manualCycleElapsed = `p.state='active' AND p.offer->>'profile'='one_time'
+const (
+	// manualCycleElapsed defines when the already funded manual period can release its payer slot.
+	// No uncertain or held purchase is retired by a clock alone.
+	manualCycleElapsed = `p.state='active' AND p.offer->>'profile'='one_time'
 AND EXISTS(SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id=c.grant_id
 WHERE c.purchase_id=p.id AND c.provider_subscription_ref IS NULL AND c.ends_at<=clock_timestamp()
 AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL)`
 
-// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
-const nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
+	// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
+	nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
 p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
 COALESCE(p.sdk_intent_id,''),COALESCE(p.sdk_operation_id,''),COALESCE(p.sdk_binding_id,''),
-COALESCE(p.provider_subscription_ref,''),CASE WHEN `+manualCycleElapsed+` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
+COALESCE(p.provider_subscription_ref,''),CASE WHEN ` + manualCycleElapsed + ` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
 p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_transfer,
 (SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)`
+)
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
 type NativeStore struct {

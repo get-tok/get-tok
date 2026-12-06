@@ -66,10 +66,12 @@ func (c NativePaymentsConfig) Validate() error {
 // ManualSettings retains the same host and application, but never the recurring financial namespace.
 func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
 	m := c.Manual
-	return NativePaymentsConfig{Enabled: m.Enabled, CheckoutEnabled: m.CheckoutEnabled, HostURL: c.HostURL,
+	return NativePaymentsConfig{
+		Enabled: m.Enabled, CheckoutEnabled: m.CheckoutEnabled, HostURL: c.HostURL,
 		ApplicationID: c.ApplicationID, PaymentAccountID: m.PaymentAccountID, Environment: "sandbox",
 		ProducerNamespace: m.ProducerNamespace, ServiceSecretEnv: m.ServiceSecretEnv, CallbackSecretEnv: m.CallbackSecretEnv,
-		CatalogFile: m.CatalogFile, QualificationProfile: m.QualificationProfile}
+		CatalogFile: m.CatalogFile, QualificationProfile: m.QualificationProfile,
+	}
 }
 
 func (c NativePaymentsConfig) validateProfile(profile string) error {

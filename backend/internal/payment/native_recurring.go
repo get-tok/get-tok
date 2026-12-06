@@ -34,6 +34,9 @@ var (
 	ErrNativePurchaseConflict = errors.New("native subscription purchase conflicts with retained terms")
 	ErrNativePurchaseExists   = errors.New("a recurring purchase already exists for this payer")
 	ErrNativePurchaseNotFound = errors.New("native subscription purchase not found")
+
+	syntheticTransferAddress = regexp.MustCompile(`^synthetic[A-Za-z0-9]{1,247}$`)
+	syntheticTransferAmount  = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$`)
 )
 
 // NativeCatalogOffer combines immutable checkout terms and native allowance policy.
@@ -53,15 +56,6 @@ type NativeTransfer struct {
 	Address string `json:"address"`
 	Asset   string `json:"asset"`
 	Amount  string `json:"amount"`
-}
-
-var syntheticTransferAddress = regexp.MustCompile(`^synthetic[A-Za-z0-9]{1,247}$`)
-var syntheticTransferAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$`)
-
-// Valid checks the bounded synthetic instruction without converting asset units to floating point.
-func (t NativeTransfer) Valid() bool {
-	return syntheticTransferAddress.MatchString(t.Address) && t.Asset == "usdttrc20" &&
-		syntheticTransferAmount.MatchString(t.Amount) && strings.Trim(t.Amount, "0.") != ""
 }
 
 // NativePurchase retains the native order and original external operation identities.
@@ -148,6 +142,12 @@ type NativeRecurring struct {
 	routes  map[NativePaymentScope]NativePaymentConnection
 	catalog map[string]NativeCatalogOffer
 	offers  map[string]NativePaymentScope
+}
+
+// Valid checks the bounded synthetic instruction without converting asset units to floating point.
+func (t NativeTransfer) Valid() bool {
+	return syntheticTransferAddress.MatchString(t.Address) && t.Asset == "usdttrc20" &&
+		syntheticTransferAmount.MatchString(t.Amount) && strings.Trim(t.Amount, "0.") != ""
 }
 
 // ValidNativePaymentScope reports whether the configured financial connection is admitted.

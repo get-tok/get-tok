@@ -522,9 +522,9 @@ func (f *nativeFinancialFixture) manualCompletion(t *testing.T, index int, revis
 	return message
 }
 
-// TestNativeManualPaymentCustody verifies one paid cycle, exact repeat delivery and duplicate-payment hold in PostgreSQL.
+// TestNativePaymentsManualCustody verifies one paid cycle, exact repeat delivery and duplicate-payment hold in PostgreSQL.
 // A different provider cannot occupy the payer while the original paid interval remains active.
-func TestNativeManualPaymentCustody(t *testing.T) {
+func TestNativePaymentsManualCustody(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	message := f.manualCompletion(t, 0, 1)
 	if got := f.receive(t, message); got.Disposition != "applied" {

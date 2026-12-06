@@ -46,7 +46,10 @@
           >{{ t('recover') }}</button
         >
         <button
-          v-if="purchase.profile !== 'one_time' && ['active', 'past_due', 'cancel_scheduled'].includes(purchase.state)"
+          v-if="
+            purchase.profile !== 'one_time' &&
+            ['active', 'past_due', 'cancel_scheduled'].includes(purchase.state)
+          "
           class="btn btn-secondary"
           type="button"
           :disabled="submitting"
@@ -233,7 +236,8 @@ const syntheticTransfer = computed(() => {
     transfer.asset !== 'usdttrc20' ||
     !/^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$/.test(transfer.amount) ||
     !/[1-9]/.test(transfer.amount)
-  ) return null
+  )
+    return null
   return transfer
 })
 const checkoutUrl = computed(() => {
@@ -360,7 +364,14 @@ async function recoverPurchase() {
 async function manage(action: 'cancel' | 'payment_update') {
   const current = controller
   const retained = purchase.value
-  if (!current || !retained || retained.profile === 'one_time' || current.signal.aborted || submitting.value) return
+  if (
+    !current ||
+    !retained ||
+    retained.profile === 'one_time' ||
+    current.signal.aborted ||
+    submitting.value
+  )
+    return
   submitting.value = true
   error.value = ''
   try {
