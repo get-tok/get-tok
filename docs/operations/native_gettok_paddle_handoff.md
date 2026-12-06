@@ -25,7 +25,7 @@
 
 ## 3. Текущая зависимость: внешний профиль checkout
 
-На переданной ревизии native GetTok checkout разрешён только для `synthetic_usd_v1` в sandbox. Внешний Paddle profile ещё не квалифицирован. Пока не проверен узкий конфигурационный delta под конкретный merchant/catalog, сохраняй `checkout_enabled:false`.
+Native GetTok допускает отдельный профиль `paddle_sandbox_evaluation_47300_v1` только для sandbox, application `gettok` и merchant `47300`. Его точные условия и утверждённый каталог описаны в [Paddle sandbox evaluation](native_gettok_subscriptions.md#paddle_sandbox_evaluation). Внешний Paddle profile ещё не квалифицирован. До review конфигурации native deployment и каталога сохраняй `checkout_enabled:false`.
 
 Уже можно готовить аккаунт, каталог, endpoint, секреты, отдельный host и проверять публичную границу Payments SDK. Для полного GetTok checkout передай основному агенту параметры и минимальный конфигурационный diff для review. Нельзя назвать внешний профиль synthetic, удалить guard или добавить обходной платежный путь.
 

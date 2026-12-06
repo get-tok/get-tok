@@ -137,7 +137,8 @@ The source of deployment and recovery rules is
 [Native GetTok subscription operations](../docs/operations/native_gettok_subscriptions.md).
 That runbook includes the complete clean Linux prepare/run/cleanup commands and
 ordered external qualification procedures with exact missing inputs. The current
-native checkout gate supports only the synthetic sandbox profile. An external
-Paddle sandbox evaluation requires a reviewed configuration profile once its
-authorized merchant and catalog inputs are supplied; relabeling an external
-profile as synthetic is not a qualification procedure.
+native checkout gate admits the controlled synthetic profile and a distinct
+merchant-specific sandbox evaluation profile. The runbook owns the
+[admitted profiles and evaluation terms](../docs/operations/native_gettok_subscriptions.md#paddle_sandbox_evaluation).
+External evaluation requires a reviewed deployment and catalog; selecting its
+profile does not establish provider qualification or permit production checkout.

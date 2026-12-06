@@ -1,0 +1,41 @@
+{
+  "snapshot": "2026-12-06T16:35:04Z",
+  "environment": "sandbox",
+  "merchant": "47300",
+  "offer": {
+    "price_id": "pri_01m95qv6h547q1vs490m27b65x",
+    "monthly_usd": 20,
+    "allowance_usd": 20,
+    "wallet_overage": false
+  },
+  "observed": {
+    "actual_paid_transactions": 3,
+    "native_paid_cycles": 3,
+    "native_grants": 3,
+    "approved_full_refunds": 2,
+    "refund_grants_held": 2,
+    "primary_grant_held": false,
+    "scheduled_cancellations": 3,
+    "pending_sdk_obligations": 0,
+    "temporary_faults_removed": true,
+    "checkout_enabled": false
+  },
+  "verified": [
+    "declined card followed by successful payment on the same transaction",
+    "purchase recovery after lost create response without duplicate payment",
+    "callback ACK loss after native commit and durable redelivery",
+    "automatic initial purchase reconciliation without manual refreshPurchase",
+    "native grant COMMIT failure rolls back financial effects and retries",
+    "approved refund COMMIT failure preserves protective hold and retries",
+    "replay of completed payment after refund does not restore allowance",
+    "portal refresh updates the allowance card without full-page reload"
+  ],
+  "limitations": {
+    "official_notification_simulator": "FAIL: pinned adapter rejects ntfsimevt_ IDs; actual evt_ notifications verified",
+    "actual_monthly_renewal": "NOT RUN",
+    "full_desktop_paid_usage_and_exhaustion": "NOT QUALIFIED: baseline agent launch failure owned by the Desktop workstream",
+    "live_payments": "OUT OF SCOPE"
+  },
+  "deployed_native_sha256": "4739e7ef96ebbcc3a17100a7293e8f46c7d83ebf05c68e1960f1e16561a7e218",
+  "sdk_commit": "83d8a68fb6b65d4f745368021a374b38e9c311e0"
+}
