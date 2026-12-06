@@ -3,14 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-// prepare-sdk.ts builds the three public Payments SDK archives from their
-// reviewed immutable source revision. The host consumes these archives through
-// ordinary package exports because this SDK version has no published registry
-// release. Source and artifact hashes remain available for independent review.
+// prepare-sdk.ts builds the three public Payments SDK archives and the private
+// NOWPayments candidate from one reviewed immutable source revision. The host
+// consumes public package exports only; the candidate remains sandbox-only.
+// Source and artifact hashes remain available for independent review.
 
-/** sdkRevision and packageNames identify the inspected upstream inputs and the exact runtime package boundary. */
-const sdkRevision = '83d8a68fb6b65d4f745368021a374b38e9c311e0';
-const packageNames = ['core', 'paddle', 'postgres'] as const;
+/** sdkRevision and packageNames identify the reviewed SDK source and exact host package boundary. */
+const sdkRevision = '51e40658d6301d31ae27b0887df0bbb8e04c92b2';
+const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
 /** command invokes one native build tool without a shell and returns its bounded standard output. */
 function command(executable: string, args: readonly string[], cwd: string): string {
@@ -37,7 +37,13 @@ async function prepareSdk(): Promise<void> {
   command(process.execPath, [pnpm, 'build'], sdk);
   const artifacts: Record<string, string> = {};
   for (const name of packageNames) {
-    command(process.execPath, [pnpm, 'pack', '--pack-destination', target], join(sdk, 'packages', `payments-${name}`));
+    const packageDirectory = join(sdk, 'packages', `payments-${name}`);
+    if (name === 'nowpayments') {
+      // The candidate must remain private because its provider profile is not externally qualified yet.
+      const candidate = JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8')) as { private?: boolean };
+      if (candidate.private !== true) throw new Error('NOWPayments candidate must remain private until external qualification');
+    }
+    command(process.execPath, [pnpm, 'pack', '--pack-destination', target], packageDirectory);
     const file = `agent-teams-payments-${name}-0.5.0.tgz`;
     artifacts[file] = createHash('sha256').update(await readFile(join(target, file))).digest('hex');
   }

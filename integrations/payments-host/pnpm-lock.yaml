@@ -17,6 +17,9 @@ importers:
       '@agent-teams/payments-core':
         specifier: file:vendor/agent-teams-payments-core-0.5.0.tgz
         version: file:vendor/agent-teams-payments-core-0.5.0.tgz
+      '@agent-teams/payments-nowpayments':
+        specifier: file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz
+        version: file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz
       '@agent-teams/payments-paddle':
         specifier: file:vendor/agent-teams-payments-paddle-0.5.0.tgz
         version: file:vendor/agent-teams-payments-paddle-0.5.0.tgz
@@ -58,8 +61,15 @@ packages:
     hasBin: true
 
   '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.5.0.tgz':
-    resolution: {integrity: sha512-8TbtvAlYy4CDZzYVCedh1z1xYyk2eKLnYgDjbJHauJS8GYhwMSpHKl5l/EK235Tuh7Fntr/XATTyygE7UOrUcg==, tarball: file:vendor/agent-teams-payments-core-0.5.0.tgz}
+    resolution: {integrity: sha512-cHvdYxfid7Op2TuoEODin05vTOtO/7re5Q2cawg8oU/ErAr5S5Zfzr/gvhR9xaT5NgGswORHfMMOo/ARjXbnQA==, tarball: file:vendor/agent-teams-payments-core-0.5.0.tgz}
     version: 0.5.0
+    engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
+
+  '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz':
+    resolution: {integrity: sha512-wGulVHZ/0ppnALN/AcJ/DWNtZxre0YQQsqe7K2Xt2A4+W8/K061BpTGdfO1xqOL6HpP/EfNIFFMMuCleuDKapA==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz}
+    version: 0.5.0
+    dependencies:
+      '@agent-teams/payments-core': 0.5.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
   '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.5.0.tgz':
