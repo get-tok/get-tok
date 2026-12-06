@@ -19,7 +19,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: fa64ed31823438c266e5f19321131ad7623d8242
+  GETTOK_DESKTOP_REVISION: 5a586d7612e2d5f29b894179ea6e4fb118e082a4
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -149,6 +149,7 @@ jobs:
           git -C desktop-fixture rev-parse HEAD > "$RUNNER_TEMP/native-desktop-source.txt"
           test "$(cat "$RUNNER_TEMP/native-desktop-source.txt")" = "$GETTOK_DESKTOP_REVISION"
       - name: Run the complete journey with genuine secure storage
+        id: native_joined
         working-directory: backend
         env:
           GETTOK_NATIVE_SUBSCRIPTIONS_E2E: 'true'
@@ -167,6 +168,11 @@ jobs:
           gdbus wait --session --timeout 20 org.freedesktop.secrets
           tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
           NATIVE_RUN
+      - name: Observe native runtime after a failed journey
+        if: ${{ failure() && steps.native_joined.outcome == 'failure' }}
+        working-directory: desktop-fixture
+        timeout-minutes: 4
+        run: node scripts/e2e/gettok-native/runtimeDiagnostic.mts "$RUNNER_TEMP"
       - name: Retain qualification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -179,3 +185,4 @@ jobs:
             ${{ runner.temp }}/native-*-source.txt
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.png
+            ${{ runner.temp }}/native-gettok-runtime-diagnostic/evidence/*.json
