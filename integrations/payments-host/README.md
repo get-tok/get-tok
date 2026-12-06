@@ -11,6 +11,9 @@ The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `51e4065
 Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.25.0`, TypeScript `7.0.2`. Foundation `4.2.2` is an exact development dependency. This is a private **Service** with one GetTok-owned REST contract, `contract.json`, an authored TS host facade and an authored Go client at `backend/internal/payment/nativehost`. There are no generated leaves, second IDL or placeholder generator.
 
 ```sh
+git clone https://github.com/agent-teams-ai/payments-sdk /tmp/payments-sdk
+git -C /tmp/payments-sdk checkout --detach 51e40658d6301d31ae27b0887df0bbb8e04c92b2
+pnpm sdk:prepare /tmp/payments-sdk
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm sdk:check
 pnpm sdk:pack
