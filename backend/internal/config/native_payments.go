@@ -29,16 +29,16 @@ type NativeManualPaymentsConfig struct {
 
 // NativePaymentsConfig supplies deployment identities without storing provider credentials in browser configuration.
 type NativePaymentsConfig struct {
-	Enabled              bool   `yaml:"enabled"`               // Explicit payment profile enablement.
-	CheckoutEnabled      bool   `yaml:"checkout_enabled"`      // New native order admission.
-	HostURL              string `yaml:"host_url"`              // Private payment host origin.
-	ApplicationID        string `yaml:"application_id"`        // Configured SDK application identity.
-	PaymentAccountID     string `yaml:"payment_account_id"`    // Canonical merchant account identity.
-	Environment          string `yaml:"environment"`           // Sandbox or production custody.
-	ProducerNamespace    string `yaml:"producer_namespace"`    // Stable SDK evidence namespace.
-	ServiceSecretEnv     string `yaml:"service_secret_env"`    // Private command credential reference.
-	CallbackSecretEnv    string `yaml:"callback_secret_env"`   // Independent receipt credential reference.
-	CatalogFile          string `yaml:"catalog_file"`          // Bounded server-owned immutable catalog.
+	Enabled              bool                       `yaml:"enabled"`               // Explicit payment profile enablement.
+	CheckoutEnabled      bool                       `yaml:"checkout_enabled"`      // New native order admission.
+	HostURL              string                     `yaml:"host_url"`              // Private payment host origin.
+	ApplicationID        string                     `yaml:"application_id"`        // Configured SDK application identity.
+	PaymentAccountID     string                     `yaml:"payment_account_id"`    // Canonical merchant account identity.
+	Environment          string                     `yaml:"environment"`           // Sandbox or production custody.
+	ProducerNamespace    string                     `yaml:"producer_namespace"`    // Stable SDK evidence namespace.
+	ServiceSecretEnv     string                     `yaml:"service_secret_env"`    // Private command credential reference.
+	CallbackSecretEnv    string                     `yaml:"callback_secret_env"`   // Independent receipt credential reference.
+	CatalogFile          string                     `yaml:"catalog_file"`          // Bounded server-owned immutable catalog.
 	QualificationProfile string                     `yaml:"qualification_profile"` // Explicit supported fixture qualification.
 	Manual               NativeManualPaymentsConfig `yaml:"manual"`                // Optional separate synthetic custody scope.
 }

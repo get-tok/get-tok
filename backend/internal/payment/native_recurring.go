@@ -55,106 +55,8 @@ type NativeTransfer struct {
 	Amount  string `json:"amount"`
 }
 
-var syntheticTransferAddress = regexp.MustCompile(`^synthetic[A-Za-z0-9]{1,247}package payment
-
-import (
-	"context"
-	"encoding/json"
-	"errors"
-	"math"
-	"regexp"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
-
-	"github.com/TokenFlux/TokenRouter/internal/billing"
-)
-
-// native_recurring.go coordinates the bounded native subscription purchase and
-// management flow. GetTok snapshots a permitted offer before the Payments SDK
-// owns any provider mutation. A repeated request keeps that original identity
-// and quote; an uncertain response remains recoverable without creating another
-// checkout or falling back to a different payment writer.
-//
-// The repository serializes payer purchases and keeps native orders alongside
-// their immutable grant terms. Payment completion arrives independently through
-// the durable evidence receiver, so returning from checkout cannot issue quota.
-// Browser management requests remain scoped to the payer's recorded recurring
-// binding. The native paid grant and accepted usage survive cancellation of
-// future collection; this coordinator never adjusts balances or grant periods.
-
-var (
-	// Native purchase errors preserve unavailable configuration, conflicting payer
-	// ownership and an existing recurring commitment as distinct application refusals.
-	ErrNativePaymentsDisabled = errors.New("native subscription checkout is unavailable")
-	ErrNativePurchaseConflict = errors.New("native subscription purchase conflicts with retained terms")
-	ErrNativePurchaseExists   = errors.New("a recurring purchase already exists for this payer")
-	ErrNativePurchaseNotFound = errors.New("native subscription purchase not found")
-)
-
-// NativeCatalogOffer combines immutable checkout terms and native allowance policy.
-type NativeCatalogOffer struct {
-	PlanID             int64                   `json:"planId"`                   // existing native plan
-	Offer              NativeOffer             `json:"offer"`                    // immutable SDK offer
-	Terms              billing.NativePaidTerms `json:"terms"`                    // purchased inference profile
-	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact inclusive checkout total
-	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
-	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
-	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
-}
-
-)
-var syntheticTransferAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?package payment
-
-import (
-	"context"
-	"encoding/json"
-	"errors"
-	"math"
-	"regexp"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
-
-	"github.com/TokenFlux/TokenRouter/internal/billing"
-)
-
-// native_recurring.go coordinates the bounded native subscription purchase and
-// management flow. GetTok snapshots a permitted offer before the Payments SDK
-// owns any provider mutation. A repeated request keeps that original identity
-// and quote; an uncertain response remains recoverable without creating another
-// checkout or falling back to a different payment writer.
-//
-// The repository serializes payer purchases and keeps native orders alongside
-// their immutable grant terms. Payment completion arrives independently through
-// the durable evidence receiver, so returning from checkout cannot issue quota.
-// Browser management requests remain scoped to the payer's recorded recurring
-// binding. The native paid grant and accepted usage survive cancellation of
-// future collection; this coordinator never adjusts balances or grant periods.
-
-var (
-	// Native purchase errors preserve unavailable configuration, conflicting payer
-	// ownership and an existing recurring commitment as distinct application refusals.
-	ErrNativePaymentsDisabled = errors.New("native subscription checkout is unavailable")
-	ErrNativePurchaseConflict = errors.New("native subscription purchase conflicts with retained terms")
-	ErrNativePurchaseExists   = errors.New("a recurring purchase already exists for this payer")
-	ErrNativePurchaseNotFound = errors.New("native subscription purchase not found")
-)
-
-// NativeCatalogOffer combines immutable checkout terms and native allowance policy.
-type NativeCatalogOffer struct {
-	PlanID             int64                   `json:"planId"`                   // existing native plan
-	Offer              NativeOffer             `json:"offer"`                    // immutable SDK offer
-	Terms              billing.NativePaidTerms `json:"terms"`                    // purchased inference profile
-	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact inclusive checkout total
-	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
-	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
-	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
-}
-
-)
+var syntheticTransferAddress = regexp.MustCompile(`^synthetic[A-Za-z0-9]{1,247}$`)
+var syntheticTransferAmount = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$`)
 
 // Valid checks the bounded synthetic instruction without converting asset units to floating point.
 func (t NativeTransfer) Valid() bool {
@@ -323,8 +225,7 @@ func (s *NativeRecurring) addConnection(connection NativePaymentConnection) erro
 // responses are saved as unknown and recovery repeats only the original key;
 // a provider success response still creates no paid allowance here.
 func (s *NativeRecurring) Purchase(ctx context.Context, userID int64, offerID, requestKey string) (*NativePurchase, error) {
-	_, enabled := s.Offers()
-	if !enabled {
+	if !s.checkoutEnabled() {
 		return nil, ErrNativePaymentsDisabled
 	}
 	if userID <= 0 || len(requestKey) < 16 || len(requestKey) > 128 || strings.ContainsFunc(requestKey, func(r rune) bool { return r <= 32 || r == 127 }) {
@@ -410,15 +311,21 @@ func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requ
 	return result, nil
 }
 
+func (s *NativeRecurring) checkoutEnabled() bool {
+	for _, route := range s.routes {
+		if route.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
 // Offers returns independent catalog snapshots for authorized native plan browsing.
 // The enabled flag controls new checkout only; retained purchases and payment
 // recovery remain readable while the operator disables new collection.
 func (s *NativeRecurring) Offers() ([]NativeCatalogOffer, bool) {
 	offers := make([]NativeCatalogOffer, 0, len(s.catalog))
-	enabled := false
-	for _, route := range s.routes {
-		enabled = enabled || route.Enabled
-	}
+	enabled := s.checkoutEnabled()
 	for id, offer := range s.catalog {
 		if enabled && !s.routes[s.offers[id]].Enabled {
 			continue

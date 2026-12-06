@@ -260,6 +260,9 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		return "held", "purchase_correlation_unavailable", nil
 	}
 	if message.Kind == "subscription_complete" {
+		if p.Catalog.Offer.Profile != "monthly" {
+			return "held", "paid_profile_mismatch", nil
+		}
 		return s.applyLifecycle(ctx, tx, message, p)
 	}
 	if message.Kind != "complete" || message.Completion == nil {

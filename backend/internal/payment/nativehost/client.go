@@ -102,17 +102,19 @@ type SubscriptionCommand struct {
 }
 
 // Checkout carries SDK checkout instructions without declaring the payment completed.
+type TransferInstructions struct {
+	Address string `json:"address"`
+	Asset   string `json:"asset"`
+	Amount  string `json:"amount"`
+}
+
 type Checkout struct {
 	IntentID       string `json:"intentId"`       // SDK immutable purchase intent.
 	TransactionRef string `json:"transactionRef"` // Provider transaction correlation only.
 	Checkout       struct {
-		URL      string `json:"url,omitempty"`   // Optional trusted checkout destination.
-		Token    string `json:"token,omitempty"` // Optional checkout capability token.
-		Transfer *struct {
-			Address string `json:"address"`
-			Asset   string `json:"asset"`
-			Amount  string `json:"amount"`
-		} `json:"transfer,omitempty"` // Synthetic direct transfer instructions.
+		URL      string                `json:"url,omitempty"`      // Optional trusted checkout destination.
+		Token    string                `json:"token,omitempty"`    // Optional checkout capability token.
+		Transfer *TransferInstructions `json:"transfer,omitempty"` // Synthetic direct transfer instructions.
 	} `json:"checkout"` // Provider-issued checkout instructions.
 	Purpose string `json:"purpose,omitempty"` // Payment update or recovery purpose.
 }
