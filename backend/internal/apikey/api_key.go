@@ -83,6 +83,9 @@ type APIKey struct {
 	// clear the selected ID during service configuration validation.
 	BillingMode             string // stored funding mode
 	PreferredSubscriptionID *int64 // selected payer subscription identifier
+	// NativeUsage is assigned only after primary-database admission. It is not
+	// persisted on the credential or loaded from an authentication cache.
+	NativeUsage *billing.NativeUsageAttribution `json:"-"` // original accepted paid period
 	// ModelMapping redirects a client alias before group and provider mapping.
 	// Authentication snapshot conversion copies this map for each request view.
 	ModelMapping map[string]string
@@ -325,6 +328,10 @@ func CopyAPIKey(value *APIKey) *APIKey {
 		return nil
 	}
 	out := *value
+	if value.NativeUsage != nil {
+		native := *value.NativeUsage
+		out.NativeUsage = &native
+	}
 	out.User = identity.CopyUser(value.User)
 	out.ActorUser = identity.CopyUser(value.ActorUser)
 	out.Group = routing.CloneGroup(value.Group)

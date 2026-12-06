@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict';
+import { spawn, execFile } from 'node:child_process';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { test } from 'node:test';
+import { Pool } from 'pg';
+import { MockAgent, getGlobalDispatcher, install, setGlobalDispatcher } from 'undici';
+import { eventFixture, fixturePeriod, paddleIds, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
+import { PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
+import type { PaymentRecoverySession, RecoveryCheckpoint } from '@agent-teams/payments-postgres';
+import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
+import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
+import { migrateHost, openRecovery, startRuntime } from '../runtime.js';
+import type { HostNamespace } from '../runtime.js';
+
+// service.integration.test.ts qualifies the installed service through actual
+// Go HTTP commands, official Paddle decoding, SDK PostgreSQL workers and native
+// financial commits. Synthetic provider responses stay inside an intercepted
+// sandbox transport; no external payment credentials or real charges are used.
+//
+// Both owners run beside a disposable PostgreSQL primary. Complete owner dumps
+// model independent restore under an explicit stopped-and-drained deployment
+// fence. Public SDK recovery APIs compare native owner exports and backfill
+// original immutable messages. These logical database restores do not qualify
+// production WAL archives, physical PITR, high availability or live billing.
+
+/** These credentials and identifiers are isolated synthetic process inputs, never deployed application or provider secrets. */
+const bridgeSecret = 'synthetic-native-bridge-secret-000000000000';
+const callbackSecret = 'synthetic-native-callback-secret-000000000';
+const serviceSecret = 'synthetic-native-service-secret-0000000000';
+const webhookSecret = 'synthetic-native-paddle-webhook-secret';
+const consumerId = 'gettok-native';
+const audit = { actorId: 'synthetic-operator', auditRef: 'qualification-independent-restore', reason: 'Compare original owner custody while actual runtime ingress is stopped' };
+const execute = promisify(execFile);
+
+/** BridgeInfo identifies the native order retained before any SDK provider dispatch. */
+type BridgeInfo = { url: string; scope: PaymentScope; producerNamespace: string; offer: OfferSnapshot; buyerId: string; requestKey: string };
+/** NativeState contains independently read persisted financial effects and delivery observations. */
+type NativeState = { grants: number; orders: number; receipts: number; cycles: { id: string; startsAt: string; endsAt: string }[]; sdkIntentId: string; bindingId: string; state: string; deliveries: number; appliedDeliveries: number; lostAck: boolean };
+/** NativeExport retains original SDK bytes and their native custody disposition through the owner export capability. */
+type NativeExport = { messageId: string; bodyDigest: string; bodyBase64: string; purchaseKey: string; disposition: string; reason: string };
+
+/** bridgeCall sends one bounded private test control to the real Go owner process.
+ * These controls never synthesize grants or producer messages. Payment mutation enters the Go facade,
+ * and original evidence enters NativeStore.Receive before any positive financial assertion is read.
+ */
+async function bridgeCall<T>(info: BridgeInfo, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(info.url + path, { method: body === undefined ? 'GET' : 'POST',
+    signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${bridgeSecret}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const raw = await response.text();
+  assert.equal(response.status, 200, raw);
+  return JSON.parse(raw) as T;
+}
+
+/** startBridge launches the actual Go test binary under the same disposable database process tree.
+ * Its readiness record contains native identities without credentials. A lost initial checkout response
+ * is modeled inside that owner, and parent cleanup joins the process before removing fixture archives.
+ */
+async function startBridge(binary: string) {
+  const child = spawn(binary, ['-test.run=^TestNativePaymentsServiceBridge$'], {
+    env: { ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true' }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const lines = createInterface({ input: child.stdout });
+  let diagnostic = '';
+  child.stderr.on('data', (data: Buffer) => { diagnostic = (diagnostic + data.toString()).slice(-16_384); });
+  const exited = new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
+  const ready = new Promise<BridgeInfo>((resolve, reject) => {
+    lines.on('line', (line) => {
+      if (line.startsWith('NATIVE_BRIDGE ')) resolve(JSON.parse(line.slice(14)) as BridgeInfo);
+      else diagnostic = (diagnostic + line + '\n').slice(-16_384);
+    });
+    void exited.then((code) => reject(new Error(`Native bridge exited before readiness: ${code}; ${diagnostic}`)), reject);
+  });
+  const readiness = new AbortController();
+  let info: BridgeInfo;
+  try {
+    info = await Promise.race([ready, setTimeout(15_000, undefined, { signal: readiness.signal }).then(() => { throw new Error('Native bridge readiness timed out'); })]);
+  } catch (error) {
+    child.kill('SIGTERM');
+    throw error;
+  } finally {
+    readiness.abort();
+  }
+  return { info, async close() {
+    // Graceful bridge termination follows stopped SDK callbacks, retaining every accepted SQL transaction until its handler finishes.
+    try { await bridgeCall(info, '/shutdown', {}); } catch { child.kill('SIGTERM'); }
+    const code = await exited;
+    lines.close();
+    assert.equal(code, 0, diagnostic);
+  } };
+}
+
+/** emulatePaddle intercepts only provider transport while allowing actual loopback service traffic.
+ * The official Paddle adapter still builds requests and decodes every response and signed webhook.
+ * Restoring the original global descriptors and dispatcher keeps this fixture isolated from other tests.
+ */
+function emulatePaddle() {
+  const names = ['fetch', 'Headers', 'Response', 'Request', 'FormData', 'WebSocket', 'CloseEvent', 'ErrorEvent', 'MessageEvent', 'EventSource'] as const;
+  const descriptors = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  const previous = getGlobalDispatcher();
+  install();
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  agent.enableNetConnect(/^127\.0\.0\.1(?::|$)/u);
+  setGlobalDispatcher(agent);
+  return { api: agent.get('https://sandbox-api.paddle.com'), async close() {
+    setGlobalDispatcher(previous);
+    await agent.close();
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor !== undefined) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  } };
+}
+
+/** waitState observes actual native commits under a bounded SDK retry deadline.
+ * It never mutates allowance or receipts to make progress. Timeout diagnostics retain the last owned
+ * state so a missing publication, delayed retry or rejected fact remains a concrete failed assertion.
+ */
+async function waitState(info: BridgeInfo, predicate: (state: NativeState) => boolean, timeout = 50_000): Promise<NativeState> {
+  const deadline = Date.now() + timeout;
+  let state = await bridgeCall<NativeState>(info, '/state');
+  while (!predicate(state) && Date.now() < deadline) {
+    await setTimeout(200);
+    state = await bridgeCall<NativeState>(info, '/state');
+  }
+  assert.ok(predicate(state), JSON.stringify(state));
+  return state;
+}
+
+/** nativeCheckpoints verifies original raw-byte digests while translating only public checkpoint metadata.
+ * Rolling manifest checksums remain calculated by the SDK's public recovery helper. This export includes
+ * held and observed receipts as well as applied facts, so native custody cannot silently lose history.
+ */
+async function nativeCheckpoints(info: BridgeInfo): Promise<RecoveryCheckpoint[]> {
+  const exported = await bridgeCall<NativeExport[]>(info, '/exports');
+  return exported.map((receipt) => {
+    const raw = Buffer.from(receipt.bodyBase64, 'base64');
+    assert.equal(createHash('sha256').update(raw).digest('hex'), receipt.bodyDigest);
+    const evidence = JSON.parse(raw.toString('utf8')) as { aggregate: RecoveryCheckpoint['aggregate']; revision: number };
+    return { messageId: receipt.messageId, bodyDigest: receipt.bodyDigest, aggregate: evidence.aggregate, revision: evidence.revision };
+  });
+}
+
+/** registerNativeManifest supplies a complete owner export to the public SDK comparison gate.
+ * The native test owner is externally fenced while exporting. Missing producer bodies therefore become
+ * durable blocked recovery state instead of being repaired by an invented replacement message.
+ */
+async function registerNativeManifest(admin: Awaited<ReturnType<typeof openRecovery>>, session: PaymentRecoverySession, checkpoints: RecoveryCheckpoint[]) {
+  const manifest = { exportRef: 'native-public-receipt-export', ownerAuditRef: 'native-complete-owner-reviewed',
+    checkpointCount: checkpoints.length, checkpointDigest: recoveryCheckpointDigest(checkpoints), externalEffectsReviewRef: 'native-grants-orders-receipts-reviewed' };
+  session = await admin.startConsumerVerification(session.sessionId, session.revision, consumerId, manifest, audit);
+  if (checkpoints.length > 0) session = await admin.verifyConsumerPage(session.sessionId, session.revision, consumerId, checkpoints, audit);
+  return session;
+}
+
+/** requiredRecoveryScans completes bounded public checks without issuing a provider mutation.
+ * Archive review explicitly identifies the qualification's logical dump scope and its physical recovery
+ * limits. The SDK still refuses resume whenever a required manifest or restored-consumer backfill is incomplete.
+ */
+async function requiredRecoveryScans(admin: Awaited<ReturnType<typeof openRecovery>>, initial: PaymentRecoverySession) {
+  let session = initial;
+  for (let page = 0; session.producerScan.status === 'pending' && page < 10; page++) session = await admin.scanProducerHistory(session.sessionId, session.revision, 100, audit);
+  for (let page = 0; session.uncertaintyScan.status === 'pending' && page < 10; page++) session = await admin.scanUncertainOperations(session.sessionId, session.revision, 100, audit);
+  return admin.reviewArchives(session.sessionId, session.revision, {
+    auditRef: 'isolated-complete-dump-review', sources: ['native-owner-pg-dump', 'payment-owner-pg-dump', 'native-original-receipt-export'],
+    limitations: 'Disposable logical complete-owner dumps only; no production PITR, WAL archive, HA, real Paddle billing or external fulfillment qualification',
+  }, audit);
+}
+
+// The installed service uses real SDK custody and native financial transactions.
+// Independent owner rollback must either replay the same effect identity or remain durably fenced without another provider mutation.
+await test('actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence', {
+  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 210_000,
+}, async (t) => {
+  const binary = process.env['GETTOK_NATIVE_SERVICE_BINARY'];
+  const connectionString = process.env['GETTOK_PAYMENTS_TEST_DATABASE_URL'];
+  const nativeConnectionString = process.env['GETTOK_NATIVE_DATABASE_URL'];
+  const postgres = process.env['GETTOK_POSTGRES_BIN'];
+  assert.ok(binary && connectionString && nativeConnectionString && postgres, 'Use the native PostgreSQL qualification launcher');
+  const directory = await mkdtemp(join(tmpdir(), 'gettok-service-restore-'));
+  const paddle = emulatePaddle();
+  const bridge = await startBridge(binary);
+  const { info } = bridge;
+  let pool = new Pool({ connectionString, max: 6 });
+  const prefix = `native_${randomUUID().replaceAll('-', '').slice(0,16)}`;
+  const workerErrors: string[] = [];
+  const namespace = (): HostNamespace => ({ database: createNodePostgresPaymentDatabase(pool),
+    paymentSchema: prefix + '_payments', jobSchema: prefix + '_jobs', scope: info.scope,
+    producerNamespace: info.producerNamespace, consumerId, onError(error) { workerErrors.push(error.message); } });
+  let host: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  const open = async (offers = [info.offer]) => startRuntime({ ...namespace(), offers, serviceSecret, callbackSecret,
+    callbackUrl: info.url + '/internal/payments/evidence', paddle: { apiKey: 'synthetic-never-valid-key', apiVersion: 1,
+      webhook: { endpointId: 'synthetic-native-endpoint', secret: webhookSecret, apiVersion: 1 } } });
+  let providerMutations = 0;
+  let intentId = '';
+  paddle.api.intercept({ path: /^\/transactions\??$/u, method: 'POST' }).reply((request) => {
+    const command = JSON.parse(String(request.body)) as { custom_data: { payments: { intentId: string } } };
+    intentId = command.custom_data.payments.intentId;
+    providerMutations++;
+    return { statusCode: 201, data: responseFixture(transactionFixture({ applicationId: info.scope.applicationId,
+      intentId, status: 'ready', subscriptionRef: null, customerRef: null })) };
+  });
+  const nativeDump = join(directory, 'native-before-paid.dump');
+  const producerDump = join(directory, 'producer-before-paid.dump');
+  const horizon = new Date().toISOString();
+  const beginRestore = (admin: Awaited<ReturnType<typeof openRecovery>>, sessionId: string, restoredConsumerIds: string[]) => admin.begin({
+    sessionId, restoredConsumerIds, externalFence: { deploymentRef: 'installed-service-qualification',
+      fenceRef: 'actual-host-stopped-native-ingress-fenced', appliedAt: new Date().toISOString() },
+    restore: { horizon, uncertainFrom: horizon, uncertainThrough: new Date().toISOString(), reason: 'Complete disposable owner database restored from a logical archive' }, audit,
+  });
+  try {
+    await execute(join(postgres, 'pg_dump'), ['--format=custom', '--no-owner', '--file', nativeDump, nativeConnectionString]);
+    await migrateHost(namespace());
+    host = await open();
+    const checkout = await bridgeCall<{ kind: string; value: { intentId: string } }>(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` });
+    assert.equal(checkout.kind, 'succeeded', JSON.stringify({ checkout, providerMutations }));
+    assert.equal(checkout.value.intentId, intentId);
+    const repeat = await bridgeCall<typeof checkout>(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` });
+    assert.deepEqual(repeat, checkout);
+    assert.equal(providerMutations, 1);
+    assert.equal((await bridgeCall<NativeState>(info, '/state')).sdkIntentId, '');
+    await host.close(); host = undefined;
+    await bridgeCall(info, '/fence', {});
+    await execute(join(postgres, 'pg_dump'), ['--format=custom', '--no-owner', '--file', producerDump, connectionString]);
+    await bridgeCall(info, '/unfence', {});
+    host = await open([{ ...info.offer, version: '2' }]);
+    assert.deepEqual(await bridgeCall(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` }), checkout);
+    assert.equal(providerMutations, 1, 'Catalog deployment cannot replace an existing purchase');
+    const event = JSON.stringify(eventFixture('transaction.completed', transactionFixture({ intentId, applicationId: info.scope.applicationId }), paddleIds.event));
+    const ts = Math.floor(Date.now()/1000);
+    const signature = `ts=${ts};h1=${createHmac('sha256',webhookSecret).update(`${ts}:${event}`).digest('hex')}`;
+    const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json', 'paddle-signature': signature }, body: event });
+    assert.equal(accepted.status, 200, await accepted.text());
+    const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2);
+    assert.equal(paid.orders, 1);
+    assert.equal(paid.sdkIntentId, intentId);
+    assert.equal(paid.lostAck, true);
+    assert.equal(paid.cycles[0]?.startsAt, fixturePeriod.starts_at);
+    assert.equal(paid.cycles[0]?.endsAt, fixturePeriod.ends_at);
+    assert.equal(providerMutations, 1);
+    const originalCheckpoints = await nativeCheckpoints(info);
+    assert.ok(originalCheckpoints.length > 0);
+    await host.close(); host = undefined;
+    await bridgeCall(info, '/fence', {});
+
+    // Complete native owner restore removes neither selected rows nor deduplication
+    // selectively: the entire pre-payment database archive is reinstated under the fence.
+    await execute(join(postgres, 'pg_restore'), ['--clean', '--if-exists', '--no-owner', '--exit-on-error', '--dbname', nativeConnectionString, nativeDump]);
+    assert.equal((await bridgeCall<NativeState>(info, '/state')).grants, 0);
+    let admin = await openRecovery(namespace());
+    let recovery = await beginRestore(admin, 'native-owner-restored', [consumerId]);
+    recovery = await requiredRecoveryScans(admin, recovery);
+    recovery = await registerNativeManifest(admin, recovery, await nativeCheckpoints(info));
+    await assert.rejects(admin.resume(recovery.sessionId, recovery.revision, audit), PaymentRecoveryBlockedError);
+    for (let page = 0; recovery.backfills[consumerId]?.status === 'pending' && page < 10; page++) recovery = await admin.backfillRestoredConsumer(recovery.sessionId, recovery.revision, consumerId, 100, audit);
+    recovery = await admin.resume(recovery.sessionId, recovery.revision, audit);
+    assert.equal(recovery.status, 'resumed');
+    await bridgeCall(info, '/unfence', {});
+    host = await open();
+    const restored = await waitState(info, (state) => state.grants === 1 && state.receipts === paid.receipts);
+    assert.deepEqual(restored.cycles, paid.cycles);
+    assert.equal(restored.orders, 1);
+    assert.deepEqual(await nativeCheckpoints(info), originalCheckpoints);
+    assert.equal(providerMutations, 1);
+    await host.close(); host = undefined;
+    await bridgeCall(info, '/fence', {});
+
+    // Restore the entire older producer owner while native effects survive.
+    // Public comparison must block missing original history before normal jobs restart.
+    await pool.end();
+    pool = new Pool({ connectionString, max: 6 });
+    const producerDatabase = new URL(connectionString);
+    const databaseName = decodeURIComponent(producerDatabase.pathname.slice(1));
+    assert.equal(producerDatabase.hostname, '127.0.0.1');
+    assert.ok(databaseName.endsWith('_test'));
+    const connection = ['--host', producerDatabase.hostname, '--port', producerDatabase.port,
+      '--username', decodeURIComponent(producerDatabase.username)];
+    // Restore the complete disposable database into an empty owner unit. This
+    // also handles pg-boss inherited partition constraints without selective row edits.
+    await execute(join(postgres, 'dropdb'), [...connection, '--force', databaseName]);
+    await execute(join(postgres, 'createdb'), [...connection, databaseName]);
+    await execute(join(postgres, 'pg_restore'), ['--no-owner', '--exit-on-error', '--dbname', connectionString, producerDump]);
+    admin = await openRecovery(namespace());
+    recovery = await beginRestore(admin, 'producer-owner-restored', []);
+    recovery = await requiredRecoveryScans(admin, recovery);
+    recovery = await registerNativeManifest(admin, recovery, await nativeCheckpoints(info));
+    assert.equal(recovery.consumers[consumerId]?.status, 'blocked');
+    await assert.rejects(admin.resume(recovery.sessionId, recovery.revision, audit), PaymentRecoveryBlockedError);
+    assert.equal((await admin.read(recovery.sessionId))?.status, 'fenced');
+    assert.equal((await bridgeCall<NativeState>(info, '/state')).grants, 1);
+    assert.equal(providerMutations, 1);
+    t.diagnostic('SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.');
+  } catch (error) {
+    t.diagnostic(`SDK worker observations: ${JSON.stringify(workerErrors)}`);
+    throw error;
+  } finally {
+    // Join accepted SDK work before closing its pool, then stop the native receiver
+    // and transport fixture before deleting only this run's complete owner archives.
+    try { if (host !== undefined) await host.close(); }
+    finally {
+      await pool.end();
+      await bridge.close();
+      await paddle.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+});

@@ -46,6 +46,15 @@ type APIKeyAuthorizationOptions struct {
 	// BindLegacyKey optionally publishes the final key to application consumers
 	// after funding admission; the application callback decides whether to copy it.
 	BindLegacyKey func(*gin.Context, *apikey.APIKey)
+	// PrepareKey checks optional application authority before funding resolution.
+	// False means the owner wrote a refusal and aborted this request.
+	PrepareKey func(*gin.Context, *apikey.APIKey) bool
+	// AdmitKey retains application-specific capacity after ordinary key admission.
+	// False prevents execution; successful mutations are rebound before dispatch.
+	AdmitKey func(*gin.Context, *apikey.APIKey) bool
+	// FinishKey releases only application capacity proven unused by execution.
+	// The owner retains uncertain upstream work for its existing recovery path.
+	FinishKey func(*gin.Context, *apikey.APIKey)
 }
 
 // APIKeyIDFromContext returns the authenticated key ID, or zero for a missing or unexpected value.
@@ -136,6 +145,9 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 			return
 		}
 		apiKey := access.KeyView()
+		if options.PrepareKey != nil && !options.PrepareKey(c, apiKey) {
+			return
+		}
 		var err error
 
 		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
@@ -234,6 +246,16 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		// Hold the key lease while downstream handlers wait or stream. Returning
 		// from their chain releases admission capacity even when they finish with an error.
 		defer release()
+		if options.AdmitKey != nil {
+			if !options.AdmitKey(c, apiKey) {
+				return
+			}
+			c.Set("api_key", apiKey)
+			options.bind(c, apiKey)
+		}
+		if options.FinishKey != nil {
+			defer options.FinishKey(c, apiKey)
+		}
 		c.Next()
 	}
 }
@@ -256,6 +278,9 @@ func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscript
 			return
 		}
 		apiKey := access.KeyView()
+		if options.PrepareKey != nil && !options.PrepareKey(c, apiKey) {
+			return
+		}
 		var err error
 
 		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
@@ -367,6 +392,16 @@ func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscript
 		// Hold the key lease while downstream handlers wait or stream. Returning
 		// from their chain releases admission capacity even when they finish with an error.
 		defer release()
+		if options.AdmitKey != nil {
+			if !options.AdmitKey(c, apiKey) {
+				return
+			}
+			c.Set("api_key", apiKey)
+			options.bind(c, apiKey)
+		}
+		if options.FinishKey != nil {
+			defer options.FinishKey(c, apiKey)
+		}
 		c.Next()
 	}
 }

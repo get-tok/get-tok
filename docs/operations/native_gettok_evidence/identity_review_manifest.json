@@ -1,0 +1,118 @@
+{
+  "baseRevision": "3cf5b613627c5e5ee793dd2871d2bd559d656252",
+  "reviewer": "gettok_n0",
+  "sessionDate": "2026-12-06",
+  "groups": {
+    "R1": {
+      "contentDigest": "3d4ea7786a277ff54bf155fecf2a01541aaf34a1b3ce12fb6f6c4966bac6beb2",
+      "files": {
+        "backend/internal/app/native_usage_recovery.go": "0b1a78aa4d5da90481f149db40977f342f78770afb0b4e5e314c44067640a32c",
+        "backend/internal/billing/native_subscription.go": "6b82fd38276529a59968250211f4428e7f28909d91a03fdeeba1ac1c860f1689",
+        "backend/internal/billing/postgres/native_recovery.go": "254776262e2613a3771200d187dd2528d2fe9bc4fe0a73c14df39b6e15665f51",
+        "backend/internal/billing/postgres/native_settlement.go": "1decf1ac6d46516abdc8abc995fc0e7b96740a704283ae46de6104ff9db87c2f",
+        "backend/internal/billing/postgres/settlement.go": "46bf7e51d9da722dde79aae7d5d6baa55228a2d9b262e0dbfc830c5bb333503f",
+        "backend/internal/billing/settlement.go": "a7559e80079c887462d819fab1ef9011133baae70aac0569d26d4faac6119e53",
+        "backend/internal/billing/subscription.go": "c57bbe41388db1ab1d50562d8265aa8311da205d97a633c9b8f11a970de1a4b6",
+        "backend/internal/billing/subscription_allocation.go": "085d6e18dd3809e83048f3ad6beb0843ccee95b4abe6914f1ad27d5e8869e23f",
+        "backend/internal/billing/subscription_service.go": "8ddfd1cd747d4a64cfc8b099efae398f1a5bb11ef8974c077b2b5b8beea94d1d",
+        "backend/internal/gateway/completion/settlement.go": "18dceeed910994aa939aa0c1d8e1581b54d3c7942a0b41984fc18272b6044bbf",
+        "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe"
+      }
+    },
+    "R7": {
+      "contentDigest": "e46336c6e08074cbe90a8f3961796c9bca31e9cbfbea4260391e5cde291ce4b1",
+      "files": {
+        "backend/internal/app/gateway_group_fallback.go": "da826fa99f35e6d29a6a61c5197d7b57a1425815554c43fa25ead540f2850675",
+        "backend/internal/app/native_gateway.go": "694c0a9c8d143e1e7bb06db6b646b55f5eb49c1288eb7f8a83d8dc24832c0d88",
+        "backend/internal/app/native_text_profile.go": "e43bc849f1a2f0b9e31582fb8526c17e69f387ef5cdc1f54b621febbf5d1edf9",
+        "backend/internal/billing/native_price.go": "dc620fbe02202fffcdbc64d49d58d96e178b7487f709505b73c0bc7c403a477a",
+        "backend/internal/billing/postgres/native_admission.go": "465e08aaf277d8f4b148ae6835156124b96dffa372334fde999b0232f3a5208c",
+        "backend/internal/billing/postgres/native_dispatch.go": "297c50a9a3f170d80f5ebafd77a77c36bf1a389cbeb6bbac70bb98ca6423747c",
+        "backend/internal/gateway/httpapi/authorization.go": "f692f5ecee5675fb3136cc533958641b8b1b1a6ac311ba79c69501df13c2859a",
+        "backend/internal/gateway/provider/transport/http.go": "22088263ba1c743cf74f49028ed7a5c7a81731633ffc7a21907631eae9f9cc65",
+        "backend/internal/gateway/provider/transport/native_transport.go": "640d73684b2c4cfd74bd36f7b7eba72ab08783030299bb0fcd77e579acd399df",
+        "backend/internal/gateway/requeststate/native_dispatch.go": "9169ae0b0bcb208f2a22a937026c5096362cc0e4f76703be343849444aef25af"
+      }
+    },
+    "AUTH_VALIDATION": {
+      "contentDigest": "c9f82ab94a3e45d956587101da3bf367448a6d9c6d0c02a1e1756b80ce4af966",
+      "files": {
+        "backend/internal/identity/central_login.go": "69522dfd8cf7554ad2477d4cabf65d2d300d19fe605e463c327b6ad04730bd2e",
+        "backend/internal/identity/central_native.go": "8878978ec2202836ce9583330dd4418fa35c10a8f7c3df1009f8b35cf50a6dec",
+        "backend/internal/identity/native_central_test.go": "57681cfcb43703888ca2e876106cf8059061bd188db29e0011739fd65ef1fa72",
+        "backend/internal/identity/native_client.go": "3c8fecf6f7c6d846594e49ca240aff4444eb73975cb2c6a14e5056833a82dacd",
+        "backend/internal/identity/postgres/native_central.go": "8487ef6cba1f7be4c0b7d70f5b8e29f811a1ea73898498cb0686bf9402bd6523",
+        "backend/internal/identity/postgres/native_central_integration_test.go": "e55f096d2385977facfaf51e3970f21bbeb9955e9ab4f166eefc0f67010033ca",
+        "backend/internal/identity/postgres/native_client.go": "a57d8cacd45c62c5798585338c9d47ec3d6f1dba5351d1b6006b3a0705919ca0",
+        "backend/internal/identity/postgres/native_client_integration_test.go": "15b5cd38528c34cdbce460be9a7d89ae4d74d0c55b4264f18e87f12f5d2b3d7a",
+        "backend/migrations/324_gettok_native_client.sql": "0bb3cc82122ca27c1041f37653dfe13c814177e5c8c09cc7851c8db14381f048"
+      }
+    },
+    "R7_CLOSURE": {
+      "contentDigest": "8b04c42d0d3cdde97cb6ada77ea0e6d67e88bb0ff6f40555a10e5f52ec501cf1",
+      "testLogSha256": "1403de96ec8ced27bf125ca8f71e3dd093ba6dee8b4326680e7388c457a2c0bd",
+      "testLog": "native-billing-sql-tests.log",
+      "testResult": "PASS 9 tests; command-line-arguments 15.656s",
+      "initialFileDigests": {
+        "backend/internal/billing/postgres/native_admission.go": "da8c9484c9814f816c356a0748aafa9676564e8bec619a0cab0194f1e5219c3b",
+        "backend/internal/billing/postgres/native_admission_exposure_integration_test.go": "35f7f799ebc894be038b3e5f34a00569cba541761215f5bd3ee1ff60a1b0b0eb",
+        "backend/internal/billing/postgres/native_admission_identity_integration_test.go": "b4644822f005034239ec80acf622f7a54fe4be119bdb24b61fdd7498994e2d9f"
+      },
+      "files": {
+        "backend/internal/billing/postgres/native_admission.go": "da8c9484c9814f816c356a0748aafa9676564e8bec619a0cab0194f1e5219c3b",
+        "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "e5834b83c4c2e56362a6397e246f7ed0d2a3328598222e601f5b5b8725f25f18"
+      }
+    }
+  },
+  "historicalPaths": {
+    "backend/internal/identity/native_central_test.go": "backend/internal/identity/central_native_test.go"
+  },
+  "R8": {
+    "reviewer": "native identity/client owner; independent payment boundary review",
+    "date": "2026-12-06",
+    "sourceDigest": "50d9f0e863e255190390fbcb173f70e6d5fe3a2ad104145a2e6c45114b51a57f",
+    "fileDigests": {
+      "backend/internal/payment/native_evidence.go": "1acd27d3ee5fe5010d41e81fe53d22b106e0314f06db77d3f7ecf27c14cfea19",
+      "backend/internal/payment/native_lifecycle.go": "2815beb5effd107df5bd1104ffb316556e597875e65c91b5329ebe34c5de5c28",
+      "backend/internal/payment/native_recurring.go": "3d61128ff83f32ea8d942f4e21df49767d0d20f67e6ba22e0f9c44082f7ce138",
+      "backend/internal/payment/postgres/native_evidence.go": "63f4bb7113d2ad0f77bad48397b297bf73d90bb2992d0af0558c0d5cafdb6c54",
+      "backend/internal/payment/postgres/native_lifecycle.go": "f166baf58cec60050957355d284e20cadd9bee3dece2d1aa6edd31b2950c5007",
+      "backend/internal/payment/postgres/native_recurring.go": "6a006d93d8c3655165ed65f446db3025c8662efce1ee7632c294ffb050dbf6ff",
+      "backend/internal/payment/postgres/native_evidence_integration_test.go": "acac8353dddf95dbc585b1d1b397af7828d24cbdc9d64294ff93153f41836a27",
+      "backend/internal/payment/postgres/native_service_scenario_integration_test.go": "496b500953d581a019c58335273aadce717c01943dc5326d203a59caf838795e",
+      "backend/internal/payment/httpapi/native_payments.go": "71c911125c90ed7879c1b8ba0300ea07cbd69a7a6d12910d5dac2c624e74bdfa",
+      "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe",
+      "integrations/payments-host/src/transport.ts": "207ac26437cb6a35aeedaf1025f317b1d7f3be7caa526018aaf4360cf1abda02",
+      "integrations/payments-host/src/runtime.ts": "884f8150df7015b4bdea9ec05c57a91c8b0a8028f41d7c99d081a4a3c14f535c",
+      "integrations/payments-host/src/test/service.integration.test.ts": "af1566b56e5030e1e24ff22849b81a3ba60f0ffacc062f9e851049ed10c22e3a",
+      "integrations/payments-host/tools/check-installed.ts": "4d3016fced020eda0fdcbb6b9fe92efc18e4d2bf1065024882a2f0c308806a27"
+    },
+    "observedLogDigests": {
+      "gettok/validation/native-payments-service.log": "d65bdf1cdb3b65d13f194d77782ccaa083e86c19b25ce0869212948778dda3ad",
+      "gettok/validation/native-payments-packed.log": "3d59ca9a0d3642fb460546913a0dd5fe6e85eacc508091b8bc360a5cce1b01df"
+    },
+    "result": "No new blocking defect in pinned synthetic financial custody and complete logical restore boundary; joined app and production recovery remain unqualified",
+    "record": "payments_r8_review.md"
+  },
+  "R10": {
+    "reviewer": "gettok_n0; independent root workflow and Desktop outer-harness boundary",
+    "date": "2026-12-06",
+    "initialWorkflowSHA256": "e73bdcb7af3e64fb340d80cf22cff7c2b3b9bebee3fe440a9428e997a5f523bb",
+    "sourceDigest": "fd90be2ba1db3312e692cfc7eb566c79d97219f5c49e4a2e37c7a6d4a967ad5a",
+    "fileDigests": {
+      ".github/workflows/native-subscriptions.yml": "628035e4bb25966607fd205b14e3db822023eea72ce0a0e2d21577be7274ddff",
+      "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+      "desktop/scripts/e2e/gettok-native-desktop.mts": "8dcfa8305984cdfcf1d0c37cb921e88e9af88cafafea6386434ed0a5afb4cb5a",
+      "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b"
+    },
+    "nativeArchiveSHA256": "bcd9ed64dcf793b66433d257726b5d07b1bc3f54f343cee477d167ea9efcff8b",
+    "rechecks": {
+      "workflowShellSyntax": "PASS 12 run steps; no workflow command executed",
+      "currentArchives": "PASS byte equality",
+      "R10-01": "CLOSED by bounded inner failure artifact/exit status and bounded outer setup/cleanup rejection; no raw rethrow",
+      "R10-02": "CLOSED by canonical owner sdk:pack, hard-failing cmp, retained source SHA"
+    },
+    "execution": "PENDING; Desktop commit placeholder must be replaced before publication",
+    "record": "qualification_r10_review.md"
+  }
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/usagelog"
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // UserSubscriptionUpdate is the builder for updating UserSubscription entities.
@@ -392,6 +393,60 @@ func (_u *UserSubscriptionUpdate) ClearSourceOrderID() *UserSubscriptionUpdate {
 	return _u
 }
 
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (_u *UserSubscriptionUpdate) SetNativePaidCycleID(v string) *UserSubscriptionUpdate {
+	_u.mutation.SetNativePaidCycleID(v)
+	return _u
+}
+
+// SetNillableNativePaidCycleID sets the "native_paid_cycle_id" field if the given value is not nil.
+func (_u *UserSubscriptionUpdate) SetNillableNativePaidCycleID(v *string) *UserSubscriptionUpdate {
+	if v != nil {
+		_u.SetNativePaidCycleID(*v)
+	}
+	return _u
+}
+
+// ClearNativePaidCycleID clears the value of the "native_paid_cycle_id" field.
+func (_u *UserSubscriptionUpdate) ClearNativePaidCycleID() *UserSubscriptionUpdate {
+	_u.mutation.ClearNativePaidCycleID()
+	return _u
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (_u *UserSubscriptionUpdate) SetFundingPolicy(v string) *UserSubscriptionUpdate {
+	_u.mutation.SetFundingPolicy(v)
+	return _u
+}
+
+// SetNillableFundingPolicy sets the "funding_policy" field if the given value is not nil.
+func (_u *UserSubscriptionUpdate) SetNillableFundingPolicy(v *string) *UserSubscriptionUpdate {
+	if v != nil {
+		_u.SetFundingPolicy(*v)
+	}
+	return _u
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (_u *UserSubscriptionUpdate) SetPaidTerms(v billing.NativePaidTerms) *UserSubscriptionUpdate {
+	_u.mutation.SetPaidTerms(v)
+	return _u
+}
+
+// SetNillablePaidTerms sets the "paid_terms" field if the given value is not nil.
+func (_u *UserSubscriptionUpdate) SetNillablePaidTerms(v *billing.NativePaidTerms) *UserSubscriptionUpdate {
+	if v != nil {
+		_u.SetPaidTerms(*v)
+	}
+	return _u
+}
+
+// ClearPaidTerms clears the value of the "paid_terms" field.
+func (_u *UserSubscriptionUpdate) ClearPaidTerms() *UserSubscriptionUpdate {
+	_u.mutation.ClearPaidTerms()
+	return _u
+}
+
 // SetRefundHoldOperationID sets the "refund_hold_operation_id" field.
 func (_u *UserSubscriptionUpdate) SetRefundHoldOperationID(v string) *UserSubscriptionUpdate {
 	_u.mutation.SetRefundHoldOperationID(v)
@@ -569,6 +624,11 @@ func (_u *UserSubscriptionUpdate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "UserSubscription.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PaidTerms(); ok {
+		if err := v.Validate(); err != nil {
+			return &ValidationError{Name: "paid_terms", err: fmt.Errorf(`ent: validator failed for field "UserSubscription.paid_terms": %w`, err)}
+		}
+	}
 	if _u.mutation.UserCleared() && len(_u.mutation.UserIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "UserSubscription.user"`)
 	}
@@ -682,6 +742,21 @@ func (_u *UserSubscriptionUpdate) sqlSave(ctx context.Context) (_node int, err e
 	}
 	if _u.mutation.SourceOrderIDCleared() {
 		_spec.ClearField(usersubscription.FieldSourceOrderID, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.NativePaidCycleID(); ok {
+		_spec.SetField(usersubscription.FieldNativePaidCycleID, field.TypeString, value)
+	}
+	if _u.mutation.NativePaidCycleIDCleared() {
+		_spec.ClearField(usersubscription.FieldNativePaidCycleID, field.TypeString)
+	}
+	if value, ok := _u.mutation.FundingPolicy(); ok {
+		_spec.SetField(usersubscription.FieldFundingPolicy, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PaidTerms(); ok {
+		_spec.SetField(usersubscription.FieldPaidTerms, field.TypeJSON, value)
+	}
+	if _u.mutation.PaidTermsCleared() {
+		_spec.ClearField(usersubscription.FieldPaidTerms, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.RefundHoldOperationID(); ok {
 		_spec.SetField(usersubscription.FieldRefundHoldOperationID, field.TypeString, value)
@@ -1208,6 +1283,60 @@ func (_u *UserSubscriptionUpdateOne) ClearSourceOrderID() *UserSubscriptionUpdat
 	return _u
 }
 
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (_u *UserSubscriptionUpdateOne) SetNativePaidCycleID(v string) *UserSubscriptionUpdateOne {
+	_u.mutation.SetNativePaidCycleID(v)
+	return _u
+}
+
+// SetNillableNativePaidCycleID sets the "native_paid_cycle_id" field if the given value is not nil.
+func (_u *UserSubscriptionUpdateOne) SetNillableNativePaidCycleID(v *string) *UserSubscriptionUpdateOne {
+	if v != nil {
+		_u.SetNativePaidCycleID(*v)
+	}
+	return _u
+}
+
+// ClearNativePaidCycleID clears the value of the "native_paid_cycle_id" field.
+func (_u *UserSubscriptionUpdateOne) ClearNativePaidCycleID() *UserSubscriptionUpdateOne {
+	_u.mutation.ClearNativePaidCycleID()
+	return _u
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (_u *UserSubscriptionUpdateOne) SetFundingPolicy(v string) *UserSubscriptionUpdateOne {
+	_u.mutation.SetFundingPolicy(v)
+	return _u
+}
+
+// SetNillableFundingPolicy sets the "funding_policy" field if the given value is not nil.
+func (_u *UserSubscriptionUpdateOne) SetNillableFundingPolicy(v *string) *UserSubscriptionUpdateOne {
+	if v != nil {
+		_u.SetFundingPolicy(*v)
+	}
+	return _u
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (_u *UserSubscriptionUpdateOne) SetPaidTerms(v billing.NativePaidTerms) *UserSubscriptionUpdateOne {
+	_u.mutation.SetPaidTerms(v)
+	return _u
+}
+
+// SetNillablePaidTerms sets the "paid_terms" field if the given value is not nil.
+func (_u *UserSubscriptionUpdateOne) SetNillablePaidTerms(v *billing.NativePaidTerms) *UserSubscriptionUpdateOne {
+	if v != nil {
+		_u.SetPaidTerms(*v)
+	}
+	return _u
+}
+
+// ClearPaidTerms clears the value of the "paid_terms" field.
+func (_u *UserSubscriptionUpdateOne) ClearPaidTerms() *UserSubscriptionUpdateOne {
+	_u.mutation.ClearPaidTerms()
+	return _u
+}
+
 // SetRefundHoldOperationID sets the "refund_hold_operation_id" field.
 func (_u *UserSubscriptionUpdateOne) SetRefundHoldOperationID(v string) *UserSubscriptionUpdateOne {
 	_u.mutation.SetRefundHoldOperationID(v)
@@ -1398,6 +1527,11 @@ func (_u *UserSubscriptionUpdateOne) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "UserSubscription.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PaidTerms(); ok {
+		if err := v.Validate(); err != nil {
+			return &ValidationError{Name: "paid_terms", err: fmt.Errorf(`ent: validator failed for field "UserSubscription.paid_terms": %w`, err)}
+		}
+	}
 	if _u.mutation.UserCleared() && len(_u.mutation.UserIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "UserSubscription.user"`)
 	}
@@ -1528,6 +1662,21 @@ func (_u *UserSubscriptionUpdateOne) sqlSave(ctx context.Context) (_node *UserSu
 	}
 	if _u.mutation.SourceOrderIDCleared() {
 		_spec.ClearField(usersubscription.FieldSourceOrderID, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.NativePaidCycleID(); ok {
+		_spec.SetField(usersubscription.FieldNativePaidCycleID, field.TypeString, value)
+	}
+	if _u.mutation.NativePaidCycleIDCleared() {
+		_spec.ClearField(usersubscription.FieldNativePaidCycleID, field.TypeString)
+	}
+	if value, ok := _u.mutation.FundingPolicy(); ok {
+		_spec.SetField(usersubscription.FieldFundingPolicy, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.PaidTerms(); ok {
+		_spec.SetField(usersubscription.FieldPaidTerms, field.TypeJSON, value)
+	}
+	if _u.mutation.PaidTermsCleared() {
+		_spec.ClearField(usersubscription.FieldPaidTerms, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.RefundHoldOperationID(); ok {
 		_spec.SetField(usersubscription.FieldRefundHoldOperationID, field.TypeString, value)

@@ -81,8 +81,9 @@ type UsageBillingCommand struct {
 	// APIKeyBillingMode and PreferredSubscriptionID preserve admission funding
 	// together. Normalize defaults unsupported or omitted modes to auto and
 	// clears the pinned identity outside subscription mode.
-	APIKeyBillingMode       string // captured request funding mode
-	PreferredSubscriptionID *int64 // optional pinned grant identity
+	APIKeyBillingMode       string                  // captured request funding mode
+	PreferredSubscriptionID *int64                  // optional pinned grant identity
+	NativeUsage             *NativeUsageAttribution `json:",omitempty"` // durable original native admission
 
 	// UserID pays the charge, while ActorUserID and TeamID retain the actor.
 	// PostgreSQL accumulates member usage only for a present TeamID and positive
@@ -179,6 +180,9 @@ type UsageBillingApplyResult struct {
 	QuotaState            *ProviderQuotaState // optional updated provider quota
 	SubscriptionAmountUSD float64             // USD
 	BalanceAmountUSD      float64             // USD
+	NativeActualCostUSD   float64             `json:",omitempty"` // full admitted usage cost
+	NativePaid            bool                `json:",omitempty"` // native subscription-only funding policy
+	OperatorCoveredUSD    float64             `json:",omitempty"` // uncovered native usage cost
 	// BillingAllocations lists subscription sources before any positive balance
 	// charge. Each returned record retains its pricing detail only when requested
 	// during allocation.
@@ -482,6 +486,9 @@ func buildUsageBillingFingerprint(c *UsageBillingCommand) string {
 		raw += fmt.Sprintf("|image_frames:%d", c.ImageFrameCount)
 	}
 	raw += fmt.Sprintf("|%s|%d", c.APIKeyBillingMode, preferredSubscriptionID)
+	if native := c.NativeUsage; native != nil {
+		raw += fmt.Sprintf("|native:%s:%s:%d:%s:%s", native.AdmissionID, native.CycleID, native.GrantID, native.AcceptedAt.UTC().Format(time.RFC3339Nano), native.Policy)
+	}
 	if payloadHash := strings.TrimSpace(c.RequestPayloadHash); payloadHash != "" {
 		raw += "|" + payloadHash
 	}

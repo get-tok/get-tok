@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	proxyinfra "github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -502,6 +503,11 @@ func (s *Client) transportOptions(req *http.Request, proxyURL string, providerID
 		opts.CheckRedirect = s.redirectChecker
 	}
 	opts.PrepareClient = func(client *http.Client) *http.Client {
+		if req != nil {
+			if native := requeststate.NativeDispatchFromContext(req.Context()); native != nil {
+				return nativeHTTPClient(httpClientForEgressPolicy(s, client, policy), native)
+			}
+		}
 		return httpClientWithGrokAccessDeniedFallback(httpClientForEgressPolicy(s, client, policy))
 	}
 	opts.ObserveResult = func(err error) {

@@ -1,0 +1,272 @@
+package payment
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strconv"
+	"time"
+)
+
+// native_evidence.go validates public payment facts consumed by native subscriptions.
+// The SDK publishes canonical evidence bytes with a detached digest, so the
+// receiver hashes those bytes without another cross-language canonicalization
+// algorithm. Transport authentication and a configured merchant namespace precede
+// this validation. A complete envelope alone cannot issue allowance: the receiver
+// requires exact purchased terms, paid line boundaries and verified provenance.
+//
+// Unsupported or adverse observations remain durable held work. Native custody
+// commits a receipt with its grant or held disposition before acknowledging the
+// matching delivery. Native cycle identity excludes SDK storage namespace and
+// configuration aliases, preventing a second benefit when a payment host is
+// restored or credentials change. These value checks perform no external calls
+// and leave transaction ownership with the native payment store.
+
+var (
+	// These errors distinguish malformed delivery identity from retained evidence
+	// that needs financial reconciliation before it can authorize an allowance.
+	ErrNativeEvidenceInvalid = errors.New("invalid native payment evidence")
+	ErrNativeEvidenceHeld    = errors.New("native payment evidence requires reconciliation")
+	nativeMoneyPattern       = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+	nativeDigestPattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// NativePaymentScope identifies the canonical merchant and environment namespace.
+type NativePaymentScope struct {
+	ApplicationID    string `json:"applicationId"`    // owning payment application
+	Provider         string `json:"provider"`         // selected provider adapter
+	PaymentAccountID string `json:"paymentAccountId"` // canonical merchant identity
+	Environment      string `json:"environment"`      // sandbox or production
+}
+
+// NativeOfferLine retains a quantity-one immutable external price binding.
+type NativeOfferLine struct {
+	ProviderPriceRef string `json:"providerPriceRef"` // immutable provider price
+	BenefitSlotID    string `json:"benefitSlotId"`    // native allowance slot
+	Quantity         int    `json:"quantity"`         // supported quantity one
+}
+
+// NativeOffer retains the public offer purchased by this native order.
+type NativeOffer struct {
+	ApplicationID  string            `json:"applicationId"`  // owning payment application
+	OfferID        string            `json:"offerId"`        // immutable catalog offer
+	Version        string            `json:"version"`        // purchased offer revision
+	PolicyVersion  string            `json:"policyVersion"`  // purchased policy revision
+	Profile        string            `json:"profile"`        // supported monthly profile
+	Currency       string            `json:"currency"`       // exact checkout currency
+	AllowZeroTotal bool              `json:"allowZeroTotal"` // explicit zero-payment policy
+	Lines          []NativeOfferLine `json:"lines"`          // purchased commercial lines
+}
+
+// NativeMoney preserves exact minor units until validation and SQL conversion.
+type NativeMoney struct {
+	Currency   string `json:"currency"`   // exact checkout currency
+	MinorUnits string `json:"minorUnits"` // unsigned decimal minor units
+}
+
+// NativePaidInterval retains the original inclusive start and exclusive end.
+type NativePaidInterval struct {
+	StartsAt string `json:"startsAt"` // inclusive RFC3339 instant
+	EndsAt   string `json:"endsAt"`   // exclusive RFC3339 instant
+}
+
+// NativeCompletionLine identifies the allowance line and its exact paid period.
+type NativeCompletionLine struct {
+	ProviderLineRef string              `json:"providerLineRef"` // original transaction line
+	BenefitSlotID   string              `json:"benefitSlotId"`   // purchased allowance slot
+	Amount          NativeMoney         `json:"amount"`          // exact paid line amount
+	Quantity        int                 `json:"quantity"`        // supported quantity one
+	Period          *NativePaidInterval `json:"period"`          // required paid interval
+}
+
+// NativeEvidenceSource identifies the SDK's verified provider observation provenance.
+type NativeEvidenceSource struct {
+	Kind                 string `json:"kind"`                 // webhook or authenticated read
+	ReceiptID            string `json:"receiptId"`            // retained SDK observation
+	RepresentationDigest string `json:"representationDigest"` // observed representation identity
+	DecoderVersion       string `json:"decoderVersion"`       // qualified decoder revision
+	APIProfile           string `json:"apiProfile"`           // qualified provider profile
+}
+
+// NativeCompletion carries the public facts required for native fulfillment.
+type NativeCompletion struct {
+	FactID                  string                 `json:"factId"`                  // immutable completion identity
+	Scope                   NativePaymentScope     `json:"scope"`                   // canonical payment namespace
+	TransactionRef          string                 `json:"transactionRef"`          // external paid transaction
+	IntentID                string                 `json:"intentId"`                // original SDK purchase
+	BuyerID                 string                 `json:"buyerId"`                 // authorized native payer
+	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding
+	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription
+	Classification          string                 `json:"classification"`          // initial or renewal
+	Offer                   NativeOffer            `json:"offer"`                   // immutable purchased offer
+	Total                   NativeMoney            `json:"total"`                   // exact collected total
+	Lines                   []NativeCompletionLine `json:"lines"`                   // paid commercial lines
+	Source                  NativeEvidenceSource   `json:"source"`                  // verified observation provenance
+}
+
+// NativeEvidenceEnvelope retains the SDK message without changing digest meaning.
+type NativeEvidenceEnvelope struct {
+	EnvelopeVersion   int                `json:"envelopeVersion"`   // supported envelope revision
+	SchemaVersion     int                `json:"schemaVersion"`     // supported evidence revision
+	ProducerNamespace string             `json:"producerNamespace"` // stable SDK storage namespace
+	Scope             NativePaymentScope `json:"scope"`             // canonical financial namespace
+	Aggregate         struct {
+		Type string `json:"type"` // transaction or subscription
+		ID   string `json:"id"`   // provider aggregate identity
+	} `json:"aggregate"` // SDK publication identity
+	Revision    int64             `json:"revision"`    // published aggregate revision
+	MessageID   string            `json:"messageId"`   // immutable SDK delivery identity
+	Kind        string            `json:"kind"`        // complete, subscription_complete or held
+	Completion  *NativeCompletion `json:"completion"`  // optional qualifying paid fact
+	Adjustments []json.RawMessage `json:"adjustments"` // retained adverse provider observations
+	Flags       []string          `json:"flags"`       // retained evidence restrictions
+	Binding     json.RawMessage   `json:"binding"`     // public SDK recurring binding
+	Observation json.RawMessage   `json:"observation"` // public subscription lifecycle observation
+	Reason      string            `json:"reason"`      // SDK held-work explanation
+}
+
+// NativePaymentExpectation binds a receipt to immutable native purchase terms.
+type NativePaymentExpectation struct {
+	UserID                  int64       // authorized paying user
+	Offer                   NativeOffer // purchased exact offer
+	ExpectedMinorUnits      string      // exact inclusive price total
+	SDKIntentID             string      // retained initial SDK intent
+	SDKBindingID            string      // retained recurring owner binding
+	ProviderSubscriptionRef string      // pinned external recurring stream
+}
+
+// NativeValidatedCycle describes the financial effect requested from native storage.
+type NativeValidatedCycle struct {
+	CycleID                 string    // canonical scoped period identity
+	TransactionRef          string    // unique external paid transaction
+	SDKIntentID             string    // retained originating purchase
+	BindingID               string    // stable SDK recurring binding
+	ProviderSubscriptionRef string    // pinned external recurring stream
+	StartsAt                time.Time // inclusive paid interval
+	EndsAt                  time.Time // exclusive paid interval
+	MinorUnits              string    // exact collected total
+}
+
+// NativeEvidenceReceipt confirms the original message identity after native SQL commit.
+type NativeEvidenceReceipt struct {
+	MessageID   string `json:"messageId"`  // original immutable SDK delivery
+	BodyDigest  string `json:"bodyDigest"` // original canonical body digest
+	Disposition string `json:"-"`          // committed effect or held custody
+	UserID      int64  `json:"-"`          // payer for cache invalidation
+}
+
+// NativeEvidenceReceiver accepts authenticated bytes without taking provider mutation authority.
+type NativeEvidenceReceiver interface {
+	// Receive commits original bytes with a native effect or durable held work.
+	// A returned error prevents ACK, including any conflicting retained message identity.
+	Receive(context.Context, []byte, string, string) (NativeEvidenceReceipt, error)
+}
+
+// DecodeNativeEvidence verifies a detached digest and parses its outer identity.
+// The HTTP owner supplies bounded bytes after service authentication. Unsupported
+// schema revisions remain retainable as held receipts when their identity is valid.
+func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, producer string) (*NativeEvidenceEnvelope, error) {
+	sum := sha256.Sum256(raw)
+	if len(raw) == 0 || len(raw) > 2*1024*1024 || !nativeDigestPattern.MatchString(digest) || hex.EncodeToString(sum[:]) != digest {
+		return nil, ErrNativeEvidenceInvalid
+	}
+	var message NativeEvidenceEnvelope
+	if err := json.Unmarshal(raw, &message); err != nil {
+		return nil, ErrNativeEvidenceInvalid
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(raw, &envelope) != nil {
+		return nil, ErrNativeEvidenceInvalid
+	}
+	if _, present := envelope["bodyDigest"]; present {
+		return nil, ErrNativeEvidenceInvalid
+	}
+	if message.Scope != scope || message.ProducerNamespace != producer || !nativeDigestPattern.MatchString(message.MessageID) ||
+		message.Revision < 1 || message.Revision > 9007199254740991 || message.Aggregate.ID == "" || len(message.Aggregate.ID) > 256 ||
+		(message.Aggregate.Type != "transaction" && message.Aggregate.Type != "subscription") {
+		return nil, ErrNativeEvidenceInvalid
+	}
+	return &message, nil
+}
+
+// ValidateNativeCycle admits one recurring payment for the retained purchase terms.
+// Missing, conflicting or adverse evidence remains held. A current subscription
+// interval or floating-point tolerance cannot replace the paid commercial line.
+//
+// This first profile has one USD inclusive-price line without discounts, trials
+// or proration, whose final total equals the native snapshot. The comparison
+// qualifies this bounded representation only; arbitrary tax calculations require
+// additional evidence and separate provider qualification before activation.
+func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeValidatedCycle, error) {
+	if message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
+		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
+		message.Adjustments == nil || len(message.Adjustments) != 0 {
+		return nil, ErrNativeEvidenceHeld
+	}
+	fact := message.Completion
+	if fact.Scope != message.Scope || fact.TransactionRef != message.Aggregate.ID || fact.FactID == "" ||
+		fact.BuyerID != strconv.FormatInt(expected.UserID, 10) || fact.IntentID == "" ||
+		(expected.SDKIntentID != "" && fact.IntentID != expected.SDKIntentID) || fact.SubscriptionBasisID == "" ||
+		(expected.SDKBindingID != "" && fact.SubscriptionBasisID != expected.SDKBindingID) ||
+		fact.ProviderSubscriptionRef == "" || (expected.ProviderSubscriptionRef != "" && fact.ProviderSubscriptionRef != expected.ProviderSubscriptionRef) ||
+		(fact.Classification != "initial" && fact.Classification != "renewal") ||
+		(fact.Classification == "renewal" && expected.ProviderSubscriptionRef == "") {
+		return nil, ErrNativeEvidenceHeld
+	}
+	if !sameNativeOffer(fact.Offer, expected.Offer) || len(fact.Lines) != 1 ||
+		!nativeMoneyPattern.MatchString(expected.ExpectedMinorUnits) || expected.ExpectedMinorUnits == "0" ||
+		fact.Total.Currency != "USD" || fact.Total.MinorUnits != expected.ExpectedMinorUnits {
+		return nil, ErrNativeEvidenceHeld
+	}
+	line := fact.Lines[0]
+	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != expected.Offer.Lines[0].BenefitSlotID ||
+		line.Amount != fact.Total || line.Period == nil || fact.Source.ReceiptID == "" || !nativeDigestPattern.MatchString(fact.Source.RepresentationDigest) ||
+		fact.Source.DecoderVersion == "" || fact.Source.APIProfile == "" ||
+		(fact.Source.Kind != "verified_webhook" && fact.Source.Kind != "authenticated_api") {
+		return nil, ErrNativeEvidenceHeld
+	}
+	start, err := time.Parse(time.RFC3339Nano, line.Period.StartsAt)
+	if err != nil {
+		return nil, ErrNativeEvidenceHeld
+	}
+	end, err := time.Parse(time.RFC3339Nano, line.Period.EndsAt)
+	if err != nil || end.Sub(start) < 27*24*time.Hour || end.Sub(start) > 32*24*time.Hour ||
+		start.Nanosecond()%1000 != 0 || end.Nanosecond()%1000 != 0 {
+		return nil, ErrNativeEvidenceHeld
+	}
+	// Excluding SDK namespace and aliases keeps one financial cycle identity when
+	// credentials rotate or recovery republishes evidence through another configured host.
+	identity, err := json.Marshal([]any{NativeFinancialScope(message.Scope), fact.ProviderSubscriptionRef, start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(identity)
+	return &NativeValidatedCycle{
+		CycleID: hex.EncodeToString(hash[:]), TransactionRef: fact.TransactionRef, SDKIntentID: fact.IntentID,
+		BindingID: fact.SubscriptionBasisID, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(), MinorUnits: fact.Total.MinorUnits,
+	}, nil
+}
+
+// NativeFinancialScope identifies money independently from application aliases and SDK storage.
+// Credential rotation cannot turn an existing provider transaction into another
+// payable cycle. Merchant identity and environment remain separate financial owners.
+func NativeFinancialScope(scope NativePaymentScope) string {
+	encoded, _ := json.Marshal([]string{scope.Provider, scope.PaymentAccountID, scope.Environment})
+	return string(encoded)
+}
+
+// sameNativeOffer compares every supported purchased field without catalog lookup.
+// Both inputs require one quantity-one USD monthly line. Unsupported shapes stay
+// held instead of being reduced to a partial display-price comparison.
+func sameNativeOffer(actual, expected NativeOffer) bool {
+	if len(actual.Lines) != 1 || len(expected.Lines) != 1 || actual.Profile != "monthly" || actual.Currency != "USD" ||
+		actual.AllowZeroTotal || actual.Lines[0].Quantity != 1 || actual.Lines[0].ProviderPriceRef == "" || actual.Lines[0].BenefitSlotID == "" {
+		return false
+	}
+	return actual.ApplicationID == expected.ApplicationID && actual.OfferID == expected.OfferID && actual.Version == expected.Version &&
+		actual.PolicyVersion == expected.PolicyVersion && actual.Profile == expected.Profile && actual.Currency == expected.Currency &&
+		actual.AllowZeroTotal == expected.AllowZeroTotal && actual.Lines[0] == expected.Lines[0]
+}

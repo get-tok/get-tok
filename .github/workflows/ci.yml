@@ -106,10 +106,19 @@ jobs:
         with:
           group: test
       - name: Verify generated application wiring
+        id: generated-wiring
         working-directory: backend
         run: |
           go generate ./cmd/server
           git -C "$GITHUB_WORKSPACE" diff --exit-code -- backend/internal/app/wire_gen.go
+      - name: Retain generated wiring when the comparison fails
+        if: failure() && steps.generated-wiring.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: generated-wire-${{ github.event.pull_request.head.sha || github.sha }}
+          path: backend/internal/app/wire_gen.go
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify payment fixture isolation and aggregation exclusion
         working-directory: backend
         run: |

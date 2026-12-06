@@ -18,6 +18,7 @@
 //   - eligibility*.go, cache.go, key_rate_limits.go, member_quota.go: check balances, API Key limits, and member
 //     quotas.
 //   - subscription*.go, plan*.go, clock.go: manage plans, subscription states, and date windows.
+//   - native_subscription.go, native_price.go: retain exact paid-period terms and qualify bounded subscription-only requests.
 //   - redeem_*.go, balance.go, user_summary.go: manage redemption codes and user data for balance adjustments.
 //   - group_rate_*.go, provider_*.go, window_cost_*.go: manage user group multipliers and provider cost windows.
 //   - balance_notifications.go, notification_thresholds.go: determine balance and quota alert conditions.

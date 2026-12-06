@@ -7,6 +7,12 @@ import type { RouteRecordRaw } from 'vue-router'
 // userRoutes supplies the ordered records for this navigation area to the application router.
 export const userRoutes: RouteRecordRaw[] = [
   {
+    path: '/native/authorize',
+    name: 'NativeAuthorize',
+    component: () => import('@/views/user/NativeAuthorizeView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Connect Agent Teams' },
+  },
+  {
     path: '/ext/:pluginId/:subpath(.*)*',
     name: 'PluginPage',
     component: () => import('@/views/plugin/PluginPageView.vue'),

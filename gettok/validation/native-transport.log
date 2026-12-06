@@ -1,0 +1,6 @@
+=== RUN   TestNativeTransportOnePhysicalAttempt
+--- PASS: TestNativeTransportOnePhysicalAttempt (0.00s)
+=== RUN   TestNativeTransportFailedMarkerRetainsUncertainty
+--- PASS: TestNativeTransportFailedMarkerRetainsUncertainty (0.00s)
+PASS
+ok  	command-line-arguments	0.011s

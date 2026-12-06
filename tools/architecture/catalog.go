@@ -168,7 +168,7 @@ internal/identity/httpapi/authctx internal/infra/httpclient/... internal/infra/p
 internal/infra/telemetry/... internal/notification/contract internal/pkg/ internal/protocol
 internal/protocol/openai internal/routing internal/routing/capability internal/routing/testkit
 internal/server/httpx internal/server/middleware internal/settings`, Tests: `internal/batchimage internal/batchimage/postgres internal/config internal/gateway/media
-internal/testutil/rediscontainer internal/testutil/sqlite internal/upstream/grok
+internal/testutil/rediscontainer internal/testutil/postgrescontainer internal/testutil/sqlite internal/upstream/grok
 internal/upstream/openai`},
 		"internal/config": {Production: `internal/config/... internal/identity/authconfig internal/scheduler/policy
 internal/server/clientip/policy internal/server/httpconfig`, Tests: ""},
@@ -227,7 +227,7 @@ internal/settings/preaggregation`, Tests: `internal/testutil/rediscontainer ent/
 internal/routing/capability internal/testutil/assertion migrations`},
 		"internal/payment": {Production: `internal/server/adminapi ent/... internal/billing internal/billing/httpapi internal/billing/postgres internal/identity
 internal/identity/httpapi internal/identity/httpapi/authctx internal/payment/... internal/pkg/
-internal/promotion internal/server/httpx internal/settings`, Tests: "internal/testutil/assertion internal/testutil/sqlite"},
+internal/promotion internal/server/httpx internal/settings`, Tests: "internal/testutil/assertion internal/testutil/sqlite internal/infra/postgres"},
 		"internal/pkg": {Production: "internal/pkg/...", Tests: ""},
 		"internal/promotion": {Production: `internal/server/adminapi ent/... internal/identity internal/identity/contact internal/identity/httpapi/authctx
 internal/identity/httpapi/dto internal/pkg/ internal/promotion/... internal/server/httpx
@@ -447,6 +447,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 	}
 
 	ioFileExceptions = map[string]string{
+		// The private payment-host facade needs HTTP, while neighboring payment
+		// files retain their ordinary database and transport restrictions.
+		"internal/payment/nativehost/client.go":              "net/http",
 		"internal/mcp/httpapi/oauth_integration_test.go":     "database/sql",
 		"internal/provider/health_spark.go":                  "net/http",
 		"internal/backup/backup_external_test.go":            "database/sql",
@@ -466,6 +469,14 @@ internal/upstream/zhipu/...`, Tests: ""},
 	// File permissions bind imports to reviewed source files; neighboring files
 	// and target subpackages do not inherit these permissions.
 	filePermissions = []filePermission{
+		// Native financial scenarios use the existing migrated PostgreSQL fixture.
+		// Core files and neighboring adapters retain their prior acquisition boundary.
+		{Scope: "internal/billing", Imports: "internal/testutil/postgrescontainer", Files: "postgres/native_subscription_scenario_integration_test.go"},
+		{Scope: "internal/billing/postgres", Imports: "internal/testutil/postgrescontainer", Files: "native_subscription_scenario_integration_test.go"},
+		// Payment evidence integration invokes the real migration owner in its fixture.
+		// This test-only permission does not grant database infrastructure to use cases.
+		{Scope: "internal/payment", Imports: "internal/infra/postgres", Files: "postgres/native_evidence_integration_test.go"},
+		{Scope: "internal/payment/postgres", Imports: "internal/infra/postgres", Files: "native_evidence_integration_test.go"},
 		// Only the ordinary lifecycle adapter and its real native fixture acquire
 		// NATS resources. No neighboring core, adapter or assembly file inherits them.
 		{Scope: "internal", Imports: "github.com/nats-io/nats.go github.com/nats-io/nats.go/jetstream", Files: "identity/provider/central_event.go app/identity_lifecycle_scenario_integration_test.go"},

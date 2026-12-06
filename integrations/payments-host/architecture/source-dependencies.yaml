@@ -1,0 +1,34 @@
+schemaVersion: 1
+workspace:
+  kind: pnpm
+  manifest: pnpm-workspace.yaml
+governedRoots:
+  - src
+  - tools
+boundaries:
+  - id: native.host
+    roots: [src]
+    entrypoints: [src/index.ts, src/runtime.ts, src/http.ts, src/transport.ts]
+    allow:
+      boundaries: []
+      packages: ['@agent-teams/payments-core', '@agent-teams/payments-paddle', '@agent-teams/payments-postgres', pg]
+      builtins: [node:crypto, node:http, node:fs/promises, node:path, node:url]
+      runtimeReferences: []
+  - id: native.qualification
+    dependencyMode: development
+    roots: [src/test]
+    entrypoints: []
+    allow:
+      boundaries: [native.host]
+      packages: ['@agent-teams/payments-core', '@agent-teams/payments-paddle', '@agent-teams/payments-postgres', pg, undici]
+      builtins: [node:assert/strict, node:child_process, node:crypto, node:fs/promises, node:http, node:https, node:os, node:path, node:readline, node:timers/promises, node:util, node:test]
+      runtimeReferences: []
+  - id: native.tools
+    dependencyMode: development
+    roots: [tools]
+    entrypoints: []
+    allow:
+      boundaries: []
+      packages: ['@agent-teams/engineering-foundation']
+      builtins: [node:assert/strict, node:child_process, node:crypto, node:fs/promises, node:os, node:path, node:url, node:util]
+      runtimeReferences: []

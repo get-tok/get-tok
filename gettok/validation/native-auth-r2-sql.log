@@ -1,0 +1,22 @@
+=== RUN   TestNativeAuthorityExpiresWhileWaiting
+=== RUN   TestNativeAuthorityExpiresWhileWaiting/code
+=== RUN   TestNativeAuthorityExpiresWhileWaiting/refresh
+=== RUN   TestNativeAuthorityExpiresWhileWaiting/recipient-grant
+=== RUN   TestNativeAuthorityExpiresWhileWaiting/recipient-binding
+=== RUN   TestNativeAuthorityExpiresWhileWaiting/review
+--- PASS: TestNativeAuthorityExpiresWhileWaiting (15.38s)
+    --- PASS: TestNativeAuthorityExpiresWhileWaiting/code (3.04s)
+    --- PASS: TestNativeAuthorityExpiresWhileWaiting/refresh (3.09s)
+    --- PASS: TestNativeAuthorityExpiresWhileWaiting/recipient-grant (3.17s)
+    --- PASS: TestNativeAuthorityExpiresWhileWaiting/recipient-binding (2.99s)
+    --- PASS: TestNativeAuthorityExpiresWhileWaiting/review (3.08s)
+=== RUN   TestNativeCodeRefreshAndRevocation
+--- PASS: TestNativeCodeRefreshAndRevocation (1.11s)
+=== RUN   TestNativeRecipientRecoveryAndRestore
+--- PASS: TestNativeRecipientRecoveryAndRestore (1.03s)
+=== RUN   TestNativeBrowserClaim
+--- PASS: TestNativeBrowserClaim (1.17s)
+=== RUN   TestNativeCentralAdmissionOwner
+--- PASS: TestNativeCentralAdmissionOwner (0.96s)
+PASS
+ok  	command-line-arguments	19.674s

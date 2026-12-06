@@ -1,6 +1,7 @@
 <template>
   <AppLayout>
     <div class="space-y-4">
+      <NativeSubscriptionPanel />
       <div
         v-if="loading"
         class="grid gap-4 lg:grid-cols-2"
@@ -293,6 +294,7 @@ import subscriptionsAPI, { type RevokeSubscriptionResponse } from '@/api/subscri
 import type { SubscriptionPlan } from '@/api/payment.types'
 import type { UserSubscription } from '@/api/subscriptions.types'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import NativeSubscriptionPanel from './NativeSubscriptionPanel.vue'
 import Icon from '@/components/icons/Icon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'

@@ -95,6 +95,10 @@ func BuildCommand(requestID string, usageLog *UsageLog, p *usageBillingParams) *
 		ProviderType:       p.Provider.Type,
 		RequestPayloadHash: strings.TrimSpace(p.RequestPayloadHash),
 	}
+	if p.APIKey.NativeUsage != nil {
+		attribution := *p.APIKey.NativeUsage
+		cmd.NativeUsage = &attribution
+	}
 	if p.APIKey.PreferredSubscriptionID != nil {
 		preferredSubscriptionID := *p.APIKey.PreferredSubscriptionID
 		cmd.PreferredSubscriptionID = &preferredSubscriptionID
@@ -235,6 +239,9 @@ func (s *Recorder) Apply(ctx context.Context, requestID string, usageLog *UsageL
 	// A duplicate contributes no new allocation or cache deduction; record provider
 	// activity for the observed request while leaving committed-effect dispatch skipped.
 	if result == nil || !result.Applied {
+		if result != nil && result.NativePaid {
+			ApplyResultToLog(usageLog, result)
+		}
 		s.effects.ProviderUsed(p.Provider.ID)
 		return false, nil
 	}
@@ -290,6 +297,8 @@ func ApplyResultToLog(usageLog *UsageLog, result *billing.UsageBillingApplyResul
 		usageLog.RateMultiplier = *result.EffectiveRateMultiplier
 	}
 	switch {
+	case result.NativePaid:
+		usageLog.BillingType = BillingTypeSubscription
 	case result.SubscriptionAmountUSD > 0:
 		usageLog.BillingType = BillingTypeSubscription
 	default:
@@ -317,6 +326,9 @@ func cloneBillingAllocations(allocations []billing.BillingAllocation) []billing.
 func usageBillingResultBillableAmount(result *billing.UsageBillingApplyResult) float64 {
 	if result == nil {
 		return -1
+	}
+	if result.NativePaid {
+		return result.NativeActualCostUSD
 	}
 	return result.SubscriptionAmountUSD + result.BalanceAmountUSD
 }

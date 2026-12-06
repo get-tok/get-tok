@@ -26,6 +26,9 @@ import (
 type SettlementSubscription struct {
 	ID     int64 // selected grant record identifier
 	PlanID int64 // selected source plan identifier
+	// NativePaidPeriod retains a provider-backed allowance across every local
+	// calendar boundary; its monthly counter is never reset by normalization.
+	NativePaidPeriod bool // exact paid interval mode
 	// StartsAt and ExpiresAt come from the selected grant lifetime. The storage
 	// caller filters effective rows before allocation; these calculations use the
 	// timestamps to control quota activation and reset fit.
@@ -148,6 +151,12 @@ func NormalizeSettlementSubscription(row SettlementSubscription, now time.Time) 
 		row.MonthlyWindowStart, row.MonthlyLimitUSD, row.MonthlyUsageUSD,
 		windowStart, 30*24*time.Hour, now, row.StartsAt, row.ExpiresAt, false,
 	)
+	// A paid grant's counter belongs to its exact purchased interval. Preserve
+	// consumption even during day thirty-one and late original-period settlement.
+	if row.NativePaidPeriod {
+		start := row.StartsAt
+		monthlyStart, monthlyUsage = &start, row.MonthlyUsageUSD
+	}
 
 	row.DailyWindowStart = dailyStart
 	row.WeeklyWindowStart = weeklyStart

@@ -1,0 +1,6 @@
+schemaVersion: 1
+project:
+  id: gettok-payment-host
+capabilities:
+  architecture.source-dependencies:
+    configPath: architecture/source-dependencies.yaml

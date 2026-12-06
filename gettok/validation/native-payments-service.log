@@ -1,0 +1,39 @@
+Native payment qualification migrations applied
+=== RUN   TestNativePaymentsCommitAndDuplicate
+--- PASS: TestNativePaymentsCommitAndDuplicate (0.08s)
+=== RUN   TestNativePaymentsRenewalReorderAndAdverse
+--- PASS: TestNativePaymentsRenewalReorderAndAdverse (0.04s)
+=== RUN   TestNativePaymentsConflictingDelivery
+--- PASS: TestNativePaymentsConflictingDelivery (0.03s)
+=== RUN   TestNativePaymentsRejectUnqualifiedFacts
+--- PASS: TestNativePaymentsRejectUnqualifiedFacts (0.02s)
+=== RUN   TestNativePaymentsImmutableGrantAndOverlap
+--- PASS: TestNativePaymentsImmutableGrantAndOverlap (0.02s)
+=== RUN   TestNativePaymentsLifecycleAndLateInitial
+--- PASS: TestNativePaymentsLifecycleAndLateInitial (0.04s)
+=== RUN   TestNativePaymentsCalendarLengths
+=== RUN   TestNativePaymentsCalendarLengths/february28
+=== RUN   TestNativePaymentsCalendarLengths/leap_february29
+=== RUN   TestNativePaymentsCalendarLengths/april30
+=== RUN   TestNativePaymentsCalendarLengths/january31
+--- PASS: TestNativePaymentsCalendarLengths (0.08s)
+    --- PASS: TestNativePaymentsCalendarLengths/february28 (0.02s)
+    --- PASS: TestNativePaymentsCalendarLengths/leap_february29 (0.02s)
+    --- PASS: TestNativePaymentsCalendarLengths/april30 (0.02s)
+    --- PASS: TestNativePaymentsCalendarLengths/january31 (0.02s)
+=== RUN   TestNativePaymentsPastDueDoesNotRenew
+--- PASS: TestNativePaymentsPastDueDoesNotRenew (0.03s)
+=== RUN   TestNativePaymentsServiceBridge
+    native_service_scenario_integration_test.go:55: installed service qualification owns this bridge
+--- SKIP: TestNativePaymentsServiceBridge (0.00s)
+PASS
+✔ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (4139.346683ms)
+ℹ SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4746.389547

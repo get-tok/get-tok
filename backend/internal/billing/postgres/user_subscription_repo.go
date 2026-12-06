@@ -887,6 +887,9 @@ func userSubscriptionEntityToServiceWithStatusMapping(m *dbent.UserSubscription,
 		AssignedAt:            m.AssignedAt,
 		SourceOrderID:         m.SourceOrderID,
 		RefundHoldOperationID: m.RefundHoldOperationID,
+		NativePaidCycleID:     m.NativePaidCycleID,
+		FundingPolicy:         m.FundingPolicy,
+		PaidTerms:             m.PaidTerms,
 		Notes:                 derefString(m.Notes),
 		CreatedAt:             m.CreatedAt,
 		UpdatedAt:             m.UpdatedAt,
@@ -897,6 +900,15 @@ func userSubscriptionEntityToServiceWithStatusMapping(m *dbent.UserSubscription,
 	}
 	if m.Edges.Plan != nil {
 		out.Plan = PlanFromEntity(m.Edges.Plan)
+	}
+	if out.HasNativePaidPeriod() && out.Plan != nil {
+		// Purchased route and price terms remain stable when the live plan changes.
+		// Copy the hydrated plan before replacing its display and eligibility fields.
+		plan := *out.Plan
+		plan.Name = out.PaidTerms.PlanName
+		plan.GroupIDs = append([]int64(nil), out.PaidTerms.GroupIDs...)
+		plan.GroupRateMultipliers = maps.Clone(out.PaidTerms.GroupRates)
+		out.Plan = &plan
 	}
 	if m.Edges.AssignedByUser != nil {
 		out.AssignedByUser = userSummaryFromEntity(m.Edges.AssignedByUser)

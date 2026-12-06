@@ -50,10 +50,13 @@ func (r *Store) ReconcileSharedBilling(ctx context.Context, cmd billing.UsageBil
 		}
 	}
 	billingType := usage.BillingTypeBalance
-	if result.SubscriptionAmountUSD > 0 {
+	if result.NativePaid || result.SubscriptionAmountUSD > 0 {
 		billingType = usage.BillingTypeSubscription
 	}
 	actual := result.SubscriptionAmountUSD + result.BalanceAmountUSD
+	if result.NativePaid {
+		actual = result.NativeActualCostUSD
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

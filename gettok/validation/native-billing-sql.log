@@ -1,0 +1,28 @@
+=== RUN   TestNativeSubscriptionOnlyConcurrentCustody
+=== RUN   TestNativeSubscriptionOnlyConcurrentCustody/wallet-0
+=== RUN   TestNativeSubscriptionOnlyConcurrentCustody/wallet-100
+--- PASS: TestNativeSubscriptionOnlyConcurrentCustody (1.57s)
+    --- PASS: TestNativeSubscriptionOnlyConcurrentCustody/wallet-0 (0.10s)
+    --- PASS: TestNativeSubscriptionOnlyConcurrentCustody/wallet-100 (0.09s)
+=== RUN   TestNativeLateCompletionAndImmutablePeriod
+--- PASS: TestNativeLateCompletionAndImmutablePeriod (0.99s)
+=== RUN   TestNativeDayThirtyOneTaskRelease
+--- PASS: TestNativeDayThirtyOneTaskRelease (1.10s)
+=== RUN   TestNativeMeasuredCompletionRecoversAfterFinancialFailure
+--- PASS: TestNativeMeasuredCompletionRecoversAfterFinancialFailure (1.12s)
+=== RUN   TestNativeUnusedAdmissionReleasesOnlyBeforeDispatch
+--- PASS: TestNativeUnusedAdmissionReleasesOnlyBeforeDispatch (1.17s)
+=== RUN   TestNativeAdmissionRechecksLockedAccountVersion
+--- PASS: TestNativeAdmissionRechecksLockedAccountVersion (1.01s)
+=== RUN   TestNativeAdmissionRequiresPresentedCredential
+--- PASS: TestNativeAdmissionRequiresPresentedCredential (1.09s)
+=== RUN   TestNativeAdmissionRechecksExpiryAfterAuthorityLock
+=== RUN   TestNativeAdmissionRechecksExpiryAfterAuthorityLock/paid-period
+=== RUN   TestNativeAdmissionRechecksExpiryAfterAuthorityLock/application-grant
+--- PASS: TestNativeAdmissionRechecksExpiryAfterAuthorityLock (5.08s)
+    --- PASS: TestNativeAdmissionRechecksExpiryAfterAuthorityLock/paid-period (2.06s)
+    --- PASS: TestNativeAdmissionRechecksExpiryAfterAuthorityLock/application-grant (2.06s)
+=== RUN   TestNativeAdmissionCountsRetainedExposureAcrossProfiles
+--- PASS: TestNativeAdmissionCountsRetainedExposureAcrossProfiles (1.10s)
+PASS
+ok  	command-line-arguments	14.242s

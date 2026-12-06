@@ -65135,6 +65135,9 @@ type UserSubscriptionMutation struct {
 	assigned_at              *time.Time
 	source_order_id          *int64
 	addsource_order_id       *int64
+	native_paid_cycle_id     *string
+	funding_policy           *string
+	paid_terms               *billing.NativePaidTerms
 	refund_hold_operation_id *string
 	notes                    *string
 	clearedFields            map[string]struct{}
@@ -66231,6 +66234,140 @@ func (m *UserSubscriptionMutation) ResetSourceOrderID() {
 	delete(m.clearedFields, usersubscription.FieldSourceOrderID)
 }
 
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (m *UserSubscriptionMutation) SetNativePaidCycleID(s string) {
+	m.native_paid_cycle_id = &s
+}
+
+// NativePaidCycleID returns the value of the "native_paid_cycle_id" field in the mutation.
+func (m *UserSubscriptionMutation) NativePaidCycleID() (r string, exists bool) {
+	v := m.native_paid_cycle_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNativePaidCycleID returns the old "native_paid_cycle_id" field's value of the UserSubscription entity.
+// If the UserSubscription object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserSubscriptionMutation) OldNativePaidCycleID(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNativePaidCycleID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNativePaidCycleID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNativePaidCycleID: %w", err)
+	}
+	return oldValue.NativePaidCycleID, nil
+}
+
+// ClearNativePaidCycleID clears the value of the "native_paid_cycle_id" field.
+func (m *UserSubscriptionMutation) ClearNativePaidCycleID() {
+	m.native_paid_cycle_id = nil
+	m.clearedFields[usersubscription.FieldNativePaidCycleID] = struct{}{}
+}
+
+// NativePaidCycleIDCleared returns if the "native_paid_cycle_id" field was cleared in this mutation.
+func (m *UserSubscriptionMutation) NativePaidCycleIDCleared() bool {
+	_, ok := m.clearedFields[usersubscription.FieldNativePaidCycleID]
+	return ok
+}
+
+// ResetNativePaidCycleID resets all changes to the "native_paid_cycle_id" field.
+func (m *UserSubscriptionMutation) ResetNativePaidCycleID() {
+	m.native_paid_cycle_id = nil
+	delete(m.clearedFields, usersubscription.FieldNativePaidCycleID)
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (m *UserSubscriptionMutation) SetFundingPolicy(s string) {
+	m.funding_policy = &s
+}
+
+// FundingPolicy returns the value of the "funding_policy" field in the mutation.
+func (m *UserSubscriptionMutation) FundingPolicy() (r string, exists bool) {
+	v := m.funding_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFundingPolicy returns the old "funding_policy" field's value of the UserSubscription entity.
+// If the UserSubscription object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserSubscriptionMutation) OldFundingPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFundingPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFundingPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFundingPolicy: %w", err)
+	}
+	return oldValue.FundingPolicy, nil
+}
+
+// ResetFundingPolicy resets all changes to the "funding_policy" field.
+func (m *UserSubscriptionMutation) ResetFundingPolicy() {
+	m.funding_policy = nil
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (m *UserSubscriptionMutation) SetPaidTerms(bpt billing.NativePaidTerms) {
+	m.paid_terms = &bpt
+}
+
+// PaidTerms returns the value of the "paid_terms" field in the mutation.
+func (m *UserSubscriptionMutation) PaidTerms() (r billing.NativePaidTerms, exists bool) {
+	v := m.paid_terms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPaidTerms returns the old "paid_terms" field's value of the UserSubscription entity.
+// If the UserSubscription object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserSubscriptionMutation) OldPaidTerms(ctx context.Context) (v billing.NativePaidTerms, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPaidTerms is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPaidTerms requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPaidTerms: %w", err)
+	}
+	return oldValue.PaidTerms, nil
+}
+
+// ClearPaidTerms clears the value of the "paid_terms" field.
+func (m *UserSubscriptionMutation) ClearPaidTerms() {
+	m.paid_terms = nil
+	m.clearedFields[usersubscription.FieldPaidTerms] = struct{}{}
+}
+
+// PaidTermsCleared returns if the "paid_terms" field was cleared in this mutation.
+func (m *UserSubscriptionMutation) PaidTermsCleared() bool {
+	_, ok := m.clearedFields[usersubscription.FieldPaidTerms]
+	return ok
+}
+
+// ResetPaidTerms resets all changes to the "paid_terms" field.
+func (m *UserSubscriptionMutation) ResetPaidTerms() {
+	m.paid_terms = nil
+	delete(m.clearedFields, usersubscription.FieldPaidTerms)
+}
+
 // SetRefundHoldOperationID sets the "refund_hold_operation_id" field.
 func (m *UserSubscriptionMutation) SetRefundHoldOperationID(s string) {
 	m.refund_hold_operation_id = &s
@@ -66511,7 +66648,7 @@ func (m *UserSubscriptionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UserSubscriptionMutation) Fields() []string {
-	fields := make([]string, 0, 22)
+	fields := make([]string, 0, 25)
 	if m.created_at != nil {
 		fields = append(fields, usersubscription.FieldCreatedAt)
 	}
@@ -66572,6 +66709,15 @@ func (m *UserSubscriptionMutation) Fields() []string {
 	if m.source_order_id != nil {
 		fields = append(fields, usersubscription.FieldSourceOrderID)
 	}
+	if m.native_paid_cycle_id != nil {
+		fields = append(fields, usersubscription.FieldNativePaidCycleID)
+	}
+	if m.funding_policy != nil {
+		fields = append(fields, usersubscription.FieldFundingPolicy)
+	}
+	if m.paid_terms != nil {
+		fields = append(fields, usersubscription.FieldPaidTerms)
+	}
 	if m.refund_hold_operation_id != nil {
 		fields = append(fields, usersubscription.FieldRefundHoldOperationID)
 	}
@@ -66626,6 +66772,12 @@ func (m *UserSubscriptionMutation) Field(name string) (ent.Value, bool) {
 		return m.AssignedAt()
 	case usersubscription.FieldSourceOrderID:
 		return m.SourceOrderID()
+	case usersubscription.FieldNativePaidCycleID:
+		return m.NativePaidCycleID()
+	case usersubscription.FieldFundingPolicy:
+		return m.FundingPolicy()
+	case usersubscription.FieldPaidTerms:
+		return m.PaidTerms()
 	case usersubscription.FieldRefundHoldOperationID:
 		return m.RefundHoldOperationID()
 	case usersubscription.FieldNotes:
@@ -66679,6 +66831,12 @@ func (m *UserSubscriptionMutation) OldField(ctx context.Context, name string) (e
 		return m.OldAssignedAt(ctx)
 	case usersubscription.FieldSourceOrderID:
 		return m.OldSourceOrderID(ctx)
+	case usersubscription.FieldNativePaidCycleID:
+		return m.OldNativePaidCycleID(ctx)
+	case usersubscription.FieldFundingPolicy:
+		return m.OldFundingPolicy(ctx)
+	case usersubscription.FieldPaidTerms:
+		return m.OldPaidTerms(ctx)
 	case usersubscription.FieldRefundHoldOperationID:
 		return m.OldRefundHoldOperationID(ctx)
 	case usersubscription.FieldNotes:
@@ -66831,6 +66989,27 @@ func (m *UserSubscriptionMutation) SetField(name string, value ent.Value) error 
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSourceOrderID(v)
+		return nil
+	case usersubscription.FieldNativePaidCycleID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNativePaidCycleID(v)
+		return nil
+	case usersubscription.FieldFundingPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFundingPolicy(v)
+		return nil
+	case usersubscription.FieldPaidTerms:
+		v, ok := value.(billing.NativePaidTerms)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPaidTerms(v)
 		return nil
 	case usersubscription.FieldRefundHoldOperationID:
 		v, ok := value.(string)
@@ -66990,6 +67169,12 @@ func (m *UserSubscriptionMutation) ClearedFields() []string {
 	if m.FieldCleared(usersubscription.FieldSourceOrderID) {
 		fields = append(fields, usersubscription.FieldSourceOrderID)
 	}
+	if m.FieldCleared(usersubscription.FieldNativePaidCycleID) {
+		fields = append(fields, usersubscription.FieldNativePaidCycleID)
+	}
+	if m.FieldCleared(usersubscription.FieldPaidTerms) {
+		fields = append(fields, usersubscription.FieldPaidTerms)
+	}
 	if m.FieldCleared(usersubscription.FieldRefundHoldOperationID) {
 		fields = append(fields, usersubscription.FieldRefundHoldOperationID)
 	}
@@ -67036,6 +67221,12 @@ func (m *UserSubscriptionMutation) ClearField(name string) error {
 		return nil
 	case usersubscription.FieldSourceOrderID:
 		m.ClearSourceOrderID()
+		return nil
+	case usersubscription.FieldNativePaidCycleID:
+		m.ClearNativePaidCycleID()
+		return nil
+	case usersubscription.FieldPaidTerms:
+		m.ClearPaidTerms()
 		return nil
 	case usersubscription.FieldRefundHoldOperationID:
 		m.ClearRefundHoldOperationID()
@@ -67110,6 +67301,15 @@ func (m *UserSubscriptionMutation) ResetField(name string) error {
 		return nil
 	case usersubscription.FieldSourceOrderID:
 		m.ResetSourceOrderID()
+		return nil
+	case usersubscription.FieldNativePaidCycleID:
+		m.ResetNativePaidCycleID()
+		return nil
+	case usersubscription.FieldFundingPolicy:
+		m.ResetFundingPolicy()
+		return nil
+	case usersubscription.FieldPaidTerms:
+		m.ResetPaidTerms()
 		return nil
 	case usersubscription.FieldRefundHoldOperationID:
 		m.ResetRefundHoldOperationID()

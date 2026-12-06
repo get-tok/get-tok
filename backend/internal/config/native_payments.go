@@ -1,0 +1,57 @@
+package config
+
+import (
+	"errors"
+	"net/url"
+	"regexp"
+)
+
+// native_payments.go validates the optional native recurring payment deployment.
+// Checkout enablement is independent from receipt custody and management, so an
+// operator can stop new collection while retaining recovery for existing orders.
+// The initial profile is synthetic sandbox only until real-provider qualification
+// establishes its fixed inclusive USD price and supported observation boundary.
+
+// nativePaymentEnvironmentName limits credential references to ordinary environment variable names supplied by deployment.
+var nativePaymentEnvironmentName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,127}$`)
+
+// NativePaymentsConfig supplies deployment identities without storing provider credentials in browser configuration.
+type NativePaymentsConfig struct {
+	Enabled              bool   `yaml:"enabled"`               // Explicit payment profile enablement.
+	CheckoutEnabled      bool   `yaml:"checkout_enabled"`      // New native order admission.
+	HostURL              string `yaml:"host_url"`              // Private payment host origin.
+	ApplicationID        string `yaml:"application_id"`        // Configured SDK application identity.
+	PaymentAccountID     string `yaml:"payment_account_id"`    // Canonical merchant account identity.
+	Environment          string `yaml:"environment"`           // Sandbox or production custody.
+	ProducerNamespace    string `yaml:"producer_namespace"`    // Stable SDK evidence namespace.
+	ServiceSecretEnv     string `yaml:"service_secret_env"`    // Private command credential reference.
+	CallbackSecretEnv    string `yaml:"callback_secret_env"`   // Independent receipt credential reference.
+	CatalogFile          string `yaml:"catalog_file"`          // Bounded server-owned immutable catalog.
+	QualificationProfile string `yaml:"qualification_profile"` // Explicit supported fixture qualification.
+}
+
+// Validate rejects incomplete private transport or unqualified new collection configuration.
+// Disabled installations require no payment secrets. Enabled custody supports
+// retained production evidence, while this initial release admits new checkout
+// only under the explicitly selected synthetic sandbox qualification profile.
+func (c NativePaymentsConfig) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	u, err := url.Parse(c.HostURL)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
+		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1"))) {
+		return errors.New("native_payments.host_url requires HTTPS or loopback HTTP")
+	}
+	if c.ApplicationID == "" || len(c.ApplicationID) > 256 || c.PaymentAccountID == "" || len(c.PaymentAccountID) > 256 || c.ProducerNamespace == "" || len(c.ProducerNamespace) > 256 ||
+		(c.Environment != "sandbox" && c.Environment != "production") {
+		return errors.New("native_payments requires a fixed financial namespace")
+	}
+	if !nativePaymentEnvironmentName.MatchString(c.ServiceSecretEnv) || !nativePaymentEnvironmentName.MatchString(c.CallbackSecretEnv) || c.ServiceSecretEnv == c.CallbackSecretEnv {
+		return errors.New("native_payments requires separate service and receipt credential references")
+	}
+	if c.CheckoutEnabled && (c.CatalogFile == "" || c.Environment != "sandbox" || c.QualificationProfile != "synthetic_usd_v1") {
+		return errors.New("native_payments checkout requires the qualified synthetic sandbox catalog")
+	}
+	return nil
+}

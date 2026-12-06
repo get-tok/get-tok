@@ -113,6 +113,13 @@ type UserSubscription struct {
 	// manual and redemption issuance can leave this pointer nil.
 	SourceOrderID *int64 // optional payment source order
 	Notes         string // issuance or maintenance reason
+	// NativePaidCycleID and FundingPolicy preserve the external paid identity and
+	// coverage rule. Nonempty values protect this grant from ordinary chain edits.
+	NativePaidCycleID *string // external paid cycle identity
+	FundingPolicy     string  // immutable funding policy
+	// PaidTerms snapshots the purchased routing and exposure terms. Current plan
+	// edits cannot change the meaning of an already collected payment.
+	PaidTerms NativePaidTerms // immutable purchased profile
 
 	CreatedAt time.Time // grant record creation time
 	UpdatedAt time.Time // grant record update time
@@ -315,7 +322,7 @@ func (s *UserSubscription) WindowActivationAt(now time.Time) SubscriptionWindowA
 		activation.Weekly = s.CanStartQuotaWindow(windowStart, SubscriptionWeeklyWindow)
 	}
 	if PositiveSubscriptionLimit(s.MonthlyLimitUSD) && s.MonthlyWindowStart == nil {
-		activation.Monthly = s.CanStartQuotaWindow(windowStart, SubscriptionMonthlyWindow)
+		activation.Monthly = s.HasNativePaidPeriod() || s.CanStartQuotaWindow(windowStart, SubscriptionMonthlyWindow)
 	}
 	return activation
 }
@@ -409,6 +416,11 @@ func (s *UserSubscription) NeedsMonthlyReset() bool {
 // persistence to the service; a calendar-month change by itself does not
 // finish this elapsed monthly window.
 func (s *UserSubscription) NeedsMonthlyResetAt(now time.Time) bool {
+	// A confirmed cycle issues this allowance once. Calendar progression cannot
+	// replenish it; renewal creates a distinct grant from another completed payment.
+	if s.IsExternallyPaid() {
+		return false
+	}
 	if s == nil || s.MonthlyWindowStart == nil || s.ExpiresAt.IsZero() || !now.Before(s.ExpiresAt) {
 		return false
 	}
@@ -533,6 +545,10 @@ func (s *UserSubscription) WeeklyResetTime() *time.Time {
 // another monthly quota. The caller owns status admission and any persisted
 // maintenance.
 func (s *UserSubscription) MonthlyResetTime() *time.Time {
+	if s.HasNativePaidPeriod() {
+		t := s.ExpiresAt
+		return &t
+	}
 	if s.MonthlyWindowStart == nil {
 		return nil
 	}

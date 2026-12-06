@@ -20,32 +20,41 @@ import (
 )
 
 // settlement.go commits request charges and task fund reservations, captures
-// and releases.
-// Completed gateway usage can exceed a pinned subscription's remaining quota,
-// while task submission requires a fully funded reservation before upstream
-// work starts. Ordinary settlement caps subscription usage and records
-// uncovered costs as wallet debt; task funding freezes available wallet money
-// and retains source allocations for capture or release. Tasks explicitly
-// accepting excess completed usage can debit the wallet beyond that hold.
-// Both use a billing action key plus API Key identity to detect repeats and
-// conflicting inputs.
+// and releases. Completed gateway usage can exceed a pinned subscription's
+// remaining quota, while task submission requires a fully funded reservation
+// before upstream work starts. Ordinary settlement caps subscription usage and
+// records uncovered costs as wallet debt; task funding freezes available wallet
+// money and retains source allocations for capture or release. Native paid work
+// uses its retained original interval and records uncovered costs for the operator
+// without a wallet debit. Both paths retain existing financial deduplication.
 //
-// Each write attempt owns a fresh SQL transaction, claims its financial
-// identity, locks the payer before subscriptions and commits funding with
-// counters and task metadata. PostgreSQL deadlocks restart the complete
-// attempt. Task allowance refunds use a savepoint so a failed refund can
-// retain conservative counts while completed funding remains committable.
-// Provider threshold crossings require an outbox write on that same
-// transaction; analysis logs and later notifications have separate delivery
-// lifetimes.
+// Each write attempt owns a fresh SQL transaction, claims its financial identity,
+// locks the payer before subscriptions and commits funding with counters and task
+// metadata. PostgreSQL deadlocks restart the complete attempt. Task allowance
+// refunds use a savepoint so a failed refund can retain conservative counts while
+// completed funding remains committable. Provider threshold crossings require an
+// outbox write on that same transaction; analysis logs and later notifications
+// have separate delivery lifetimes. Native measured commands survive a failed
+// transaction so recovery can call this owner with the original financial identity.
 
-// Task allowance stages determine whether submission holds counters,
-// completion keeps actual usage or cancellation returns previously reserved
-// usage.
 const (
+	// Task allowance stages determine whether submission holds counters,
+	// completion keeps actual usage or cancellation returns previously reserved
+	// usage.
 	taskAllowanceReserve taskAllowanceOperation = iota // reserve held Key and member usage
 	taskAllowanceCapture                               // retain actual usage at completion
 	taskAllowanceRelease                               // refund previously reserved allowance usage
+
+	// apiKeyRateLimitUsageSetSQL adds the supplied cost using stored start times
+	// and PostgreSQL transaction time. Present expired starts reset usage, while
+	// missing starts initialize timestamps and retain previous usage.
+	apiKeyRateLimitUsageSetSQL = `			usage_5h = CASE WHEN window_5h_start IS NOT NULL AND window_5h_start + INTERVAL '5 hours' <= NOW() THEN $1 ELSE usage_5h + $1 END,
+			usage_1d = CASE WHEN window_1d_start IS NOT NULL AND window_1d_start + INTERVAL '24 hours' <= NOW() THEN $1 ELSE usage_1d + $1 END,
+			usage_7d = CASE WHEN window_7d_start IS NOT NULL AND window_7d_start + INTERVAL '7 days' <= NOW() THEN $1 ELSE usage_7d + $1 END,
+			window_5h_start = CASE WHEN window_5h_start IS NULL OR window_5h_start + INTERVAL '5 hours' <= NOW() THEN NOW() ELSE window_5h_start END,
+			window_1d_start = CASE WHEN window_1d_start IS NULL OR window_1d_start + INTERVAL '24 hours' <= NOW() THEN date_trunc('day', NOW()) ELSE window_1d_start END,
+			window_7d_start = CASE WHEN window_7d_start IS NULL OR window_7d_start + INTERVAL '7 days' <= NOW() THEN date_trunc('day', NOW()) ELSE window_7d_start END,
+			updated_at = NOW()`
 )
 
 // SettlementStore applies request and task funding through its caller-owned
@@ -160,6 +169,12 @@ func NewSettlementStore(sqlDB *sql.DB, calendar timezone.Calendar, outbox Provid
 // result; a missing database or normalized empty action key fails.
 // Context-carried Ent transactions are independent, and SQLSTATE 40P01 permits
 // two complete retries under the caller's context.
+//
+// Native paid work retains its normalized measured command before starting the
+// financial transaction. A failure after that write leaves a recovery obligation
+// under the original admission, while a conflicting command cannot replace the
+// retained cost. Ordinary requests preserve their existing financial identity and
+// optional shared-usage recording policy.
 func (r *SettlementStore) Apply(ctx context.Context, cmd *billing.UsageBillingCommand) (_ *billing.UsageBillingApplyResult, err error) {
 	if cmd == nil {
 		return &billing.UsageBillingApplyResult{}, nil
@@ -171,6 +186,12 @@ func (r *SettlementStore) Apply(ctx context.Context, cmd *billing.UsageBillingCo
 	cmd.Normalize()
 	if cmd.RequestID == "" {
 		return nil, billing.ErrUsageBillingRequestIDRequired
+	}
+	if cmd.NativeUsage != nil {
+		cmd, err = r.retainNativeCompletion(ctx, cmd)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if r.sharedUsage != nil {
 		cmd, err = r.sharedUsage.prepare(ctx, cmd)
@@ -224,6 +245,9 @@ func (r *SettlementStore) applyOnce(ctx context.Context, cmd *billing.UsageBilli
 		return nil, err
 	}
 	if !applied {
+		if cmd.NativeUsage != nil {
+			return readNativeReplay(ctx, tx, cmd)
+		}
 		return &billing.UsageBillingApplyResult{Applied: false}, nil
 	}
 	if err := lockUsageBillingUser(ctx, tx, cmd.UserID); err != nil {
@@ -339,6 +363,7 @@ func (r *SettlementStore) resolveUsableSubscriptionForGroup(ctx context.Context,
 		FROM user_subscriptions us
 		JOIN subscription_plans sp ON sp.id = us.plan_id
 		WHERE us.user_id = $1
+			AND us.native_paid_cycle_id IS NULL AND us.funding_policy = ''
 			AND us.deleted_at IS NULL
 			AND us.refund_hold_operation_id IS NULL
 			AND us.starts_at <= $5
@@ -1098,6 +1123,9 @@ func chargeTaskAPIKey(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount fl
 // event use the caller's transaction, which recovers earlier effects after a
 // later error.
 func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.Tx, cmd *billing.UsageBillingCommand, result *billing.UsageBillingApplyResult) error {
+	if cmd.NativeUsage != nil {
+		return r.applyNativeUsage(ctx, tx, cmd, result)
+	}
 	remainingAmount, subscriptionAmount, allocations, err := allocateUsageBillingSubscriptions(ctx, tx, cmd, r.calendar.Now())
 	if err != nil {
 		return err
@@ -1355,6 +1383,7 @@ func allocateUsageBillingSubscriptions(ctx context.Context, tx *sql.Tx, cmd *bil
 			), '{}'::jsonb)
 		FROM user_subscriptions
 		WHERE user_id = $1
+			AND native_paid_cycle_id IS NULL AND funding_policy = ''
 			AND deleted_at IS NULL
 			AND refund_hold_operation_id IS NULL
 			AND starts_at <= NOW()
@@ -1831,7 +1860,9 @@ func releaseTaskSubscriptionAllocations(ctx context.Context, tx *sql.Tx, cmd *bi
 					THEN GREATEST(0, weekly_usage_usd - $1) ELSE weekly_usage_usd END,
 				monthly_usage_usd = CASE
 					WHEN monthly_limit_usd IS NOT NULL AND monthly_limit_usd > 0
-						AND monthly_window_start <= $4 AND $4 < monthly_window_start + INTERVAL '30 days'
+						AND monthly_window_start <= $4 AND $4 < CASE
+							WHEN native_paid_cycle_id IS NOT NULL THEN expires_at
+							ELSE monthly_window_start + INTERVAL '30 days' END
 					THEN GREATEST(0, monthly_usage_usd - $1) ELSE monthly_usage_usd END,
 				updated_at = NOW()
 			WHERE id = $2 AND user_id = $3

@@ -668,6 +668,11 @@ func (s *SubscriptionService) revokeSubscriptionLocked(ctx context.Context, subs
 	if err != nil {
 		return err
 	}
+	// Purchased intervals and counters remain owned by the confirmed recurring
+	// lifecycle, preventing a generic edit from issuing another paid allowance.
+	if sub.IsExternallyPaid() {
+		return ErrNativePaidGrantImmutable
+	}
 	// The owning refund releases its marker before revoking. Other mutations
 	// must leave the held grant and its position available for recovery.
 	if sub.RefundHoldOperationID != nil {
@@ -757,6 +762,9 @@ func (s *SubscriptionService) revokeOwnExhaustedSubscriptionInTx(ctx context.Con
 	sub, err = s.userSubRepo.GetByID(ctx, subscriptionID)
 	if err != nil || sub == nil || sub.UserID != userID {
 		return nil, ErrSubscriptionNotFound
+	}
+	if sub.IsExternallyPaid() {
+		return nil, ErrNativePaidGrantImmutable
 	}
 	now = s.clock.now()
 	if sub.EffectiveStatus(now) != SubscriptionStatusActive {
@@ -857,6 +865,11 @@ func (s *SubscriptionService) restoreSubscriptionUnlocked(ctx context.Context, s
 	sub, err := s.userSubRepo.GetByIDIncludeDeleted(ctx, subscriptionID)
 	if err != nil {
 		return nil, err
+	}
+	// Purchased intervals and counters remain owned by the confirmed recurring
+	// lifecycle, preventing a generic edit from issuing another paid allowance.
+	if sub.IsExternallyPaid() {
+		return nil, ErrNativePaidGrantImmutable
 	}
 	if sub.DeletedAt == nil {
 		return nil, ErrSubscriptionNotRevoked
@@ -962,6 +975,11 @@ func (s *SubscriptionService) extendSubscriptionLocked(ctx context.Context, subs
 	if err != nil {
 		return nil, ErrSubscriptionNotFound
 	}
+	// Purchased intervals and counters remain owned by the confirmed recurring
+	// lifecycle, preventing a generic edit from issuing another paid allowance.
+	if sub.IsExternallyPaid() {
+		return nil, ErrNativePaidGrantImmutable
+	}
 	// The owning refund releases its marker before revoking. Other mutations
 	// must leave the held grant and its position available for recovery.
 	if sub.RefundHoldOperationID != nil {
@@ -1030,6 +1048,11 @@ func (s *SubscriptionService) setSubscriptionValidityDaysLocked(ctx context.Cont
 	sub, err := s.userSubRepo.GetByID(ctx, subscriptionID)
 	if err != nil {
 		return nil, ErrSubscriptionNotFound
+	}
+	// Purchased intervals and counters remain owned by the confirmed recurring
+	// lifecycle, preventing a generic edit from issuing another paid allowance.
+	if sub.IsExternallyPaid() {
+		return nil, ErrNativePaidGrantImmutable
 	}
 	// The owning refund releases its marker before revoking. Other mutations
 	// must leave the held grant and its position available for recovery.
@@ -1158,6 +1181,9 @@ func (s *SubscriptionService) ShiftLaterChain(ctx context.Context, chain []UserS
 		if item.StartsAt.Before(anchor.ExpiresAt) {
 			continue
 		}
+		if item.IsExternallyPaid() {
+			return ErrNativePaidGrantImmutable
+		}
 		item.StartsAt = item.StartsAt.Add(delta)
 		item.ExpiresAt = item.ExpiresAt.Add(delta)
 		// Cap expiry alone after shifting both endpoints. This can shorten the
@@ -1265,6 +1291,11 @@ func (s *SubscriptionService) GetUsableSubscription(ctx context.Context, userID 
 	})
 	for i := range subs {
 		sub := &subs[i]
+		// Native paid profiles require their owned durable admission and cannot
+		// become an ordinary automatic funding source through this legacy selector.
+		if sub.IsExternallyPaid() {
+			continue
+		}
 		needsMaintenance, validateErr := s.ValidateAndCheckLimits(sub)
 		if validateErr == nil {
 			return sub, needsMaintenance, nil
@@ -1443,6 +1474,11 @@ func (s *SubscriptionService) adminResetQuotaLocked(ctx context.Context, subscri
 	sub, err := s.userSubRepo.GetByID(ctx, subscriptionID)
 	if err != nil {
 		return nil, err
+	}
+	// Purchased intervals and counters remain owned by the confirmed recurring
+	// lifecycle, preventing a generic edit from issuing another paid allowance.
+	if sub.IsExternallyPaid() {
+		return nil, ErrNativePaidGrantImmutable
 	}
 	windowStart := startOfDay(s.clock.now())
 	if err := s.userSubRepo.ResetUsageWindows(ctx, sub.ID, resetDaily, resetWeekly, resetMonthly, windowStart); err != nil {

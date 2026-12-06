@@ -183,10 +183,11 @@ type KeySnapshot struct {
 	// PreferredSubscriptionID: locked subscription identifier. Their pointer values
 	// are copied during SnapshotKey so later key changes cannot alter funds ownership.
 	GroupID, TeamID, PreferredSubscriptionID *int64
-	BillingMode                              string         // captured funding source mode
-	Quota                                    float64        // USD quota limit
-	HasRateLimits                            bool           // positive rolling limits present
-	Group                                    *GroupSnapshot // selected group billing data
+	NativeUsage                              *billing.NativeUsageAttribution // original durable paid admission
+	BillingMode                              string                          // captured funding source mode
+	Quota                                    float64                         // USD quota limit
+	HasRateLimits                            bool                            // positive rolling limits present
+	Group                                    *GroupSnapshot                  // selected group billing data
 }
 
 // GroupSnapshot contains group fields used by completion billing.

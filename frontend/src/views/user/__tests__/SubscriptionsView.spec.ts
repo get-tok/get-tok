@@ -100,6 +100,7 @@ async function mountView() {
       plugins: [pinia, i18n, router],
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
+        NativeSubscriptionPanel: true,
         Icon: { template: '<span />' },
         ConfirmDialog: {
           props: ['show', 'title', 'message', 'confirmText', 'cancelText', 'danger', 'loading'],
