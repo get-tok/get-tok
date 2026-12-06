@@ -200,3 +200,25 @@ obstruction only;
 the overall joined command remains **FAILED**, with Desktop diagnosis and the
 complete journey recheck pending. No real Paddle or DeepInfra qualification is
 claimed.
+
+
+### Actual 328b handler result and additional legacy witness
+
+Native run47619421754/job145986896134 on
+`328b1e65fbfbe7a696e759810a2b16621f191b8c` passed both embedded-handler cases
+with the exact public messageId/bodyDigest ACK. It also passed actual browser
+checkout POST200, Active, durable paid-grant lookup and original financial
+identity capture. Desktop then failed before runtime/keychain readiness, so
+this result does not close actual inference, exhaustion or the final joined
+financial assertions. All eight normal CI jobs passed on the same 328b revision.
+
+The added populated-legacy test starts from real pre-324 embedded migrations
+and committed ordinary wallet, key, Creative Studio, provider, plan, order,
+consumed subscription, mixed Usage, billing and dedup rows. Production324/325
+are applied and replayed. Complete row equality, both old ledgers, the entire
+new SQL ledger including timestamps, opt-out defaults and ten empty native
+custody tables protect ordinary behavior. A rolled-back ordinary monthly-window
+update confirms the new paid-term guard does not lock legacy subscriptions.
+Its reconstructed source was independently re-reviewed, including the restored
+full-ledger replay assertion; actual Docker-backed execution awaits normal CI.
+No migration or production financial code changed for this witness.

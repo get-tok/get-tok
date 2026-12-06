@@ -417,6 +417,150 @@
       },
       "execution": "PENDING final published GetTok repository gates and the complete actual joined workflow on this pinned Desktop. Startup diagnostic correction does not claim the startup cause is fixed.",
       "record": "qualification_r10_review.md"
+    },
+    "finalPlanWitnesses": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "328b1e65fbfbe7a696e759810a2b16621f191b8c",
+      "desktopSourceBaseRevision": "a09180a52f0528c903958dda26a59c0884558879",
+      "desktopRevision": "c53245f26eca293099b17e4a7270c327b8cca5ca",
+      "sourceFreeze": "Reviewed source frozen after canonical formatting, focused regressions, strict owner/evidence type projections and final common Desktop checks. Desktop publication verified against the staged tree; actual final-pair CI remains pending.",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "794748a291b1c29b9888a3d4783c84bcc66f2edd06824e397fb700f9047a7d69",
+        "backend/internal/app/native_client_integration_test.go": "ba17b8813729cf35b21a382c5b1cf29d791af6e70a96fad9ffefedcf31bc6d69",
+        "backend/internal/app/native_client_resources_integration_test.go": "2b9ca5c33afde8e2f1f8bb28e58b5e2bd0fb5417607c87d029b34909f11a10bc",
+        "backend/internal/app/native_client_scenario_integration_test.go": "9fcdb0395746459917ab2c7a9f572f587d60f5885568ebb825674f5f0f872817",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "0d01f220ec2dc0587de8f0bb67879e659ab937d4f89793e18945203df8a442e7",
+        "backend/internal/app/native_usage_recovery_integration_test.go": "5ba538ec6d1982187cf5be22aea84b550e1a1f8ed0545d70e36e7be09df1e359",
+        "backend/internal/identity/postgres/native_client_integration_test.go": "671a9727741e4946de370148c5e6b966f1d13910076e2d39b458774140f7d688",
+        "backend/tests/integration/migrations/gettok_upstream_scenario_integration_test.go": "afae4ce7b4e195b74c47a88c08f76bf04a12b7bc9c7c53cf537b43c087a2bad0",
+        "gettok/fork-boundary.json": "aa57136395df5b7a62e48fdb697224f25365d118c531b8831a44849ea16d53d7",
+        "desktop/scripts/e2e/gettok-native-client-go.mts": "d36b967030ad7c7a8d8a2ec8c8b1f75fa4845a9511b640e2c6b8e6ad7a9245ba",
+        "desktop/scripts/e2e/gettok-native/browserFlow.mts": "d894075e7318f96bff77daa52c6acca2420556823107ce1a69143217a7cc132c",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6574026609a5e4d4ca297fb2a6ac606c5f110a254a41cda857a94960ed34cb2c",
+        "desktop/scripts/tsconfig/tsconfig.desktop-e2e.json": "1c6c7e7403afe73cdc17a58ed9fe5b2d301a5a65d50b52c795ca50e690d8deb0",
+        "desktop/src/features/gateway-provider/__tests__/native/GetTokConnectionController.test.ts": "0b64feb3cb2f56f8343589b73f22c07d33fe53cf63d2b85c1160afeaae760c8c",
+        "desktop/src/features/gateway-provider/__tests__/native/JsonGetTokConnectionStore.test.ts": "8406b4a2a6c64785121b45445e0a3a222840f2cddaed72d4115700a71d73887e",
+        "desktop/src/features/gateway-provider/main/application/GetTokConnectionController.ts": "dbdd7c984c5681da27208b9f6504e34145d1ee12c0a314ec687440a77bffe5ba",
+        "desktop/src/features/gateway-provider/main/infrastructure/JsonGetTokConnectionStore.ts": "0db81ad0baccc1bff06bc8d9e2a08b49839c250af91248469aab0ae9014d7ada",
+        "desktop/src/features/gateway-provider/renderer/hooks/GatewayBindingDraft.ts": "ce012358a8f5787d88e73143afaf481ea0b771fc7f0c6d6a2fac57151772809a",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/GatewayBindingDraft.test.ts": "a4acc363da802e852ec836b11928233056d1dff0387c5b6622c0878bcfcbe38a",
+        "desktop/src/features/gateway-provider/renderer/hooks/__tests__/useGetTokModelPicker.test.tsx": "e963e700d548cb9083dd66675321d1b0885fcaa022a7f058bea9fc32797f03b5",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGatewayMemberBindings.ts": "dc130710c278f5722b89d92f3a32cfc348971ab6dc90f65093775e78eb79a2c9",
+        "desktop/src/features/gateway-provider/renderer/hooks/useGetTokModelPicker.ts": "af906e8481c26a92a7b4438df008c33c6c133659946f2eb36967c86a81adb66d",
+        "desktop/src/features/gateway-provider/renderer/index.ts": "882bc7dc6c944143cbd86c077cf91904d9f034c9707948164d6a0d18afabc383",
+        "desktop/src/features/gateway-provider/renderer/ui/GetTokModelPicker.tsx": "87ab8efe71559611046e01a00b1a4a472edfa45cc2b22996f26519622563b5e7",
+        "desktop/src/features/token-usage/contracts/dto.ts": "4499d67920bd6e795aff72832a6c395f6110c16d4c403715befe8a889781e490",
+        "desktop/src/features/token-usage/main/infrastructure/GatewayUsageImporter.ts": "51518d10292edd261f8e48c1a17ceac8c6fdd9ca10875d73717601c5542e0642",
+        "desktop/src/features/token-usage/main/infrastructure/JsonTokenUsageLedgerRepository.ts": "1346b8cd6c75e42744bd0ec0058314a642effe73d5246398285006175c716d1a",
+        "desktop/src/features/token-usage/main/infrastructure/__tests__/GatewayUsageImporter.test.ts": "f0a881ef4d4955c1ac46c9140d15e879b52f668bec0ec276730864662cfdbcfb",
+        "desktop/src/main/services/gateway/createGatewayLaunchRuntime.test.ts": "6c5c783bd2c42dfd4953b59e43e43542f37b9f6296f55048b9c4284fbd5cd81f",
+        "desktop/src/main/services/team/provisioning/TeamProvisioningMemberGatewayRuntime.ts": "9bc1d24962b8fad30f3bf879b086eb35ce4aafa2358cdb576308c419a1fcfc2b",
+        "desktop/src/main/services/team/provisioning/TeamProvisioningMemberSpecs.ts": "30f4a90b904e942d291f99be20b32cc99b787f388042925ea5c111cf72293359",
+        "desktop/src/main/services/team/provisioning/__tests__/TeamProvisioningMemberGatewayRuntime.test.ts": "223a3744ff44560a3c92a90b3d1c2981c15c4c07f57dd64d848b0b2930e222a7",
+        "desktop/src/main/services/team/provisioning/__tests__/TeamProvisioningOpenCodeRuntimeAdapterPreparation.test.ts": "e32b40a1a5520e42602b63b18ce516576c14eb09e316adde893ab0aab22c31fc",
+        "desktop/src/renderer/components/team/dialogs/TeamModelSelector.tsx": "5e325401f150d1eff0900d56d8e74c9f8e7e1319bb422de5b4e188d1850ae4c8",
+        "desktop/src/renderer/components/team/members/MemberDraftRow.test.tsx": "dff5cea5f048aa6a304a0d0cc12438ee6dcbd4d4bbc6e775ccd956536d296524",
+        "desktop/src/renderer/components/team/members/MemberDraftRow.tsx": "270aa03fe8d35654bf2f88a38e92eb07d53001c121017c0406cb4493eb7b937c",
+        "desktop/test/renderer/components/team/TeamModelSelectorDisabledState.test.ts": "e7deda599751eb491af680a8ba3b8e9872caf5666d7a5a2a20752e7002bfbaec",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "6e20cc19b6bdb08f9a6a43ffafcfa514cf2f4c0beadcc681ebe90090f8f39918"
+      },
+      "sourceDigest": "7dea2895bbea1f5dc53da970aa8eb9755abf6d2d0826eb3e7237f4b06f003580",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "precedingActualCI": {
+        "nativeRun": 47619421754,
+        "nativeJob": 145986896134,
+        "result": "FAILURE package-manager startup before Desktop runtime/CDP/keychain. Payment/source+installed SDK/native-client/browser TLS/app lint+compile/both embedded cases/clean Desktop install/full TS7/build passed. Browser purchase POST200/Active, native paid grant and original identity captured; inference/exhaustion/final financial assertions did not run.",
+        "artifactSHA256": "ab6a78da602121772aa4f1981edce26b43de9303825ef193df57f9e23e4a377f",
+        "normalRun": 47619421744,
+        "normalResult": "All eight normal CI jobs plus fork/security/protocol/identity passed on328b; not proof for next head."
+      },
+      "startup": {
+        "review": "payments_n0 authored; root and desktop_n0 independently accepted both inherited CI/PNPM_HOME hops and present/absent/private-profile regressions.",
+        "pristinePnpm": "11.22.0 offline local dependency: both inherited PASS unchanged; neither FAIL ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY; CI alone PASS unchanged; PNPM_HOME alone PASS with implicit reinstall.",
+        "limit": "Matching reproduction and pinned source explanation, not recovered raw CI child output. Actual corrected startup pending. No defaults, verification bypass, profile sharing or fake keychain."
+      },
+      "witnesses": {
+        "A12": {
+          "test": "TestNativeAuthorityRejectsForeignScopes",
+          "execution": "PASS six real PostgreSQL subcases in1.233s; exact source recovered and actual observed transcript reconstructed with identical original hash. Raw shell exit not retained.",
+          "testedSourceSHA256": "671a9727741e4946de370148c5e6b966f1d13910076e2d39b458774140f7d688",
+          "observedLogSHA256": "ec8ee3f597fc744dac0518b8c748b7d2bfa843d0a9ffb52a5199f6adcba7c1ac",
+          "independentReview": "root, desktop_n0, payments_n0"
+        },
+        "A18": {
+          "test": "TestNativeInstalledClientGoBoundary",
+          "execution": "PENDING actual native CI; genuine strict TS7 entry PASS. Installed public package/actual registered HTTP+PostgreSQL covers exact large decimal identity, absence, typed401, preabort and committed lost refresh/no retry. Browser auth and normal startup belong to complete journey.",
+          "independentReview": "desktop_n0 and gettok_n0 accepted root-authored TS/Go against actual public package exports, registered route contracts and SQL assertions."
+        },
+        "Q14_P14_D15": {
+          "file": "backend/internal/app/native_client_resources_integration_test.go",
+          "execution": "PENDING normal integration CI. Fixed server deadline, same key/secret/revocation authority successor, prior usage10/wallet100, no early activation, stale selection/authority refusal. Late original publication is harmless idempotent success.",
+          "independentReview": "root, desktop_n0, payments_n0"
+        },
+        "completionRecovery": {
+          "test": "TestNativeUsageRecoveryStartsFromRetainedCompletion",
+          "execution": "PENDING normal integration CI. Registered worker manager restart with real retained completion, forced apply failure, one financial effect, raw Usage and both rollup repair; not OS process restart.",
+          "independentReview": "root and gettok_n0 accepted desktop_n0 source"
+        },
+        "revocationRecovery": {
+          "test": "TestNativeClientRetirementResumesAfterLifecycleRestart",
+          "execution": "PENDING normal integration CI. Committed withdrawal survives physical key cleanup failure; fresh registered composition completes exact tombstone, preserving history/unrelated keys; not OS process restart.",
+          "independentReview": "root and gettok_n0 accepted desktop_n0 source"
+        },
+        "legacyUpgrade": {
+          "test": "TestGetTokNativePopulatedLegacyUpgrade",
+          "execution": "PENDING Docker-backed normal integration CI. Real pre-324 history and unchanged324/325 preserve all committed legacy rows/old ledgers/full new ledger timestamps/defaults/ten empty native custody tables; ordinary rolling mutation rolled back.",
+          "independentReview": "Reconstructed source root+desktop accepted at afae4ce7b4e195b74c47a88c08f76bf04a12b7bc9c7c53cf537b43c087a2bad0; payments and gettok independently accepted the complete migration-ledger replay assertion."
+        }
+      },
+      "desktopReview": {
+        "commentIds": [
+          4815602231,
+          4815602233,
+          4815602234,
+          4815602236,
+          4815602239,
+          4815602242,
+          4815602243,
+          4815602247,
+          4815602250,
+          4815602253,
+          4815602260,
+          4815602262
+        ],
+        "extraFindings": "Root found deferred removal after markSaved; payments found canceled unknown worker overwriting successor authorization. Both baselines failed and existing owners corrected.",
+        "focused": "Auth/store/composition38PASS, lead/Usage/JSON73PASS, UI and draft ownership168PASS, Node evidence13PASS; all zero skips. After the public-entrypoint correction all32 affected UI cases passed again, with136 unchanged cases retaining the preceding result. Final strict TS7 UI, combined14owner/test roots and complete evidence graph passed. Final fast ESLint28paths: zero errors,14warnings; runtime-artifact and provisioning guards passed. Existing source-size caps unchanged and passed.",
+        "limitation": "Retained dependency graph, not clean-install/full repository proof. No branch protection or production financial rule weakened."
+      },
+      "execution": "PENDING final exact-pair complete joined run and mandatory final-head repository gates; earlier/queued/running/skipped results are not PASS.",
+      "record": "qualification_r10_review.md",
+      "canonicalGetTokChecks": {
+        "command": "make GOTOOLCHAIN=local fmt fmt-check check-docs",
+        "exit": 0,
+        "seconds": 172.127,
+        "result": "PASS unchanged7Go formatting, full frontend/plugin formatting and documentation checks; no application test or build claim. Pinned pnpm verified/installed unchanged package graphs before formatting.",
+        "logSHA256": "6a321b035ad1e08ba6ed10e6ae4f9ce3a12603be4e04e4af1671b2f5d3deea59"
+      },
+      "canonicalDesktopChecks": {
+        "fastLint": {
+          "paths": 28,
+          "errors": 0,
+          "warnings": 14,
+          "exit": 0,
+          "seconds": 20.468,
+          "logSHA256": "fd5b0ebdf95012077cdc0200ab4ae8241ef14a520633eecb3f1fb2d166d4b5a7"
+        },
+        "runtimeArtifactGuard": "PASS exit0",
+        "provisioningArchitectureGuard": "PASS exit0",
+        "mainAuthUsageStrictTypes": {
+          "exit": 0,
+          "seconds": 8.039,
+          "logSHA256": "d684aadf7cc18ecc0092139d60cc8dde7043f28dab178aa0b69edc8c63e236be"
+        },
+        "finalUIStrictTypes": "PASS exit0 without diagnostics after public-entrypoint correction",
+        "completeEvidenceStrictTypes": "PASS exit0 without diagnostics",
+        "scope": "Focused retained-dependency preflight; unchanged final-head full qualification and real joined execution remain required."
+      }
     }
   }
 }

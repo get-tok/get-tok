@@ -392,9 +392,10 @@ func nativeJoinedReady(t *testing.T, origin string) {
 // nativeJoinedDesktopEnv passes only explicit runtime and genuine keychain inputs.
 // The Desktop launcher creates its own isolated home and application profile.
 // Neither browser session material nor native tokens cross this fixture boundary.
+// CI and PNPM_HOME preserve the verified package install across both child hops.
 func nativeJoinedDesktopEnv(fixture string) []string {
 	values := []string{"GETTOK_NATIVE_E2E_FIXTURE=" + fixture}
-	for _, key := range []string{"DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "XDG_RUNTIME_DIR", "GETTOK_NATIVE_E2E_PNPM", "GETTOK_NATIVE_E2E_PLAYWRIGHT", "ELECTRON_OVERRIDE_DIST_PATH", "GETTOK_NATIVE_E2E_BROWSER", "GETTOK_NATIVE_E2E_TMP"} {
+	for _, key := range []string{"CI", "PNPM_HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "XDG_RUNTIME_DIR", "GETTOK_NATIVE_E2E_PNPM", "GETTOK_NATIVE_E2E_PLAYWRIGHT", "ELECTRON_OVERRIDE_DIST_PATH", "GETTOK_NATIVE_E2E_BROWSER", "GETTOK_NATIVE_E2E_TMP"} {
 		if value := os.Getenv(key); value != "" {
 			values = append(values, key+"="+value)
 		}

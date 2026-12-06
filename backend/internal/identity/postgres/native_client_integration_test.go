@@ -218,6 +218,100 @@ func TestNativeCodeRefreshAndRevocation(t *testing.T) {
 	require.NoError(t, f.store.Revoke(ctx, *revoked, "", 0), "lost ACK remains safely repeatable")
 }
 
+// TestNativeAuthorityRejectsForeignScopes exercises client, resource and
+// installation isolation with real stored approvals and credentials. Rejected
+// requests preserve the original proof and recipient, while each independently
+// authenticated peer retains only its own application authority.
+func TestNativeAuthorityRejectsForeignScopes(t *testing.T) {
+	f := newNativeFixture(t)
+	ctx := t.Context()
+	request, proof := nativeApprovedCode(t, f, strings.Repeat("i", 32))
+	for _, scope := range []string{"client", "resource"} {
+		t.Run("code-"+scope, func(t *testing.T) {
+			foreign := request
+			if scope == "client" {
+				foreign.ClientID = "different-native-application"
+			} else {
+				foreign.Resource = "https://other-native.example.invalid"
+			}
+			_, err := f.store.Exchange(ctx, foreign, proof, identity.NativeDigest("foreign-access"), identity.NativeDigest("foreign-refresh"), time.Now().Add(time.Minute))
+			require.ErrorIs(t, err, identity.ErrNativeUnauthorized)
+			var unused bool
+			require.NoError(t, f.db.QueryRowContext(ctx, `SELECT exchanged_at IS NULL FROM gettok_native_authorizations WHERE code_hash=$1`, identity.NativeDigest(request.Code)).Scan(&unused))
+			require.True(t, unused, "a foreign scope cannot consume the rightful owner's code")
+		})
+	}
+	owner, err := f.store.Exchange(ctx, request, proof, identity.NativeDigest("owner-access"), identity.NativeDigest("owner-refresh"), time.Now().Add(time.Minute))
+	require.NoError(t, err)
+	refresh := identity.NativeTokenRequest{GrantType: "refresh_token", ClientID: request.ClientID, Resource: request.Resource, RefreshToken: "owner-refresh"}
+	for _, scope := range []string{"client", "resource"} {
+		t.Run("refresh-"+scope, func(t *testing.T) {
+			foreign := refresh
+			if scope == "client" {
+				foreign.ClientID = "different-native-application"
+			} else {
+				foreign.Resource = "https://other-native.example.invalid"
+			}
+			_, exchangeErr := f.store.Exchange(ctx, foreign, "", identity.NativeDigest("foreign-access"), identity.NativeDigest("foreign-refresh"), time.Now().Add(time.Minute))
+			require.ErrorIs(t, exchangeErr, identity.ErrNativeUnauthorized)
+			current, authErr := f.store.Authenticate(ctx, identity.NativeDigest("owner-access"))
+			require.NoError(t, authErr)
+			require.Equal(t, owner.Revision, current.Revision)
+		})
+	}
+	owner, err = f.store.Exchange(ctx, refresh, "", identity.NativeDigest("current-access"), identity.NativeDigest("current-refresh"), time.Now().Add(time.Minute))
+	require.NoError(t, err, "rejected foreign requests leave the original refresh usable once")
+	input := identity.NativeRecipientRequest{OperationID: strings.Repeat("o", 32), SubscriptionID: strconv.FormatInt(f.subscriptionID, 10), GroupID: strconv.FormatInt(f.groupID, 10), ModelID: "synthetic-model", RuntimeID: "opencode"}
+	binding := strings.Repeat("b", 32)
+	item, err := f.store.PrepareRecipient(ctx, *owner, binding, input, "owned-payload", identity.NativeRandomCredential(identity.NativeKeyPrefix))
+	require.NoError(t, err)
+	var keyID int64
+	require.NoError(t, f.db.QueryRowContext(ctx, `INSERT INTO api_keys(user_id,key,name,group_id,billing_mode,preferred_subscription_id,managed_by) VALUES($1,$2,'Native scope fixture',$3,'subscription',$4,$5) RETURNING id`, f.userID, item.Credential, f.groupID, f.subscriptionID, "gtkn:"+strings.Repeat("i", 27)).Scan(&keyID))
+	key := strconv.FormatInt(keyID, 10)
+	require.NoError(t, f.store.CompleteRecipient(ctx, *owner, item, key))
+	for _, peer := range []struct {
+		name, installation string // independent native authority scope
+		userID, security   int64  // authenticated payer and credential continuity
+	}{
+		{"same-payer-other-installation", strings.Repeat("j", 32), f.userID, f.security},
+		{"other-payer-same-installation", strings.Repeat("i", 32), f.otherID, identity.ResolvedTokenVersion(&identity.User{Email: "native-two@example.invalid", PasswordHash: "other-hash"})},
+	} {
+		t.Run(peer.name, func(t *testing.T) {
+			peerFixture := f
+			peerFixture.userID, peerFixture.security = peer.userID, peer.security
+			peerRequest, peerProof := nativeApprovedCode(t, peerFixture, peer.installation)
+			peerAccess := identity.NativeRandomCredential("")
+			_, peerErr := f.store.Exchange(ctx, peerRequest, peerProof, identity.NativeDigest(peerAccess), identity.NativeDigest(identity.NativeRandomCredential("")), time.Now().Add(time.Minute))
+			require.NoError(t, peerErr)
+			authenticated, peerErr := f.store.Authenticate(ctx, identity.NativeDigest(peerAccess))
+			require.NoError(t, peerErr)
+			require.NotEqual(t, owner.GrantID, authenticated.GrantID)
+			for _, historicalKey := range []string{"", key} {
+				_, peerErr = f.store.Recipient(ctx, *authenticated, binding, historicalKey)
+				require.ErrorIs(t, peerErr, identity.ErrNativeUnauthorized)
+			}
+			require.ErrorIs(t, f.store.CompleteRecipient(ctx, *authenticated, item, key), identity.ErrNativeConflict)
+			require.ErrorIs(t, f.store.Revoke(ctx, *authenticated, binding, item.Revision), identity.ErrNativeStale)
+			current, peerErr := f.store.Recipient(ctx, *owner, binding, key)
+			require.NoError(t, peerErr)
+			require.Equal(t, "active", current.State)
+			require.Equal(t, item.Credential, current.Credential)
+			require.NoError(t, f.store.CheckKey(ctx, keyID, item.Credential))
+		})
+	}
+	foreignResource, err := NewNativeClientStore(f.db, "https://other-native.example.invalid", strings.Repeat("a", 32))
+	require.NoError(t, err)
+	_, err = foreignResource.Authenticate(ctx, identity.NativeDigest("current-access"))
+	require.ErrorIs(t, err, identity.ErrNativeUnauthorized)
+	_, err = foreignResource.AuthenticateRevocation(ctx, identity.NativeDigest("current-access"))
+	require.ErrorIs(t, err, identity.ErrNativeUnauthorized)
+	_, err = foreignResource.Recipient(ctx, *owner, binding, key)
+	require.ErrorIs(t, err, identity.ErrNativeUnauthorized)
+	require.ErrorIs(t, foreignResource.CheckKey(ctx, keyID, item.Credential), identity.ErrNativeUnauthorized)
+	require.NoError(t, f.store.Revoke(ctx, *owner, binding, item.Revision))
+	require.ErrorIs(t, f.store.CheckKey(ctx, keyID, item.Credential), identity.ErrNativeUnauthorized)
+}
+
 // TestNativeRecipientRecoveryAndRestore checks immutable source ownership across
 // interrupted creation, lost revocation acknowledgements and a restored backup.
 func TestNativeRecipientRecoveryAndRestore(t *testing.T) {

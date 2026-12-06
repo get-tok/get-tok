@@ -134,8 +134,9 @@ Linux libraries. Install the declared pnpm version for each package, or use a
 version-aware pnpm shim that honors each `packageManager` field. A working local
 Secret Service and Unix-domain sockets are required. The run must fail when
 secure storage is unavailable; `basic_text` is not an alternative test backend.
-The fixed fixture upstream port `18423` and default PostgreSQL port `55481` must
-be unused. This procedure does not select an existing developer database.
+Keep the inherited CI and PNPM_HOME values consistent between dependency
+installation and this child launch; both fixture hops preserve them. The fixed
+fixture upstream port `18423` and default PostgreSQL port `55481` must be unused. This procedure does not select an existing developer database.
 
 Set `GETTOK_REVISION` to the exact published candidate SHA before these commands.
 All following blocks belong to the same shell. The fresh source and run paths
@@ -157,7 +158,9 @@ git -C desktop-fixture checkout --detach "$GETTOK_DESKTOP_REVISION"
 export GETTOK_POSTGRES_BIN=/usr/lib/postgresql/18/bin
 export PATH="$GETTOK_POSTGRES_BIN:$PATH"
 export RUNNER_TEMP="$native_work/run"
-install -d -m 700 "$RUNNER_TEMP"
+export PNPM_HOME="$native_work/pnpm"
+install -d -m 700 "$RUNNER_TEMP" "$PNPM_HOME"
+export PATH="$PNPM_HOME:$PATH"
 git rev-parse HEAD > "$RUNNER_TEMP/native-gettok-source.txt"
 git -C desktop-fixture rev-parse HEAD > "$RUNNER_TEMP/native-desktop-source.txt"
 make generate
@@ -245,12 +248,13 @@ printf '%s' 'synthetic-native-keyring-password' | gnome-keyring-daemon --foregro
 native_keyring_pid=$!
 trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 20 org.freedesktop.secrets
-tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
 NATIVE_RUN
 ) 2>&1 | tee "$RUNNER_TEMP/native-joined-qualification.log"
 ```
 
-Success requires the parent test's `nativeSubscriptionJourney: passed` result,
+Success requires the installed-client `nativeInstalledClientGoBoundary` result,
+both embedded payment-route cases, and the parent `nativeSubscriptionJourney: passed` result,
 the original purchase/cycle/grant financial assertions, the actual lead and
 member launches, mixed-provider and detach evidence, retained bucket replacement,
 source filters, genuine secure-storage restart, matching request cancellation,

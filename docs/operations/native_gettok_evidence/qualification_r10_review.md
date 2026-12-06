@@ -331,3 +331,88 @@ establish the cause of the observed process exit. The real launch command,
 OS-keychain requirement, archive equality check, financial witness and full
 exhaustion assertions remain mandatory. The published combination still needs
 the complete joined result and final repository gates.
+
+
+## Final-plan witness follow-up after 328b
+
+Observed pair: GetTok 328b1e65fbfbe7a696e759810a2b16621f191b8c and
+Desktop a09180a52f0528c903958dda26a59c0884558879. Native qualification
+[47619421754](https://github.com/get-tok/get-tok/actions/runs/47619421754),
+job145986896134, failed at Desktop startup. Earlier payment SQL, source/installed
+SDK, native-client generation/archive comparison, Chromium TLS, exact-tag
+application lint/compile, both embedded-handler cases and clean Desktop
+install/workspace TS7/build passed. Browser checkout POST200, Active, native
+paid-grant SQL and original identity capture passed. Desktop authorization,
+inference, exhaustion and final joined financial assertions did not run.
+Artifact SHA256:
+`ab6a78da602121772aa4f1981edce26b43de9303825ef193df57f9e23e4a377f`.
+
+All eight normal CI jobs passed in
+[47619421744](https://github.com/get-tok/get-tok/actions/runs/47619421744),
+as did fork inventory, Security, Protocol Lab and Shared Identity on 328b.
+These do not qualify the next revision. Desktop Full qualification and selected
+packaged CI remained queued at the latest read, without a demonstrated
+scheduler/approval cause; neither is a pass or waived gate.
+
+### Startup finding
+
+The safe receipt shows package-manager exit1 before every runtime/CDP/keychain
+marker. Independent pristine offline pnpm11.22.0 experiments found: inherited
+CI/PNPM_HOME passes unchanged; dropping both fails with
+ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY; CI alone passes unchanged;
+PNPM_HOME alone passes with implicit reinstall. Pinned pnpm source explains
+the install-context mismatch. Raw CI child output was deliberately not retained;
+this is a matching reproduction. Both parent Go and Desktop fixture preserve
+the inherited values without defaults, verification bypass, profile sharing
+or a keychain substitute. The Node regression also excludes parent HOME/XDG
+and an unrelated private sentinel. Actual corrected startup is pending.
+
+### Required additional witnesses
+
+| Plan boundary | Real owner and assertion | Execution at publication |
+| --- | --- | --- |
+| A12 scope | PostgreSQL native store rejects wrong client/resource, account, installation and origin; rightful scope remains usable. | Six subcases PASS in 1.233s. Source and recovered observed-log hashes match the original; no unretained raw shell exit is invented. |
+| A18 installed TS/Go | Actual public native package calls registered Go routes backed by PostgreSQL. Exact large decimal ID, absence, typed refusal, abort, and committed-lost-refresh SQL invariants remain required. | Independent source review and strict TS7 entry PASS; actual Go/HTTP case pending native CI. |
+| Q14/P14/D15 successor | Real native resources/keys/subscriptions/admissions deny early future spend, hand the existing key to the started successor at the fixed server deadline without secret/revocation-authority replacement, retain old usage/wallet and reject stale authority/selection. Late original publication is harmless idempotent success. | Independent source review; PostgreSQL test pending normal integration CI. |
+| Accepted completion recovery | Registered usage worker retains a measured completion through forced apply failure and manager stop; fresh stores/composition settle once and repair raw Usage and both rollups. | Independent source review; normal integration CI pending. |
+| Revocation recovery | Actual native worker and key owner retain committed withdrawal through forced deletion failure; fresh composition completes the exact tombstone while preserving history and unrelated keys. | Independent source review; normal integration CI pending. |
+| Populated legacy upgrade | Real pre-324 history and production324/325 preserve complete committed wallet/key/Creative Studio/provider/plan/order/subscription/Usage/billing/dedup rows, old ledgers and the entire new ledger on replay. All ten native custody tables stay empty; ordinary window mutation is allowed and rolled back. | Reconstructed source independently re-reviewed at its new hash; Docker-backed normal integration CI pending. |
+
+The lifecycle tests restart registered managers and reconstruct stores/providers;
+they do not claim OS process restart. The complete joined run separately owns
+Desktop process restart. Local Go compilation never reached the new assertions:
+exact tags lacked real embedded frontend assets, canonical frontend builds
+hit resource limits, and a later integration compile was killed in an AWS
+dependency. No fake assets, altered tags or reduced CI gate was introduced.
+
+The selected native expression is
+`^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$`.
+Both previous selected cases remain mandatory. The three new app test files
+are explicit fork entries. Witness additions change no package archive, owning
+SDK, migration or production financial rule. Twelve confirmed Desktop comments
+and the independently found cleanup-dispatch race are tracked in the existing
+Desktop R3/R9 record. Final source hashes belong to R10.finalPlanWitnesses
+in the existing manifest; final-head CI and joined execution will be linked
+in the implementation PR after they complete. Pending is not passed.
+
+The independent payment reviewer also found and verified a Desktop live-worker
+race after a canceled exchange stored unknown. A new browser attempt is now
+refused until that exact worker settles, preventing its later recovery read
+from overwriting the successor. Its controlled baseline failed first; the final
+authentication/store/composition run passed 38 cases without skips. Lead/Usage
+and real JSON-ledger cases passed 73. The four UI and draft-ownership files
+passed 168 cases. After the public feature boundary correction, all 32 affected
+MemberDraftRow cases passed again; the other 136 retain their preceding result.
+The final UI strict TS7 projection passed again, as did the combined 14-root
+main/authentication/Usage projection and the complete changed evidence graph.
+All 13 Node evidence cases passed without skips. Canonical formatting and the
+unchanged source-size guard passed; final fast ESLint checked all 28 changed
+TS/JS paths with zero errors and 14 warnings. Runtime-artifact and provisioning
+architecture guards passed on the combined final source.
+
+Desktop revision `c53245f26eca293099b17e4a7270c327b8cca5ca` contains these
+reviewed corrections and is the immutable workflow input. GetTok's canonical
+`make GOTOOLCHAIN=local fmt fmt-check check-docs` passed before publication.
+These focused local results do not replace the final published full repository
+or joined gates. The publication manifest retains the pending execution status
+until actual CI and the complete journey finish.

@@ -203,3 +203,36 @@ Both R7 findings remain closed at this source boundary; this cleanup delta has
 not yet received its own published CI result. The reviewer's own Identity
 implementation remains self-validation and is not counted as independent
 approval.
+
+
+## A12, successor and registered lifecycle witnesses
+
+Continuation base: GetTok 328b1e65fbfbe7a696e759810a2b16621f191b8c.
+The focused PostgreSQL TestNativeAuthorityRejectsForeignScopes executed six
+subcases successfully in 1.233s. Wrong native client/resource code and refresh
+redemption preserve the rightful operation; another application installation
+or payer cannot reuse binding/history/publication/revocation authority, and
+a store for another origin refuses the grant. Source SHA256
+`671a9727741e4946de370148c5e6b966f1d13910076e2d39b458774140f7d688`
+and observed transcript SHA256
+`ec8ee3f597fc744dac0518b8c748b7d2bfa843d0a9ffb52a5199f6adcba7c1ac`
+were recovered exactly after local workspace loss. The transcript comes from
+actual prior tool output; an unretained shell exit is not claimed.
+
+Additional source-reviewed scenarios use the actual existing application
+owners: paid-successor handoff retains old-period usage, wallet and stable key
+while rejecting early/stale admission; retained measured completion resumes
+through the registered recovery worker after manager reconstruction; native
+withdrawal survives physical key-deletion failure and resumes exact tombstone
+cleanup. Late original recipient publication is allowed idempotently and cannot
+move funding backward. Manager reconstruction is distinct from full process
+restart. These new application scenarios await the existing normal integration
+CI; resource-killed local compilation reached no test assertions.
+
+The installed-client Go scenario separately joins the production HTTP routes
+and actual PostgreSQL store to Desktop's installed public TypeScript package.
+Only its browser/rate-limit adapters are deliberately outside that narrow
+boundary. The complete joined application journey remains the authority for
+normal startup, actual native browser authorization and Desktop/OpenCode work.
+Final formatted hashes and independent reviews are in R10.finalPlanWitnesses;
+the qualification record states each execution boundary explicitly.
