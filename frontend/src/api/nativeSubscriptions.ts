@@ -13,6 +13,7 @@ import { apiClient } from './client'
 // NativeOffer is the immutable public offer snapshot selected for a purchase.
 export interface NativeOffer {
   id: string // Native catalog offer identity.
+  profile?: 'monthly' | 'one_time' // Collection semantics; omitted by legacy catalogs.
   name: string // Purchased plan display name.
   currency: string // Quoted payment currency.
   amountMinor: string // Exact payment minor units.
@@ -23,7 +24,10 @@ export interface NativeOffer {
 
 // NativePurchaseView preserves committed purchase progress without claiming funding.
 export interface NativePurchaseView {
-  purchaseId: string // Native recurring purchase identity.
+  purchaseId: string // Native purchase identity.
+  profile?: 'monthly' | 'one_time'
+  checkoutTransfer?: { address: string; asset: string; amount: string } | null
+  paidUntil?: string | null
   orderId: string // Existing native order identity.
   offerId: string // Original offer identity.
   requestKey?: string // Original payer-scoped browser intent for explicit recovery.

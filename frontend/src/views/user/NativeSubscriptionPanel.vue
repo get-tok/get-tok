@@ -12,6 +12,15 @@
         ><strong>{{ purchase.planName }}</strong
         ><span class="badge badge-gray">{{ stateLabel }}</span></div
       >
+      <p v-if="purchase.profile === 'one_time'" class="text-sm">{{ t('manualRenewal') }}</p>
+      <p v-if="purchase.paidUntil && purchase.profile === 'one_time'" class="text-sm">
+        {{ t('paidUntil', { date: formatDateTime(purchase.paidUntil) }) }}
+      </p>
+      <div v-if="syntheticTransfer" class="space-y-2 rounded-control border p-3 text-sm">
+        <p class="font-semibold">{{ t('syntheticWarning') }}</p>
+        <p>{{ syntheticTransfer.amount }} {{ syntheticTransfer.asset }}</p>
+        <p class="break-all">{{ syntheticTransfer.address }}</p>
+      </div>
       <p v-if="purchase.cancellationEffectiveAt" class="text-sm">{{
         t('ends', { date: formatDateTime(purchase.cancellationEffectiveAt) })
       }}</p>
@@ -37,7 +46,7 @@
           >{{ t('recover') }}</button
         >
         <button
-          v-if="['active', 'past_due', 'cancel_scheduled'].includes(purchase.state)"
+          v-if="purchase.profile !== 'one_time' && ['active', 'past_due', 'cancel_scheduled'].includes(purchase.state)"
           class="btn btn-secondary"
           type="button"
           :disabled="submitting"
@@ -45,7 +54,7 @@
           >{{ t('payment') }}</button
         >
         <button
-          v-if="['active', 'past_due'].includes(purchase.state)"
+          v-if="purchase.profile !== 'one_time' && ['active', 'past_due'].includes(purchase.state)"
           class="btn btn-secondary"
           type="button"
           :disabled="submitting"
@@ -61,6 +70,7 @@
         class="rounded-control border border-gray-200 p-4 dark:border-dark-700"
       >
         <h3 class="font-medium">{{ offer.name }}</h3>
+        <p v-if="offer.profile === 'one_time'" class="mt-1 text-sm">{{ t('manualRenewal') }}</p>
         <p class="mt-2 text-sm">{{ price(offer) }}</p>
         <p class="mt-1 text-sm">{{ t('allowance', { value: offer.allowanceUsd }) }}</p>
         <p v-if="offer.dailyLimitUsd" class="text-sm">{{
@@ -74,7 +84,7 @@
           type="button"
           :disabled="submitting"
           @click="purchaseOffer(offer)"
-          >{{ t('purchase') }}</button
+          >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
         >
       </article>
     </div>
@@ -131,6 +141,11 @@ const { t } = useI18n({
       daily: 'Daily limit: {value} USD',
       weekly: 'Weekly limit: {value} USD',
       purchase: 'Subscribe',
+      cryptoPurchase: 'Crypto (synthetic)',
+      manualRenewal: 'Manual renewal — one paid period',
+      paidUntil: 'Paid until {date}',
+      syntheticWarning: 'Synthetic test only — do not send funds.',
+      expired: 'Expired',
       continue: 'Continue to secure payment',
       authority:
         'GetTok manages your subscription, paid periods and shared allowance. Returning from checkout does not confirm payment.',
@@ -158,6 +173,11 @@ const { t } = useI18n({
       daily: '每日限制：{value} USD',
       weekly: '每周限制：{value} USD',
       purchase: '订阅',
+      cryptoPurchase: '加密货币（模拟）',
+      manualRenewal: '手动续订 — 单个付费周期',
+      paidUntil: '已付费至 {date}',
+      syntheticWarning: '仅供模拟测试，请勿转账。',
+      expired: '已过期',
       continue: '继续安全付款',
       authority: 'GetTok 管理订阅、付费周期和共享额度。返回此页面不代表付款成功。',
       failed: '无法确认操作结果。请重试同一操作以恢复状态。',
@@ -185,7 +205,7 @@ const managementUrl = ref('')
 let controller: AbortController | undefined
 let disposed = false
 const canPurchase = computed(
-  () => !purchase.value || ['canceled', 'rejected'].includes(purchase.value.state),
+  () => !purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state),
 )
 const canRecoverPurchase = computed(() => {
   const retained = purchase.value
@@ -202,7 +222,22 @@ const stateLabel = computed(() => {
   const state = purchase.value?.state ?? 'unknown'
   return t(state === 'pending' ? 'pendingState' : state === 'unknown' ? 'unknownState' : state)
 })
+const syntheticTransfer = computed(() => {
+  const retained = purchase.value
+  const transfer = retained?.checkoutTransfer
+  if (
+    retained?.profile !== 'one_time' ||
+    !['pending', 'unknown'].includes(retained.state) ||
+    !transfer ||
+    !/^synthetic[A-Za-z0-9]{1,247}$/.test(transfer.address) ||
+    transfer.asset !== 'usdttrc20' ||
+    !/^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$/.test(transfer.amount) ||
+    !/[1-9]/.test(transfer.amount)
+  ) return null
+  return transfer
+})
 const checkoutUrl = computed(() => {
+  if (purchase.value?.profile === 'one_time') return ''
   const value = managementUrl.value || purchase.value?.checkoutUrl
   if (!value) return ''
   try {
@@ -325,7 +360,7 @@ async function recoverPurchase() {
 async function manage(action: 'cancel' | 'payment_update') {
   const current = controller
   const retained = purchase.value
-  if (!current || !retained || current.signal.aborted || submitting.value) return
+  if (!current || !retained || retained.profile === 'one_time' || current.signal.aborted || submitting.value) return
   submitting.value = true
   error.value = ''
   try {

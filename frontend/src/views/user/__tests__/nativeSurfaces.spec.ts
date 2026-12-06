@@ -207,4 +207,33 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Old payer plan')
     expect(wrapper?.find('a').exists()).toBe(false)
   })
+  it('displays exact synthetic transfer without a payable link or recurring controls', async () => {
+    const retained = {
+      purchaseId: 'manual-one',
+      orderId: '1',
+      offerId: 'manual',
+      planName: 'Manual fixture',
+      profile: 'one_time',
+      state: 'pending',
+      checkoutTransfer: {
+        address: 'syntheticDepositAddress',
+        asset: 'usdttrc20',
+        amount: '10.123456',
+      },
+      checkoutUrl: 'https://checkout.example.invalid/must-not-render',
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Synthetic test only — do not send funds.')
+    expect(wrapper?.text()).toContain('10.123456 usdttrc20')
+    expect(wrapper?.text()).toContain('syntheticDepositAddress')
+    expect(wrapper?.find('a').exists()).toBe(false)
+    controls.current.mockResolvedValue({ ...retained, state: 'active' })
+    await click('Refresh status')
+    expect(wrapper?.text()).toContain('Manual renewal')
+    expect(wrapper?.text()).not.toContain('syntheticDepositAddress')
+    expect(wrapper?.text()).not.toContain('Update payment method')
+    expect(wrapper?.text()).not.toContain('Cancel renewal at period end')
+  })
+
 })
