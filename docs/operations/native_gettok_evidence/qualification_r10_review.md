@@ -57,6 +57,38 @@ canonical package creation; this review did not rerun that compiler.
 
 The corrected workflow parsed and all twelve shell steps passed `bash -n`.
 `R10` in the manifest pins the corrected workflow and outer-harness content.
-The Desktop revision still awaits its final commit pin, and actual CI execution
-remains **PENDING**. These source and syntax rechecks do not claim a successful
-GNOME, GetTok or Desktop journey.
+At that initial closure, the Desktop revision still awaited its final commit pin.
+The following publication recheck retains that history while recording the
+concrete published input. Actual CI execution remains **PENDING**. These source
+and syntax rechecks do not claim a successful GNOME, GetTok or Desktop journey.
+
+## Publication input and failure recheck
+
+The workflow follow-up now pins published Desktop revision
+`cf068dc18f0cb61274694ed784f490db4e2ae0b0`. The GetTok source base for this follow-up
+is `6363f0eb8e437664144755179fe7937f63c2c20c`. The manifest's separate
+`R10.publicationRecheck` records the workflow and exact pinned Desktop files,
+including the private-failure regression, under combined source digest
+`8cfc7635948a23e285faeb9042862603e3a27e507867141487557632f4179cc5`.
+The original source hashes remain unchanged in the preceding review record.
+
+The final workflow parsed and all twelve shell steps again passed `bash -n`.
+Its archive equality check, explicit Playwright package, real GNOME keyring,
+separate migrated databases and normal application assembly remain present.
+No command from those workflow steps executed during this source check.
+
+The reviewer also executed the actual Desktop failure regression with Node
+26.12.1:
+
+```text
+node --test test/scripts/gettokNativeFailure.test.mts
+tests 1; pass 1; fail 0; skipped 0
+```
+
+The regression starts the real harness as a child process with a malformed
+private fixture containing a synthetic password and authorization callback
+code/state. It verifies exit status 1, a bounded failure message, and the absence
+of those private values and the callback query. The executed harness and test
+are byte-identical to the pinned Desktop revision. This closes the required
+R10-01 failure-output recheck without starting Electron, the keyring or payment
+collection. The full qualification journey still requires its actual CI result.

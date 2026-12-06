@@ -62,6 +62,47 @@
         "backend/internal/billing/postgres/native_admission.go": "da8c9484c9814f816c356a0748aafa9676564e8bec619a0cab0194f1e5219c3b",
         "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "e5834b83c4c2e56362a6397e246f7ed0d2a3328598222e601f5b5b8725f25f18"
       }
+    },
+    "R1_R7_PUBLICATION_RECHECK": {
+      "reviewedGetTokRevision": "6363f0eb8e437664144755179fe7937f63c2c20c",
+      "date": "2026-12-06",
+      "contentDigest": "61b7b8f96b582423b1fd23d76de827dd87db2afffcafddd3e5db0c7d710ca2b3",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "files": {
+        "backend/internal/app/gateway_group_fallback.go": "da826fa99f35e6d29a6a61c5197d7b57a1425815554c43fa25ead540f2850675",
+        "backend/internal/app/native_gateway.go": "13f1b0d5a0e8d1afcd1ea23869b2588f91f408b3caba7b3ae4795533b487f894",
+        "backend/internal/app/native_text_profile.go": "e43bc849f1a2f0b9e31582fb8526c17e69f387ef5cdc1f54b621febbf5d1edf9",
+        "backend/internal/app/native_usage_recovery.go": "4a33e468b103bef294e05da84aa1b2cf129297e138ebba4db6faf78287a3ea3a",
+        "backend/internal/billing/native_price.go": "6da0459ff2b6eb5ffbab84db9a1de230348b700882e2ed5872d9e3df41e4ec8d",
+        "backend/internal/billing/native_subscription.go": "23fa7e1b816fc22c05bde24a7a1172a4e6fa1abf326803295fe026496b2341ee",
+        "backend/internal/billing/postgres/native_admission.go": "4e76fa63c4cc15edc166d9bf89ccfa16dd96f47972e50d8d090f6c19e217b05c",
+        "backend/internal/billing/postgres/native_dispatch.go": "ae0ddf5ab1c8cbdb92e259d96666c9676345c0d006b72c1cde40c3154b608a2f",
+        "backend/internal/billing/postgres/native_recovery.go": "254776262e2613a3771200d187dd2528d2fe9bc4fe0a73c14df39b6e15665f51",
+        "backend/internal/billing/postgres/native_settlement.go": "1decf1ac6d46516abdc8abc995fc0e7b96740a704283ae46de6104ff9db87c2f",
+        "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "550f52020133183c767fade992c56dc7070c81d00a545e3af46e75ccf39e6f32",
+        "backend/internal/billing/postgres/settlement.go": "069c365e49d2ae02db0d9d9b454e54394da6f4192c5518748953bd986f05f6a7",
+        "backend/internal/billing/settlement.go": "a7559e80079c887462d819fab1ef9011133baae70aac0569d26d4faac6119e53",
+        "backend/internal/billing/subscription.go": "c57bbe41388db1ab1d50562d8265aa8311da205d97a633c9b8f11a970de1a4b6",
+        "backend/internal/billing/subscription_allocation.go": "085d6e18dd3809e83048f3ad6beb0843ccee95b4abe6914f1ad27d5e8869e23f",
+        "backend/internal/billing/subscription_service.go": "8ddfd1cd747d4a64cfc8b099efae398f1a5bb11ef8974c077b2b5b8beea94d1d",
+        "backend/internal/gateway/completion/settlement.go": "18dceeed910994aa939aa0c1d8e1581b54d3c7942a0b41984fc18272b6044bbf",
+        "backend/internal/gateway/httpapi/authorization.go": "f692f5ecee5675fb3136cc533958641b8b1b1a6ac311ba79c69501df13c2859a",
+        "backend/internal/gateway/provider/transport/http.go": "22088263ba1c743cf74f49028ed7a5c7a81731633ffc7a21907631eae9f9cc65",
+        "backend/internal/gateway/provider/transport/native_transport.go": "640d73684b2c4cfd74bd36f7b7eba72ab08783030299bb0fcd77e579acd399df",
+        "backend/internal/gateway/requeststate/native_dispatch.go": "381b7bedb0ca7dd0ea0eba0c7e4a9d4760c50373e18508d852bb2b30b749b0d9",
+        "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe"
+      },
+      "testLog": "gettok/validation/native-billing-sql.log",
+      "testLogSha256": "0c1016fed6bb4ba6985aa682f93987b2b5ad89d6e4309bdded4dd1514e4ceb9b",
+      "testResult": "PASS 9 tests; command-line-arguments 14.242s",
+      "testEvidence": "Author executed the actual SQL test file with production storage files and full migrations; independent reviewer inspected the retained log and assertions, without rerunning the command.",
+      "findings": "Both R7 P1 findings remain closed at the final source boundary: post-lock absolute deadlines and payer-wide retained monetary exposure.",
+      "qualificationLimits": [
+        "The central admission callback authored by this reviewer is not independent approval evidence.",
+        "Status/retention and real API-key owner integration are not qualified by this financial test log.",
+        "Full normal Wire/application build and actual GNOME/Desktop journey remain pending at this recheck.",
+        "The selected synthetic tariff must remain fixed until accepted work drains."
+      ]
     }
   },
   "historicalPaths": {
@@ -113,6 +154,30 @@
       "R10-02": "CLOSED by canonical owner sdk:pack, hard-failing cmp, retained source SHA"
     },
     "execution": "PENDING; Desktop commit placeholder must be replaced before publication",
-    "record": "qualification_r10_review.md"
+    "record": "qualification_r10_review.md",
+    "publicationRecheck": {
+      "date": "2026-12-06",
+      "getTokSourceRevision": "6363f0eb8e437664144755179fe7937f63c2c20c",
+      "desktopRevision": "cf068dc18f0cb61274694ed784f490db4e2ae0b0",
+      "workflowInput": "Working-tree follow-up pins the exact published Desktop revision; root owns its final commit.",
+      "sourceDigest": "8cfc7635948a23e285faeb9042862603e3a27e507867141487557632f4179cc5",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "3f32939078c13060d5421c5ccd473decd2b566539fd8b9d1ecbf602213a55ca3",
+        "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "8dcfa8305984cdfcf1d0c37cb921e88e9af88cafafea6386434ed0a5afb4cb5a",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b",
+        "desktop/test/scripts/gettokNativeFailure.test.mts": "85fc39ad3544c36b17ab6a179075dac28ea2e5856867d823a2661ad2d83adb4b"
+      },
+      "rechecks": {
+        "workflowShellSyntax": "PASS parsed workflow and bash -n for all 12 run steps; no workflow command executed.",
+        "privateFailureRegression": "PASS actual Node 26.12.1 child-process regression: 1 test, 0 failures, 0 skipped; malformed private fixture password and callback code/state were absent from output.",
+        "privateFailureLogSha256": "5604dcd9cd3df40f37ee8f249511e1dab46065ca4d1d0dfa9e5ae8444ca678f4",
+        "privateFailureSource": "The executed outer harness and regression file are byte-identical to the pinned Desktop revision.",
+        "R10-01": "CLOSED; bounded inner and outer failure handling, nonzero exit, cleanup retained.",
+        "R10-02": "CLOSED; owner sdk:pack plus hard archive equality and retained digest are present."
+      },
+      "execution": "PENDING actual full qualification workflow; the small failure regression does not run Electron, GNOME, payment collection or inference."
+    }
   }
 }

@@ -113,6 +113,39 @@ P1 findings are closed for these reviewed boundaries. This recheck does not
 claim a full repository build, browser execution, or production tariff
 qualification.
 
+## Publication source recheck
+
+`R1_R7_PUBLICATION_RECHECK` preserves a separate final source snapshot beside the
+original R1, R7 and closure hashes. Its production files match published GetTok
+revision `6363f0eb8e437664144755179fe7937f63c2c20c`; its combined content digest is
+`61b7b8f96b582423b1fd23d76de827dd87db2afffcafddd3e5db0c7d710ca2b3`.
+The manifest defines the digest construction and lists every reviewed file hash.
+
+The reviewer re-read the final admission, dispatch, settlement, recovery and
+request-boundary source, together with the merged regression assertions. The
+final admission still observes database wall-clock time after all authority
+locks and checks both paid-period and application-grant deadlines. Its payer
+lock still protects the outstanding request count and the numeric sum of retained
+cost ceilings, including expensive work accepted under an expired profile.
+Original-period settlement and recovery remain with the existing financial
+owner, preserve the complete actual/customer/operator partition, and leave a
+positive wallet untouched. Both R7 P1 findings remain closed at this boundary.
+
+The final author-run log is retained at
+`gettok/validation/native-billing-sql.log`, with SHA-256
+`0c1016fed6bb4ba6985aa682f93987b2b5ad89d6e4309bdded4dd1514e4ceb9b`.
+It reports **nine tests passing in 14.242 seconds**, including the two actual
+authority-lock expiry subcases and the changed-profile retained-exposure case.
+This recheck inspected that output and the production assertions; it did not
+repeat the SQL command or replace the earlier 15.656-second review history.
+
+The financial log does not qualify the pending status/retention or real API-key
+owner integration tests. Normal generated Wire, the complete application build
+and the actual GNOME/Desktop journey also remain pending at this source recheck.
+The selected synthetic tariff must stay fixed until accepted work drains. The
+reviewer's own central admission callback remains outside independent approval
+evidence, as in the original scope statement.
+
 ## Executed Identity validation (self-validation, not independent review)
 
 The production raw-SQL Identity files were tested against the complete real
