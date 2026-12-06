@@ -454,6 +454,10 @@
     "plugin-sdk/go/go.sum": "M",
     "tools/architecture/catalog.go": "M",
     "tools/architecture/policy.go": "M",
-    "tools/architecture/policy_test.go": "M"
+    "tools/architecture/policy_test.go": "M",
+    ".agents/skills/project-doc/SKILL.md": "M",
+    ".agents/skills/project-doc/references/bootstrap_workflow.md": "M",
+    "AGENTS.md": "M",
+    "docs/index.md": "M"
   }
 }
