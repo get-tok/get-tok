@@ -59,3 +59,144 @@ A rollback binary must understand native grant, authority and original-period
 semantics. This financial restore test supplies no evidence that an older binary
 is safe. Changes to the pinned files require a delta review; formatting changes
 can be recorded separately without claiming another execution of the scenarios.
+
+## R5/R10 follow-up: embedded callback routing, 2026-12-06
+
+This follow-up preserves the financial and restore evidence above. Its separate
+boundary is the production HTTP composition between the embedded frontend and
+the private native evidence handler. The payment owner diagnosed and corrected
+the routing; the root integration reviewer independently reviewed all three Go
+files and accepted the scoped correction. The native identity owner authored the
+browser precision change, which the payment owner independently reviewed. These
+are engineering reviews, not formal GitHub approvals.
+
+### Observed failure and concrete finding
+
+[Native qualification job 145966154970](https://github.com/get-tok/get-tok/actions/runs/47612833078/job/145966154970)
+ran GetTok `1bf482404ca4b48373235eeca9bde819f853765b` with Desktop
+`cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313`. The payment source/installed-consumer
+gates, native client, exact application build and canonical Desktop build passed.
+The dedicated Chromium 159.0.8154.6 probe observed an unsupported Ed25519 TLS
+signature and zero POSTs, then a successful RSA-2048 popup with exactly one POST
+and HTTP 200. This closes the observed synthetic certificate compatibility
+boundary. The joined application subsequently failed after 95.53 seconds in
+`native-fulfillment`; it did not reach Desktop authorization or inference.
+
+The production `shouldBypassEmbeddedFrontend` predicate omitted the exact
+`/internal/payments/evidence` path. Both `FrontendServer.Middleware()` and
+`ServeEmbeddedFrontend()` use that predicate before their missing-file SPA
+fallback. The fallback serves HTML and aborts Gin processing, so the registered
+private receipt handler cannot receive that callback in an embedded build. The
+earlier installed financial bridge does not compose this frontend middleware and
+therefore cannot establish the missing routing guarantee.
+
+The correction reserves that exact callback path. Other `/internal` paths retain
+their previous behavior. The real `NativePaymentsHandler.Evidence` remains
+responsible for the private bearer, contract version, bounded original bytes,
+detached digest/correlation and native receipt. No SDK input, financial scope,
+hold, deduplication or grant rule changes.
+
+### Narrow runtime isolation and its limits
+
+An owned local probe ran the unchanged built synthetic host, pinned public SDK
+and a fresh PostgreSQL 18 cluster through `backend/tools/native-postgres.sh`.
+It used the host's actual private purchase API and trusted only that fixture's
+certificate for its real HTTPS confirmation POST. A private capture callback
+checked the bearer and SHA-256 of the exact delivered bytes, then returned the
+matching contract header and message/digest ACK. It did not run the native SQL
+receiver or insert a grant.
+
+The final probe exited successfully: purchase HTTP 200; confirmation HTTP 200;
+SDK completion revision 2 with empty flags and the exact
+`2026-12-01T00:00:00.000Z` to `2027-01-01T00:00:00.000Z` paid interval; public
+purchase read reporting a completed transaction; and zero child error output.
+This narrows the failure to application integration without claiming native
+fulfillment, browser execution or production-provider qualification. No proposed
+change to synthetic provider state timing was needed.
+
+The retained scratch probe is `native-synthetic-host-probe.mjs`, SHA-256
+`ea72f1df33b106ddbbf3a8acc3664a359a6793e8814863fa3c40ecfcf33dece3`.
+Its final log `native-synthetic-host-probe-final.log` has SHA-256
+`125b2d566ead0e2dfdd901f5618ed45e2c72ca1feb3be9bfd4a9766a70723b0b`.
+The executed host source remains SHA-256
+`1c377b17027cb183eb16d0f39c81246cd2f570c94388dd797ed4e670ff54f1fc`;
+its generated `dist/test/synthetic-host.js` is
+`5c2f6c2f70eb836a347d2f3c24ce937fce96094da92fa50b3c654492fe927fc0`.
+The command was `GETTOK_POSTGRES_BIN=<PostgreSQL-18-bin>
+backend/tools/native-postgres.sh node /native-gettok-work/native-synthetic-host-probe.mjs`
+under Node 26.12.1. The launcher and probe stopped their own children and removed
+only their new disposable state. The hashes identify local diagnostic evidence;
+they are not a replacement for the required joined CI artifact.
+
+### Recheck contract and reviewed source
+
+The web-owner regression covers both embedded modes, unchanged raw POST bytes
+and digest headers, and the unchanged fallback for another internal path.
+`TestNativePaymentEvidenceEmbeddedRoutes` composes both modes with the actual
+private handler: missing or browser authority must return 401 without reaching
+the receipt port; the private service bearer must deliver exact bytes, digest and
+decoded correlation and return the exact JSON receipt. Its explicit test receipt
+port proves HTTP assembly only and performs no financial write. The workflow
+selector includes that regression and the original complete journey:
+`^TestNative(PaymentEvidenceEmbeddedRoutes|SubscriptionDesktopJourney)$`.
+
+The browser now awaits the exact original checkout POST navigation response and
+requires HTTP 200 before entering `native-fulfillment`. Popup/click and
+response/click waits are joined, and diagnostics retain only the phase and numeric
+confirmation status. Rendered `Active` remains mandatory. Previously, a returned
+button click alone did not prove successful provider-event intake.
+
+| Reviewed file | SHA-256 after canonical formatting |
+| --- | --- |
+| `backend/internal/web/embed_on.go` | `cc22856b6a4e9ed98b8b6c0a16d909ff2845531fd677bdcd35563218da627586` |
+| `backend/internal/web/embed_on_test.go` | `1c2821d4e3b2f4340a0288d2a414d55400fce2342c2db56e4fe72702999cec93` |
+| `backend/internal/app/native_subscription_scenario_integration_test.go` | `dfcafaabd76826580d2a081575817b937f8137a9a03fae2b01acbc79a0f4105a` |
+| `frontend/scripts/test-native-purchase.mjs` | `46ba5fd16252d1aaa16836749ef3efa7620ce59128da404406d756eeb9da8e2f` |
+
+Independent formatting review restored only the `nativeJoinedPublicSettings`
+type/comment block to its position after `Receive` in memory. That reconstructed
+the exact pre-format app-file SHA-256
+`ba1eb46c580b9024f7438a5ee4c401829d4a9af1929b08241255088037ffbe0a`.
+The formatter only placed that type before the methods; the other three hashes,
+function bodies, SQL and assertions are unchanged. This adds no execution claim.
+
+The Go source passes `gofmt` and whitespace checks. Local embedded compilation was
+not run: dependency inspection stopped at the missing real
+`backend/internal/web/dist` build input, and no replacement frontend was created.
+The browser change passed syntax, targeted lint, formatting and whitespace checks.
+**Routing source corrected and independently reviewed; actual embedded regression,
+native fulfillment and complete joined exhaustion remain PENDING the next CI run.**
+Real Paddle and DeepInfra remain **NOT RUN / NOT QUALIFIED**.
+
+### Actual 4274 application recheck
+
+The completed native job `145974534713` / run `47615483163` at GetTok
+`4274c31c0c3e8fed2b0d4b9b409594465577916e` passed the payment source and packed
+recovery stages, native-client qualification, Chromium TLS probe, normal app
+fixture build and pinned Desktop build. The joined command then ran both embedded
+receipt subcases and the real browser purchase.
+
+Both receipt subcases reached the actual private handler, passed missing/browser
+bearer rejection and exact original byte/digest/key checks, and returned HTTP 200.
+Their final assertion failed because it compared the decoded public ACK with the
+internal `NativeEvidenceReceipt`, whose `Disposition` and `UserID` deliberately
+have `json:"-"` tags. This was a test expectation error. The correction decodes
+the response into a string map and requires exactly `messageId` and `bodyDigest`;
+it also rejects unexpected public fields. No handler, authentication, financial
+effect or other test assertion changed. The independently reviewed app-test file
+after `gofmt` is SHA-256
+`70069b8ed2502fe27ac17d1851613bcc92b40019fffb97b7d36af80cdd7854b9`.
+**The corrected standalone embedded regression still requires its actual rerun.**
+
+The same command continued into `TestNativeSubscriptionDesktopJourney`. Its
+failure was at `desktop.wait`, after the source-mandated browser success marker,
+exact checkout POST 200 and rendered `Active`, the SQL lookup of the active
+purchase's paid-cycle grant, and the original paid-identity capture. This directly
+exercises signed SDK delivery through the normal embedded application to native
+fulfillment. The subsequent Desktop child exited unsuccessfully after runtime
+bootstrap, so the final native financial witness did not execute and complete
+exhaustion remains unqualified. This closes the previous native-fulfillment
+obstruction only;
+the overall joined command remains **FAILED**, with Desktop diagnosis and the
+complete journey recheck pending. No real Paddle or DeepInfra qualification is
+claimed.

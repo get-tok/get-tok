@@ -230,3 +230,104 @@ are in `R10.checkoutTLSFollowup`, combined digest
 `cec11ea24b688743bee02324ded076d778095f29145babbac6fa8e43537a2848`.
 The compatibility correction, timeout cause and complete exhaustion journey
 remain **PENDING ACTUAL CI**.
+
+## Independent review of joined evidence corrections
+
+Reviewer: `gettok_n0`, independent of the root-authored Desktop harness changes.
+This review uses Desktop base `cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313` and the
+six formatted working-tree files below. It does not count the reviewer's native
+authentication implementation as independent evidence. The combined source
+digest is `f5c18b6384edd6b6df60b9b85311b6baa9cba4096b498632d552fbe33a57ed19`:
+SHA-256 of UTF-8 records sorted by path, each containing the path, NUL, file
+SHA-256 and LF.
+
+| Desktop file | SHA-256 |
+| --- | --- |
+| `scripts/e2e/gateway-provider/mockUpstream.ts` | `f5532183a647c8619106eac93e28558c8ac9fbe94a4645dbe89c4578aed8ff66` |
+| `scripts/e2e/gettok-native-desktop.mts` | `2e6d86d5fbc49bf6cf63933077ff3dc0d157a2faccb3a88ac0644ed65a72ad4f` |
+| `scripts/e2e/gettok-native/support.mts` | `b836957d26a666d817f8508d60fa60964cf8f2e7d82ab866e87bd381446b8af5` |
+| `scripts/e2e/gettok-native/usageProof.mts` | `30864e202c0ab3bd6a374cf4aff4ed994de351cede17c06e6f333f75062e263e` |
+| `scripts/tsconfig/tsconfig.desktop-e2e.json` | `ef3aaa901b33cfa5661c343143394e57e135b2073c79362c7c4f26ae85e24890` |
+| `test/scripts/gettokNativeEvidence.test.mts` | `4083a46e7eebba28b16614c3b6216a37f09cfe77ff0a5ca05f8fe5b5664c8151` |
+
+These are the seven original inline findings on Desktop PR1362. Each was
+validated against the current source before accepting its correction.
+
+| Comment ID | Falsifier | Reviewed correction and recheck |
+| --- | --- | --- |
+| `4814983223` | Unrelated tool output containing the fixture heading satisfies the read proof. | The mock requires an actually issued read-call ID. The joined turn additionally matches its own scoped call/result events. A real HTTP regression rejects an unissued ID and accepts the matching read result. |
+| `4814983226` | A Desktop cleanup/log-write failure leaves the fixture upstream listener open. | Nested `finally` blocks always reach upstream cleanup after the Desktop stop attempt. No raw cleanup exception escapes the bounded outer reporter. |
+| `4814983229` | The wrapper exits while an Electron descendant still owns the profile, allowing an unsafe restart. | Reuse the existing process-group owner, await TERM/KILL completion and record group exit before clearing the app handle. A real child-process regression leaves a descendant alive after its wrapper exits and verifies complete group shutdown. |
+| `4814986028` | An ordinary-looking run record passes despite sending the detached turn with native funding. | Ordinary and detached turns must carry the exact ordinary fixture credential fingerprint on actual HTTP requests. Native turns must differ; retained run provenance is checked separately. |
+| `4814986030` | An earlier cancellation satisfies the new team-stop assertion. | Require the exact new request to remain held when stop is requested, then require a later cancellation event for that request ID. A real HTTP regression distinguishes two held requests and their separate cancellations. |
+| `4814986032` | An unresolved renderer read prevents the polling deadline from ever being checked. | Race each in-flight read against the remaining overall budget, clear its timer and handle late rejection. A never-settling read reaches the deadline in the regression. |
+| `4814986034` | Swapped GetTok/Other responses satisfy additive totals and tab-selection checks. | Require the known native bucket's exact cost in GetTok, the same contribution to All minus Other, and independent native/ordinary run membership and mutual exclusion. After each tab click, wait for rendered cost and run count to match its qualified source snapshot. |
+
+The independent review also confirmed a flaw in the first replacement oracle:
+summing raw ordinary ledger rows would include provisional native runtime rows
+that the existing analytics owner suppresses or normalizes. The corrected check
+sums all matching `byAgent` rows, allowing distinct agent IDs after relaunch,
+and compares their native contribution to the independently observed cost-5
+bucket. It does not duplicate the projection's attribution logic. Swapped source
+responses still fail the known bucket and run-identity checks.
+
+The root executed the new HTTP/deadline/process-group tests together with the
+existing private-failure subprocess test: **5 passed, 0 failed, 0 skipped**. The
+reviewer read that transcript and the tested source. Focused genuine TypeScript
+7 diagnostics for the changed harness passed without diagnostics; the new test
+is also included in the canonical Desktop E2E compiler configuration. These
+checks establish their named test boundaries. Actual Electron/OpenCode route,
+Usage-filter, cancellation and full joined financial assertions still require
+the next pinned workflow run; source review and the small regressions do not
+claim that journey passed.
+
+## Actual embedded fulfillment and corrected Desktop publication
+
+The completed qualification run [47615483163](https://github.com/get-tok/get-tok/actions/runs/47615483163)
+used GetTok `4274c31c0c3e8fed2b0d4b9b409594465577916e` and Desktop
+`cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313`. All preceding payment, native-client,
+application-tag lint/compile, clean Desktop install, workspace typecheck and
+build steps passed. The actual browser then received checkout POST200, rendered
+Active, and the parent SQL query found the paid grant and captured the original
+payment identity. The Desktop harness exited1 before a secure-storage receipt.
+The artifact SHA256 is
+`72e5de44a9b18a5b2a03a67241174a3b8f25683d0bccda5f338365153fe6fec0`.
+Electron readiness, native sign-in, inference and final exhaustion remained
+unqualified in this run. All eight ordinary CI jobs passed on the same GetTok
+revision.
+
+The separate embedded-route regression incorrectly compared a public ACK with
+internal receipt fields omitted by JSON. It now requires exactly the two public
+fields, `messageId` and `bodyDigest`. Missing credentials and browser credentials
+still fail; private authentication, original bytes, digest, key, one call, content
+type and unrelated-path assertions remain. The fork inventory records the two
+shared web files introduced by the already published routing correction.
+
+The next workflow pins published Desktop
+`a09180a52f0528c903958dda26a59c0884558879`. Its source corrects the reviewed
+authorization, recipient cleanup, model selection, ordinary-lead credential and
+Usage-history defects. Desktop's R3/R9 record contains the per-finding evidence.
+The authentication reviewer independently accepted the final UI and ordinary-lead
+files; the payment reviewer accepted the final bounded startup diagnostics.
+
+| Evidence correction | Focused verification |
+| --- | --- |
+| Require exact assistant output instead of a quoted error or thinking preview | New failing regression, then exact-output case passes |
+| Compare complete paid-period values and resample the native snapshot with both UI surfaces | Two failing regressions, then numeric-boundary and intervening-publication cases pass |
+| Preserve only finite public startup stages, failure classes, exit codes and boolean markers | Private sentinel inputs do not enter serialized diagnostics |
+
+The final two Node evidence files passed all nine cases without skips, including
+the existing HTTP tool/cancellation and surviving-process-group checks. Genuine
+TypeScript7 projections passed for the complete evidence import graph and ten
+ordinary-lead/main and Usage files. The final mounted UI run passed165 cases,
+all117 changed production-source paths passed Prettier, and fast ESLint reported
+zero errors across58 changed source/test paths. Existing runtime-artifact,
+source-size and provisioning guards passed. These scoped checks supplement the
+unchanged full repository CI; the earlier local full workspace attempt ended
+with resource exit137.
+
+Startup diagnostics add observability for the next actual run. They do not
+establish the cause of the observed process exit. The real launch command,
+OS-keychain requirement, archive equality check, financial witness and full
+exhaustion assertions remain mandatory. The published combination still needs
+the complete joined result and final repository gates.

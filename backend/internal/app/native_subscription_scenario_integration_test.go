@@ -146,9 +146,9 @@ func TestNativePaymentEvidenceEmbeddedRoutes(t *testing.T) {
 				}
 				require.Equal(t, http.StatusOK, response.Code)
 				require.Contains(t, response.Header().Get("Content-Type"), "application/json")
-				var actual payment.NativeEvidenceReceipt
+				var actual map[string]string
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &actual))
-				require.Equal(t, receipt, actual)
+				require.Equal(t, map[string]string{"messageId": receipt.MessageID, "bodyDigest": receipt.BodyDigest}, actual)
 				require.Equal(t, 1, calls)
 			}
 		})

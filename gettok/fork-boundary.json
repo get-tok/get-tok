@@ -244,6 +244,8 @@
     "backend/internal/usage/query_readers.go": "M",
     "backend/internal/usage/service.go": "M",
     "backend/internal/usage/service_test.go": "A",
+    "backend/internal/web/embed_on.go": "M",
+    "backend/internal/web/embed_on_test.go": "M",
     "backend/migrations/317_central_identity_sessions.sql": "A",
     "backend/migrations/318_central_identity_closures.sql": "A",
     "backend/migrations/319_central_identity_lifecycle_inbox.sql": "A",

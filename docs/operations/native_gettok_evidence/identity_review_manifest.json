@@ -311,7 +311,112 @@
       "runtimeStatus": "PENDING actual CI Chromium RSA popup/POST success and joined confirmation. Legacy Ed observation is diagnostic; its incompatibility is not required for future browser versions. Current timeout cause and full R10-03 exhaustion remain unclosed until observed execution.",
       "closedBoundaries": {
         "R10-04": "CLOSED: prior319 exact-tag lint/compile0issues plus observed109 direct compiled-fixture source-root resolution, actual owner script execution and normal Initialize/Run startup. This does not establish complete joined payment/Desktop/exhaustion success."
+      },
+      "actualCI": {
+        "getTokRevision": "1bf482404ca4b48373235eeca9bde819f853765b",
+        "workflowRun": 47612833078,
+        "job": 145966154970,
+        "browser": "Chromium 159.0.8154.6",
+        "tlsProbe": "PASS: Ed25519 produced zero POSTs with ERR_SSL_NO_SUITABLE_SIGNATURE_ALGORITHM and browser net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH; RSA2048 produced exactly one awaited POST HTTP200 without TLS/request errors.",
+        "normalCI": "All eight jobs in run47612833060 passed on this same GetTok revision.",
+        "joined": "Canonical Desktop cc9 typecheck/build and all preceding payment/client/application gates passed. Browser progressed through form submission and then failed native-fulfillment before actual Desktop started. Old prelude did not require an exact POST200; new prelude adds that witness.",
+        "artifactSHA256": "bfc398cab69d1e03bdd82d781dfd36844804a99955ee09453aa96b781861e558",
+        "result": "TLS compatibility finding CLOSED; native fulfillment and full exhaustion remain pending."
       }
+    },
+    "embeddedCallbackFollowup": {
+      "date": "2026-12-06",
+      "sourceBaseRevision": "1bf482404ca4b48373235eeca9bde819f853765b",
+      "author": "payments_n0 (routing), gettok_n0 (browser POST witness)",
+      "independentReviewer": "root (routing), payments_n0 (browser POST witness)",
+      "finding": "Both SPA middleware modes intercepted the exact private payment evidence POST before the authenticated NativePaymentsHandler, preventing native fulfillment.",
+      "correction": "Exact callback route joins existing bypass predicate; no broad internal-path bypass. Both middleware regressions preserve raw bytes; assembly regression uses actual handler authentication, digest/key and exact receipt. Browser requires original checkout navigation POST200.",
+      "fileDigests": {
+        "backend/internal/web/embed_on.go": "cc22856b6a4e9ed98b8b6c0a16d909ff2845531fd677bdcd35563218da627586",
+        "backend/internal/web/embed_on_test.go": "1c2821d4e3b2f4340a0288d2a414d55400fce2342c2db56e4fe72702999cec93",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "dfcafaabd76826580d2a081575817b937f8137a9a03fae2b01acbc79a0f4105a",
+        "frontend/scripts/test-native-purchase.mjs": "46ba5fd16252d1aaa16836749ef3efa7620ce59128da404406d756eeb9da8e2f"
+      },
+      "sourceDigest": "cab3abfa40969cdc4e5aafeb344672d0d0eccb8b47bc462268726bef9707e2e0",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "probe": "Actual unchanged synthetic host + public SDK + PostgreSQL probe passed checkout200, flags[] completion, exact provider interval and original callback ACK. No native grant or joined qualification claim.",
+      "execution": "PENDING actual embedded frontend regression and full joined CI; source/standalone probe are narrower evidence.",
+      "record": "payments_r8_review.md",
+      "actualCI": {
+        "getTokRevision": "4274c31c0c3e8fed2b0d4b9b409594465577916e",
+        "desktopRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+        "workflowRun": 47615483163,
+        "job": 145974534713,
+        "artifactSHA256": "72e5de44a9b18a5b2a03a67241174a3b8f25683d0bccda5f338365153fe6fec0",
+        "observed": "Actual browser checkout POST200 and Active, SQL paid grant and original payment identity passed; Desktop harness exited1 before secure-storage evidence. Complete inference/exhaustion and final financial witness remain unqualified.",
+        "separateRegression": "Both embedded modes reached the actual authenticated handler; the test incorrectly compared JSON-omitted internal receipt fields. Correction requires the exact public messageId/bodyDigest object while retaining all authorization/raw-body/identity assertions.",
+        "normalCI": "All eight jobs passed in run47615483174.",
+        "forkInventory": "Run47615483218 failed because the two newly shared web files were absent from the inventory; exactly those entries are added."
+      }
+    },
+    "desktopEvidenceFollowup": {
+      "date": "2026-12-06",
+      "sourceBaseRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+      "author": "root",
+      "independentReviewer": "gettok_n0",
+      "sourceDigest": "f5c18b6384edd6b6df60b9b85311b6baa9cba4096b498632d552fbe33a57ed19",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        "scripts/e2e/gateway-provider/mockUpstream.ts": "f5532183a647c8619106eac93e28558c8ac9fbe94a4645dbe89c4578aed8ff66",
+        "scripts/e2e/gettok-native-desktop.mts": "2e6d86d5fbc49bf6cf63933077ff3dc0d157a2faccb3a88ac0644ed65a72ad4f",
+        "scripts/e2e/gettok-native/support.mts": "b836957d26a666d817f8508d60fa60964cf8f2e7d82ab866e87bd381446b8af5",
+        "scripts/e2e/gettok-native/usageProof.mts": "30864e202c0ab3bd6a374cf4aff4ed994de351cede17c06e6f333f75062e263e",
+        "scripts/tsconfig/tsconfig.desktop-e2e.json": "ef3aaa901b33cfa5661c343143394e57e135b2073c79362c7c4f26ae85e24890",
+        "test/scripts/gettokNativeEvidence.test.mts": "4083a46e7eebba28b16614c3b6216a37f09cfe77ff0a5ca05f8fe5b5664c8151"
+      },
+      "commentIds": [
+        4814983223,
+        4814983226,
+        4814983229,
+        4814986028,
+        4814986030,
+        4814986032,
+        4814986034
+      ],
+      "rechecks": "PASS5 Node tests0skip, actual HTTP tool/cancel cases, surviving owned descendant shutdown, bounded stalled read and secret-free failure; focused genuine TS7 and fast ESLint PASS. Local dependency metadata warning retained; not clean installation.",
+      "execution": "Full actual Desktop/browser/payment/exhaustion still PENDING on the eventual published corrected source.",
+      "record": "qualification_r10_review.md"
+    },
+    "desktopReviewPublication": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "4274c31c0c3e8fed2b0d4b9b409594465577916e",
+      "desktopRevision": "a09180a52f0528c903958dda26a59c0884558879",
+      "sourceDigest": "0e68db93ffc7ce61bf3f83dd0acf67c974d89a0cc42f0c0e88204a856e489172",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "2f5df59238745ea4d523a58f0a7a7233cfd898ead42e11d39b1421655dcc0ff7",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "70069b8ed2502fe27ac17d1851613bcc92b40019fffb97b7d36af80cdd7854b9",
+        "desktop/docs/validation/gettok-native-r3-r9.md": "97823e91640122d190da4fab674536ceecd3d118e0bf49023ad0c92a7b26f48d",
+        "desktop/scripts/e2e/gateway-provider/mockUpstream.ts": "f5532183a647c8619106eac93e28558c8ac9fbe94a4645dbe89c4578aed8ff66",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "4645ec02711ac318e6661b139b27f22b4a0220a13adefa993a5e52cd37571c68",
+        "desktop/scripts/e2e/gettok-native/browserFlow.mts": "f5ded79f494504c7f089fc354de988d194b5f08437c05c7bb236ba18194b5eb3",
+        "desktop/scripts/e2e/gettok-native/runtimeProof.mts": "2840e98cca1765429d23e2eee838161cc682feebab63832c9602e4ee357da7ba",
+        "desktop/scripts/e2e/gettok-native/support.mts": "2c518d23bc621f558004a90332792f521a6ea25c25cae3f4e567b06118066310",
+        "desktop/scripts/e2e/gettok-native/usageProof.mts": "30864e202c0ab3bd6a374cf4aff4ed994de351cede17c06e6f333f75062e263e",
+        "desktop/scripts/tsconfig/tsconfig.desktop-e2e.json": "ef3aaa901b33cfa5661c343143394e57e135b2073c79362c7c4f26ae85e24890",
+        "desktop/test/scripts/gettokNativeEvidence.test.mts": "088e51f212f051fa1dc9ba569fd3b02568cf377b99834bbe6d30d5afb9ecd6c4",
+        "gettok/fork-boundary.json": "37f1daae2f0a7a4ff1a36607affe865d2765c396e809bcdcd086f099c50e06b5"
+      },
+      "review": "Root self-review plus independent authentication/payment/UI owner reviews. Original and non-inline confirmed findings are corrected and nearest regressions passed; source reviews are not formal GitHub approvals.",
+      "scopedRechecks": {
+        "nodeEvidence": "PASS9,0skips on frozen final source",
+        "mountedUI": "PASS165,0skips",
+        "auth": "PASS31,0skips",
+        "usage": "PASS24,0skips",
+        "ordinaryLead": "PASS37,0skips",
+        "types": "PASS genuine strict projections for final evidence and ten main/Usage files; earlier focused auth/UI projections also passed",
+        "format": "PASS117 PR-changed src paths plus changed scripts/docs",
+        "fastLint": "PASS58 paths,0errors,37warnings",
+        "guards": "PASS unchanged runtime-artifact, source-size and provisioning architecture",
+        "limitations": "Retained local dependencies warn about metadata; broad full workspace attempt exit137. Final clean full CI required."
+      },
+      "execution": "PENDING final published GetTok repository gates and the complete actual joined workflow on this pinned Desktop. Startup diagnostic correction does not claim the startup cause is fixed.",
+      "record": "qualification_r10_review.md"
     }
   }
 }
