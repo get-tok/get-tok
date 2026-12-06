@@ -112,7 +112,7 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 		return nil, err
 	}
 	// Every pre-commit return rolls back both native records; external dispatch starts only after the owning transaction succeeds.
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var payer int64
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL AND status='active' FOR UPDATE`, userID).Scan(&payer); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -280,7 +280,7 @@ func (s *NativeStore) SaveManagementResult(ctx context.Context, p payment.Native
 		return err
 	}
 	// Preserve management custody and purchase schedule together, rolling back both if either ordered update cannot complete.
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err

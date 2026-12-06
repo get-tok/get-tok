@@ -186,7 +186,7 @@ func TestNativeDayThirtyOneTaskRelease(t *testing.T) {
 	require.NoError(t, err)
 	tx, err := db.BeginTx(context.Background(), nil)
 	require.NoError(t, err)
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	require.NoError(t, releaseTaskSubscriptionAllocations(context.Background(), tx, &billing.TaskFundsCommand{UserID: f.user, ReservedAt: now.Add(-time.Hour)}, []billing.BillingAllocation{{Type: billing.BillingAllocationTypeSubscription, SubscriptionID: &f.grant, AmountUSD: 1}}))
 	require.NoError(t, tx.Commit())
 	var used float64
@@ -322,7 +322,7 @@ func TestNativeAdmissionRechecksExpiryAfterAuthorityLock(t *testing.T) {
 			defer cancel()
 			blocker, err := db.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			defer blocker.Rollback()
+			defer func() { _ = blocker.Rollback() }()
 			var pid int
 			require.NoError(t, blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM gettok_native_grants WHERE id=$1 FOR UPDATE`, f.purchase).Scan(&pid))
 			result := make(chan error, 1)

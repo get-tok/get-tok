@@ -92,3 +92,27 @@ of those private values and the callback query. The executed harness and test
 are byte-identical to the pinned Desktop revision. This closes the required
 R10-01 failure-output recheck without starting Electron, the keyring or payment
 collection. The full qualification journey still requires its actual CI result.
+
+## Post-CI workflow input delta
+
+The next root-owned workflow pins Desktop
+`fe895d598a54a949b69f4fbf3e30b5fe95430b16` on GetTok source base
+`aa91abc421fdc53381ff79f3fa492f721e959348`. Its manifest entry
+`R10.postCIRecheck` records the complete reviewed file set under digest
+`3b1d6d66a16c80221d1f974f923ce894a6dbc6ee8f064acb327a104fae7401d8`.
+The reviewed outer harness, support and private-failure regression are
+byte-identical to their previously tested `cf068dc` versions; that prior test
+result remains evidence for those exact files, not a new execution.
+
+This delta adds production dependency audits for both owner packages, runs the
+actual private-failure subprocess regression in CI, and lints the joined
+`integration,native_subscriptions,embed` application before compiling it. The
+linter is installed using the repository's version file, and the normal wrapper
+checks the executable version before running it. The canonical owner archive
+comparison, exact source receipts, genuine GNOME Secret Service, separate
+databases and restricted evidence upload remain present. The reviewer parsed
+the final workflow and all 13 shell steps passed `bash -n`; no workflow
+command executed during this source review. Both original findings remain
+closed in source. Normal application integration CI has passed on the preceding
+GetTok head, but the complete qualification workflow and actual secure-storage
+journey remain **PENDING**.

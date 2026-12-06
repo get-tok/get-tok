@@ -61,7 +61,11 @@ func TestNativePaymentsServiceBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &http.Server{Handler: bridge, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
-	defer server.Close()
+	defer func() {
+		if err := server.Close(); err != nil {
+			t.Errorf("close native service bridge: %v", err)
+		}
+	}()
 	go func() { _ = server.Serve(listener) }()
 	info := map[string]any{
 		"url": "http://" + listener.Addr().String(), "scope": f.scope, "producerNamespace": f.producer,
@@ -74,7 +78,7 @@ func TestNativePaymentsServiceBridge(t *testing.T) {
 	fmt.Printf("NATIVE_BRIDGE %s\n", raw)
 	select {
 	case <-bridge.stop:
-	case <-time.After(4 * time.Minute):
+	case <-time.After(6 * time.Minute):
 		t.Fatal("installed service qualification exceeded its deadline")
 	}
 }
@@ -91,7 +95,7 @@ func (b *nativeServiceBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.Header.Get("Authorization") != "Bearer "+nativeBridgeSecret {
-		http.Error(w, "unauthorized", 401)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	switch r.URL.Path {
@@ -119,7 +123,7 @@ func (b *nativeServiceBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 // respond retains actual fixture failures without fabricating a successful protocol result.
 func (b *nativeServiceBridge) respond(w http.ResponseWriter, value any, err error) {
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(value)
@@ -130,14 +134,14 @@ func (b *nativeServiceBridge) respond(w http.ResponseWriter, value any, err erro
 // loss of the initial response before GetTok learns the generated intent.
 func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 	if b.fenced.Load() {
-		http.Error(w, "restore fenced", 503)
+		http.Error(w, "restore fenced", http.StatusServiceUnavailable)
 		return
 	}
 	var request struct {
 		HostURL string `json:"hostUrl"`
 	} // Private loopback host selected by the parent fixture.
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		http.Error(w, "invalid fixture command", 400)
+		http.Error(w, "invalid fixture command", http.StatusBadRequest)
 		return
 	}
 	f := b.fixture
@@ -166,21 +170,21 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 // all subsequent attempts return the original committed message and digest.
 func (b *nativeServiceBridge) evidence(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+nativeBridgeCallbackSecret {
-		http.Error(w, "unauthorized", 401)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if b.fenced.Load() {
-		http.Error(w, "restore fenced", 503)
+		http.Error(w, "restore fenced", http.StatusServiceUnavailable)
 		return
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, "invalid evidence", 400)
+		http.Error(w, "invalid evidence", http.StatusBadRequest)
 		return
 	}
 	key, err := base64.RawURLEncoding.Strict().DecodeString(r.Header.Get("X-GetTok-Purchase-Key"))
 	if err != nil {
-		http.Error(w, "invalid correlation", 400)
+		http.Error(w, "invalid correlation", http.StatusBadRequest)
 		return
 	}
 	b.deliveries.Add(1)
@@ -195,10 +199,19 @@ func (b *nativeServiceBridge) evidence(w http.ResponseWriter, r *http.Request) {
 	if receipt.Disposition == "applied" && b.lost.CompareAndSwap(false, true) {
 		// The durable receipt and grant survive this intentional transport loss;
 		// only the acknowledgment is discarded before normal SDK retry resumes.
-		connection, _, err := w.(http.Hijacker).Hijack()
-		if err == nil {
-			_ = connection.Close()
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			b.lost.Store(false)
+			http.Error(w, "lost-response fixture requires HTTP hijacking", http.StatusInternalServerError)
+			return
 		}
+		connection, _, err := hijacker.Hijack()
+		if err != nil {
+			b.lost.Store(false)
+			b.respond(w, nil, err)
+			return
+		}
+		_ = connection.Close()
 		return
 	}
 	b.respond(w, receipt, nil)
@@ -228,7 +241,7 @@ func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 		b.respond(w, nil, err)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	cycles := make([]map[string]any, 0)
 	for rows.Next() {
 		var id string

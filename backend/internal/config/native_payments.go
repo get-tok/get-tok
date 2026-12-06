@@ -39,8 +39,9 @@ func (c NativePaymentsConfig) Validate() error {
 		return nil
 	}
 	u, err := url.Parse(c.HostURL)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1"))) {
+	validOrigin := err == nil && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/") &&
+		(u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")))
+	if !validOrigin {
 		return errors.New("native_payments.host_url requires HTTPS or loopback HTTP")
 	}
 	if c.ApplicationID == "" || len(c.ApplicationID) > 256 || c.PaymentAccountID == "" || len(c.PaymentAccountID) > 256 || c.ProducerNamespace == "" || len(c.ProducerNamespace) > 256 ||

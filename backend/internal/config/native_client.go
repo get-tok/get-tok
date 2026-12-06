@@ -26,7 +26,9 @@ func (c NativeClientConfig) Validate() error {
 		return nil
 	}
 	u, err := url.Parse(c.Origin)
-	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) {
+	validOrigin := err == nil && u.Host != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" &&
+		(u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "127.0.0.1"))
+	if !validOrigin {
 		return errors.New("native_client.origin must be a canonical HTTPS origin or explicit loopback HTTP origin")
 	}
 	if len(c.AuthorityEpoch) < 32 || len(c.AuthorityEpoch) > 128 || strings.TrimSpace(c.AuthorityEpoch) != c.AuthorityEpoch {

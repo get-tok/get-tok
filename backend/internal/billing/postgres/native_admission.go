@@ -56,7 +56,7 @@ func (r *SettlementStore) PrepareNativeGrant(ctx context.Context, userID, keyID,
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if err = lockUsageBillingUser(ctx, tx, userID); err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (r *SettlementStore) AdmitNativeUsage(ctx context.Context, request billing.
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var verifiedCentralSession string
 	var verifiedCentral bool
 	err = tx.QueryRowContext(ctx, `SELECT g.central_session_id,u.central_managed

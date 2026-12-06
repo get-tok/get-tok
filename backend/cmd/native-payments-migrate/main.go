@@ -42,7 +42,7 @@ func migrate() error {
 	if err != nil {
 		return fmt.Errorf("open native qualification database")
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := postgresinfra.ApplyMigrations(ctx, db, migrations.FS); err != nil {

@@ -52,7 +52,7 @@ func TestNativeCentralAdmissionOwner(t *testing.T) {
 	check := func(userID int64) error {
 		tx, err := f.db.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		return CheckNativeCentralSessionTx(t.Context(), tx, userID, session.Digest, policy)
 	}
 	require.NoError(t, check(f.userID), "qualified existing central proof remains usable")

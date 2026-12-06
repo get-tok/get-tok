@@ -74,3 +74,51 @@ the reviewer nor the source fix labels that failed build a test pass.
 | `backend/internal/identity/postgres/native_client_integration_test.go` | `2b839df5c3eb2f6bdce422e168fa7ab103089b8b4a39be4edec5718f20fc1011` |
 | `backend/internal/app/native_client_resources.go` | `9978a0a5a0f37dfcc726115eea641cc6ff80e389651aa73cb09a9512a675eedf` |
 | `backend/internal/app/native_client_resources_integration_test.go` | `13f553120a61904a7529d74684d7897a47998672b5e6286b357cc5dccc72834b` |
+
+## Actual CI execution closure
+
+The independent reviewer directly retrieved the completed log and step results
+for [job 145937467061 in CI run 47603709090](https://github.com/get-tok/get-tok/actions/runs/47603709090/job/145937467061),
+on commit `aa91abc421fdc53381ff79f3fa492f721e959348`. The unfiltered
+`make test-integration` command ran with `GOFLAGS=-count=1`; its explicit package
+list includes `internal/app`, `internal/identity/postgres` and
+`tests/integration/apikey`. Those packages passed in 407.193, 222.590 and
+40.086 seconds respectively. The relevant original log excerpt is retained as
+`native-auth-r2-ci-aa91.txt`.
+
+The log prints package totals rather than individual successful subtests. The
+reviewer checked the exact committed test and fixture source: all six scenarios
+in `TestNativeStatusSeparatesWindowsAndPaymentState`, including its nested
+retention test, run without a skip path; PostgreSQL fixture failure fails the
+test. Therefore this successful unfiltered execution closes the previously
+unexecuted SQL boundaries below. The production read adapter and its scenario
+test are byte-identical to the corrected hashes in the preceding table.
+
+| Finding or invariant | Observed execution boundary and disposition |
+| --- | --- |
+| R2-01: current hold with a future successor | The actual native read selects the current suspended grant, preserves USD 3 usage and USD 7 remaining paid allowance, reports a pending renewal and returns no eligible models. **Closed at the SQL/read boundary.** |
+| R2-02: original cancellation timestamp | Both scheduled and canceled renewal cases return the purchase's retained timestamp, deliberately 48 hours beyond the paid end, while retaining paid usage and current eligibility. **Closed at the SQL/read boundary.** |
+| R9: missing retained analytics cannot appear as zero usage | After a settled admission and reconciled usage row exist, deleting that analytics row makes the actual completeness check return `ErrNativeUsageIncomplete`. **Closed at the native read boundary.** |
+| Native managed-key ownership | The actual API-key owner scenario creates and recovers the same managed key, rejects another recipient, retires it without reissuing a known key, and checks the deployed manager-category constraint. Its unchanged source is included in the successful API-key integration package. |
+
+The earlier local Ent-killed transcript and original review hashes are retained
+unchanged. They remain failed local attempts; the CI execution supplies the
+missing evidence. R2-03 retains its previously recorded successful real SQL
+deadline recheck and is also included in the successful identity integration
+package. This closure does not claim the separate joined browser/Electron/
+OpenCode/secure-storage journey has passed.
+
+### Post-CI source cleanup review
+
+The reviewer also inspected the subsequent lint-only edits: the origin check
+retains the same short-circuit validation, transaction rollback and cursor
+cleanup results are explicitly discarded only on cleanup paths, and the
+deadline regression's rollback behavior is unchanged. The status/retention
+production source and tests above did not change. Current post-formatter hashes
+for the three changed auth files are recorded separately from the tested commit:
+
+| File | Current SHA-256 |
+| --- | --- |
+| `backend/internal/identity/native_client.go` | `532c5b1a4230811cd8423c02e1e421f6a85ef76ddadcb0ddaf9962f505f8db59` |
+| `backend/internal/identity/postgres/native_client.go` | `3c55efc7628497b3c6cf127b16b4039f9f980503e91eabbbbdf5957fe102dfdb` |
+| `backend/internal/identity/postgres/native_client_integration_test.go` | `5e904e090f9c9ea37c3c656066776f9bd5efce860aae5331d6288444603bbe54` |

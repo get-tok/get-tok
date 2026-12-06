@@ -279,7 +279,9 @@ type NativeClientService struct {
 // deployment; callers own storage and resource adapter lifetimes.
 func NewNativeClientService(origin string, store NativeClientRepository, users NativeAccountReader, keys NativeRecipientKeys, resources NativeClientResources, central NativeCentralSessionAuthority) (*NativeClientService, error) {
 	u, err := url.Parse(origin)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || store == nil || users == nil || keys == nil || resources == nil {
+	validOrigin := err == nil && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.Path == "" && u.Host != "" &&
+		(u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "127.0.0.1"))
+	if !validOrigin || store == nil || users == nil || keys == nil || resources == nil {
 		return nil, ErrNativeInvalid
 	}
 	return &NativeClientService{store: store, users: users, keys: keys, resources: resources, origin: origin, central: central}, nil

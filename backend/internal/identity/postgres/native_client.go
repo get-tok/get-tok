@@ -78,7 +78,7 @@ func (s *NativeClientStore) Review(ctx context.Context, id string, userID int64,
 	}
 	// A claim waiting on another browser must remain within the original ticket
 	// lifetime; rollback removes any update whose post-lock deadline has passed.
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if err = s.lockAuthorization(ctx, tx, id); err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (s *NativeClientStore) Approve(ctx context.Context, id string, userID int64
 	}
 	// Consent and its short code share one commit after the original ticket's
 	// deadline is rechecked, so a lock wait cannot create late approval rights.
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if err = s.lockAuthorization(ctx, tx, id); err != nil {
 		return nil, err
 	}
@@ -380,7 +380,7 @@ func (s *NativeClientStore) PendingRevocations(ctx context.Context, limit int) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	items := make([]identity.NativeRecipient, 0)
 	for rows.Next() {
 		item, err := scanNativeRecipient(rows)

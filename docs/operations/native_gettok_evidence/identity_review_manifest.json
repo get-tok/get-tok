@@ -103,6 +103,29 @@
         "Full normal Wire/application build and actual GNOME/Desktop journey remain pending at this recheck.",
         "The selected synthetic tariff must remain fixed until accepted work drains."
       ]
+    },
+    "R7_LINT_CLEANUP_RECHECK": {
+      "date": "2026-12-06",
+      "sourceBaseRevision": "aa91abc421fdc53381ff79f3fa492f721e959348",
+      "contentDigest": "016d50ba0432063ee4bd61eb31d9b4400d431e47498e64eb9c03983f28912f9c",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "files": {
+        "backend/internal/billing/postgres/native_admission.go": "9cae548578707cb7a2908bc86fff302c4d54bfef0108d4592fb561f932664905",
+        "backend/internal/billing/postgres/native_subscription_scenario_integration_test.go": "a66980f7980d28772d6b8e548207c4a927feb18d25882130032631152744b499"
+      },
+      "change": "Exactly four deferred Rollback calls now explicitly discard cleanup errors; SQL, transaction boundaries, authority timing, exposure arithmetic and regression assertions are unchanged.",
+      "recheck": "Independent diff review; prior R7 findings remain closed. This cleanup delta has not yet run in the next CI head.",
+      "precedingCI": {
+        "revision": "aa91abc421fdc53381ff79f3fa492f721e959348",
+        "runId": 47603709090,
+        "jobId": 145937467061,
+        "result": "success",
+        "url": "https://github.com/get-tok/get-tok/actions/runs/47603709090/job/145937467061",
+        "observed": "Unfiltered make test-integration passed, including app 407.193s, Identity PostgreSQL 222.590s and actual API-key owner package 40.086s. Native shadow race app selection passed separately in 20.532s.",
+        "retainedEvidence": "gettok/validation/native-auth-r2-ci-aa91.txt",
+        "retainedEvidenceSHA256": "387da884f26b823cd37429d989b7ffedfe842a5f9f70b162c159697b427b93b6"
+      },
+      "qualificationLimit": "Actual native_subscriptions/embed GNOME/Desktop journey remains pending. Reviewer-authored Identity behavior is self-validation, not independent approval."
     }
   },
   "historicalPaths": {
@@ -178,6 +201,30 @@
         "R10-02": "CLOSED; owner sdk:pack plus hard archive equality and retained digest are present."
       },
       "execution": "PENDING actual full qualification workflow; the small failure regression does not run Electron, GNOME, payment collection or inference."
+    },
+    "postCIRecheck": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "aa91abc421fdc53381ff79f3fa492f721e959348",
+      "desktopRevision": "fe895d598a54a949b69f4fbf3e30b5fe95430b16",
+      "sourceDigest": "3b1d6d66a16c80221d1f974f923ce894a6dbc6ee8f064acb327a104fae7401d8",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "3ed015cd0bf213c4f38483bf25638bbd3c3d8658578e895beac73f7af5b77203",
+        "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+        "tools/golangci-lint.sh": "c72eefe719434055e319d5f9c504534d324ac2a0315906b86858712ac9e4519b",
+        ".golangci-version": "a4fbdbe577da6e9c2996db735432aade74f20aa837b0db115d6fba1af8db0ad0",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "8dcfa8305984cdfcf1d0c37cb921e88e9af88cafafea6386434ed0a5afb4cb5a",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b",
+        "desktop/test/scripts/gettokNativeFailure.test.mts": "85fc39ad3544c36b17ab6a179075dac28ea2e5856867d823a2661ad2d83adb4b"
+      },
+      "sourceChanges": "Adds native client/payment host production audits, the actual private-failure subprocess regression and joined integration/native_subscriptions/embed lint through the repository-version-checked wrapper. The root-owned workflow pins the new published Desktop revision.",
+      "rechecks": {
+        "workflowShellSyntax": "PASS parsed workflow and bash -n for all 13 run steps; no workflow command executed.",
+        "outerHarness": "All three reviewed Desktop outer-harness/regression files are byte-identical to cf068dc18f0cb61274694ed784f490db4e2ae0b0, whose private-failure regression previously passed. No new runtime execution is claimed.",
+        "R10-01": "CLOSED source boundary retained; bounded failures and actual regression are now required in the workflow.",
+        "R10-02": "CLOSED source boundary retained; canonical sdk:pack, hard archive equality and source digest remain required."
+      },
+      "execution": "PENDING actual full qualification workflow for this source delta. Existing normal CI success does not establish a GNOME/Desktop joined result."
     }
   }
 }

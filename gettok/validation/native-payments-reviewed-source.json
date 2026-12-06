@@ -98,5 +98,75 @@
       "backend/internal/payment/postgres/native_service_scenario_integration_test.go",
       "integrations/payments-host/src/test/synthetic-host.ts"
     ]
+  },
+  "ciFollowup": {
+    "base": "aa91abc421fdc53381ff79f3fa492f721e959348",
+    "workflowRun": 47603709141,
+    "note": "Post-canonical-format source hashes. Actual CI compiled the complete financial owner and passed all eight SQL scenarios, then the 50-second lost-ACK observation failed. The test-only deadline now covers the pinned default cooldown and repair scheduler; source SDK/Go rechecks passed in 70.0s and, after lint cleanup, 38.2s. Final local packed install was SIGKILLed before consumer assertions, so the new CI installed-consumer and joined gates remain required. No SDK or runtime retry/custody policy changed.",
+    "deadlinesSeconds": {
+      "lostAckObservation": 150,
+      "normalReplayObservation": 50,
+      "nodeScenario": 300,
+      "installedScenarioCommand": 330,
+      "goBridgeLifetime": 360
+    },
+    "sourceSha256": {
+      "backend/cmd/native-payments-migrate/main.go": "f1befd126830379a0296e3c876022f30df3cfe40e92b888f7bfe37321a3a2ebf",
+      "backend/internal/app/native_payments.go": "5995e5b290dd2e4b8e295d36fb6f34707c2612d1757b47ea7b53fbdc88d2c5fb",
+      "backend/internal/app/native_payments_host.go": "ebb668d7ca6edbd6fa948ba5ab6af0c6bdbd91cc9a2cd0e50317ce26c91fadf5",
+      "backend/internal/config/native_payments.go": "64b94e953b95c4905c761d539fa90f53083e6013e9ae88a4b9d217510f885482",
+      "backend/internal/payment/httpapi/native_payments.go": "71c911125c90ed7879c1b8ba0300ea07cbd69a7a6d12910d5dac2c624e74bdfa",
+      "backend/internal/payment/native_evidence.go": "1acd27d3ee5fe5010d41e81fe53d22b106e0314f06db77d3f7ecf27c14cfea19",
+      "backend/internal/payment/native_lifecycle.go": "2815beb5effd107df5bd1104ffb316556e597875e65c91b5329ebe34c5de5c28",
+      "backend/internal/payment/native_recurring.go": "3d61128ff83f32ea8d942f4e21df49767d0d20f67e6ba22e0f9c44082f7ce138",
+      "backend/internal/payment/nativehost/client.go": "8309f14ad75d111de67d092976dbad7031aa916bc4fe33e7a0ff2f63a8c85fb8",
+      "backend/internal/payment/nativehost/client_test.go": "b9546e4d260b7cf8e3d0414ceed9798653b2409ec8e97327fa22193dbc556117",
+      "backend/internal/payment/postgres/native_evidence.go": "130444116177325273fc8609ade6829dd3a5a3206226d02c15d3318f3bea8f56",
+      "backend/internal/payment/postgres/native_evidence_integration_test.go": "86b384f5a8237bff06fd7642a704ac35d8f3ca36053080f84bd8845f80dc7829",
+      "backend/internal/payment/postgres/native_lifecycle.go": "f166baf58cec60050957355d284e20cadd9bee3dece2d1aa6edd31b2950c5007",
+      "backend/internal/payment/postgres/native_recurring.go": "a205047d39d05809629b2790121b4fdc722124bc0837c521295057f38227a27c",
+      "backend/internal/payment/postgres/native_service_scenario_integration_test.go": "4c52bc32e6da72854f07a97a856472f6223fb2fd0cd99dc5feeb9f97dbcfe990",
+      "backend/migrations/325_gettok_native_paid_cycles.sql": "de308b9476b5fd43e49228a4cae6fdc7104f2217c5f8ad521a301e1a67e312fe",
+      "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+      "integrations/payments-host/.gitignore": "9d7e7e15ab46804bf8dfecd2828a8531b7a631ff45c59ac97af6093892b3bc84",
+      "integrations/payments-host/architecture/source-dependencies.yaml": "92b3f7dce2d958f096bdda7106217a43cf392b8227de946d81dd3989f4d19d7d",
+      "integrations/payments-host/contract.json": "ccf637b77b0facb7191bf0437ded96df2c507c71a1f0812cb37f4156612fded8",
+      "integrations/payments-host/foundation.config.yaml": "a829e633002ceee7dd911c81f8572825edb88cf8337b54cff8cd43370caca0ba",
+      "integrations/payments-host/package.json": "a21a783733358ca8cafbb8153d536f7373c4dcd0a3c9cef94101101363dadd82",
+      "integrations/payments-host/pnpm-lock.yaml": "1d2adae0b95d58b14659f3429d22a6d9b6ac2de0c71b10586ec4a9ad3fb88fca",
+      "integrations/payments-host/pnpm-workspace.yaml": "32dc772e558bca94688057cd72772138a55763fc0ae3b4f5d8ad5b8c0982eece",
+      "integrations/payments-host/src/http.ts": "f37455a24fb3d7fb053337839d9ae5bbe7768d1eee290d6f3bb79886142ccca7",
+      "integrations/payments-host/src/index.ts": "fc071b549fa9757b534cf51042b3533921e469fcacbe4852798f7512c3c10117",
+      "integrations/payments-host/src/main.ts": "382938ac786a668969389be1b8052f9acc7c94cba4b817fdb5d600afdb0ccf83",
+      "integrations/payments-host/src/runtime.ts": "884f8150df7015b4bdea9ec05c57a91c8b0a8028f41d7c99d081a4a3c14f535c",
+      "integrations/payments-host/src/test/service.integration.test.ts": "4d38c167a58216fd9c8d250f77b6baa8fe18306484536d58f85ab5e91733f606",
+      "integrations/payments-host/src/test/synthetic-host.ts": "32f71780491fbdb358b7ea928ceaa672910d88f2032da5317bfa885544b0760f",
+      "integrations/payments-host/src/test/transport.test.ts": "63ea7e35c141d4e2dd719294a094d4e09fdfe6992476d834b60de80853d74b18",
+      "integrations/payments-host/src/transport.ts": "207ac26437cb6a35aeedaf1025f317b1d7f3be7caa526018aaf4360cf1abda02",
+      "integrations/payments-host/tools/check-installed.ts": "3c0d5f859a4242ec35dd6fd24e881c68f2802174a7b4f675848975dd42af02f4",
+      "integrations/payments-host/tools/prepare-sdk.ts": "7a6b684992cf9458d072e5d72489220365e9bb3b686c7d7d038335854e813ac9",
+      "integrations/payments-host/tsconfig.json": "eb4c1ab51a4dd5404bca5d741ed996e720d4f732246ebfc9da8b48178a2ae718",
+      "integrations/payments-host/tsconfig.tools.json": "96a8dd1c913c3add20b89ae1d3e27616a99748f82723979cb7c513f52e582d91",
+      "integrations/payments-host/vendor/agent-teams-payments-core-0.5.0.tgz": "07e8fa585b9e5e37615bed09d6a8d95d26fffafa5a00e3aea05b39d12de9103e",
+      "integrations/payments-host/vendor/agent-teams-payments-paddle-0.5.0.tgz": "cf808514b5d84699825d54d0a1ff2c88116284a2b11886866c548019a7fa1256",
+      "integrations/payments-host/vendor/agent-teams-payments-postgres-0.5.0.tgz": "91b90fa245ddb1448ef084fe6858b810fe7226b109f66f88cf748887cd7672b5",
+      "integrations/payments-host/vendor/drizzle-orm@1.0.0-rc.5.patch": "c0ac842c102d0e7a339e79a1676c02fa0dd803a11f6cc82e4b42007c8e153efb",
+      "integrations/payments-host/vendor/source.json": "c3a4ba8c5c770de43d388a559790cfa3d90f6475461ebed3ca90dfed2c557eb2"
+    },
+    "evidenceSha256": {
+      "native-payments-ci-aa91.txt": "156d635a4da1dd424baf7a81b2e8f65003d9b7752e023480094d3f24bcad5648",
+      "native-payments-ci-fix-recheck.txt": "a9c4a8768e894630ceb0a6c3eba43b6eebdad7c5890fe4f4e1dc3f3ced2f2a8a",
+      "native-payments-retry-window-local.txt": "b7ab3700f584355b54adf05d4266d522017cab145b13850258f2f5693c139e2d",
+      "native-payments-production-audit.json": "92ca070b8ff244c0f4cd3eabfcdfb0bf906d5719549831c51e7a6a3914aac893",
+      "native-client-production-audit.json": "762c0e713ea72ce43e0cf2ffdc028c0465f263b9d16f2fbab10963b2c20ae9f3"
+    },
+    "postQualificationStyleChanges": [
+      {
+        "path": "backend/internal/payment/nativehost/client.go",
+        "previousSha256": "4606f8e0331df0caefc78deb89d0b8bd8057054bfa91870fe10e8e8fe09a450f",
+        "sha256": "8309f14ad75d111de67d092976dbad7031aa916bc4fe33e7a0ff2f63a8c85fb8",
+        "reason": "Canonical lint QF1001 expands negated conjunction into its equivalent disjunction in the existing HTTP loopback endpoint predicate. Independently checked truth conditions; no policy or protocol change and no additional heavy test."
+      }
+    ]
   }
 }

@@ -53,7 +53,11 @@ func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(6)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close native financial fixture: %v", err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	t.Cleanup(cancel)
 	identity := uuid.NewString()

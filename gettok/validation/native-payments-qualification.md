@@ -48,6 +48,62 @@ payment receipt store. The bridge uses a test HTTP receiver around the actual
 native facade and SQL owner; production Gin routing still needs the joined app
 gate.
 
+## CI follow-up: scheduled lost-ACK recovery
+
+[Native workflow 47603709141](https://github.com/get-tok/get-tok/actions/runs/47603709141)
+ran commit `aa91abc421fdc53381ff79f3fa492f721e959348`. Genuine Ent/Wire generation,
+compilation of the complete financial owner package, clean host installation,
+strict TypeScript 7 and Foundation checks passed. All eight native SQL scenarios
+and four calendar subcases passed. The actual SDK/Go scenario then failed its
+50-second lost-ACK observation: the receiver had one paid grant/order and the
+committed receipt, but had not yet observed the retry. The exact failed stage is
+retained in `native-payments-ci-aa91.txt`; this CI run is not counted as a passing
+SDK recovery or joined qualification.
+
+The pinned SDK source `83d8a68fb6b65d4f745368021a374b38e9c311e0` sets a default
+30-second failure cooldown in `adapters/jobs.ts` and a once-per-minute repair
+schedule in `adapters/job-transport.ts`. Its installed pg-boss 12.38.0 has a
+30-second scheduler monitor and five-second cron-worker poll. A 50-second wait
+cannot cover that scheduled retry path. The fixture now allows 150 seconds only
+for the deliberately lost ACK. It still requires an actual repeated applied
+delivery, exactly one native grant/order, the original cycle and SDK identity,
+one provider mutation, and both complete-owner restore checks. Runtime retry
+configuration and SDK source remain unchanged. The independent Desktop reviewer
+verified these installed defaults and the retained assertions.
+
+The normal consumer-replay observation stays at 50 seconds: public restored
+consumer backfill makes the deliveries pending, and ordinary job startup runs
+an immediate repair. That phase introduces no deliberate callback failure.
+Outer guards allow the retry and restore work to finish: 300 seconds for the
+Node scenario, 330 for its installed-consumer command, and six minutes for the
+Go bridge. Other package tool/install commands retain their original deadline.
+
+The first corrected source-host scenario passed in 70.0 seconds, recorded in
+`native-payments-retry-window-local.txt`. After the reported Go lint corrections,
+the nativehost tests, fresh focused Go compilation, all eight SQL scenarios,
+strict host/tools TypeScript build and the SDK/Go scenario passed again; that
+scenario took 38.2 seconds. Cleanup changes retain primary SQL read errors and
+cursor-close errors, and the fixture marks an ACK lost only after a real HTTP
+hijack. They do not change payment effects or acknowledgment policy.
+
+The final local installed-consumer rerun was killed during pnpm installation,
+before its consumer assertions. It is explicitly **pending**, despite the
+earlier installed-consumer pass on the prior frozen source. The complete latest
+local transcript, including this failure, is `native-payments-ci-fix-recheck.txt`.
+The next clean CI run must complete that gate and the joined application journey.
+Post-formatter source and transcript hashes are retained under `ciFollowup` in
+`native-payments-reviewed-source.json`; earlier evidence remains intact.
+
+## Production dependency audit
+
+Read-only `pnpm audit --prod --json` checks against the frozen package lockfiles
+both exited zero on 2026-12-06. The payment host reported 28 production and four
+optional dependencies, with zero reported advisories in every severity. The
+native client reported no runtime dependencies and no advisories. The raw
+results are `native-payments-production-audit.json` and
+`native-client-production-audit.json`. No dependency, SDK pin, lockfile or audit
+exception was changed by these checks.
+
 ## Reproduction and CI inputs
 
 Use Go 1.27.4, Node 26.12.1 (the package also permits the stated Node 24 LTS

@@ -140,7 +140,7 @@ func New(config Config) (*Client, error) {
 		return nil, errors.New("invalid payment host origin")
 	}
 	loopback := base.Hostname() == "localhost" || base.Hostname() == "127.0.0.1" || base.Hostname() == "::1"
-	if base.Scheme != "https" && !(base.Scheme == "http" && loopback) {
+	if base.Scheme != "https" && (base.Scheme != "http" || !loopback) {
 		return nil, errors.New("payment host requires HTTPS or loopback HTTP")
 	}
 	if len(config.ServiceSecret) < 32 || len(config.ServiceSecret) > 1024 || strings.ContainsFunc(config.ServiceSecret, func(value rune) bool { return value <= 32 || value == 127 }) {
@@ -264,7 +264,7 @@ func call[T any](ctx context.Context, client *Client, path string, command any, 
 	if err != nil {
 		return result, &CallError{OutcomeUnknown: mutation, cause: err}
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	// Retain uncertainty after any incomplete response, because the host may already have durably dispatched the original operation.
 	data, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
 	if err != nil || len(data) > responseLimit {
@@ -307,7 +307,7 @@ func validSubscriptionCommand(command SubscriptionCommand) bool {
 
 // validIdentifier rejects missing, oversized or control-bearing private API identity strings.
 func validIdentifier(value string) bool {
-	if len(value) == 0 || len(value) > 256 {
+	if value == "" || len(value) > 256 {
 		return false
 	}
 	for _, character := range value {

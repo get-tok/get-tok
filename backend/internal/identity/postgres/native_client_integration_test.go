@@ -100,7 +100,7 @@ func TestNativeAuthorityExpiresWhileWaiting(t *testing.T) {
 			}
 			blocker, err := f.db.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			defer blocker.Rollback()
+			defer func() { _ = blocker.Rollback() }()
 			var pid int
 			require.NoError(t, blocker.QueryRowContext(ctx, lockQuery, lockedID).Scan(&pid))
 			completed := make(chan error, 1)

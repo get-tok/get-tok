@@ -19,7 +19,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: cf068dc18f0cb61274694ed784f490db4e2ae0b0
+  GETTOK_DESKTOP_REVISION: fe895d598a54a949b69f4fbf3e30b5fe95430b16
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -43,6 +43,14 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           group: test
+      - name: Read the repository linter version
+        id: golangci
+        run: echo "version=$(cat .golangci-version)" >> "$GITHUB_OUTPUT"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ steps.golangci.outputs.version }}
+          install-only: true
+          skip-cache: true
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
@@ -71,6 +79,7 @@ jobs:
         working-directory: integrations/payments-host
         run: |
           pnpm install --frozen-lockfile
+          pnpm audit --prod
           pnpm build
           pnpm foundation:check
           pnpm foundation:assert-dev-only
@@ -95,6 +104,7 @@ jobs:
         working-directory: integrations/native-client
         run: |
           pnpm install --frozen-lockfile
+          pnpm audit --prod
           pnpm sdk:check
           pnpm sdk:pack
           cmp get-tok-native-client-0.1.0.tgz ../../desktop-fixture/vendor/gettok/get-tok-native-client-0.1.0.tgz
@@ -110,7 +120,9 @@ jobs:
           node --input-type=module -e 'import { chromium } from "./frontend/node_modules/playwright/index.mjs"; console.log("GETTOK_NATIVE_E2E_BROWSER=" + chromium.executablePath())' >> "$GITHUB_ENV"
       - name: Build the joined normal application fixture
         working-directory: backend
-        run: go test -c -tags=integration,native_subscriptions,embed -o "$RUNNER_TEMP/native-joined.test" ./internal/app
+        run: |
+          bash ../tools/golangci-lint.sh run --build-tags=integration,native_subscriptions,embed ./internal/app
+          go test -c -tags=integration,native_subscriptions,embed -o "$RUNNER_TEMP/native-joined.test" ./internal/app
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: desktop-fixture/package.json
@@ -118,6 +130,7 @@ jobs:
         working-directory: desktop-fixture
         run: |
           node scripts/ci/install-dependencies-with-retry.mjs
+          node --test test/scripts/gettokNativeFailure.test.mts
           pnpm typecheck:workspace
           pnpm build
       - name: Prepare explicit child commands and source evidence

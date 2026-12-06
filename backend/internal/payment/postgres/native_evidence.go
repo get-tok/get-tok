@@ -82,7 +82,7 @@ func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key strin
 		return payment.NativeEvidenceReceipt{}, err
 	}
 	// Receipt and financial writes share one transaction, so the callback never acknowledges only half of a native effect.
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	financial := payment.NativeFinancialScope(message.Scope)
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, financial+":"+message.Aggregate.Type+":"+message.Aggregate.ID); err != nil {
 		return payment.NativeEvidenceReceipt{}, err
@@ -381,14 +381,12 @@ ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit)
 	for rows.Next() {
 		var item pendingReceipt
 		if err := rows.Scan(&item.raw, &item.digest, &item.key); err != nil {
-			rows.Close()
-			return err
+			return errors.Join(err, rows.Close())
 		}
 		pending = append(pending, item)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
+		return errors.Join(err, rows.Close())
 	}
 	// Release the export cursor before replay acquires independent transactions from the same bounded database pool used by custody.
 	if err := rows.Close(); err != nil {
@@ -415,7 +413,7 @@ FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id>$
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := make([]NativeReceiptExport, 0)
 	for rows.Next() {
 		var item NativeReceiptExport

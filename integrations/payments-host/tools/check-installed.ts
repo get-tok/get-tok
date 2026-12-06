@@ -31,9 +31,9 @@ let buildHidden = false;
  * Mutation commands execute only in this package or the new temporary consumer. Its deadline prevents
  * a broken install from indefinitely retaining the shared qualification database process tree.
  */
-async function command(executable: string, args: string[], cwd: string): Promise<string> {
+async function command(executable: string, args: string[], cwd: string, timeout = 240_000): Promise<string> {
   try {
-    const result = await run(executable, args, { cwd, env: process.env, timeout: 240_000, maxBuffer: 4*1024*1024 });
+    const result = await run(executable, args, { cwd, env: process.env, timeout, maxBuffer: 4*1024*1024 });
     if (result.stdout !== '') process.stdout.write(result.stdout);
     if (result.stderr !== '') process.stderr.write(result.stderr);
     return result.stdout;
@@ -93,7 +93,9 @@ try {
   await pnpm(['exec', 'tsc', '--project', 'tsconfig.json'], consumer);
   await command(process.execPath, ['consumer.mts'], consumer);
   const installedTests = join(consumer, 'node_modules', '@get-tok', 'payments-host', 'dist', 'test');
-  await command(process.execPath, ['--test', join(installedTests, 'transport.test.js'), join(installedTests, 'service.integration.test.js')], consumer);
+  // The service's 300-second scenario includes the production retry schedule
+  // and two complete-owner restores; retain a separate child cleanup margin.
+  await command(process.execPath, ['--test', join(installedTests, 'transport.test.js'), join(installedTests, 'service.integration.test.js')], consumer, 330_000);
   process.stdout.write('Installed archive, public TS declarations and service consumers passed.\n');
 } finally {
   // Restore generated output on every failure before removing only this new

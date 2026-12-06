@@ -1,0 +1,68 @@
+Native workflow 47603709141, job 145937466795
+GetTok commit aa91abc421fdc53381ff79f3fa492f721e959348
+Original financial-stage log excerpt; failed 50-second lost-ACK observation.
+
+2026-12-06T03:34:20.8800367Z Native payment qualification migrations applied
+2026-12-06T03:34:20.8898150Z === RUN   TestNativePaymentsCommitAndDuplicate
+2026-12-06T03:34:20.9351372Z --- PASS: TestNativePaymentsCommitAndDuplicate (0.04s)
+2026-12-06T03:34:20.9353161Z === RUN   TestNativePaymentsRenewalReorderAndAdverse
+2026-12-06T03:34:20.9613801Z --- PASS: TestNativePaymentsRenewalReorderAndAdverse (0.03s)
+2026-12-06T03:34:20.9614507Z === RUN   TestNativePaymentsConflictingDelivery
+2026-12-06T03:34:20.9805672Z --- PASS: TestNativePaymentsConflictingDelivery (0.02s)
+2026-12-06T03:34:20.9806153Z === RUN   TestNativePaymentsRejectUnqualifiedFacts
+2026-12-06T03:34:20.9973620Z --- PASS: TestNativePaymentsRejectUnqualifiedFacts (0.02s)
+2026-12-06T03:34:20.9975531Z === RUN   TestNativePaymentsImmutableGrantAndOverlap
+2026-12-06T03:34:21.0122139Z --- PASS: TestNativePaymentsImmutableGrantAndOverlap (0.01s)
+2026-12-06T03:34:21.0122879Z === RUN   TestNativePaymentsLifecycleAndLateInitial
+2026-12-06T03:34:21.0356827Z --- PASS: TestNativePaymentsLifecycleAndLateInitial (0.02s)
+2026-12-06T03:34:21.0357528Z === RUN   TestNativePaymentsCalendarLengths
+2026-12-06T03:34:21.0358007Z === RUN   TestNativePaymentsCalendarLengths/february28
+2026-12-06T03:34:21.0487570Z === RUN   TestNativePaymentsCalendarLengths/leap_february29
+2026-12-06T03:34:21.0611243Z === RUN   TestNativePaymentsCalendarLengths/april30
+2026-12-06T03:34:21.0729149Z === RUN   TestNativePaymentsCalendarLengths/january31
+2026-12-06T03:34:21.0859921Z --- PASS: TestNativePaymentsCalendarLengths (0.05s)
+2026-12-06T03:34:21.0860863Z     --- PASS: TestNativePaymentsCalendarLengths/february28 (0.01s)
+2026-12-06T03:34:21.0861561Z     --- PASS: TestNativePaymentsCalendarLengths/leap_february29 (0.01s)
+2026-12-06T03:34:21.0862228Z     --- PASS: TestNativePaymentsCalendarLengths/april30 (0.01s)
+2026-12-06T03:34:21.0862720Z     --- PASS: TestNativePaymentsCalendarLengths/january31 (0.01s)
+2026-12-06T03:34:21.0863189Z === RUN   TestNativePaymentsPastDueDoesNotRenew
+2026-12-06T03:34:21.1011696Z --- PASS: TestNativePaymentsPastDueDoesNotRenew (0.02s)
+2026-12-06T03:34:21.1012384Z === RUN   TestNativePaymentsServiceBridge
+2026-12-06T03:34:21.1013485Z     native_service_scenario_integration_test.go:55: installed service qualification owns this bridge
+2026-12-06T03:34:21.1014120Z --- SKIP: TestNativePaymentsServiceBridge (0.00s)
+2026-12-06T03:34:21.1014408Z PASS
+2026-12-06T03:34:21.3774552Z $ node --test dist/test/*.test.js
+2026-12-06T03:35:12.2858016Z ✖ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (50592.955507ms)
+2026-12-06T03:35:12.2860994Z ℹ SDK worker observations: ["Payment job handler failed"]
+2026-12-06T03:35:12.2976936Z ✔ native callback preserves SDK digest and detached purchase identity (25.472324ms)
+2026-12-06T03:35:12.2977685Z ✔ callback rejects mismatched receipt and malformed SDK digest (7.983977ms)
+2026-12-06T03:35:12.2978401Z ✔ private HTTP rejects scope, shape and changed terms before SDK roles (25.473522ms)
+2026-12-06T03:35:12.2979261Z ℹ tests 4
+2026-12-06T03:35:12.2979525Z ℹ suites 0
+2026-12-06T03:35:12.2979744Z ℹ pass 3
+2026-12-06T03:35:12.2980649Z ℹ fail 1
+2026-12-06T03:35:12.2980854Z ℹ cancelled 0
+2026-12-06T03:35:12.2981876Z ℹ skipped 0
+2026-12-06T03:35:12.2982077Z ℹ todo 0
+2026-12-06T03:35:12.2982330Z ℹ duration_ms 50894.675011
+2026-12-06T03:35:12.2988615Z
+2026-12-06T03:35:12.2988912Z ✖ failing tests:
+2026-12-06T03:35:12.2989044Z
+2026-12-06T03:35:12.2989273Z test at dist/test/service.integration.test.js:173:7
+2026-12-06T03:35:12.2989825Z ✖ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (50592.955507ms)
+2026-12-06T03:35:12.2991294Z   AssertionError [ERR_ASSERTION]: {"appliedDeliveries":1,"bindingId":"f3baf3d6-bcc3-4ea4-a9e9-79787c63b012","cycles":[{"endsAt":"2026-11-01T00:00:00.123456Z","id":"ef15fd36280d97df8d0e7a6a616b3bd4a9fb36008fe4006ebe2926c23732bfae","startsAt":"2026-10-01T00:00:00.123456Z"}],"deliveries":2,"grants":1,"lostAck":true,"orders":1,"receipts":2,"sdkIntentId":"28c6f3d2-ed3e-4bf7-ab07-de204f3d34b6","state":"active"}
+2026-12-06T03:35:12.2992498Z       at waitState (file:///home/runner/work/get-tok/get-tok/integrations/payments-host/dist/test/service.integration.test.js:128:12)
+2026-12-06T03:35:12.2993032Z       at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-12-06T03:35:12.2993807Z       at async TestContext.<anonymous> (file:///home/runner/work/get-tok/get-tok/integrations/payments-host/dist/test/service.integration.test.js:237:22)
+2026-12-06T03:35:12.2994552Z       at async Test.run (node:internal/test_runner/test:1409:7)
+2026-12-06T03:35:12.2994951Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+2026-12-06T03:35:12.2995514Z       at async file:///home/runner/work/get-tok/get-tok/integrations/payments-host/dist/test/service.integration.test.js:173:1 {
+2026-12-06T03:35:12.2995863Z     generatedMessage: false,
+2026-12-06T03:35:12.2996043Z     code: 'ERR_ASSERTION',
+2026-12-06T03:35:12.2996219Z     actual: false,
+2026-12-06T03:35:12.2996370Z     expected: true,
+2026-12-06T03:35:12.2996515Z     operator: '==',
+2026-12-06T03:35:12.2996651Z     diff: 'simple'
+2026-12-06T03:35:12.2996780Z   }
+2026-12-06T03:35:12.3160545Z [ELIFECYCLE] Test failed. See above for more details.
+2026-12-06T03:35:12.7361671Z ##[error]Process completed with exit code 1.

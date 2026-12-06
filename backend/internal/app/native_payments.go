@@ -90,7 +90,7 @@ func readNativePaymentCatalog(path string) ([]payment.NativeCatalogOffer, error)
 	if err != nil {
 		return nil, errors.New("native payment catalog is unavailable")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	contents, err := io.ReadAll(io.LimitReader(file, 128*1024+1))
 	if err != nil || len(contents) > 128*1024 {
 		return nil, errors.New("native payment catalog exceeds its bound")

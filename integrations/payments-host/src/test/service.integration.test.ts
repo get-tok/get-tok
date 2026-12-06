@@ -178,7 +178,7 @@ async function requiredRecoveryScans(admin: Awaited<ReturnType<typeof openRecove
 // Independent owner rollback must either replay the same effect identity or remain durably fenced without another provider mutation.
 await test('actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence', {
   skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
-  timeout: 210_000,
+  timeout: 300_000,
 }, async (t) => {
   const binary = process.env['GETTOK_NATIVE_SERVICE_BINARY'];
   const connectionString = process.env['GETTOK_PAYMENTS_TEST_DATABASE_URL'];
@@ -239,7 +239,11 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     const signature = `ts=${ts};h1=${createHmac('sha256',webhookSecret).update(`${ts}:${event}`).digest('hex')}`;
     const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json', 'paddle-signature': signature }, body: event });
     assert.equal(accepted.status, 200, await accepted.text());
-    const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2);
+    // The pinned SDK's default failure cooldown is 30 seconds. Its pg-boss
+    // repair runs once per minute, with a 30-second scheduler monitor and a
+    // 5-second cron-worker poll. Observe that full path without changing the
+    // runtime schedule, forcing a repair or weakening the same-effect assertion.
+    const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
     assert.equal(paid.orders, 1);
     assert.equal(paid.sdkIntentId, intentId);
     assert.equal(paid.lostAck, true);

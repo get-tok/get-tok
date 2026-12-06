@@ -48,13 +48,20 @@ func TestClientDoesNotRedispatchLostMutationResponse(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		connection, _, err := w.(http.Hijacker).Hijack()
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("lost-response fixture requires HTTP hijacking")
+			return
+		}
+		connection, _, err := hijacker.Hijack()
 		if err != nil {
 			t.Error(err)
 			return
 		}
 		// Close after receipt to model a response lost after dispatch; the original charge may already exist at the owner.
-		connection.Close()
+		if err := connection.Close(); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	_, err := testClient(t, server.URL).StartPurchase(context.Background(), Purchase{BuyerID: "payer-a", OfferID: "fixed-v1", RequestKey: "order-lost", ExpectedOffer: testOffer()})

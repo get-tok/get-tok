@@ -177,3 +177,29 @@ graph or whole-application build is claimed as passing. The real API-key owner
 integration regression was added after discovering both the 32-character marker
 limit and the existing owner-category check; its full Ent-backed execution is
 pending a working compiler environment.
+
+## Post-generator CI and cleanup delta
+
+Normal CI on GetTok revision `aa91abc421fdc53381ff79f3fa492f721e959348`
+completed the unfiltered `make test-integration` successfully in
+[run 47603709090, job 145937467061](https://github.com/get-tok/get-tok/actions/runs/47603709090/job/145937467061).
+The reviewer inspected the actual completed log: the application package passed
+in 407.193 seconds, Identity PostgreSQL in 222.590 seconds, and the actual API-key
+owner package in 40.086 seconds. The separate native completion/shared billing
+race selection passed in 20.532 seconds. The retained independent status review
+extract is `gettok/validation/native-auth-r2-ci-aa91.txt`. These results supersede
+the pending normal integration validation at the earlier source snapshots, while
+preserving those snapshots and their failed local compiler attempts. The actual
+`native_subscriptions,embed` GNOME/Desktop journey is a separate pending gate.
+
+The next working-tree cleanup changes exactly four deferred `Rollback` calls in
+the root-owned admission source and its merged regression file to explicitly
+discard cleanup errors. Independent comparison with the published revision
+confirms that SQL, lock order, fresh deadline observations, retained monetary
+exposure and assertions are unchanged. `R7_LINT_CLEANUP_RECHECK` records both
+updated file hashes under content digest
+`016d50ba0432063ee4bd61eb31d9b4400d431e47498e64eb9c03983f28912f9c`.
+Both R7 findings remain closed at this source boundary; this cleanup delta has
+not yet received its own published CI result. The reviewer's own Identity
+implementation remains self-validation and is not counted as independent
+approval.
