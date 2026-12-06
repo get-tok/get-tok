@@ -565,10 +565,9 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 }
 
-
 // nativeManualPaymentHostFixture returns stable synthetic transfer instructions for one-time dispatch tests.
 type nativeManualPaymentHostFixture struct {
-	calls     int    // Number of idempotent host dispatch attempts.
+	calls      int    // Number of idempotent host dispatch attempts.
 	requestKey string // First native request identity observed by the fixture.
 }
 

@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 const sdkRevision = '51e40658d6301d31ae27b0887df0bbb8e04c92b2';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
-/** command invokes one native build tool without a shell and returns its bounded standard output. */
+/** command invokes one native build tool with a controlled environment and returns bounded standard output. */
 function command(executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): string {
   return execFileSync(executable, [...args], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 }
@@ -33,12 +33,14 @@ async function prepareSdk(): Promise<void> {
   const target = resolve(import.meta.dirname, '../vendor');
   await mkdir(target, { recursive: true });
   const store = process.env['GETTOK_PAYMENTS_PACKAGE_STORE'];
-  // The outer host pnpm process exports its workspace root; remove those hints so the nested SDK install resolves its own lockfile.
+  // The outer host pnpm process exports its workspace root; explicit SDK directories and a clean environment keep its lockfile isolated.
   const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk };
   delete sdkEnvironment['npm_config_workspace_dir'];
   delete sdkEnvironment['npm_config_local_prefix'];
-  command(process.execPath, [pnpm, 'install', '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
-  command(process.execPath, [pnpm, 'build'], sdk, sdkEnvironment);
+  delete sdkEnvironment['NPM_CONFIG_WORKSPACE_DIR'];
+  delete sdkEnvironment['NPM_CONFIG_LOCAL_PREFIX'];
+  command(process.execPath, [pnpm, '--dir', sdk, 'install', '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
+  command(process.execPath, [pnpm, '--dir', sdk, 'build'], sdk, sdkEnvironment);
   const artifacts: Record<string, string> = {};
   for (const name of packageNames) {
     const packageDirectory = join(sdk, 'packages', `payments-${name}`);
@@ -47,7 +49,7 @@ async function prepareSdk(): Promise<void> {
       const candidate = JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8')) as { private?: boolean };
       if (candidate.private !== true) throw new Error('NOWPayments candidate must remain private until external qualification');
     }
-command(process.execPath, [pnpm, 'pack', '--pack-destination', target], packageDirectory, sdkEnvironment);
+command(process.execPath, [pnpm, '--dir', packageDirectory, 'pack', '--pack-destination', target], sdk, sdkEnvironment);
     const file = `agent-teams-payments-${name}-0.5.0.tgz`;
     artifacts[file] = createHash('sha256').update(await readFile(join(target, file))).digest('hex');
   }
