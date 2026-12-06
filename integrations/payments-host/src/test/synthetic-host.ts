@@ -135,7 +135,7 @@ async function confirm(item: SyntheticCheckout): Promise<void> {
 async function main(): Promise<void> {
   const keyFile = join(directory, 'localhost-key.pem');
   const certFile = join(directory, 'localhost-cert.pem');
-  await execute('openssl', ['req','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN=localhost',
+  await execute('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-sha256','-days','1','-subj','/CN=localhost',
     '-addext','subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout',keyFile,'-out',certFile]);
   checkoutServer = createServer({ key: await readFile(keyFile), cert: await readFile(certFile) }, (request, response) => {
     void (async () => {

@@ -251,5 +251,17 @@
       },
       "note": "All 41 source hashes in this snapshot remain exact. The completed job proves sequential source and clean installed archive scenarios, declaration/service-consumer checks, and native-client generation/installed transport/archive comparison. Its later exact-tag joined fixture lint failed G702 before joined application/Desktop execution; no joined pass is claimed."
     }
+  },
+  "syntheticTLSFollowup": {
+    "base": "10985e8ace8091ad271387782f84a3ab7f233697",
+    "workflowRun": 47610251882,
+    "job": 145958040608,
+    "observed": "Payment source and actual installed consumer gates passed again, as did canonical Desktop compilation/build. The real joined application then reached the browser purchase but timed out at signed-payment-confirmation before Desktop authorization or inference.",
+    "changedSource": "integrations/payments-host/src/test/synthetic-host.ts",
+    "previousSHA256": "32f71780491fbdb358b7ea928ceaa672910d88f2032da5317bfa885544b0760f",
+    "sha256": "1c377b17027cb183eb16d0f39c81246cd2f570c94388dd797ed4e670ff54f1fc",
+    "change": "Synthetic checkout certificate uses RSA2048 with explicit SHA256 instead of Ed25519. HTTPS, exact-origin isolation, scoped test certificate trust, confirmation form, signed SDK intake, receipt/grant ownership and commercial terms are unchanged. The other40 source files in the retained payment snapshot are byte-identical.",
+    "sourceCheck": "PASS pnpm build (strict TypeScript7 source and tools projects), Node26.12.1/pnpm11.25.0; exit0.",
+    "runtimeStatus": "PENDING real CI Chromium popup/form probe and joined confirmation. Local Chromium was unavailable; compatibility cause is not claimed closed until the actual browser observation."
   }
 }

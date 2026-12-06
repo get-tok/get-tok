@@ -195,3 +195,38 @@ The next workflow pins the published test-only correction
 the application fixture remains `4cd73971770020cfcf5bef6a43935ad21551759cc42fc490ac30f3ea2d546f21`.
 The frozen canonical Desktop gate and actual joined runtime still require their
 next CI result. No browser, Electron, OpenCode or exhaustion pass is inferred.
+
+## Actual startup and synthetic checkout TLS follow-up
+
+[Job 145958040608](https://github.com/get-tok/get-tok/actions/runs/47610251882/job/145958040608)
+on GetTok `10985e8ace8091ad271387782f84a3ab7f233697` passed the canonical Desktop
+typecheck/build and all preceding payment/client/application gates. The directly
+executed compiled fixture resolved its source paths, started normal
+`Initialize`/`Run`, and completed browser password login and purchase intention.
+It then timed out at `signed-payment-confirmation`. Actual Desktop authorization,
+inference and exhaustion had not started. The observed source-root resolution
+and normal compiled-application startup close the remaining R10-04 execution
+subcondition; the complete joined journey remains separately pending.
+
+The payment owner changed only the synthetic checkout certificate from
+Ed25519 to RSA 2048/SHA-256; the identity owner independently checked that line.
+HTTPS, certificate SANs, scoped test trust, origin restrictions and signed
+payment intake remain unchanged. The separate identity-authored browser probe
+was independently reviewed by `payments_n0`. It uses the installed Chromium,
+the same two-origin popup/form/CSP boundary and scoped certificate trust. RSA
+must produce exactly one form POST and an awaited HTTP 200 for that exact POST.
+Popup and response observers precede their clicks, and each pair is owned
+through `Promise.all`, including expected timeout failures.
+The old Ed25519 result is bounded diagnostic evidence, not a permanent demand
+that future browsers lack support. No raw URL, certificate, secret or browser
+exception enters its output.
+
+The probe runs in a separate workflow step after Chromium installation, so its
+explicit browser path is available through `GITHUB_ENV`. `pipefail` preserves
+failure while the existing artifact glob retains its bounded qualification log.
+The host's strict TypeScript 7 build, independent probe syntax check and all 14
+workflow shell syntax checks passed. No local browser ran. Exact source hashes
+are in `R10.checkoutTLSFollowup`, combined digest
+`cec11ea24b688743bee02324ded076d778095f29145babbac6fa8e43537a2848`.
+The compatibility correction, timeout cause and complete exhaustion journey
+remain **PENDING ACTUAL CI**.

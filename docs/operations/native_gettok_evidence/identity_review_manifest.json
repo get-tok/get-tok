@@ -283,6 +283,35 @@
         "workflowSyntax": "PASS parsed final workflow and bash -n for all13 shell steps; no commands executed.",
         "execution": "R10-04 observed lint/compile failure CLOSED. Direct compiled-fixture execution and R10-03 actual exhaustion remain PENDING next canonical/complete joined CI."
       }
+    },
+    "checkoutTLSFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "10985e8ace8091ad271387782f84a3ab7f233697",
+      "desktopRevision": "cc9f9dcf8236cf2c0e162128bd7ca4bbcb1d1313",
+      "observedWorkflowRun": 47610251882,
+      "observedJob": 145958040608,
+      "observed": "Payment source/installed recovery, native client, exact application lint/compile and canonical Desktop typecheck/build passed. Actual compiled fixture resolved owner scripts, started the normal application and reached browser purchase. It then timed out at signed-payment-confirmation; actual Desktop authorization/inference/exhaustion did not start.",
+      "sourceDigest": "cec11ea24b688743bee02324ded076d778095f29145babbac6fa8e43537a2848",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "6eebd7e184d0446bfd34006b214bd1b8e21615b2f0b525977338ec13c9cd8174",
+        "frontend/scripts/test-native-checkout-tls.mjs": "992bc387bff48ba4d3a9cdf97c2d256840b12c7d1ea2ca78f0d196633de3fb7a",
+        "integrations/payments-host/src/test/synthetic-host.ts": "1c377b17027cb183eb16d0f39c81246cd2f570c94388dd797ed4e670ff54f1fc"
+      },
+      "independentReview": {
+        "certificate": "payments_n0 authored one-line RSA2048/SHA256 test-certificate correction; gettok_n0 independently confirmed unchanged HTTPS/SAN/origin/signing behavior.",
+        "probe": "gettok_n0 authored the real Chromium two-origin popup/form probe; payments_n0 independently reviewed final source. Popup and exact POST-navigation response waits precede their clicks and are owned through Promise.all. RSA requires that awaited POST HTTP200 and exactly one server POST; Ed remains diagnostic-only and error output bounded.",
+        "workflow": "payments_n0 verified a separate step follows actual Chromium installation, receives its GITHUB_ENV browser path and propagates failure through pipefail/tee; existing artifact glob retains its bounded qualification log."
+      },
+      "sourceRechecks": {
+        "host": "PASS strict TypeScript7 source/tools pnpm build, exit0.",
+        "probe": "PASS independent Node syntax check; owner targeted ESLint/Prettier checks passed. No local browser executed.",
+        "workflow": "PASS parsed final YAML and bash -n for all14 run steps; no workflow command executed."
+      },
+      "runtimeStatus": "PENDING actual CI Chromium RSA popup/POST success and joined confirmation. Legacy Ed observation is diagnostic; its incompatibility is not required for future browser versions. Current timeout cause and full R10-03 exhaustion remain unclosed until observed execution.",
+      "closedBoundaries": {
+        "R10-04": "CLOSED: prior319 exact-tag lint/compile0issues plus observed109 direct compiled-fixture source-root resolution, actual owner script execution and normal Initialize/Run startup. This does not establish complete joined payment/Desktop/exhaustion success."
+      }
     }
   }
 }

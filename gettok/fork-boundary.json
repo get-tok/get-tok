@@ -302,6 +302,7 @@
     "frontend/public/licenses/LICENSE.vue-bits-light-tunnel.txt": "A",
     "frontend/public/logo.svg": "M",
     "frontend/scripts/test-central-browser.mjs": "A",
+    "frontend/scripts/test-native-checkout-tls.mjs": "A",
     "frontend/scripts/test-native-purchase.mjs": "A",
     "frontend/src/api/__tests__/auth-persistence.spec.ts": "A",
     "frontend/src/api/__tests__/client.spec.ts": "M",

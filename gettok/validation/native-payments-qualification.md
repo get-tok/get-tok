@@ -147,6 +147,22 @@ G702 in its child-process fixture. No joined application or Desktop journey ran
 in that job. The completed payment/package boundaries remain qualified; the
 joined gate remains pending its fixture correction and actual execution.
 
+## Joined synthetic checkout compatibility follow-up
+
+[Job 145958040608](https://github.com/get-tok/get-tok/actions/runs/47610251882/job/145958040608)
+on `10985e8ace8091ad271387782f84a3ab7f233697` passed the payment source/installed
+gates and the canonical Desktop build. The actual native application then ran
+the browser purchase, which timed out at `signed-payment-confirmation` before
+Desktop authorization or inference. The synthetic checkout certificate now uses
+RSA 2048 with SHA-256 instead of Ed25519. HTTPS, the isolated browser's trust and
+exact-origin restrictions, the confirmation form and signed SDK/native payment
+ownership remain unchanged. Strict host/tools TypeScript 7 compilation passed.
+All other 40 retained payment source files are byte-identical. The certificate
+change is a compatibility correction pending the real CI Chromium popup/form
+probe and joined confirmation; this record does not claim the timeout's cause
+or the complete journey has been proven. Exact old/new source hashes are in
+`syntheticTLSFollowup` of the existing source manifest.
+
 ## Production dependency audit
 
 Read-only `pnpm audit --prod --json` checks against the frozen package lockfiles

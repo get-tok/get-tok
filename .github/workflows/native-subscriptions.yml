@@ -118,6 +118,10 @@ jobs:
           make build-frontend
           pnpm --dir frontend exec playwright install --with-deps chromium
           node --input-type=module -e 'import { chromium } from "./frontend/node_modules/playwright/index.mjs"; console.log("GETTOK_NATIVE_E2E_BROWSER=" + chromium.executablePath())' >> "$GITHUB_ENV"
+      - name: Check synthetic checkout browser TLS
+        run: |
+          set -o pipefail
+          node frontend/scripts/test-native-checkout-tls.mjs 2>&1 | tee "$RUNNER_TEMP/native-checkout-tls-qualification.log"
       - name: Build the joined normal application fixture
         working-directory: backend
         run: |
