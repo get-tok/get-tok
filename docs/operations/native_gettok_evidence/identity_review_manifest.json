@@ -225,6 +225,46 @@
         "R10-02": "CLOSED source boundary retained; canonical sdk:pack, hard archive equality and source digest remain required."
       },
       "execution": "PENDING actual full qualification workflow for this source delta. Existing normal CI success does not establish a GNOME/Desktop joined result."
+    },
+    "joinedBoundaryFollowup": {
+      "reviewer": "payments_n0; independent GetTok application fixture, Desktop harness and root workflow review",
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "4d0b8d9c8dacc2616577f6caf3edbf9cd5b58b0f",
+      "desktopRevision": "45223b945593f9bc0369c4be39f15a3c531eb958",
+      "sourceDigest": "094c77ed039f19be80d948f1222048cb1f57d4ed7d64a2ab3061d002ea9a065e",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF",
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "00553338ade51ff5bfc5dca33731711a9e8531bf2b53e60b2afec9e364f8493d",
+        "backend/internal/app/application_integration_test.go": "586d4b11bbcc27ecccfcb808fef0b2f7645b5591f27c0b02a2d40c3e20cff5f1",
+        "backend/internal/app/native_subscription_scenario_integration_test.go": "4cd73971770020cfcf5bef6a43935ad21551759cc42fc490ac30f3ea2d546f21",
+        "backend/tools/native-postgres.sh": "521ef4e0e4ad6ee7889d97e28a60cafb251bf19a4ed9360f023f407d1e8af243",
+        "desktop/scripts/e2e/gateway-provider/mockUpstream.ts": "f5d41f66ce9b0585303fdddc9cb127163ec96bbccd4e2f29ceee33600dd9da1c",
+        "desktop/scripts/e2e/gettok-native-desktop.mts": "2f865b3e87b674354c8871b7c7f1b7812f4c6b8ceec823a7b9c82c6b3ab6f44d",
+        "desktop/scripts/e2e/gettok-native/exhaustionProof.mts": "14d56194beb85cd2eb58d7a987c8bcac238ad95d2bea861dd8910ee86886e692",
+        "desktop/scripts/e2e/gettok-native/runtimeProof.mts": "71d1df517f05675bb2a2994eaa1f6758729d8beb5bc39e43d84c2e84739283cf",
+        "desktop/scripts/e2e/gettok-native/support.mts": "6782600bd568c04484af2c6f95455a24b418e7dd0f6c6cc3e2d481d13d01750b",
+        "desktop/scripts/e2e/gettok-native/usageProof.mts": "10260545dc43361c50ac3cc05b4f157f81c7bfa0fbf3ab426fe5589c604ab92d"
+      },
+      "rechecks": {
+        "R10-03": "SOURCE CORRECTED: real additional native turn, fresh original interval10/10/0, exact current-message quota refusal, no upstream dispatch or ordinary fallback, retained teammate5 and original native SQL identity/cost10/wallet100. Actual joined execution remains pending.",
+        "R10-04": "SOURCE CORRECTED: fixed node/redis-server names and owner scripts from absolute runtime.Caller location; Node -- separator, script existence checks and removed command/directory environment overrides. Shared process helper and lint policy unchanged. Actual exact-tag lint and joined execution remain pending.",
+        "workflowShellSyntax": "PASS parsed final workflow and bash -n for all13 run steps; no workflow command executed.",
+        "sqlPreparation": {
+          "result": "PASS seven exact SELECT statements prepared against complete PostgreSQL18.1 migrations by the application owner; reviewer read the successful transcript. Schema/type/syntax only, no data assertions or joined runtime.",
+          "preparedSourceSHA256": "8266901416b9353e9e808e400676cc23e259bcc7c022fb4cbb13686dd8625d2b",
+          "orderedSQLSHA256": "0859a6aabe797cb0d0e9f572459191e0bd71bf2f1258ee3fa186ed2f6dc7046d",
+          "orderedSQLDigestAlgorithm": "SHA-256 of seven source SQL strings in order joined by LF + NUL + LF",
+          "transcriptSHA256": "2ea4608d848b4f2c9c64961f64a7239aaf67462fbde26fbb9f999a6404f24358",
+          "formattingProof": "Independently reversing only three composite-literal line splits in final source4cd739 exactly reconstructs prepared source826690; all seven SQL strings and semantics remain unchanged."
+        }
+      },
+      "precedingCIBoundaries": {
+        "workflowRun": 47607332348,
+        "job": 145948829327,
+        "passed": "Eight native SQL scenarios, four calendar subcases, source SDK/Go39.412s, actual installed archive38.337s, native-client generation/installed/archive comparison.",
+        "failed": "Later exact application-tag lint G702; joined application/Desktop execution did not start."
+      },
+      "execution": "PENDING actual next exact-tag and full joined qualification; source review and SQL PREPARE do not claim a browser/Electron/OpenCode journey."
     }
   }
 }

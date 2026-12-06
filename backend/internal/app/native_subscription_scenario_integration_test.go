@@ -96,21 +96,21 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	t.Setenv("TOKENROUTER_TEST_POSTGRES_DSN", adminURL.String())
 	db := postgrescontainer.New(t)
 	directory := t.TempDir()
-	root, err := filepath.Abs("../../..")
+	root := nativeJoinedRoot(t)
+	node, err := exec.LookPath("node")
 	require.NoError(t, err)
 	port := freeServerPort(t)
 	fixture, plan := nativeJoinedSeed(t, db)
 	fixture.Origin = fmt.Sprintf("http://127.0.0.1:%d", port)
 	readyFile := filepath.Join(directory, "payment-ready.json")
-	command := nativeJoinedCommand(t, "GETTOK_NATIVE_E2E_PAYMENT_COMMAND")
-	host := startTestProcess(t, command[0], directory, []string{
+	host := startTestProcess(t, node, directory, []string{
 		"GETTOK_NATIVE_PAYMENT_SYNTHETIC=true",
 		"GETTOK_PAYMENTS_TEST_DATABASE_URL=" + paymentURL.String(),
 		"GETTOK_NATIVE_E2E_CALLBACK_ORIGIN=" + fixture.Origin,
 		"GETTOK_NATIVE_E2E_GROUP_ID=" + fixture.GroupID,
 		"GETTOK_NATIVE_E2E_PLAN_ID=" + plan,
 		"GETTOK_NATIVE_E2E_PAYMENT_READY_FILE=" + readyFile,
-	}, command[1:]...)
+	}, "--", filepath.Join(root, "integrations/payments-host/dist/test/synthetic-host.js"))
 	var paymentHost nativeJoinedPayment
 	require.Eventually(t, func() bool {
 		select {
@@ -149,21 +149,37 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	nativeJoinedReady(t, fixture.Origin)
 	fixtureFile := filepath.Join(directory, "browser-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
-	node, err := exec.LookPath("node")
-	require.NoError(t, err)
-	browser := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + fixtureFile, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
+	browser := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + fixtureFile, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
 	require.NoError(t, browser.wait(t, 2*time.Minute), browser.output.text())
 	require.Contains(t, browser.output.text(), `"nativePurchaseBrowser":"passed"`)
 	require.NoError(t, db.QueryRow(`SELECT cycle.grant_id::text FROM gettok_native_paid_cycles cycle JOIN gettok_native_purchases purchase ON purchase.id=cycle.purchase_id WHERE purchase.user_id=$1 AND purchase.state='active'`, fixture.UserID).Scan(&fixture.SubscriptionID))
+	paidIdentity := nativeJoinedPaidIdentity(t, db, fixture)
 	fixtureFile = filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
-	desktopCommand := nativeJoinedCommand(t, "GETTOK_NATIVE_E2E_DESKTOP_COMMAND")
-	desktopDirectory := os.Getenv("GETTOK_NATIVE_E2E_DESKTOP_REPOSITORY")
-	require.True(t, filepath.IsAbs(desktopDirectory), "Desktop repository must be explicit")
-	desktop := startTestProcess(t, desktopCommand[0], desktopDirectory, nativeJoinedDesktopEnv(fixtureFile), desktopCommand[1:]...)
+	desktopDirectory := filepath.Join(root, "desktop-fixture")
+	desktop := startTestProcess(t, node, desktopDirectory, nativeJoinedDesktopEnv(fixtureFile), "--", filepath.Join(desktopDirectory, "scripts/e2e/gettok-native-desktop.mts"))
 	require.NoError(t, desktop.wait(t, 15*time.Minute), desktop.output.text())
-	nativeJoinedFinancialWitness(t, db, fixture)
+	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
 	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual"}`)
+}
+
+// nativeJoinedRoot resolves checked-out sources independently of test working
+// directory. Both go test and the directly executed compiled fixture use these
+// same owner scripts; environment input cannot select an executable or script.
+func nativeJoinedRoot(t *testing.T) string {
+	t.Helper()
+	_, source, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	require.True(t, filepath.IsAbs(source), "qualification requires the actual checked-out source location")
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "..", "..", ".."))
+	for _, script := range []string{
+		"integrations/payments-host/dist/test/synthetic-host.js",
+		"frontend/scripts/test-native-purchase.mjs",
+		"desktop-fixture/scripts/e2e/gettok-native-desktop.mts",
+	} {
+		require.FileExists(t, filepath.Join(root, script))
+	}
+	return root
 }
 
 // nativeJoinedSeed creates only ordinary fixture configuration and a login account.
@@ -205,22 +221,6 @@ func nativeJoinedSeed(t *testing.T, db *sql.DB) (nativeJoinedFixture, string) {
 	return nativeJoinedFixture{Email: user.Email, Password: password, UserID: strconv.FormatInt(user.ID, 10), ModelID: "gpt-5.1", GroupID: strconv.FormatInt(group.ID, 10), MeteredCost: true}, strconv.FormatInt(plan.ID, 10)
 }
 
-// nativeJoinedCommand accepts an explicit argument vector for an owned test child.
-// JSON preserves paths and arguments without shell interpolation. The caller
-// supplies a local executable and receives no default production command.
-func nativeJoinedCommand(t *testing.T, name string) []string {
-	t.Helper()
-	var command []string
-	require.NoError(t, json.Unmarshal([]byte(os.Getenv(name)), &command), name+" must contain a JSON command array")
-	require.NotEmpty(t, command)
-	require.LessOrEqual(t, len(command), 16)
-	for _, argument := range command {
-		require.NotEmpty(t, argument)
-		require.LessOrEqual(t, len(argument), 4096)
-	}
-	return command
-}
-
 // nativeJoinedWrite preserves synthetic credentials in one exclusive private file.
 // Browser and Desktop inputs use separate files, preventing a reader from seeing
 // partial replacement while the payment evidence supplies a new subscription ID.
@@ -240,12 +240,8 @@ func nativeJoinedWrite(t *testing.T, path string, value nativeJoinedFixture) {
 // credentials authenticate the SDK command and native evidence boundaries.
 func nativeJoinedConfig(t *testing.T, db *sql.DB, admin *url.URL, directory string, port int, host nativeJoinedPayment) *config.Config {
 	t.Helper()
-	redisBinary := os.Getenv("GETTOK_NATIVE_E2E_REDIS_SERVER")
-	if redisBinary == "" {
-		var err error
-		redisBinary, err = exec.LookPath("redis-server")
-		require.NoError(t, err, "real Redis is required")
-	}
+	redisBinary, err := exec.LookPath("redis-server")
+	require.NoError(t, err, "real Redis is required")
 	redisPort := freeServerPort(t)
 	cache := startTestProcess(t, redisBinary, directory, nil, "--bind", "127.0.0.1", "--port", strconv.Itoa(redisPort), "--save", "", "--appendonly", "no", "--protected-mode", "yes", "--dir", directory)
 	require.Eventually(t, func() bool {
@@ -329,12 +325,33 @@ func nativeJoinedDesktopEnv(fixture string) []string {
 	return values
 }
 
-// nativeJoinedFinancialWitness observes original paid custody after actual work.
-// The positive wallet remains unchanged while the two measured requests debit
-// their original interval. The final acknowledged Desktop withdrawal denies
-// every application grant, independently of asynchronous key tombstone cleanup.
-func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoinedFixture) {
+// nativeJoinedPaidIdentity reads immutable purchase and grant identity before
+// Desktop starts. Comparing this exact snapshot afterward detects replacement
+// orders, intervals, funding or terms without reading private SDK storage.
+func nativeJoinedPaidIdentity(t *testing.T, db *sql.DB, fixture nativeJoinedFixture) string {
 	t.Helper()
+	var snapshot string
+	require.NoError(t, db.QueryRow(`SELECT jsonb_build_object(
+'purchase',p.id,'sdkIntent',p.sdk_intent_id,'order',p.order_id,'cycle',c.id,
+'cycleOrder',c.order_id,'transaction',c.transaction_ref,'providerSubscription',c.provider_subscription_ref,
+'financialScope',c.financial_scope,'cycleStartsAt',c.starts_at,'cycleEndsAt',c.ends_at,
+'grant',s.id,'payer',p.user_id,'startsAt',s.starts_at,'expiresAt',s.expires_at,
+'allowanceUsd',s.monthly_limit_usd,'windowStart',s.monthly_window_start,
+'fundingPolicy',s.funding_policy,'terms',s.paid_terms)::text
+FROM gettok_native_purchases p JOIN gettok_native_paid_cycles c ON c.purchase_id=p.id
+JOIN user_subscriptions s ON s.id=c.grant_id AND s.native_paid_cycle_id=c.id
+WHERE p.user_id=$1 AND s.user_id=$1 AND s.id=$2 AND p.sdk_intent_id IS NOT NULL`, fixture.UserID, fixture.SubscriptionID).Scan(&snapshot))
+	return snapshot
+}
+
+// nativeJoinedFinancialWitness observes original paid custody after actual work.
+// The positive wallet remains unchanged while distinct recipient keys consume
+// exactly the purchased allowance. Exhaustion creates no new purchase or paid
+// cycle. A canceled dispatched request may retain uncertain admission custody;
+// final withdrawal denies every app grant without erasing that responsibility.
+func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoinedFixture, paidIdentity string) {
+	t.Helper()
+	require.Equal(t, paidIdentity, nativeJoinedPaidIdentity(t, db, fixture), "inference and exhaustion retain original paid identity and terms")
 	var balance, usage, actual, covered, operator string
 	require.NoError(t, db.QueryRow(`SELECT balance::text FROM users WHERE id=$1`, fixture.UserID).Scan(&balance))
 	require.NoError(t, db.QueryRow(`SELECT monthly_usage_usd::text FROM user_subscriptions WHERE id=$1 AND user_id=$2`, fixture.SubscriptionID, fixture.UserID).Scan(&usage))
@@ -342,7 +359,7 @@ func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoined
 	for _, item := range []struct {
 		value string
 		want  float64
-	}{{balance, 100}, {usage, 5}, {actual, 5}, {covered, 5}, {operator, 0}} {
+	}{{balance, 100}, {usage, 10}, {actual, 10}, {covered, 10}, {operator, 0}} {
 		number, err := strconv.ParseFloat(item.value, 64)
 		require.NoError(t, err)
 		require.Equal(t, item.want, number)
@@ -350,6 +367,31 @@ func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoined
 	var applied, active int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM gettok_native_payment_receipts WHERE disposition='applied'`).Scan(&applied))
 	require.Positive(t, applied)
+	var purchases, orders, cycles, grants, transactions, keys, foreign int
+	require.NoError(t, db.QueryRow(`SELECT
+(SELECT count(*) FROM gettok_native_purchases WHERE user_id=$1),
+(SELECT count(*) FROM payment_orders WHERE user_id=$1),
+(SELECT count(*) FROM gettok_native_paid_cycles c JOIN gettok_native_purchases p ON p.id=c.purchase_id WHERE p.user_id=$1),
+(SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL),
+(SELECT count(DISTINCT r.aggregate_id) FROM gettok_native_payment_receipts r JOIN gettok_native_purchases p ON p.request_key=r.purchase_key WHERE p.user_id=$1 AND r.aggregate_type='transaction'),
+(SELECT count(DISTINCT api_key_id) FROM gettok_native_admissions WHERE user_id=$1 AND grant_id=$2 AND state='settled' AND actual_cost_usd>0),
+(SELECT count(*) FROM gettok_native_admissions WHERE user_id=$1 AND
+(grant_id<>$2 OR group_id<>$3 OR cycle_id<>(SELECT native_paid_cycle_id FROM user_subscriptions WHERE id=$2 AND user_id=$1)))`, fixture.UserID, fixture.SubscriptionID, fixture.GroupID).Scan(&purchases, &orders, &cycles, &grants, &transactions, &keys, &foreign))
+	for _, item := range []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"purchase", purchases, 1},
+		{"payment order", orders, 1},
+		{"paid cycle", cycles, 1},
+		{"paid grant", grants, 1},
+		{"provider transaction", transactions, 1},
+		{"measured recipient keys", keys, 2},
+		{"foreign period or group admissions", foreign, 0},
+	} {
+		require.Equal(t, item.want, item.got, item.name)
+	}
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM gettok_native_grants WHERE user_id=$1 AND revoked_at IS NULL`, fixture.UserID).Scan(&active))
 	require.Zero(t, active)
 }

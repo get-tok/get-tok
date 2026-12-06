@@ -230,6 +230,26 @@
     "evidenceSha256": {
       "native-payments-ci-218350.txt": "3d0bf436d223bb3efc0f3b10472af6e5af1cf1b0d6d64f513005dfedc2385191",
       "native-payments-sequential-provider.txt": "5fc1680d708674b3c4fc37eb3968d562ac967fb118079511e3c22245687a5374"
+    },
+    "installedCIClosure": {
+      "commit": "4d0b8d9c8dacc2616577f6caf3edbf9cd5b58b0f",
+      "workflowRun": 47607332348,
+      "job": 145948829327,
+      "sourceScenarioSeconds": 39.412236133,
+      "installedScenarioSeconds": 38.336539343,
+      "nativeSQLScenariosPassed": 8,
+      "calendarSubcasesPassed": 4,
+      "sourceNodeTests": {
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0
+      },
+      "installedNodeTests": {
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0
+      },
+      "note": "All 41 source hashes in this snapshot remain exact. The completed job proves sequential source and clean installed archive scenarios, declaration/service-consumer checks, and native-client generation/installed transport/archive comparison. Its later exact-tag joined fixture lint failed G702 before joined application/Desktop execution; no joined pass is claimed."
     }
   }
 }

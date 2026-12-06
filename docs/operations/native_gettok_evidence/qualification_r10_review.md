@@ -116,3 +116,54 @@ command executed during this source review. Both original findings remain
 closed in source. Normal application integration CI has passed on the preceding
 GetTok head, but the complete qualification workflow and actual secure-storage
 journey remain **PENDING**.
+
+## Joined exhaustion and executable-path follow-up
+
+Reviewer: `payments_n0`, independent of the GetTok application fixture,
+Desktop harness and root workflow authors. This follow-up starts from GetTok
+`4d0b8d9c8dacc2616577f6caf3edbf9cd5b58b0f` and preserves the preceding snapshots.
+The root identified the missing joined acceptance boundary; the next completed
+CI run must establish both corrections at runtime.
+The final workflow pins published Desktop
+`45223b945593f9bc0369c4be39f15a3c531eb958`; the ten reviewed source files have
+combined digest `094c77ed039f19be80d948f1222048cb1f57d4ed7d64a2ab3061d002ea9a065e`.
+
+| ID | Observed gap | Reviewed correction | Required execution |
+| --- | --- | --- | --- |
+| R10-03 | The original joined harness stopped at USD 5 of a USD 10 paid allowance. Its focused SQL tests did not establish exhaustion in the actual Desktop/OpenCode journey. | After the existing cancellation/restart flow, the saved native lead makes an actual turn whose synthetic upstream reports 5,000 input tokens. Fresh native status must retain the original account, subscription, paid bounds and limit, with USD 10 used and zero remaining. A new lead message must receive an explicit native allowance refusal while the upstream call count remains unchanged. | Actual joined browser, payment, Electron, OpenCode and native SQL assertions; compilation alone does not close the finding. |
+| R10-04 | Job 145948829327 failed exact application-tag lint with G702 at the shared child-process helper, reached through environment-selected command arrays. Source review also found that the compiled fixture's backend working directory made the previous relative source-root calculation wrong. | Resolve the fixed executable names `node` and `redis-server`; use fixed owner scripts beneath the absolute `runtime.Caller` source location and Node's `--` separator. Require the scripts to exist and remove the three workflow command/directory overrides. The shared helper and lint policy remain unchanged. | The unchanged exact-tag lint/compile gate and the directly executed compiled fixture must both pass on the next source. |
+
+The refusal check follows the current message's existing runtime-delivery
+identity and requires an explicit failed state plus
+`USAGE_LIMIT_EXCEEDED` / `monthly usage limit exceeded`, or
+`NATIVE_ALLOWANCE_UNAVAILABLE` / its native allowance message. The latter is
+accepted only after the fresh original-period read has proved zero remainder.
+Generic silence, timeout, authentication or request-profile failure cannot pass.
+The upstream count is checked during observation and again after team stop.
+Only the allowlisted refusal and controlled identifiers enter retained evidence.
+
+The parent SQL witness compares the original purchase, SDK intent, both order
+references, paid-cycle identity, provider transaction/subscription, financial
+scope, exact cycle/grant bounds, payer, allowance, monthly anchor, funding and
+paid terms before and after Desktop execution. It requires one purchase,
+payment order, paid cycle, grant and provider transaction, two positive-cost
+recipient keys, USD 10 actual/customer-covered cost, zero operator-covered cost
+and the untouched USD 100 wallet. Admissions must retain the original
+grant/cycle/group. The retired teammate's exact USD 5 bucket remains unchanged.
+A canceled dispatched request may retain uncertain custody; the harness does
+not delete that responsibility or fabricate complete lead analytics.
+
+Independent workflow parsing and `bash -n` passed for all 13 shell steps without
+executing those commands. The application owner prepared all seven exact SQL
+witness queries against the full PostgreSQL 18.1 migration chain; the reviewer
+read its successful transcript and matched the source digest. This establishes
+schema/type/syntax validity, not the data assertions or a joined runtime result.
+`R10.joinedBoundaryFollowup` retains the exact reviewed files and recheck scope.
+Both findings are **SOURCE CORRECTED; ACTUAL CI PENDING**.
+
+The preceding job's payment/package successes remain separate evidence:
+[job 145948829327](https://github.com/get-tok/get-tok/actions/runs/47607332348/job/145948829327)
+passed all eight financial SQL scenarios, four calendar subcases, source SDK/Go
+recovery in 39.412 seconds, the clean installed-consumer recovery in 38.337
+seconds, and native-client generation/installed/archive checks. Its later G702
+failure occurred before the actual joined application or Desktop execution.

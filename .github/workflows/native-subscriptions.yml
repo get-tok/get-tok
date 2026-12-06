@@ -19,7 +19,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: fe895d598a54a949b69f4fbf3e30b5fe95430b16
+  GETTOK_DESKTOP_REVISION: 45223b945593f9bc0369c4be39f15a3c531eb958
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -133,14 +133,11 @@ jobs:
           node --test test/scripts/gettokNativeFailure.test.mts
           pnpm typecheck:workspace
           pnpm build
-      - name: Prepare explicit child commands and source evidence
+      - name: Prepare browser inputs and source evidence
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_ENV"
           import path from 'node:path';
           const root = process.cwd();
-          console.log('GETTOK_NATIVE_E2E_PAYMENT_COMMAND=' + JSON.stringify([process.execPath, path.join(root, 'integrations/payments-host/dist/test/synthetic-host.js')]));
-          console.log('GETTOK_NATIVE_E2E_DESKTOP_COMMAND=' + JSON.stringify([process.execPath, path.join(root, 'desktop-fixture/scripts/e2e/gettok-native-desktop.mts')]));
-          console.log('GETTOK_NATIVE_E2E_DESKTOP_REPOSITORY=' + path.join(root, 'desktop-fixture'));
           console.log('GETTOK_NATIVE_E2E_PLAYWRIGHT=' + path.join(root, 'frontend/node_modules/playwright'));
           NODE
           echo "GETTOK_NATIVE_E2E_PNPM=$(command -v pnpm)" >> "$GITHUB_ENV"

@@ -126,6 +126,27 @@ owner boundary; the exact installed-consumer and joined CI gates remain
 required. Latest source/transcript hashes are in `providerFixtureFollowup` of
 `native-payments-reviewed-source.json`, preserving all preceding snapshots.
 
+## Clean CI source and installed-consumer closure
+
+[Native workflow 47607332348, job 145948829327](https://github.com/get-tok/get-tok/actions/runs/47607332348/job/145948829327)
+ran commit `4d0b8d9c8dacc2616577f6caf3edbf9cd5b58b0f`. All eight native SQL
+scenarios and the four exact-calendar subcases passed. The source SDK/Go recovery
+scenario passed in 39.412 seconds; the actual clean installed archive scenario
+then passed in 38.337 seconds against the same native database. Each Node pass
+reported four tests, four passes and zero failures or skips, and the installed
+gate explicitly completed its public declaration and service-consumer checks.
+The deliberate bridge skip in the standalone SQL invocation is followed by
+both actual Node-owned executions of that bridge. This closes the installed
+fixture-identity recheck and replaces the prior local installation's pending
+status for this exact source.
+
+The same job passed the native client's three installed transport tests,
+generation/declaration checks and archive comparison with the pinned Desktop
+input. The job subsequently failed the joined application's exact-tag lint on
+G702 in its child-process fixture. No joined application or Desktop journey ran
+in that job. The completed payment/package boundaries remain qualified; the
+joined gate remains pending its fixture correction and actual execution.
+
 ## Production dependency audit
 
 Read-only `pnpm audit --prod --json` checks against the frozen package lockfiles
