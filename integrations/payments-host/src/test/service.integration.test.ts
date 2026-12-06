@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { MockAgent, getGlobalDispatcher, install, setGlobalDispatcher } from 'undici';
-import { eventFixture, fixturePeriod, paddleIds, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
+import { eventFixture, fixturePeriod, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
 import { PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
 import type { PaymentRecoverySession, RecoveryCheckpoint } from '@agent-teams/payments-postgres';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
@@ -191,6 +191,13 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
   const { info } = bridge;
   let pool = new Pool({ connectionString, max: 6 });
   const prefix = `native_${randomUUID().replaceAll('-', '').slice(0,16)}`;
+  // Source and packed consumers share the native owner in one qualification
+  // run. A new SDK namespace cannot make the same merchant transaction payable
+  // twice, so each scenario owns fresh provider identities. They stay fixed
+  // across every retry, catalog restart and complete-owner restore below.
+  const providerIdentity = `01${randomUUID().replaceAll('-', '').slice(0,24)}`;
+  const providerRefs = { transaction: `txn_${providerIdentity}`, subscription: `sub_${providerIdentity}`,
+    customer: `ctm_${providerIdentity}`, event: `evt_${providerIdentity}` };
   const workerErrors: string[] = [];
   const namespace = (): HostNamespace => ({ database: createNodePostgresPaymentDatabase(pool),
     paymentSchema: prefix + '_payments', jobSchema: prefix + '_jobs', scope: info.scope,
@@ -205,7 +212,7 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     const command = JSON.parse(String(request.body)) as { custom_data: { payments: { intentId: string } } };
     intentId = command.custom_data.payments.intentId;
     providerMutations++;
-    return { statusCode: 201, data: responseFixture(transactionFixture({ applicationId: info.scope.applicationId,
+    return { statusCode: 201, data: responseFixture(transactionFixture({ id: providerRefs.transaction, applicationId: info.scope.applicationId,
       intentId, status: 'ready', subscriptionRef: null, customerRef: null })) };
   });
   const nativeDump = join(directory, 'native-before-paid.dump');
@@ -234,7 +241,9 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     host = await open([{ ...info.offer, version: '2' }]);
     assert.deepEqual(await bridgeCall(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` }), checkout);
     assert.equal(providerMutations, 1, 'Catalog deployment cannot replace an existing purchase');
-    const event = JSON.stringify(eventFixture('transaction.completed', transactionFixture({ intentId, applicationId: info.scope.applicationId }), paddleIds.event));
+    const event = JSON.stringify(eventFixture('transaction.completed', transactionFixture({ id: providerRefs.transaction,
+      subscriptionRef: providerRefs.subscription, customerRef: providerRefs.customer,
+      intentId, applicationId: info.scope.applicationId }), providerRefs.event));
     const ts = Math.floor(Date.now()/1000);
     const signature = `ts=${ts};h1=${createHmac('sha256',webhookSecret).update(`${ts}:${event}`).digest('hex')}`;
     const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json', 'paddle-signature': signature }, body: event });

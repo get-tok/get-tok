@@ -94,6 +94,38 @@ The next clean CI run must complete that gate and the joined application journey
 Post-formatter source and transcript hashes are retained under `ciFollowup` in
 `native-payments-reviewed-source.json`; earlier evidence remains intact.
 
+## CI follow-up: independent provider fixtures
+
+[Native workflow 47605753426](https://github.com/get-tok/get-tok/actions/runs/47605753426)
+ran commit `21835025b79bd9d74a674b7b444921adb4cd2b48`. All native SQL scenarios
+passed again, and the actual source SDK/Go recovery scenario passed in 39.4
+seconds. The clean archive installation and declaration check reached the
+installed runtime tests. That second runtime scenario correctly retained held
+receipts instead of granting its new payer the first scenario's transaction.
+The failed installed stage is retained in `native-payments-ci-218350.txt`.
+
+Both invocations had used the public fixture's fixed transaction and
+subscription identifiers under the same merchant/environment, while the first
+scenario deliberately retained its native financial effects. Changing an SDK
+schema or producer namespace does not create another financial identity. The
+fixture now creates distinct valid transaction, subscription, customer and
+event references once per scenario. Those references remain fixed through
+that scenario's checkout retry, catalog restart, lost ACK and both complete
+owner restores. Merchant/application/environment, native deduplication and all
+original financial assertions remain unchanged.
+
+Strict source/tools TypeScript 7 compilation passed. Two actual source SDK/Go
+scenarios then passed sequentially in one migrated native database, in 68.16
+and 38.15 seconds, without deleting or resetting the database between them.
+The final SQL witness asserted two retained paid cycles and grants, one
+financial scope, and two distinct provider transaction/subscription identities.
+The transcript is `native-payments-sequential-provider.txt`. The independent
+Desktop reviewer inspected the fixture diff, pinned identifier contract and
+successful transcript. This qualifies the fixture correction at the actual
+owner boundary; the exact installed-consumer and joined CI gates remain
+required. Latest source/transcript hashes are in `providerFixtureFollowup` of
+`native-payments-reviewed-source.json`, preserving all preceding snapshots.
+
 ## Production dependency audit
 
 Read-only `pnpm audit --prod --json` checks against the frozen package lockfiles
@@ -157,9 +189,11 @@ tools/native-postgres.sh bash -e -c '
 '
 ```
 
-The source and installed scenarios were observed in separate fresh launcher
-invocations. Each uses unique native fixture identities and public SDK
-namespaces, so the combined command also isolates scenario ownership. With no
+The initial source and installed records used separate fresh launcher
+invocations. The combined command retains one native financial scope, so each
+scenario now also owns distinct provider identities, as checked by the
+sequential actual-owner recheck above. SDK namespaces alone do not provide
+financial isolation. With no
 bridge environment variable, ordinary `pnpm sdk:check` explicitly skips the
 durable integration scenario; that alone is not its qualification evidence.
 
