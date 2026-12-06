@@ -64,8 +64,6 @@ jobs:
           version: ${{ steps.golangci.outputs.version }}
           install-only: true
           skip-cache: true
-      - run: make lint-go
-      - run: make test-tools
       - name: Check formatting of changed Go files
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -88,6 +86,8 @@ jobs:
             BASE=$(git hash-object -t tree --stdin < /dev/null)
           fi
           make fmt-go-check BASE="$BASE"
+      - run: make lint-go
+      - run: make test-tools
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v5
         with:
