@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -115,7 +116,8 @@ func (p *nativeGatewayPolicy) prepare(c *gin.Context, key *apikey.APIKey) bool {
 // funding custody. Only that accepted result installs the shared transport fence
 // and bounded execution context. Queued work checks prices once more immediately
 // before its possible dispatch, so routing delay cannot reuse an obsolete quote
-// without another qualification check.
+// without another qualification check. The same boundary checks the final provider
+// request so later transformations cannot discard its qualified resource limits.
 func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	if key == nil || !strings.HasPrefix(key.Key, identity.NativeKeyPrefix) {
 		return true
@@ -151,7 +153,11 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	key.NativeUsage = attribution
 	boundedContext, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	c.Set("native_request_cancel", cancel)
-	ctx := requeststate.WithNativeDispatch(boundedContext, func(dispatch context.Context) error {
+	ctx := requeststate.WithNativeDispatch(boundedContext, func(request *http.Request) error {
+		if err := validateNativeDispatch(request, grant.Terms.MaxInputBytes, tokens, model); err != nil {
+			return err
+		}
+		dispatch := request.Context()
 		if err := p.checkPrice(dispatch, grant.Terms, *key.GroupID, model); err != nil {
 			return err
 		}
@@ -161,6 +167,51 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	c.Request.Body = io.NopCloser(bytes.NewReader(bounded))
 	c.Request.ContentLength = int64(len(bounded))
 	return true
+}
+
+// validateNativeDispatch verifies the final request against its original admission.
+// Only a JSON Chat request for the priced model may retain the paid slot's
+// resource bound. A missing, alternate, increased or malformed completion cap
+// fails before the durable dispatch marker, including provider transformations
+// that previously removed a bound after admission had already checked it.
+//
+// Reading is limited by the purchased input ceiling and closes the old body.
+// Successful validation restores those exact bytes rather than the normalizer's
+// generated representation. No missing control is repaired at this boundary,
+// and the caller still owns marking custody before the sole network exchange.
+func validateNativeDispatch(request *http.Request, maximumInput, maximumOutput int, model string) error {
+	if request == nil || request.URL == nil || request.Body == nil || maximumInput <= 0 || maximumOutput <= 0 || request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/chat/completions") || len(request.Header.Values("Content-Encoding")) != 0 {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(request.Body, int64(maximumInput)+1))
+	closeErr := request.Body.Close()
+	request.Body = http.NoBody
+	if err != nil || closeErr != nil || len(raw) > maximumInput || wirejson.ValidateRequestObject(raw) != nil {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	var body map[string]json.RawMessage
+	if json.Unmarshal(raw, &body) != nil {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	if _, legacy := body["max_tokens"]; legacy {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	if _, present := body["max_completion_tokens"]; !present {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	// Reuse payload qualification only after requiring the actual total cap.
+	// Discard generated JSON so a forwarding rewrite is never repaired silently.
+	_, finalModel, _, err := boundNativeChat(raw, maximumOutput)
+	if err != nil || finalModel != model {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	request.Body = io.NopCloser(bytes.NewReader(raw))
+	request.ContentLength = int64(len(raw))
+	return nil
 }
 
 // checkPrice refuses unqualified tariffs and a changed price exceeding purchased bounds.
@@ -224,7 +275,9 @@ func nativeRequestRefusal(c *gin.Context) bool {
 // boundNativeChat enforces one finite text answer with ordinary client tools.
 // Provider-paid tools, audio and additional modalities are outside this profile.
 // An omitted output bound receives the purchased maximum, and an explicit bound
-// must fit it. The ordinary protocol handler retains semantic request validation.
+// must fit it without being increased. Every accepted request uses the total
+// completion bound, including reasoning tokens when the model reasons by default.
+// The ordinary protocol handler retains semantic request validation.
 //
 // The accepted JSON representation is the one forwarded by the existing handler.
 // Conflicting output controls and unknown resource-bearing fields are refused
@@ -236,7 +289,7 @@ func boundNativeChat(raw []byte, maximum int) ([]byte, string, int, error) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, "", 0, err
 	}
-	if !nativeChatFields(body) || !nativeTextMessages(body["messages"]) {
+	if maximum <= 0 || !nativeChatFields(body) || !nativeTextMessages(body["messages"]) {
 		return nil, "", 0, billing.ErrNativeAdmissionInvalid
 	}
 	var model string
@@ -263,20 +316,24 @@ func boundNativeChat(raw []byte, maximum int) ([]byte, string, int, error) {
 		}
 	}
 	bound := maximum
-	field := "max_tokens"
-	_, legacy := body[field]
-	if _, present := body["max_completion_tokens"]; present {
-		if legacy {
+	field := "max_completion_tokens"
+	if _, legacy := body["max_tokens"]; legacy {
+		if _, present := body[field]; present {
 			return nil, "", 0, billing.ErrNativeAdmissionInvalid
 		}
-		field = "max_completion_tokens"
+		field = "max_tokens"
 	}
 	if supplied, present := body[field]; present {
-		if json.Unmarshal(supplied, &bound) != nil || bound <= 0 || bound > maximum {
+		var requested int
+		if json.Unmarshal(supplied, &requested) != nil || requested <= 0 || requested > maximum {
 			return nil, "", 0, billing.ErrNativeAdmissionInvalid
 		}
+		bound = requested
 	}
-	body[field], _ = json.Marshal(bound)
+	// A legacy cap does not bound every model's hidden reasoning. Preserve its
+	// exact value while selecting the total completion control for all requests.
+	delete(body, "max_tokens")
+	body["max_completion_tokens"], _ = json.Marshal(bound)
 	if stream, ok := body["stream"]; ok {
 		var enabled bool
 		if json.Unmarshal(stream, &enabled) != nil {

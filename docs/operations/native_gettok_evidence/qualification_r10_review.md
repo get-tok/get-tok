@@ -796,3 +796,74 @@ uses a separate direct synthetic provider with an 8192-token output limit; the
 paid scenario retains its original GetTok route and purchased request profile.
 Actual execution through native custody, the complete joined outcome and required
 final-head CI remain pending the next published pair.
+
+### Total completion bounds and final provider request
+
+Native run [47645878766](https://github.com/get-tok/get-tok/actions/runs/47645878766)
+tested GetTok `018fff761d1ed8dc9f4b6ffe0963498b3b9fee90` with Desktop
+`5a586d7612e2d5f29b894179ea6e4fb118e082a4`. All preparation steps passed,
+including the clean frozen Desktop install, full strict workspace TS7 and build.
+The joined journey failed after 240.60 s before paid lead/member turns. A18 and
+both embedded callback cases passed separately. Artifact 15987085671 has 24
+entries and ZIP SHA256
+`d98426317489aa7cc7bfcb3a9290f899c125f8751e4ce21d3129a7a733f40952`.
+Separate normal CI 47645878736 passed all eight jobs on that GetTok head. These
+results do not qualify a full financial journey or the next changed source.
+
+The primary trace reports a request outside the purchased text profile. No
+supported request reached the synthetic upstream. Independent direct probes with
+the exact OpenCode 1.19.5 binary and actual MCP source observed
+`reasoning_effort: medium` and `max_tokens: 32000` for the managed model;
+an explicit direct-profile limit produced 8192. Disabling the advertised reasoning
+capability did not remove that effort field. These observed wire shapes reproduce
+the previous allowlist incompatibility; the original CI request body was not
+retained and is not reconstructed from those probes.
+
+The correction admits only the reviewed `none`, `low`, `medium` and `high`
+reasoning efforts and always normalizes accepted output controls to one
+`max_completion_tokens`. Explicit smaller limits stay smaller, omitted limits
+receive the purchased maximum, and excessive, noninteger, null or dual limits
+fail before admission. Review found the null case independently: unmarshalling
+JSON null into the old preinitialized bound retained that bound instead of
+rejecting the supplied value.
+
+Review also required checking the actual provider request after transformation.
+The existing native transport fence now passes that request to the application
+billing owner, which checks its JSON Chat shape, unencoded bounded body, exact
+priced model and sole total-completion cap before durable dispatch or network
+work. Successful validation restores the exact accepted bytes. It does not
+renormalize a removed control, adopt an alias model or reopen the once-only
+attempt claim. The architecture permission is restricted to `net/http` in the
+existing native dispatch file; its neighboring core files remain restricted.
+
+The pinned Desktop `76d2cdbdf9c1decbb4cebacb9915c6384ef6347d` independently
+requires the final upstream to receive exactly one total-completion control on
+every native call. The first managed request retains its selected 32000 bound;
+ordinary and detached direct calls retain 8192. Financial, Usage, cancellation,
+wallet and final SQL assertions are unchanged.
+
+The fresh failure-only runtime diagnostic in the preceding CI run also failed
+with `native_request_timeout` after one direct synthetic request. Its
+unauthenticated control endpoints first responded with 401, then timed out while
+both retained processes were present; cleanup confirmed their exit. No runtime
+cause or repair is established. The updated Desktop diagnostic adds bounded
+state/CPU/thread/wait observations for the exact process birth and owner, with
+closed output vocabularies and no command names, PIDs or private text. These
+snapshots describe the start of an HTTP observation and cannot qualify runtime
+readiness or the paid journey.
+
+The isolated Go 1.27.4 source projection passed 10 actual app test entrypoints
+and three actual transport test entrypoints, including real loopback HTTP. The
+normalization regression first failed on the prior source, then passed after the
+correction. Production functions and test bodies were copied verbatim; only the
+billing error sentinel and assertion dependency were supplied by a stdlib adapter.
+These results establish the selected behavior, not whole-package compilation.
+The actual app and standalone architecture attempts could not complete locally
+because their dependency modules were absent; neither is reported as PASS.
+
+Root and independent source reviews accepted the final eight code paths before
+canonical formatting. The canonical `make GOTOOLCHAIN=local fmt fmt-check check-docs`
+passed in 80.542 s with the pinned tools. Desktop passed 17 focused cases without
+skips, genuine strict harness TS7, formatting, fast lint and the unchanged size
+guard. Actual final-head full-package, architecture and complete joined financial
+qualification remain mandatory; the preceding runtime failure is unresolved.

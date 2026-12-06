@@ -30,7 +30,7 @@ func TestNativeTransportOnePhysicalAttempt(t *testing.T) {
 		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	ctx := requeststate.WithNativeDispatch(context.Background(), func(context.Context) error { marks.Add(1); return nil })
+	ctx := requeststate.WithNativeDispatch(context.Background(), func(*http.Request) error { marks.Add(1); return nil })
 	fence := requeststate.NativeDispatchFromContext(ctx)
 	client := nativeHTTPClient(server.Client(), fence)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader(`{"text":"synthetic"}`))
@@ -56,7 +56,7 @@ func TestNativeTransportFailedMarkerRetainsUncertainty(t *testing.T) {
 	var calls, marks atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); w.WriteHeader(200) }))
 	defer server.Close()
-	ctx := requeststate.WithNativeDispatch(context.Background(), func(context.Context) error {
+	ctx := requeststate.WithNativeDispatch(context.Background(), func(*http.Request) error {
 		marks.Add(1)
 		return errors.New("synthetic unknown database commit")
 	})
@@ -71,4 +71,40 @@ func TestNativeTransportFailedMarkerRetainsUncertainty(t *testing.T) {
 	require.Error(t, err)
 	require.Zero(t, calls.Load())
 	require.Equal(t, int32(1), marks.Load())
+}
+
+// TestNativeTransportRejectsFinalRequest passes the actual rewritten body to qualification.
+// A local profile refusal reaches neither the durable marker nor the upstream
+// transport, and the claimed fence also prevents a later corrected retry.
+func TestNativeTransportRejectsFinalRequest(t *testing.T) {
+	var calls, checks, marks atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	rewritten := `{"model":"gpt-5.1","max_tokens":7}`
+	ctx := requeststate.WithNativeDispatch(t.Context(), func(request *http.Request) error {
+		checks.Add(1)
+		raw, err := io.ReadAll(request.Body)
+		if err != nil {
+			return err
+		}
+		require.Equal(t, rewritten, string(raw))
+		if string(raw) == rewritten {
+			return errors.New("synthetic final profile refusal")
+		}
+		marks.Add(1)
+		return nil
+	})
+	client := nativeHTTPClient(server.Client(), requeststate.NativeDispatchFromContext(ctx))
+	for _, raw := range []string{rewritten, `{"model":"gpt-5.1","max_completion_tokens":7}`} {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(raw))
+		require.NoError(t, err)
+		_, err = client.Do(request)
+		require.Error(t, err)
+	}
+	require.Zero(t, calls.Load())
+	require.Zero(t, marks.Load())
+	require.Equal(t, int32(1), checks.Load())
 }

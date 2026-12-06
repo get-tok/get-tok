@@ -449,7 +449,10 @@ internal/upstream/zhipu/...`, Tests: ""},
 	ioFileExceptions = map[string]string{
 		// The private payment-host facade needs HTTP, while neighboring payment
 		// files retain their ordinary database and transport restrictions.
-		"internal/payment/nativehost/client.go":              "net/http",
+		"internal/payment/nativehost/client.go": "net/http",
+		// Native custody inspects an already constructed request at dispatch;
+		// this permission does not authorize HTTP clients in neighboring core files.
+		"internal/gateway/requeststate/native_dispatch.go":   "net/http",
 		"internal/mcp/httpapi/oauth_integration_test.go":     "database/sql",
 		"internal/provider/health_spark.go":                  "net/http",
 		"internal/backup/backup_external_test.go":            "database/sql",

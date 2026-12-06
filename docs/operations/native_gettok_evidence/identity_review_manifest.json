@@ -1666,6 +1666,65 @@
         "logSHA256": "0f9a765f83c4f2a957cb30dda170a14d9d6f7f1ed25783bfd9ecb8cfe9ddc37d",
         "scope": "Canonical fmt/fmt-check/check-docs before publication; no build or runtime qualification."
       }
+    },
+    "totalCompletionAndFinalWireFollowup": {
+      "date": "2026-12-06",
+      "getTokSourceBaseRevision": "018fff761d1ed8dc9f4b6ffe0963498b3b9fee90",
+      "desktopSourceBaseRevision": "5a586d7612e2d5f29b894179ea6e4fb118e082a4",
+      "desktopRevision": "76d2cdbdf9c1decbb4cebacb9915c6384ef6347d",
+      "precedingActualCI": {
+        "normalRun": 47645878736,
+        "normalResult": "PASS all8 jobs",
+        "nativeRun": 47645878766,
+        "nativeJob": 146070576313,
+        "nativeResult": "FAIL joined240.60s; preparation PASS, A18PASS1.57s, two embedded callbacks PASS; separate native diagnostic FAIL native_request_timeout",
+        "artifactId": 15987085671,
+        "artifactEntriesVerified": 24,
+        "artifactSHA256": "d98426317489aa7cc7bfcb3a9290f899c125f8751e4ce21d3129a7a733f40952"
+      },
+      "changes": "Reviewed reasoning enum; canonical total output cap; explicit smaller preserved; null/dual/excessive rejected. Actual final JSON Chat/body cap/exact priced model validated before durable mark/network; exact bytes restored, once-only claim retained. Desktop final-wire oracle and bounded process observations. Terms, tariff, deadlines, financial oracle unchanged.",
+      "localChecks": "Go1.27.4 source projection red-to-green; final10 app+3 transport entrypoints PASS including real loopback HTTP. Billing sentinel/assertion dependency adapted only in projection: not whole app compilation. Actual app and architecture setup failed locally for missing modules; no canonical PASS claimed. Desktop17PASS0skip10.279s, strict full harnessTS7/format/fastlint/unchangedsizeguard PASS with retained dependencies.",
+      "independentReview": "Root plus runtime_failure accepted exact8path code-stable snapshot and tests; Desktop oracle/process observations/docs independently reviewed. Not formal approval or repeated independent test run.",
+      "nextRequired": "Full actual final-head app/architecture and complete financial joined CI. Queued and prior-head results do not qualify this source. Native runtime hang cause remains unknown; real Paddle and DeepInfra NOT RUN/NOT QUALIFIED.",
+      "localEvidenceSHA256": {
+        "/tmp/gettok-native-profile-tests-ea0a/red.log": "a2b37d21b424b502a9bc198177933e103099145df4c519c2bd3db396a29e030f",
+        "/tmp/gettok-native-profile-tests-ea0a/green.log": "a506580c19d5def83d9151f90647834a70be58484f82587e19c9fa33139af57c",
+        "/tmp/gettok-native-fence-tests-ea0a/green.log": "cb92ac35c15aed5bf053ea651faffae3d6a57815849fb1e561d394fd873002e0",
+        "/tmp/gettok-native-fence-tests-ea0a/sources.json": "76d9a9abfde0e44bba8a33a3c04ccbab1b5d9882061a4983954fe253788ce5ad",
+        "/tmp/gettok-native-fence-tests-ea0a/architecture.log": "7ea88ab8d3e7366517f0d1a33047efd2f0ce4c6eb4e67bb3b0072cd989e883ad"
+      },
+      "canonicalGetTokChecks": {
+        "command": [
+          "make",
+          "GOTOOLCHAIN=local",
+          "fmt",
+          "fmt-check",
+          "check-docs"
+        ],
+        "exit": 0,
+        "seconds": 80.542,
+        "logSHA256": "7ccf2f3a5002177b9ff709ef45233a48b572b2e100429d73d4029e7745d0a826",
+        "log": "/workspace/scratch/ea0a360b0b1e/evidence/gettok-total-cap/canonical.log"
+      },
+      "fileDigests": {
+        ".github/workflows/native-subscriptions.yml": "a56dd5db2acf9762daedc265415e5811066a714fd05b4d872b99751e2a5c8fa2",
+        "backend/internal/app/native_gateway.go": "8c828a3bd0e293da35a19069e445f966cc1abb261d6358b393ee421b232c22ca",
+        "backend/internal/app/native_gateway_test.go": "4e1b2bcfd50da8efd4c1847c6420d2ed173038587f49128969888c89bc692d43",
+        "backend/internal/app/native_text_profile.go": "464b5973f868d5b8a05aad096555445ffbdb9ff7ad68f0ac32937cd8be06e879",
+        "backend/internal/gateway/provider/transport/native_transport.go": "3f6e630cf2244f3c436d2f2960d408bb42d234dedadc047e3c40ea2bc73a487f",
+        "backend/internal/gateway/provider/transport/native_transport_test.go": "807f88fbc6237cf11fd87141216a95955444ce8b3a741c4c0814382b57b2bb81",
+        "backend/internal/gateway/requeststate/native_dispatch.go": "7b03688a7f71f303ed811b02490b4f160b276815b0a73a2593893ffae5234480",
+        "docs/operations/index.md": "a707c8324b47e701be70d4d65ab30b320dbaf6b67dd3daa462a544ff6402ebb5",
+        "docs/operations/native_gettok_evidence/qualification_r10_review.md": "261ad934b8ab7da660f1137c26e0f1afb46b9a3c68f3c63bdb43889b11db05a1",
+        "docs/operations/native_gettok_subscriptions.md": "3d36c6be0e2c7694674ee48551facd85bac2aa2d8b6485b7eb142a4f12d6ef72",
+        "gettok/NATIVE_SUBSCRIPTIONS.md": "4fc474a185d6d270d846960342dd549d6b0c4e2dcc846743f54411a12f529d55",
+        "gettok/fork-boundary.json": "ac3fdfe579d1af56895b4e7b96020e5ee7d59043d33492e350ccaf9c509f8506",
+        "tools/architecture/catalog.go": "e082dbb075996375237b8aa241898a91354c836fca087b9c7e3f64333a09684a",
+        "tools/architecture/policy_test.go": "7410cf461844a9cc84b5286d7a26925247ad6c5bd3136ac644b488f6310ff79d",
+        "docs/operations/native_gettok_paddle_handoff.md": "57e81c9d1d6e94dbcf7c9f484c28043e408ee5decb0d2d406afb308db70f3c61"
+      },
+      "sourceDigest": "1397ba27aa839db09c9240e0ee2e4fecce85e6ca61d2aae94a3712cb2318f800",
+      "digestAlgorithm": "SHA-256 of UTF-8 records sorted by path: path + NUL + file SHA-256 + LF; manifest excluded"
     }
   }
 }

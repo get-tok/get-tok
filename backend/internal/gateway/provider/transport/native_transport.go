@@ -8,8 +8,9 @@ import (
 
 // native_transport.go binds the optional native admission fence at HTTP exchange.
 // The native first-launch profile permits one paid request attempt. Its wrapper
-// marks durable custody immediately before the ordinary transport is invoked and
-// stops redirects and application fallback from creating another chargeable call.
+// qualifies the final request and marks durable custody immediately before the
+// ordinary transport is invoked. It stops redirects and application fallback
+// from creating another chargeable call.
 // Ordinary requests retain their existing client and platform compatibility policy.
 //
 // The normal destination and pooled-transport checks still run before exchange.
@@ -43,16 +44,20 @@ func nativeHTTPClient(client *http.Client, fence *requeststate.NativeDispatch) *
 // Disabling body replay prevents transport retries from replaying a paid POST.
 // The caller owns response closure and retains uncertain outcomes for recovery.
 //
-// The marker is completed before the underlying transport can send request bytes.
+// Final request qualification and its marker complete before the underlying
+// transport can send request bytes.
 // A concurrent or subsequent forwarding attempt encounters the already claimed
 // request fence and fails locally. The cloned request retains its original
 // cancellation context while removing replay construction, keeping a connection
 // recovery mechanism from multiplying this profile's admitted upstream work.
 func (t *nativeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := t.fence.Before(req.Context()); err != nil {
+	copy := req.Clone(req.Context())
+	if err := t.fence.Before(copy); err != nil {
+		if copy.Body != nil {
+			_ = copy.Body.Close()
+		}
 		return nil, err
 	}
-	copy := req.Clone(req.Context())
 	copy.GetBody = nil
 	return t.base.RoundTrip(copy)
 }

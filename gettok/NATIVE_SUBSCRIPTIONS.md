@@ -60,6 +60,19 @@ cannot create another paid attempt. Current flat prices are checked before
 admission and again before dispatch through the existing price resolver and
 calculator, including the most expensive cache-write bucket.
 
+Admission converts either supported client output limit into one
+`max_completion_tokens` control, preserving an explicit smaller value and refusing
+an excessive, null or conflicting limit. An omitted limit receives the purchased
+maximum. The reviewed reasoning efforts are `none`, `low`, `medium` and `high`;
+reasoning remains inside that total completion ceiling. Immediately before the
+sole upstream exchange, the existing transport fence validates the actual final
+JSON Chat request, input bytes, total output cap and exact admitted model. A
+provider transformation that drops or increases the cap, changes the model or
+switches protocol fails before durable dispatch and network work. This first
+profile requires identity model mapping; provider aliases need their own route
+qualification. The final validator preserves accepted wire bytes and does not
+repair missing controls after provider transformation.
+
 Route qualification must establish that input tokens, including protocol framing,
 fit the declared wire-byte bound, that the provider honors the total output bound,
 and that the measured provider cost fits the accepted exposure budget. The code

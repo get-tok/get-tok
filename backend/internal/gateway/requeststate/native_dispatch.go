@@ -3,6 +3,7 @@ package requeststate
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 )
 
@@ -14,24 +15,26 @@ import (
 //
 // Context propagation keeps the fence across the existing routing and forwarding
 // stack without introducing a separate runtime. The callback belongs to the
-// application billing owner and durably records the boundary. Atomic claiming
-// prevents retries and provider fallback from multiplying an admitted request's
-// exposure. Ordinary requests carry no fence and preserve their existing retry
-// behavior. The fence contains no credential, payload or provider URL.
+// application billing owner, qualifies the final request and durably records the
+// boundary. Atomic claiming prevents retries and provider fallback from multiplying
+// an admitted request's exposure. Ordinary requests carry no fence and preserve their existing retry
+// behavior. The fence retains no credential, payload or provider URL; the final
+// request is passed directly to its callback only at the transport boundary.
 
 // nativeDispatchKey privately identifies the request's optional native dispatch fence.
 type nativeDispatchKey struct{}
 
 // NativeDispatch retains one request's shared, conservative upstream-work observation.
 type NativeDispatch struct {
-	claimed atomic.Bool                 // possible upstream work observed
-	mark    func(context.Context) error // durable billing dispatch marker
+	claimed atomic.Bool               // possible upstream work observed
+	mark    func(*http.Request) error // final request qualifier and durable dispatch marker
 }
 
-// WithNativeDispatch installs one fence and its durable dispatch callback.
+// WithNativeDispatch installs one fence and its final request qualification callback.
 // Context descendants share this request's observation across forwarding attempts.
-// The financial owner releases capacity only through its conditional primary-store check.
-func WithNativeDispatch(ctx context.Context, mark func(context.Context) error) context.Context {
+// The callback validates the final wire request before durably marking dispatch;
+// the financial owner releases capacity only through its conditional primary-store check.
+func WithNativeDispatch(ctx context.Context, mark func(*http.Request) error) context.Context {
 	state := &NativeDispatch{mark: mark}
 	return context.WithValue(ctx, nativeDispatchKey{}, state)
 }
@@ -44,21 +47,22 @@ func NativeDispatchFromContext(ctx context.Context) *NativeDispatch {
 	return value
 }
 
-// Before claims and durably marks the request's only permitted network exchange.
+// Before claims and qualifies the request's only permitted network exchange.
 // A second attempt fails before network work. Marker failure also prevents the
 // exchange but retains uncertainty because its database commit may have succeeded.
 //
 // Claiming precedes the durable callback, so concurrent forwarding paths cannot
-// both reach the underlying transport. A marker error does not reset this local
-// claim or authorize another attempt. The billing owner can subsequently resolve
-// an unused slot only through authoritative absence of dispatch evidence, after
-// all request execution has joined.
-func (d *NativeDispatch) Before(ctx context.Context) error {
+// both reach the underlying transport. The callback receives the actual final
+// request and validates its profile before marking custody. A validation or marker
+// error does not reset this local claim or authorize another attempt. The billing
+// owner can subsequently resolve an unused slot only through authoritative absence
+// of dispatch evidence, after all request execution has joined.
+func (d *NativeDispatch) Before(request *http.Request) error {
 	if d == nil {
 		return nil
 	}
 	if d.mark == nil || !d.claimed.CompareAndSwap(false, true) {
 		return errors.New("native request already dispatched or missing custody")
 	}
-	return d.mark(ctx)
+	return d.mark(request)
 }

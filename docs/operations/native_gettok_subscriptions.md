@@ -49,6 +49,23 @@ Before editing that tariff, pause affected admissions, drain or reconcile every
 retained operation, and requalify the replacement request profile. Price checks
 at admission and dispatch do not replace this deployment condition.
 
+The first text profile normalizes an accepted client output limit to one
+`max_completion_tokens` field, which is the required total completion bound.
+An explicit client limit is never increased; excessive, null and competing
+limits are rejected. Omission selects the purchased maximum. Reviewed reasoning
+efforts are `none`, `low`, `medium` and `high`. Route qualification must establish
+that the actual provider includes its reasoning work in that bound and prices it
+within the accepted exposure profile.
+
+The existing native transport fence rechecks the final provider-facing request
+before recording dispatch or invoking the network transport. It requires JSON
+Chat, no content encoding, the exact admitted model, bounded input and one
+positive total-completion cap no greater than the admitted limit. Removed limits,
+alternate protocols and model aliases are refused. Qualify a separate route
+before enabling a provider configuration that changes these assumptions; do not
+disable this check to accept a provider rewrite. Ordinary non-native requests
+retain their existing behavior.
+
 ## Periods, coverage and incomplete work
 
 | Observation | Financial result | Operational response |

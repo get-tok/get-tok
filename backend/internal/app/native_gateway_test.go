@@ -2,13 +2,19 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -29,8 +35,95 @@ func TestNativeChatBounds(t *testing.T) {
 	require.Equal(t, 128, tokens)
 	var value map[string]any
 	require.NoError(t, json.Unmarshal(bounded, &value))
-	require.Equal(t, float64(128), value["max_tokens"])
+	require.Equal(t, float64(128), value["max_completion_tokens"])
+	require.NotContains(t, value, "max_tokens")
 	require.Equal(t, map[string]any{"include_usage": true}, value["stream_options"])
+}
+
+// TestNativeChatOpenCodeReasoning covers the controls emitted by pinned OpenCode.
+// Its legacy cap and medium reasoning effort must become one total completion
+// limit without changing the text messages or the requested usage reporting.
+func TestNativeChatOpenCodeReasoning(t *testing.T) {
+	raw := []byte(`{"model":"gpt-5.1","messages":[{"role":"system","content":"Answer briefly."},{"role":"user","content":"Say PONG."}],"max_tokens":32000,"reasoning_effort":"medium","stream":true,"stream_options":{"include_usage":true}}`)
+	bounded, model, tokens, err := boundNativeChat(raw, 32000)
+	require.NoError(t, err)
+	require.Equal(t, "gpt-5.1", model)
+	require.Equal(t, 32000, tokens)
+	require.JSONEq(t, `{"model":"gpt-5.1","messages":[{"role":"system","content":"Answer briefly."},{"role":"user","content":"Say PONG."}],"max_completion_tokens":32000,"reasoning_effort":"medium","stream":true,"stream_options":{"include_usage":true}}`, string(bounded))
+}
+
+// TestNativeChatOutputBounds preserves explicit smaller limits and bounds default reasoning.
+// Every admitted request uses one total completion limit, including requests
+// whose model may reason without an explicit reasoning effort control.
+func TestNativeChatOutputBounds(t *testing.T) {
+	for _, test := range []struct {
+		name     string // input bound scenario
+		control  string // optional output field
+		expected int    // exact admitted token limit
+	}{
+		{name: "omitted", expected: 128},
+		{name: "legacy smaller", control: `,"max_tokens":7`, expected: 7},
+		{name: "completion smaller", control: `,"max_completion_tokens":9`, expected: 9},
+		{name: "legacy minimum", control: `,"max_tokens":1`, expected: 1},
+		{name: "completion minimum", control: `,"max_completion_tokens":1`, expected: 1},
+		{name: "legacy maximum", control: `,"max_tokens":128`, expected: 128},
+		{name: "completion maximum", control: `,"max_completion_tokens":128`, expected: 128},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := []byte(`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}]` + test.control + `}`)
+			bounded, _, tokens, err := boundNativeChat(raw, 128)
+			require.NoError(t, err)
+			require.Equal(t, test.expected, tokens)
+			var value map[string]any
+			require.NoError(t, json.Unmarshal(bounded, &value))
+			require.Equal(t, float64(test.expected), value["max_completion_tokens"])
+			require.NotContains(t, value, "max_tokens")
+			require.NotContains(t, value, "reasoning_effort")
+		})
+	}
+}
+
+// TestNativeChatRejectsInvalidOutputBounds refuses invalid or excessive client controls.
+// Null must not silently select the purchased maximum, and neither legacy nor
+// completion bounds may be rounded, increased, or reduced to obtain acceptance.
+func TestNativeChatRejectsInvalidOutputBounds(t *testing.T) {
+	for _, field := range []string{"max_tokens", "max_completion_tokens"} {
+		for _, invalid := range []string{"null", "0", "-1", "129", "1.5", "1e3", "9223372036854775808", `"12"`, "true", "{}", "[]"} {
+			t.Run(field+"/"+invalid, func(t *testing.T) {
+				raw := []byte(`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"` + field + `":` + invalid + `}`)
+				bounded, _, tokens, err := boundNativeChat(raw, 128)
+				require.Error(t, err)
+				require.Nil(t, bounded)
+				require.Zero(t, tokens)
+			})
+		}
+	}
+}
+
+// TestNativeChatReasoningEffort accepts only reviewed text reasoning choices.
+// Each choice retains the same total completion bound, while unknown values
+// and non-string shapes fail before any native admission can be created.
+func TestNativeChatReasoningEffort(t *testing.T) {
+	for _, effort := range []string{"none", "low", "medium", "high"} {
+		t.Run(effort, func(t *testing.T) {
+			raw := []byte(`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_tokens":7,"reasoning_effort":"` + effort + `"}`)
+			bounded, _, tokens, err := boundNativeChat(raw, 128)
+			require.NoError(t, err)
+			require.Equal(t, 7, tokens)
+			var value map[string]any
+			require.NoError(t, json.Unmarshal(bounded, &value))
+			require.Equal(t, effort, value["reasoning_effort"])
+			require.Equal(t, float64(7), value["max_completion_tokens"])
+			require.NotContains(t, value, "max_tokens")
+		})
+	}
+	for _, invalid := range []string{`""`, `"minimal"`, `"xhigh"`, `"max"`, `"MEDIUM"`, `"unlimited"`, "null", "true", "1", "{}", "[]"} {
+		t.Run("invalid/"+invalid, func(t *testing.T) {
+			raw := []byte(`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"reasoning_effort":` + invalid + `}`)
+			_, _, _, err := boundNativeChat(raw, 128)
+			require.Error(t, err)
+		})
+	}
 }
 
 // TestNativeChatRejectsUnboundedResources covers malformed messages and remote media.
@@ -52,6 +145,111 @@ func TestNativeChatRejectsUnboundedResources(t *testing.T) {
 		_, _, _, err := boundNativeChat([]byte(raw), 128)
 		require.Error(t, err, raw)
 	}
+}
+
+// TestNativeDispatchPreservesQualifiedBytes accepts the admitted model and finite limits.
+// Final wire validation must retain exact text, whitespace and a smaller explicit
+// total cap rather than adopting the admission helper's regenerated JSON body.
+func TestNativeDispatchPreservesQualifiedBytes(t *testing.T) {
+	for _, raw := range []string{
+		`{ "model": "gpt-5.1", "messages": [{"role":"user","content":"hello"}], "max_completion_tokens": 7 }`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"reasoning_effort":"medium","max_completion_tokens":3}`,
+	} {
+		request, err := http.NewRequest(http.MethodPost, "https://example.invalid/v1/chat/completions", strings.NewReader(raw))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json; charset=utf-8")
+		require.NoError(t, validateNativeDispatch(request, len(raw), 7, "gpt-5.1"))
+		forwarded, err := io.ReadAll(request.Body)
+		require.NoError(t, err)
+		require.NoError(t, request.Body.Close())
+		require.Equal(t, raw, string(forwarded))
+		require.Equal(t, int64(len(raw)), request.ContentLength)
+	}
+}
+
+// TestNativeDispatchRejectsRewrittenProfile refuses late changes to the admitted cost basis.
+// Missing or alternate caps are never repaired, while unknown resources, ambiguous
+// controls and a different priced model fail before a dispatch marker is allowed.
+func TestNativeDispatchRejectsRewrittenProfile(t *testing.T) {
+	for _, raw := range []string{
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}]}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_tokens":7}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_output_tokens":7}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_tokens":7,"max_completion_tokens":7}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":8}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":null}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":1000,"max_completion_tokens":7}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":7,"provider_extension":{}}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":7,"tools":[{"type":"web_search"}]}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/image"}}]}],"max_completion_tokens":7}`,
+		`{"model":"mapped-model","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":7}`,
+	} {
+		request, err := http.NewRequest(http.MethodPost, "https://example.invalid/v1/chat/completions", strings.NewReader(raw))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		require.Error(t, validateNativeDispatch(request, len(raw), 7, "gpt-5.1"), raw)
+	}
+}
+
+// TestNativeDispatchRejectsUnsupportedEnvelope bounds the final protocol and actual body read.
+// Encoded or non-Chat requests cannot inherit admission, and body growth or read
+// failure must stop dispatch even when the earlier admitted payload was valid.
+func TestNativeDispatchRejectsUnsupportedEnvelope(t *testing.T) {
+	raw := `{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":7}`
+	for _, test := range []struct {
+		name   string              // outgoing envelope change
+		mutate func(*http.Request) // provider rewrite under test
+	}{
+		{name: "method", mutate: func(request *http.Request) { request.Method = http.MethodGet }},
+		{name: "protocol", mutate: func(request *http.Request) { request.URL.Path = "/v1/responses" }},
+		{name: "encoding", mutate: func(request *http.Request) { request.Header.Set("Content-Encoding", "gzip") }},
+		{name: "content type", mutate: func(request *http.Request) { request.Header.Set("Content-Type", "text/plain") }},
+		{name: "missing body", mutate: func(request *http.Request) { request.Body = nil }},
+		{name: "read error", mutate: func(request *http.Request) {
+			request.Body = io.NopCloser(iotest.ErrReader(errors.New("synthetic body read failure")))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request, err := http.NewRequest(http.MethodPost, "https://example.invalid/v1/chat/completions", strings.NewReader(raw))
+			require.NoError(t, err)
+			request.Header.Set("Content-Type", "application/json")
+			test.mutate(request)
+			require.Error(t, validateNativeDispatch(request, len(raw), 7, "gpt-5.1"))
+			if request.Body != nil {
+				require.NoError(t, request.Body.Close())
+			}
+		})
+	}
+	request, err := http.NewRequest(http.MethodPost, "https://example.invalid/v1/chat/completions", strings.NewReader(raw))
+	require.NoError(t, err)
+	request.Header.Set("Content-Type", "application/json")
+	require.Error(t, validateNativeDispatch(request, len(raw)-1, 7, "gpt-5.1"))
+}
+
+// TestNativeDispatchRefusalPrecedesMark leaves dispatch unmarked after invalid rewriting.
+// The actual final-profile validator prevents the durable marker, and the shared
+// fence cannot authorize a corrected second attempt after the first local refusal.
+func TestNativeDispatchRefusalPrecedesMark(t *testing.T) {
+	marks := 0
+	ctx := requeststate.WithNativeDispatch(t.Context(), func(request *http.Request) error {
+		if err := validateNativeDispatch(request, 1024, 7, "gpt-5.1"); err != nil {
+			return err
+		}
+		marks++
+		return nil
+	})
+	fence := requeststate.NativeDispatchFromContext(ctx)
+	for _, raw := range []string{
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}]}`,
+		`{"model":"gpt-5.1","messages":[{"role":"user","content":"hello"}],"max_completion_tokens":7}`,
+	} {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.invalid/v1/chat/completions", strings.NewReader(raw))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		require.Error(t, fence.Before(request))
+		require.NoError(t, request.Body.Close())
+	}
+	require.Zero(t, marks)
 }
 
 // TestNativeGroupFallbackPreservesAdmission refuses a different group's financial basis.
