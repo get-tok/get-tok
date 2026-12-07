@@ -354,7 +354,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
   const { info } = bridge;
   const pool = new Pool({ connectionString, max: 8 });
   const database = createNodePostgresPaymentDatabase(pool);
-  const prefix = \`native_nowpayments_\${randomUUID().replaceAll('-', '').slice(0, 16)}\`;
+  const prefix = `native_nowpayments_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
   const workerErrors: string[] = [];
   const primaryScope: PaymentScope = {
     ...info.scope,
@@ -433,7 +433,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     actually_paid_at_fiat: 10,
     updated_at: new Date().toISOString(),
   };
-  providers.nowpayments.intercept({ path: \`/v1/payment/\${transactionRef}\`, method: 'GET' }).reply(() => {
+  providers.nowpayments.intercept({ path: `/v1/payment/${transactionRef}`, method: 'GET' }).reply(() => {
     providerReads++;
     return { statusCode: 200, data: { ...settled, order_id: intentId } };
   });
@@ -470,7 +470,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     const checkout = await bridgeCall<{
       kind: string;
       value?: { intentId: string; checkout: { transfer?: { address: string; asset: string; amount: string } } };
-    }>(info, '/purchase', { hostUrl: \`http://127.0.0.1:\${host.port}\` });
+    }>(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` });
     assert.equal(checkout.kind, 'succeeded', JSON.stringify(checkout));
     assert.ok(checkout.value);
     assert.equal(checkout.value.intentId, intentId);
@@ -480,7 +480,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
       amount: '0.25',
     });
 
-    const repeated = await bridgeCall<typeof checkout>(info, '/purchase', { hostUrl: \`http://127.0.0.1:\${host.port}\` });
+    const repeated = await bridgeCall<typeof checkout>(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` });
     assert.deepEqual(repeated, checkout);
     assert.equal(providerMutations, 1, 'Repeated native request must reuse the original NOWPayments intent');
     assert.equal((await bridgeCall<NativeState>(info, '/state')).sdkIntentId, '');
@@ -488,7 +488,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     const callback = { ...settled, order_id: intentId };
     const callbackBody = JSON.stringify(callback);
     // The provider verifies a sorted flat-JSON signature; preserve each numeric token exactly to match its canonical payload bytes.
-    const canonical = \`{\${Object.keys(callback).sort().map((key) => \`\${JSON.stringify(key)}:\${JSON.stringify(callback[key as keyof typeof callback])}\`).join(',')}}\`;
+    const canonical = `{${Object.keys(callback).sort().map((key) => `${JSON.stringify(key)}:${JSON.stringify(callback[key as keyof typeof callback])}`).join(',')}}`;
     const invalid = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-nowpayments-sig': '0'.repeat(128) },
@@ -502,7 +502,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.equal(unpaid.deliveries, 0);
 
     const signature = createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex');
-    const accepted = await fetch(\`http://127.0.0.1:\${host.port}/webhooks/nowpayments\`, {
+    const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-nowpayments-sig': signature },
       body: callbackBody,
@@ -538,7 +538,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.match(checkpoints[0]?.bodyDigest ?? '', /^[a-f0-9]{64}$/u);
     t.diagnostic('SYNTHETIC: NOWPayments fixed USD quote → signed IPN → authenticated API read → SDK PostgreSQL custody → Go native receipt and one paid cycle; lost ACK replayed without another provider mutation. No live sandbox or production qualification.');
   } catch (error) {
-    t.diagnostic(\`NOWPayments worker observations: \${JSON.stringify(workerErrors)}\`);
+    t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(workerErrors)}`);
     throw error;
   } finally {
     try { if (host !== undefined) await host.close(); }
