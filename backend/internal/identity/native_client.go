@@ -44,14 +44,66 @@ var (
 	// Native protocol errors distinguish invalid authority from recoverable owner
 	// conflicts; their stable codes cross both language and process boundaries.
 	ErrNativeInvalid         = apperror.BadRequest("NATIVE_INVALID_REQUEST", "Invalid native application request")
-	// This refusal is emitted only before preparing a new recipient, never while recovering a retained claim.
-	ErrNativeRecipientUnavailable = apperror.BadRequest("NATIVE_RECIPIENT_UNAVAILABLE_BEFORE_ALLOCATION", "The selected model is unavailable")
 	ErrNativeUnauthorized    = apperror.Unauthorized("NATIVE_AUTHORIZATION_REQUIRED", "Connect this application again")
 	ErrNativeConflict        = apperror.Conflict("NATIVE_OWNERSHIP_CONFLICT", "The application operation conflicts with retained state")
 	ErrNativeUsageIncomplete = apperror.ServiceUnavailable("NATIVE_USAGE_INCOMPLETE", "Usage is still being finalized")
 	ErrNativeStale           = apperror.Conflict("NATIVE_STALE_REVISION", "The application binding changed; refresh its state")
 	nativeOpaqueID           = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
-	nativeVerifier           = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+	nativeVerifier           = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+)
+
+// native_client.go authorizes the fixed Desktop application and retains owned
+// recipient operations across interrupted requests. Browser authentication stays
+// with the existing identity owner. A browser decision binds the exact client,
+// resource, installation, callback and S256 challenge before a single-use code
+// can become scoped application credentials. Account changes and revoked grants
+// never transfer existing inference keys to a different payer.
+//
+// Recipient creation saves a random credential before calling the native key
+// owner. Retrying the same operation recovers that credential instead of issuing
+// another live key. Database admission rejects pending and revoked bindings, so
+// a process failure between native creation and binding publication cannot make
+// an orphan spendable. An externally supplied authority epoch fences restored
+// database snapshots without creating another identity registry.
+
+const (
+	// Native client constants limit this private protocol to its reviewed Desktop
+	// consumer and distinguish managed keys during uncached gateway admission.
+	NativeClientID        = "agent-teams-desktop"
+	NativeKeyPrefix       = "sk-gtkn-"
+	NativeContractVersion = 1
+)
+
+var (
+	// Native protocol errors distinguish invalid authority from recoverable owner
+	// conflicts; their stable codes cross both language and process boundaries.
+	ErrNativeInvalid         = apperror.BadRequest("NATIVE_INVALID_REQUEST", "Invalid native application request")
+	ErrNativeUnauthorized    = apperror.Unauthorized("NATIVE_AUTHORIZATION_REQUIRED", "Connect this application again")
+	ErrNativeConflict        = apperror.Conflict("NATIVE_OWNERSHIP_CONFLICT", "The application operation conflicts with retained state")
+	ErrNativeUsageIncomplete = apperror.ServiceUnavailable("NATIVE_USAGE_INCOMPLETE", "Usage is still being finalized")
+	ErrNativeStale           = apperror.Conflict("NATIVE_STALE_REVISION", "The application binding changed; refresh its state")
+	nativeOpaqueID           = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+)
+
+	// This refusal precedes a new recipient claim, never retained-claim recovery.
+	ErrNativeRecipientUnavailable = apperror.BadRequest("NATIVE_RECIPIENT_UNAVAILABLE_BEFORE_ALLOCATION", "The selected model is unavailable")
 )
 
 // NativeConnection describes authority without exposing credentials or browser
