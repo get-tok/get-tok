@@ -370,7 +370,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
   const { info } = bridge;
   const pool = new Pool({ connectionString, max: 8 });
   const database = createNodePostgresPaymentDatabase(pool);
-  const prefix = `native_nowpayments_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+  const prefix = `native_np_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
   const workerErrors: string[] = [];
   const primaryScope: PaymentScope = {
     ...info.scope,
