@@ -83,7 +83,11 @@ jobs:
           package_json_file: integrations/payments-host/package.json
       - name: Prepare exact Payments SDK archives
         working-directory: integrations/payments-host
-        run: pnpm sdk:prepare "$RUNNER_TEMP/payments-sdk"
+        run: |
+          PNPM_EXEC_PATH="$(readlink -f "$(command -v pnpm)")" node tools/prepare-sdk.ts "$RUNNER_TEMP/payments-sdk"
+      - name: Regenerate the host lockfile from the exact reviewed SDK archives
+        working-directory: integrations/payments-host
+        run: pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
       - name: Install and check the payment Service package
         working-directory: integrations/payments-host
         run: |
@@ -192,6 +196,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-*-qualification.log
             ${{ runner.temp }}/native-*-source.txt
+            integrations/payments-host/pnpm-lock.yaml
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.png
             ${{ runner.temp }}/native-gettok-runtime-diagnostic/evidence/*.json
