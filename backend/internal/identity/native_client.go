@@ -50,6 +50,9 @@ var (
 	ErrNativeStale           = apperror.Conflict("NATIVE_STALE_REVISION", "The application binding changed; refresh its state")
 	nativeOpaqueID           = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 	nativeVerifier           = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+
+	// This refusal precedes a new recipient claim, never retained-claim recovery.
+	ErrNativeRecipientUnavailable = apperror.BadRequest("NATIVE_RECIPIENT_UNAVAILABLE_BEFORE_ALLOCATION", "The selected model is unavailable")
 )
 
 // NativeConnection describes authority without exposing credentials or browser
@@ -469,7 +472,7 @@ func (s *NativeClientService) EnsureRecipient(ctx context.Context, connection Na
 		}
 	}
 	if !allowed {
-		return nil, ErrNativeInvalid
+		return nil, ErrNativeRecipientUnavailable
 	}
 	recipient, err := s.store.PrepareRecipient(ctx, connection, bindingID, request, digest, NativeRandomCredential(NativeKeyPrefix))
 	if err != nil {

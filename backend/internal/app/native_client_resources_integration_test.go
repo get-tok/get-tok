@@ -185,6 +185,18 @@ func TestNativePaidSuccessorHandoffPreservesRecipient(t *testing.T) {
 	require.NoError(t, err)
 	tokens, err := service.Token(ctx, identity.NativeTokenRequest{GrantType: "authorization_code", ClientID: identity.NativeClientID, Resource: origin, Code: redirect.Query().Get("code"), CodeVerifier: verifier, RedirectURI: attempt.RedirectURI})
 	require.NoError(t, err)
+	// No paid interval exists yet. The catalog refusal must not retain a
+	// recipient or issue a native key, and its machine category must distinguish
+	// this path from a failure during completion of an existing claim.
+	deniedBinding := strings.Repeat("d", 32)
+	deniedInput := identity.NativeRecipientRequest{OperationID: strings.Repeat("p", 32), SubscriptionID: "1", GroupID: strconv.FormatInt(group, 10), ModelID: "synthetic-text", RuntimeID: "opencode"}
+	_, err = service.EnsureRecipient(ctx, tokens.Connection, deniedBinding, deniedInput)
+	require.ErrorIs(t, err, identity.ErrNativeRecipientUnavailable)
+	_, err = authority.Recipient(ctx, tokens.Connection, deniedBinding, "")
+	require.ErrorIs(t, err, identity.ErrNativeUnauthorized)
+	var deniedKeys int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE user_id=$1`, user).Scan(&deniedKeys))
+	require.Zero(t, deniedKeys)
 	terms := billing.NativePaidTerms{PlanName: "Native handoff", OfferID: "native-handoff", OfferVersion: "1", PolicyVersion: "1", GroupIDs: []int64{group}, GroupRates: map[int64]float64{group: 1}, Models: []string{"synthetic-text"}, MaxInputBytes: 4096, MaxOutputTokens: 128, MaxAccepted: 2, MaxRequestCostUSD: 2}
 	raw, err := json.Marshal(terms)
 	require.NoError(t, err)

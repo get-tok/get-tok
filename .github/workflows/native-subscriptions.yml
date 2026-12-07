@@ -6,10 +6,11 @@
 name: Native subscription qualification
 
 on:
-  # Run the expensive joined qualification for the exact pushed PR branch as
-  # well as PR events. The branch key below coalesces both event types.
+  # Qualify exact pushed main and PR branches, as well as PR events.
+  # The branch key below coalesces duplicate branch/PR runs.
   push:
     branches:
+      - main
       - feat/native-gettok-subscriptions
       - feat/paddle-sandbox-evaluation
       - feat/native-crypto-payments
@@ -26,7 +27,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: 5b6c83647c10d6e7d6f3e98f52d5445232e914b7
+  GETTOK_DESKTOP_REVISION: fe79c3c1c12c7023c795d2f99ac67eb00ccaf8bc
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
