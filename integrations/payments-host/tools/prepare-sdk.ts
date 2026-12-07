@@ -34,7 +34,7 @@ async function prepareSdk(): Promise<void> {
   await mkdir(target, { recursive: true });
   const store = process.env['GETTOK_PAYMENTS_PACKAGE_STORE'];
   // The outer host pnpm process exports its workspace root; explicit SDK directories and a clean environment keep its lockfile isolated.
-  const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk };
+  const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk, npm_config_workspace_dir: sdk, NPM_CONFIG_WORKSPACE_DIR: sdk, npm_config_local_prefix: sdk, NPM_CONFIG_LOCAL_PREFIX: sdk };
   delete sdkEnvironment['npm_config_workspace_dir'];
   delete sdkEnvironment['npm_config_local_prefix'];
   delete sdkEnvironment['NPM_CONFIG_WORKSPACE_DIR'];

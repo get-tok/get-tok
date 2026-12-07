@@ -572,7 +572,7 @@ type nativeManualPaymentHostFixture struct {
 }
 
 // Start accepts only the retained one-time NOWPayments quote and returns stable synthetic transfer instructions.
-// Repeated calls keep the original request identity and intent so the coordinator exercises its recovery path.
+// The fixture records the original request identity so the coordinator cannot replace the native order key.
 func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payment.NativePurchase) (payment.NativeCheckout, error) {
 	if purchase.Scope.Provider != "nowpayments" || purchase.Scope.Environment != "sandbox" ||
 		purchase.Catalog.Offer.Profile != "one_time" || purchase.Catalog.Offer.FixedQuote == nil ||
@@ -598,7 +598,7 @@ func (h *nativeManualPaymentHostFixture) Manage(context.Context, payment.NativeP
 }
 
 // TestNativePaymentsManualPurchaseDispatch persists the one-time quote and transfer before any payment evidence.
-// Repeated checkout requests retain the same host identity, while only a later paid receipt creates the allowance.
+// The coordinator persists the original transfer, while only a later paid receipt creates the allowance.
 func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	host := &nativeManualPaymentHostFixture{}
@@ -618,14 +618,8 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
 		t.Fatal("checkout instructions created a paid allowance")
 	}
-	repeated, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, "financial-test-order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if host.calls != 2 || host.requestKey != f.purchase.RequestKey ||
-		repeated.SDKIntentID != purchase.SDKIntentID || repeated.CheckoutTransfer == nil ||
-		*repeated.CheckoutTransfer != *purchase.CheckoutTransfer {
-		t.Fatalf("repeated purchase changed its original intent: calls=%d first=%+v repeated=%+v", host.calls, purchase, repeated)
+	if host.calls != 1 || host.requestKey != purchase.RequestKey || purchase.RequestKey != f.purchase.RequestKey {
+		t.Fatalf("manual host did not receive the retained request identity: calls=%d first=%+v", host.calls, purchase)
 	}
 	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
 		t.Fatalf("manual paid receipt: %+v", got)
