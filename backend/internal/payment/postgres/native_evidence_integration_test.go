@@ -592,8 +592,11 @@ func expireManualCycleForTest(t *testing.T, f *nativeFinancialFixture) {
 	if _, err := tx.ExecContext(f.ctx, `ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant`); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now().UTC().Add(-31 * 24 * time.Hour).Truncate(time.Microsecond)
-	end := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
+	// Keep the historical fixture a full calendar month so revised evidence
+	// still reconciles against the same retained boundaries.
+	now := time.Now().UTC()
+	start := time.Date(now.Year(), now.Month()-2, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
 	if _, err := tx.ExecContext(f.ctx, `UPDATE gettok_native_paid_cycles SET starts_at=$2,ends_at=$3 WHERE purchase_id=$1`, f.purchase.ID, start, end); err != nil {
 		t.Fatal(err)
 	}
@@ -659,11 +662,16 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 }
 
-// TestNativePaymentsManualExpiredUnheldCycleReleasesPayer verifies that an expired, fully reconciled one-time grant releases the same payer lock.
+// TestNativePaymentsManualExpiredUnheldCycleReleasesPayer verifies a second
+// paid manual period without replenishing or rebinding the expired grant.
 func TestNativePaymentsManualExpiredUnheldCycleReleasesPayer(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
-	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+	first := f.manualCompletion(t, 0, 1)
+	if got := f.receive(t, first); got.Disposition != "applied" {
 		t.Fatalf("manual first payment: %+v", got)
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=3 WHERE user_id=$1 AND source_order_id=$2`, f.purchase.UserID, f.purchase.OrderID); err != nil {
+		t.Fatal(err)
 	}
 	expireManualCycleForTest(t, f)
 	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next-period", f.scope, f.purchase.Catalog)
@@ -676,6 +684,56 @@ func TestNativePaymentsManualExpiredUnheldCycleReleasesPayer(t *testing.T) {
 	previous, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey)
 	if err != nil || previous.State != "expired" {
 		t.Fatalf("old manual purchase was not retired: purchase=%+v err=%v", previous, err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`); got != 1 {
+		t.Fatalf("unpaid next purchase issued a grant: %d", got)
+	}
+
+	intent := "intent-" + next.ID
+	if err := f.store.SaveCheckout(f.ctx, *next, payment.NativeCheckout{
+		State:    "succeeded",
+		IntentID: intent,
+		Transfer: &payment.NativeTransfer{Address: "syntheticTRONaddress123456789", Asset: "usdttrc20", Amount: "0.25"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nextFixture := *f
+	nextFixture.purchase = next
+	second := nextFixture.manualCompletion(t, 1, 1)
+	second.Completion.IntentID = intent
+	if got := nextFixture.receive(t, second); got.Disposition != "applied" {
+		t.Fatalf("manual second payment: %+v", got)
+	}
+	if got := nextFixture.receive(t, second); got.Disposition != "applied" {
+		t.Fatalf("manual second payment replay: %+v", got)
+	}
+	if got := f.receive(t, first); got.Disposition != "applied" {
+		t.Fatalf("expired payment replay: %+v", got)
+	}
+	if got := f.receive(t, f.manualCompletion(t, 0, 2)); got.Disposition != "applied" {
+		t.Fatalf("expired payment revision: %+v", got)
+	}
+	if got := f.receive(t, f.manualCompletion(t, 2, 1)); got.Disposition != "held" {
+		t.Fatalf("late extra payment on expired purchase: %+v", got)
+	}
+	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 2 ||
+		f.count(t, `SELECT count(*) FROM payment_orders WHERE user_id=$1 AND status='COMPLETED'`) != 2 ||
+		f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND expires_at>clock_timestamp()`) != 1 {
+		t.Fatal("manual renewal did not preserve exactly two paid grants and one current period")
+	}
+	var oldEnd, newStart time.Time
+	var oldUsage, newUsage, newLimit float64
+	var newHeld bool
+	if err := f.db.QueryRowContext(f.ctx, `SELECT expires_at,monthly_usage_usd FROM user_subscriptions
+WHERE user_id=$1 AND source_order_id=$2`, f.purchase.UserID, f.purchase.OrderID).Scan(&oldEnd, &oldUsage); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRowContext(f.ctx, `SELECT starts_at,monthly_usage_usd,monthly_limit_usd,refund_hold_operation_id IS NOT NULL
+FROM user_subscriptions WHERE user_id=$1 AND source_order_id=$2`, f.purchase.UserID, next.OrderID).Scan(&newStart, &newUsage, &newLimit, &newHeld); err != nil {
+		t.Fatal(err)
+	}
+	if oldEnd.After(newStart) || oldUsage != 3 || newUsage != 0 || newLimit != f.purchase.Catalog.AllowanceUSD || newHeld {
+		t.Fatalf("manual renewal changed retained usage or current grant: old=%v new=%v used=%v/%v limit=%v held=%v", oldEnd, newStart, oldUsage, newUsage, newLimit, newHeld)
 	}
 }
 
