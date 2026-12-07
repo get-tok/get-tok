@@ -6,6 +6,13 @@
 name: Native subscription qualification
 
 on:
+  # Run the expensive joined qualification for the exact pushed PR branch as
+  # well as PR events. The branch key below coalesces both event types.
+  push:
+    branches:
+      - feat/native-gettok-subscriptions
+      - feat/paddle-sandbox-evaluation
+      - feat/native-crypto-payments
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -14,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-subscriptions-${{ github.ref }}
+  group: native-subscriptions-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
