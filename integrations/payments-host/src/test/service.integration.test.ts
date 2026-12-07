@@ -42,6 +42,22 @@ const consumerId = 'gettok-native';
 const audit = { actorId: 'synthetic-operator', auditRef: 'qualification-independent-restore', reason: 'Compare original owner custody while actual runtime ingress is stopped' };
 const execute = promisify(execFile);
 
+/** Mirrors recursive NOWPayments object-key ordering independently so the joined fixture covers nested fee fields. */
+function sortIpnValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    throw new Error('NOWPayments synthetic IPN arrays remain unqualified');
+  }
+  if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.some((key) => !/^[a-z][A-Za-z0-9_]*$/u.test(key))) {
+      throw new Error('Unsupported NOWPayments synthetic IPN key');
+    }
+    return Object.fromEntries(keys.sort().map((key) => [key, sortIpnValue(record[key])]));
+  }
+  return value;
+}
+
 /** BridgeInfo identifies the native order retained before any SDK provider dispatch. */
 type BridgeInfo = { url: string; scope: PaymentScope; producerNamespace: string; offer: OfferSnapshot; buyerId: string; requestKey: string };
 /** NativeState contains independently read persisted financial effects and delivery observations. */
@@ -431,6 +447,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     pay_amount: 0.25,
     actually_paid: 0.25,
     actually_paid_at_fiat: 10,
+    fee: { currency: 'trx', depositFee: 0.001, withdrawalFee: 0, serviceFee: 0.002 },
     updated_at: new Date().toISOString(),
   };
   providers.nowpayments.intercept({ path: `/v1/payment/${transactionRef}`, method: 'GET' }).reply(() => {
@@ -487,8 +504,9 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
 
     const callback = { ...settled, order_id: intentId };
     const callbackBody = JSON.stringify(callback);
-    // The provider verifies a sorted flat-JSON signature; preserve each numeric token exactly to match its canonical payload bytes.
-    const canonical = `{${Object.keys(callback).sort().map((key) => `${JSON.stringify(key)}:${JSON.stringify(callback[key as keyof typeof callback])}`).join(',')}}`;
+    // The provider recursively sorts nested object keys after Node JSON.parse; this fixture includes its documented fee object.
+    const canonical = JSON.stringify(sortIpnValue(callback));
+    assert.ok(canonical !== undefined);
     const invalid = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-nowpayments-sig': '0'.repeat(128) },
