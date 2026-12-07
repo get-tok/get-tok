@@ -51,6 +51,24 @@ type nativeServiceBridge struct {
 	stop              chan struct{}           // Test process shutdown completion signal.
 }
 
+// serviceSecret selects the isolated host bearer for the fixture's provider scope.
+// It keeps the manual one-time credential distinct from the recurring Paddle credential used by the same bridge.
+func (b *nativeServiceBridge) serviceSecret() string {
+	if b.fixture.scope.Provider == "nowpayments" {
+		return nativeBridgeManualServiceSecret
+	}
+	return nativeBridgeServiceSecret
+}
+
+// callbackSecret selects the separate evidence bearer for the fixture's provider scope.
+// The manual NOWPayments lane must never accept the Paddle callback credential or vice versa.
+func (b *nativeServiceBridge) callbackSecret() string {
+	if b.fixture.scope.Provider == "nowpayments" {
+		return nativeBridgeManualCallbackSecret
+	}
+	return nativeBridgeCallbackSecret
+}
+
 // TestNativePaymentsServiceBridge serves an isolated native owner for the installed
 // service qualification. The requested fixture profile selects recurring Paddle or
 // one-time NOWPayments; ordinary SQL runs skip this opt-in bridge process.
