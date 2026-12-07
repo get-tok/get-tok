@@ -108,6 +108,12 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 			}
 			group.Wait()
 			require.Len(t, accepted, 2)
+			// Before settlement, the remaining allowance is positive but all slots
+			// are occupied. This is not a confirmed exhausted window.
+			refused, err := f.admit()
+			require.Nil(t, refused)
+			require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+			require.False(t, billing.IsSubscriptionQuotaExceeded(err))
 			for index, admission := range accepted {
 				command := f.command(admission, 1)
 				result, err := f.store.Apply(context.Background(), command)
@@ -125,6 +131,12 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, replay.Applied)
 				require.Equal(t, result.OperatorCoveredUSD, replay.OperatorCoveredUSD)
+				// The first completion exhausts the allowance while another
+				// admission remains retained. A caller that previously passed
+				// authorization must receive the exact locked quota refusal.
+				refused, err := f.admit()
+				require.Nil(t, refused)
+				require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
 			}
 			var saved, used, actual, covered, operator float64
 			require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, f.user).Scan(&saved))
@@ -133,8 +145,9 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 			require.Equal(t, balance, saved)
 			require.Equal(t, 0.5, used)
 			require.Equal(t, []float64{2, 0.5, 1.5}, []float64{actual, covered, operator})
-			_, err := f.admit()
-			require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+			var count int
+			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, f.user).Scan(&count))
+			require.Equal(t, 2, count, "refusals must not retain additional accepted work")
 		})
 	}
 }

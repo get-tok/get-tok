@@ -462,13 +462,20 @@ func AbortOpenAIAdmissionError(c *gin.Context, statusCode int, kind, code, messa
 	c.Abort()
 }
 
+// AbortNativePaidQuotaError emits the terminal response for a confirmed native
+// quota refusal. Both the HTTP precheck and the locked billing owner use the
+// same public code/message; a transient capacity refusal must not call it.
+func AbortNativePaidQuotaError(c *gin.Context, err error) {
+	AbortOpenAIAdmissionError(c, http.StatusPaymentRequired, "insufficient_quota", "USAGE_LIMIT_EXCEEDED", apperror.Message(err))
+}
+
 // abortSubscriptionLimitExceeded preserves existing subscription responses
 // except for the managed native Chat profile. A known exhausted paid allowance
 // is a terminal payment refusal, not transient request throttling. Use the
 // public message without the internal 429 diagnostic to prevent blind retries.
 func abortSubscriptionLimitExceeded(c *gin.Context, subscription *billing.UserSubscription, failure *admission.ConsumptionFailure) {
 	if subscription.HasNativePaidPeriod() && c.Request.Method == http.MethodPost && c.Request.URL.Path == "/v1/chat/completions" {
-		AbortOpenAIAdmissionError(c, http.StatusPaymentRequired, "insufficient_quota", "USAGE_LIMIT_EXCEEDED", apperror.Message(failure))
+		AbortNativePaidQuotaError(c, failure)
 		return
 	}
 	keyhttp.AbortWithError(c, http.StatusTooManyRequests, "USAGE_LIMIT_EXCEEDED", failure.Error())
