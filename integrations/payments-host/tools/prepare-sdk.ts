@@ -23,7 +23,7 @@ function command(executable: string, args: readonly string[], cwd: string, env: 
  */
 async function prepareSdk(): Promise<void> {
   const source = process.argv[2];
-  const pnpm = process.env['npm_execpath'] ?? process.env['PNPM_EXEC_PATH'];
+  const pnpm = process.env['PNPM_EXEC_PATH'] ?? process.env['npm_execpath'];
   if (source === undefined || pnpm === undefined || !pnpm.includes('pnpm')) throw new Error('Run pnpm sdk:prepare /path/to/clean/payments-sdk');
   const sdk = resolve(source);
   if (command('git', ['rev-parse', 'HEAD'], sdk).trim() !== sdkRevision || command('git', ['status', '--porcelain', '--untracked-files=all'], sdk).trim() !== '') {
