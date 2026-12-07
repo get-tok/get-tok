@@ -136,7 +136,7 @@ available. No production credential or customer data is required for local work.
 ### NOWPayments synthetic candidate
 
 The private `@agent-teams/payments-nowpayments` candidate is pinned to SDK
-revision `51e40658d6301d31ae27b0887df0bbb8e04c92b2`. GetTok's installed-service
+revision `e446eeedcb716b59329a49f041bcc42a7413e385`. GetTok's installed-service
 test uses intercepted sandbox HTTP and the existing manual one-time scope to
 exercise the fixed USD quote, signed IPN, authenticated API read, SDK custody,
 native paid-cycle transaction and lost-ACK replay. The normal payment-host

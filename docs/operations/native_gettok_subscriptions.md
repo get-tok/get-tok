@@ -436,7 +436,7 @@ After a completed, unheld manual period expires, the next purchase can retire it
 occupied slot under the same payer lock.
 
 The current NOWPayments candidate is pinned to Payments SDK revision
-`5e15c707f3306ee3e29a964997af6458eea7122b`. Its package remains private and
+`e446eeedcb716b59329a49f041bcc42a7413e385`. Its package remains private and
 accepts only an injected synthetic transport. The installed-service E2E uses
 `ManualScopeOptions` and intercepted sandbox HTTP to verify the fixed USD quote,
 USDT TRC20 transfer instructions, signed IPN, independent authenticated payment
