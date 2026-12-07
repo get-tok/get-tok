@@ -481,7 +481,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
 
     const callback = { ...settled, order_id: intentId };
     const callbackBody = JSON.stringify(callback);
-    // The provider profile signs sorted flat JSON; monetary number lexemes remain unchanged.
+    // The provider verifies a sorted flat-JSON signature; preserve each numeric token exactly to match its canonical payload bytes.
     const canonical = \`{\${Object.keys(callback).sort().map((key) => \`\${JSON.stringify(key)}:\${JSON.stringify(callback[key as keyof typeof callback])}\`).join(',')}}\`;
     const signature = createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex');
     const accepted = await fetch(\`http://127.0.0.1:\${host.port}/webhooks/nowpayments\`, {
