@@ -77,8 +77,8 @@ func TestNativePaymentsManualEvidenceUsesSeparateCredential(t *testing.T) {
 		JWT: passThrough, BackendMode: passThrough, Panel: passThrough, Admin: passThrough, Audit: passThrough,
 	})
 	const body = `{"message":"synthetic"}`
-	const digest = strings.Repeat("a", 64)
-	const purchaseKey = base64.RawURLEncoding.EncodeToString([]byte("native:1:request-key"))
+	digest := strings.Repeat("a", 64)
+	purchaseKey := base64.RawURLEncoding.EncodeToString([]byte("native:1:request-key"))
 	post := func(path, secret string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		request.Header.Set("Authorization", "Bearer "+secret)
