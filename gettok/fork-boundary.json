@@ -2,11 +2,14 @@
   "upstream": "9e84a29657efa8f75500dc45b6e71010db089b8d",
   "product_origin": "e1a791f55c7450ca2b439188a5be906bcd80fc83",
   "paths": {
+    ".agents/skills/project-doc/SKILL.md": "M",
+    ".agents/skills/project-doc/references/bootstrap_workflow.md": "M",
     ".github/audit-exceptions.yml": "M",
     ".github/workflows/ci.yml": "M",
     ".github/workflows/gettok-fork.yml": "A",
     ".github/workflows/native-subscriptions.yml": "A",
     ".github/workflows/shared-identity-e2e.yml": "A",
+    "AGENTS.md": "M",
     "Dockerfile": "M",
     "Makefile": "M",
     "README.md": "M",
@@ -122,6 +125,8 @@
     "backend/internal/gateway/provider/transport/http.go": "M",
     "backend/internal/gateway/provider/transport/native_transport.go": "A",
     "backend/internal/gateway/provider/transport/native_transport_test.go": "A",
+    "backend/internal/gateway/provider/upstream_context.go": "M",
+    "backend/internal/gateway/provider/upstream_context_test.go": "M",
     "backend/internal/gateway/requeststate/native_dispatch.go": "A",
     "backend/internal/identity/auth_email_binding.go": "M",
     "backend/internal/identity/auth_email_oauth_auto.go": "M",
@@ -289,6 +294,7 @@
     "docs/architecture/system_architecture.md": "M",
     "docs/domains/identity_and_tenancy.md": "M",
     "docs/domains/payments_and_entitlements.md": "M",
+    "docs/index.md": "M",
     "docs/interfaces/configuration.md": "M",
     "docs/interfaces/http_api.md": "M",
     "docs/operations/deployment_and_migrations.md": "M",
@@ -456,10 +462,6 @@
     "plugin-sdk/go/go.sum": "M",
     "tools/architecture/catalog.go": "M",
     "tools/architecture/policy.go": "M",
-    "tools/architecture/policy_test.go": "M",
-    ".agents/skills/project-doc/SKILL.md": "M",
-    ".agents/skills/project-doc/references/bootstrap_workflow.md": "M",
-    "AGENTS.md": "M",
-    "docs/index.md": "M"
+    "tools/architecture/policy_test.go": "M"
   }
 }
