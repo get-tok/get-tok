@@ -199,7 +199,8 @@ async function main(): Promise<void> {
   await writeFile(catalogFile, JSON.stringify([{ planId, offer, expectedMinorUnits: '1000', allowanceUsd: 10, terms: {
     planName: 'Native synthetic monthly', offerId: offer.offerId, offerVersion: offer.version, policyVersion: offer.policyVersion,
     groupIds: [groupId], groupRates: { [String(groupId)]: 1 }, models: [model],
-    maxInputBytes: 65536, maxOutputTokens: 32000, maxAccepted: 2, maxRequestCostUsd: 66,
+    // The complete OpenCode team prompt includes MCP tool schemas; match the 128 KiB Desktop qualification ceiling.
+    maxInputBytes: 131072, maxOutputTokens: 32000, maxAccepted: 2, maxRequestCostUsd: 132,
   } }]), { mode: 0o600, flag: 'wx' });
   await writeFile(readyFile, JSON.stringify({ hostUrl: `http://127.0.0.1:${host.port}`, catalogFile,
     serviceSecret, callbackSecret, offerId: offer.offerId, scope, producerNamespace, consumerId, checkoutOrigin,
