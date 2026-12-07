@@ -592,7 +592,8 @@ func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payme
 	}, nil
 }
 
-// Manage rejects recurring actions because a one-time fixture has no subscription binding.
+// Manage rejects every recurring action because this fixture represents a one-time payment with no provider binding.
+// Callers receive an error and must not infer a cancellation or refund.
 func (h *nativeManualPaymentHostFixture) Manage(context.Context, payment.NativePurchase, string, string) (payment.NativeCheckout, error) {
 	return payment.NativeCheckout{}, errors.New("one-time payment does not support recurring management")
 }

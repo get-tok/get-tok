@@ -12,15 +12,14 @@ import { join, resolve } from 'node:path';
 const sdkRevision = '51e40658d6301d31ae27b0887df0bbb8e04c92b2';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
-/** command invokes one native build tool with a controlled environment and returns bounded standard output. */
+/** command invokes one native build tool with the supplied directory and environment, returning bounded standard output. It propagates process failures so an unsuccessful build cannot produce package archives. */
 function command(executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): string {
   return execFileSync(executable, [...args], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 }
 
-/** prepareSdk verifies unchanged source before building and copying its public package artifacts.
- * The caller supplies a clean checkout at the reviewed revision. The SDK's own frozen install,
- * native compiler route and native pack commands remain the build authority; this script records
- * artifacts and their origin without importing private SDK implementation or rewriting package code.
+/** prepareSdk verifies the supplied checkout is clean and pinned, installs and builds the SDK in its own package-manager context, and packs the reviewed public packages plus the private NOWPayments candidate.
+ * It retains the exact archives and their hashes beside the host vendor kit so the installed consumer tests the same bytes; the candidate must remain private until external qualification.
+ * The SDK repository remains authoritative for its compiler, lockfile and package contents, while GetTok only records and consumes those archives.
  */
 async function prepareSdk(): Promise<void> {
   const source = process.argv[2];
