@@ -84,7 +84,9 @@ jobs:
       - name: Prepare exact Payments SDK archives
         working-directory: integrations/payments-host
         run: |
-          PNPM_EXEC_PATH="$(readlink -f "$(command -v pnpm)")" node tools/prepare-sdk.ts "$RUNNER_TEMP/payments-sdk"
+          PNPM_EXEC_PATH="$(find "$PNPM_HOME" -type f -path '*/node_modules/pnpm/bin/pnpm.mjs' -print -quit)"
+          test -n "$PNPM_EXEC_PATH"
+          node tools/prepare-sdk.ts "$RUNNER_TEMP/payments-sdk"
       - name: Regenerate the host lockfile from the exact reviewed SDK archives
         working-directory: integrations/payments-host
         run: pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
