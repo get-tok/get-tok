@@ -34,11 +34,6 @@ The qualified launch tuple is OpenCode / OpenAI chat. All endpoint and model
 selection comes from GetTok's native catalog; unsupported tuples are unavailable.
 A binding identifies one credential permanently. Replacement uses a new binding;
 verified paid-period successor handoff may update its subscription pointer.
-A first allocation rejected by the authoritative catalog returns HTTP 400 with
-reason `NATIVE_RECIPIENT_UNAVAILABLE_BEFORE_ALLOCATION`. This reason is not
-emitted during completion of a retained claim. A consumer may drop its receipt
-only if it knows this was the first dispatch for that exact binding. An earlier
-ambiguous dispatch, transport error, or generic refusal still requires recovery.
 Historical usage must pass the persisted key ID as `dates.keyId`, including
 history after a fresh same-account/same-installation authorization.
 
