@@ -63,7 +63,7 @@ type NativeOffer struct {
 	OfferID        string            `json:"offerId"`              // immutable catalog offer
 	Version        string            `json:"version"`              // purchased offer revision
 	PolicyVersion  string            `json:"policyVersion"`        // purchased policy revision
-	Profile        string            `json:"profile"`              // supported monthly profile
+	Profile        string            `json:"profile"`              // supported monthly or one-time profile
 	Currency       string            `json:"currency"`             // exact checkout currency
 	AllowZeroTotal bool              `json:"allowZeroTotal"`       // explicit zero-payment policy
 	Lines          []NativeOfferLine `json:"lines"`                // purchased commercial lines
@@ -93,7 +93,7 @@ type NativeCompletionLine struct {
 
 // NativeEvidenceSource identifies the SDK's verified provider observation provenance.
 type NativeEvidenceSource struct {
-	Kind                 string `json:"kind"`                 // webhook or authenticated read
+	Kind                 string `json:"kind"`                 // verified_webhook or authenticated_api
 	ReceiptID            string `json:"receiptId"`            // retained SDK observation
 	RepresentationDigest string `json:"representationDigest"` // observed representation identity
 	DecoderVersion       string `json:"decoderVersion"`       // qualified decoder revision
@@ -107,9 +107,9 @@ type NativeCompletion struct {
 	TransactionRef          string                 `json:"transactionRef"`          // external paid transaction
 	IntentID                string                 `json:"intentId"`                // original SDK purchase
 	BuyerID                 string                 `json:"buyerId"`                 // authorized native payer
-	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding
-	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription
-	Classification          string                 `json:"classification"`          // initial or renewal
+	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding; empty for one-time purchases
+	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription; empty for one-time purchases
+	Classification          string                 `json:"classification"`          // initial, renewal, or one_time
 	Offer                   NativeOffer            `json:"offer"`                   // immutable purchased offer
 	Total                   NativeMoney            `json:"total"`                   // exact collected total
 	Lines                   []NativeCompletionLine `json:"lines"`                   // paid commercial lines
