@@ -44,6 +44,8 @@ var (
 	// Native protocol errors distinguish invalid authority from recoverable owner
 	// conflicts; their stable codes cross both language and process boundaries.
 	ErrNativeInvalid         = apperror.BadRequest("NATIVE_INVALID_REQUEST", "Invalid native application request")
+	// This refusal is emitted only before preparing a new recipient, never while recovering a retained claim.
+	ErrNativeRecipientUnavailable = apperror.BadRequest("NATIVE_RECIPIENT_UNAVAILABLE_BEFORE_ALLOCATION", "The selected model is unavailable")
 	ErrNativeUnauthorized    = apperror.Unauthorized("NATIVE_AUTHORIZATION_REQUIRED", "Connect this application again")
 	ErrNativeConflict        = apperror.Conflict("NATIVE_OWNERSHIP_CONFLICT", "The application operation conflicts with retained state")
 	ErrNativeUsageIncomplete = apperror.ServiceUnavailable("NATIVE_USAGE_INCOMPLETE", "Usage is still being finalized")
@@ -469,7 +471,7 @@ func (s *NativeClientService) EnsureRecipient(ctx context.Context, connection Na
 		}
 	}
 	if !allowed {
-		return nil, ErrNativeInvalid
+		return nil, ErrNativeRecipientUnavailable
 	}
 	recipient, err := s.store.PrepareRecipient(ctx, connection, bindingID, request, digest, NativeRandomCredential(NativeKeyPrefix))
 	if err != nil {
