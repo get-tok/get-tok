@@ -18,7 +18,7 @@ function command(executable: string, args: readonly string[], cwd: string, env: 
 }
 
 /** prepareSdk validates the pinned clean SDK checkout, installs and builds its workspace, then packs the public packages and private NOWPayments candidate.
- * It selects the SDK workspace and lockfile explicitly so the enclosing GetTok package manager cannot substitute its dependency graph.
+ * Every pnpm command runs from the SDK checkout or package directory, so workspace links and the frozen lockfile resolve there rather than in the enclosing GetTok workspace.
  * Each archive is hashed before the source manifest is written, and the candidate is rejected if its package metadata no longer marks it private.
  */
 async function prepareSdk(): Promise<void> {
@@ -32,17 +32,15 @@ async function prepareSdk(): Promise<void> {
   const target = resolve(import.meta.dirname, '../vendor');
   await mkdir(target, { recursive: true });
   const store = process.env['GETTOK_PAYMENTS_PACKAGE_STORE'];
-  // Force nested pnpm commands to use the SDK workspace and lockfile instead of inherited GetTok paths.
+  // Remove inherited pnpm workspace roots; cwd now selects the reviewed SDK workspace and its lockfile.
   const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk };
   for (const name of Object.keys(sdkEnvironment)) {
     if (/^(?:npm|pnpm)_config_(?:workspace_dir|local_prefix|prefix)$/iu.test(name)) delete sdkEnvironment[name];
   }
-  sdkEnvironment['NPM_CONFIG_WORKSPACE_DIR'] = sdk;
-  sdkEnvironment['PNPM_CONFIG_WORKSPACE_DIR'] = sdk;
   console.info(`Installing Payments SDK workspace ${sdkRevision}`);
-  command(process.execPath, [pnpm, '--dir', sdk, 'install', '--lockfile-dir', sdk, '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
+  command(process.execPath, [pnpm, 'install', '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
   console.info('Building the reviewed Payments SDK workspace');
-  command(process.execPath, [pnpm, '--dir', sdk, 'build'], sdk, sdkEnvironment);
+  command(process.execPath, [pnpm, 'build'], sdk, sdkEnvironment);
   const artifacts: Record<string, string> = {};
   for (const name of packageNames) {
     const packageDirectory = join(sdk, 'packages', `payments-${name}`);

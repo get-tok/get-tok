@@ -571,7 +571,6 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 }
 
-
 // Start accepts only the retained one-time NOWPayments quote and returns stable synthetic transfer instructions.
 // The fixture records the original request identity so the coordinator cannot replace the native order key.
 func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payment.NativePurchase) (payment.NativeCheckout, error) {

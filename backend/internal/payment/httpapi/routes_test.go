@@ -20,7 +20,7 @@ import (
 
 // routePlansStub supplies no-op billing plan endpoints used solely while
 // registering payment routes.
-type routePlansStub{}
+type routePlansStub struct{}
 
 // nativeEvidenceReceiverStub records calls to one authenticated callback receiver.
 type nativeEvidenceReceiverStub struct {
@@ -59,7 +59,6 @@ func TestPaymentRoutesDoNotExposeAIChannels(t *testing.T) {
 	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/orders/:id/force-expire"])
 	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/providers/test"])
 }
-
 
 // TestNativePaymentsManualEvidenceUsesSeparateCredential verifies the provider-specific callback route.
 // A primary credential must fail there, and the manual credential must not authenticate the primary endpoint.
