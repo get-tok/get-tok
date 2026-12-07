@@ -169,9 +169,9 @@ func TestSubscriptionLimitRefusalSeparatesNativePaymentFromThrottling(t *testing
 	cycle := "paid-cycle"
 	native := &billing.UserSubscription{
 		NativePaidCycleID: &cycle,
-		FundingPolicy:    billing.NativeSubscriptionOnlyV1,
-		StartsAt:         time.Unix(1000, 0),
-		ExpiresAt:        time.Unix(2000, 0),
+		FundingPolicy:     billing.NativeSubscriptionOnlyV1,
+		StartsAt:          time.Unix(1000, 0),
+		ExpiresAt:         time.Unix(2000, 0),
 	}
 	failure := &admission.ConsumptionFailure{Kind: admission.SubscriptionLimitExceeded, Cause: billing.ErrMonthlyLimitExceeded}
 	for _, tc := range []struct {
