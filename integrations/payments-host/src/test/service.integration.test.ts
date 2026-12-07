@@ -559,12 +559,15 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.equal(paid.lostAck, true);
     assert.equal(providerMutations, 1);
     assert.ok(providerReads >= 1, 'Signed notification must be followed by an independent authenticated payment read');
+    // The signed webhook observation and authenticated API read are two retained revisions of one transaction.
+    // Only the authenticated revision may create the single paid cycle asserted above.
     const checkpoints = await nativeCheckpoints(info);
-    assert.equal(checkpoints.length, 1);
-    assert.equal(checkpoints[0]?.aggregate.type, 'transaction');
-    assert.equal(checkpoints[0]?.aggregate.id, transactionRef);
-    assert.equal(checkpoints[0]?.revision, 1);
-    assert.match(checkpoints[0]?.bodyDigest ?? '', /^[a-f0-9]{64}$/u);
+    assert.equal(checkpoints.length, 2);
+    assert.ok(checkpoints.every((checkpoint) =>
+      checkpoint.aggregate.type === 'transaction' && checkpoint.aggregate.id === transactionRef,
+    ));
+    assert.deepEqual(checkpoints.map((checkpoint) => checkpoint.revision), [1, 2]);
+    assert.ok(checkpoints.every((checkpoint) => /^[a-f0-9]{64}$/u.test(checkpoint.bodyDigest)));
     t.diagnostic('SYNTHETIC: NOWPayments fixed USD quote → signed IPN → authenticated API read → SDK PostgreSQL custody → Go native receipt and one paid cycle; lost ACK replayed without another provider mutation. No live sandbox or production qualification.');
   } catch (error) {
     t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(workerErrors)}`);
