@@ -89,7 +89,9 @@ jobs:
           node tools/prepare-sdk.ts "$RUNNER_TEMP/payments-sdk"
       - name: Regenerate the host lockfile from the exact reviewed SDK archives
         working-directory: integrations/payments-host
-        run: pnpm install --lockfile-only --no-frozen-lockfile --fix-lockfile --ignore-scripts
+        run: |
+          pnpm install --lockfile-only --no-frozen-lockfile --fix-lockfile --ignore-scripts
+          git diff --exit-code -- vendor pnpm-lock.yaml
       - name: Install and check the payment Service package
         working-directory: integrations/payments-host
         run: |

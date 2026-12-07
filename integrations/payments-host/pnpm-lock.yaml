@@ -58,7 +58,6 @@ packages:
   '@agent-teams/engineering-foundation@4.2.2':
     resolution: {integrity: sha512-9kn3vOqPyiENER+ymrJjhcMhDo5PhpA/FZ3s5+iBvhaR2IREzj0isRsQESvMVPO9YqldJ6mHek+tQvlCMglbuA==}
     engines: {node: ^24.18.0 || ^26.0.0, pnpm: '>=11.17.0 <12'}
-    hasBin: true
 
   '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.5.0.tgz':
     resolution: {integrity: sha512-cHvdYxfid7Op2TuoEODin05vTOtO/7re5Q2cawg8oU/ErAr5S5Zfzr/gvhR9xaT5NgGswORHfMMOo/ARjXbnQA==, tarball: file:vendor/agent-teams-payments-core-0.5.0.tgz}
@@ -68,8 +67,6 @@ packages:
   '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz':
     resolution: {integrity: sha512-TOMop90wgHxfj38nAUMLDeUj7PUog1+yS/q4Js7EeNoVSCNBTYrr8BsxhYl1PYj1Lk4IIYT9Fj9p0a5ea9VwLg==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz}
     version: 0.5.0
-    dependencies:
-      '@agent-teams/payments-core': 0.5.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
   '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.5.0.tgz':
@@ -647,7 +644,6 @@ packages:
   pg-boss@12.38.0:
     resolution: {integrity: sha512-felA3fyPSJwWk5cb/VwAgnudCAzWEdgBjjf+eukXm8pExlwkhjdBbOMukMyG5s8uZHO6fZZZcaIaTa3oKpfSCg==}
     engines: {node: '>=22.12.0'}
-    hasBin: true
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
 
@@ -711,7 +707,6 @@ packages:
   resolve@1.22.14:
     resolution: {integrity: sha512-1ZjYvR9sbkiwC5+9QHetqW5HmA2pHRMaoupD01t2HlYnV/vydC2zPwLixhsMieSWVZt0JJRg5LVIk0Ow1D/TrA==}
     engines: {node: '>= 0.4'}
-    hasBin: true
 
   retry@0.12.0:
     resolution: {integrity: sha512-9LkiTwjUh6rT555DtE9rTX+BKByPfrMzEAtnlEtdEwr3Nkffwiihqe2bWADg+OQRjt9gl6ICdmB/ZFDCGAtSow==}
@@ -723,7 +718,6 @@ packages:
   semver@7.7.4:
     resolution: {integrity: sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA==}
     engines: {node: '>=10'}
-    hasBin: true
 
   serialize-error@13.1.0:
     resolution: {integrity: sha512-FT1EL2Pz7lAWA48I6Qb1qHEvGT9ZGz2pb1sYZ9Dhu2t+RmHN6O12WMu7HzFcqFRQaUWEl3Q+++EYBTrZpCoykQ==}
@@ -757,7 +751,6 @@ packages:
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
-    hasBin: true
 
   undici-types@7.18.2:
     resolution: {integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==}
@@ -777,7 +770,6 @@ packages:
   yaml@2.9.0:
     resolution: {integrity: sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA==}
     engines: {node: '>= 14.6'}
-    hasBin: true
 
 snapshots:
 

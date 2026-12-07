@@ -455,6 +455,7 @@
     "integrations/payments-host/tsconfig.json": "A",
     "integrations/payments-host/tsconfig.tools.json": "A",
     "integrations/payments-host/vendor/agent-teams-payments-core-0.5.0.tgz": "A",
+    "integrations/payments-host/vendor/agent-teams-payments-nowpayments-0.5.0.tgz": "A",
     "integrations/payments-host/vendor/agent-teams-payments-paddle-0.5.0.tgz": "A",
     "integrations/payments-host/vendor/agent-teams-payments-postgres-0.5.0.tgz": "A",
     "integrations/payments-host/vendor/drizzle-orm@1.0.0-rc.5.patch": "A",
