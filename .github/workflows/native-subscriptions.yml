@@ -42,9 +42,9 @@ jobs:
       - name: Checkout the reviewed Payments SDK source outside the GetTok workspace
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/agent-teams-ai/payments-sdk "$RUNNER_TEMP/payments-sdk"
-          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin e446eeedcb716b59329a49f041bcc42a7413e385
+          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin c69b004d5822c34c4ce11966333745eeddb24b45
           git -C "$RUNNER_TEMP/payments-sdk" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "e446eeedcb716b59329a49f041bcc42a7413e385"
+          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "c69b004d5822c34c4ce11966333745eeddb24b45"
       - name: Require an immutable Desktop input
         run: test "${#GETTOK_DESKTOP_REVISION}" -eq 40 && [[ "$GETTOK_DESKTOP_REVISION" =~ ^[0-9a-f]+$ ]]
       - uses: actions/checkout@v6
@@ -190,7 +190,7 @@ jobs:
           native_keyring_pid=$!
           trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
           gdbus wait --session --timeout 20 org.freedesktop.secrets
-          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
           NATIVE_RUN
       - name: Observe native runtime after a failed journey
         if: ${{ failure() && steps.native_joined.outcome == 'failure' }}

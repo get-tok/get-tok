@@ -250,8 +250,8 @@ func (b *nativeServiceBridge) evidence(w http.ResponseWriter, r *http.Request) {
 }
 
 // state exports persisted native outcomes for independent service assertions.
-// Counts and exact paid intervals come from the real owner database; no
-// fixture command changes grants, usage, receipts or payment operation state.
+// Counts, financial holds and exact paid intervals come from the real owner
+// database; no fixture command changes grants, usage, receipts or payment state.
 func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 	f := b.fixture
 	purchase, err := f.store.FindRequest(r.Context(), f.purchase.UserID, f.purchase.RequestKey)
@@ -259,11 +259,12 @@ func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 		b.respond(w, nil, err)
 		return
 	}
-	var grants, orders, receipts int
+	var grants, heldGrants, orders, receipts int
 	err = f.db.QueryRowContext(r.Context(), `SELECT
 	(SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1),
+	(SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND refund_hold_operation_id IS NOT NULL),
 	(SELECT COUNT(*) FROM payment_orders WHERE user_id=$1),
-	(SELECT COUNT(*) FROM gettok_native_payment_receipts WHERE producer_namespace=$2)`, f.purchase.UserID, f.producer).Scan(&grants, &orders, &receipts)
+	(SELECT COUNT(*) FROM gettok_native_payment_receipts WHERE producer_namespace=$2)`, f.purchase.UserID, f.producer).Scan(&grants, &heldGrants, &orders, &receipts)
 	if err != nil {
 		b.respond(w, nil, err)
 		return
@@ -285,7 +286,7 @@ func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 		cycles = append(cycles, map[string]any{"id": id, "startsAt": start.UTC(), "endsAt": end.UTC()})
 	}
 	b.respond(w, map[string]any{
-		"grants": grants, "orders": orders, "receipts": receipts, "cycles": cycles,
+		"grants": grants, "heldGrants": heldGrants, "orders": orders, "receipts": receipts, "cycles": cycles,
 		"sdkIntentId": purchase.SDKIntentID, "bindingId": purchase.SDKBindingID, "state": purchase.State,
 		"deliveries": b.deliveries.Load(), "appliedDeliveries": b.appliedDeliveries.Load(), "lostAck": b.lost.Load(),
 	}, rows.Err())

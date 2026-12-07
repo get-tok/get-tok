@@ -1,7 +1,7 @@
 <template>
   <AppLayout>
     <div class="space-y-4">
-      <NativeSubscriptionPanel />
+      <NativeSubscriptionPanel @observed="loadSubscriptions" />
       <div
         v-if="loading"
         class="grid gap-4 lg:grid-cols-2"
@@ -285,7 +285,7 @@
 import { getLocale } from '@/i18n'
 import { useLocaleRefresh } from '@/composables/useLocaleRefresh'
 import Skeleton from '@/components/common/Skeleton.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
@@ -318,6 +318,9 @@ import {
 // after confirmation, with the server response determining replacement and rebound-key
 // feedback. Mutation failures and later refresh failures have separate handling because
 // reloading state cannot undo an already completed revocation.
+// Native purchase observations request an independent allowance-list read. Each
+// list request supersedes earlier reads, so a delayed prepayment response cannot
+// hide a confirmed paid grant after the user refreshes native status.
 
 // PlanChain groups active and queued subscriptions for one purchased plan in the account
 // list.
@@ -349,6 +352,9 @@ const subscriptions = ref<UserSubscription[]>([])
 const loading = ref(true)
 const revokeTarget = ref<PlanChain | null>(null)
 const revoking = ref(false)
+// Every list refresh advances this generation, retaining only the newest
+// observation even when an older request completes after the native status read.
+let subscriptionLoadGeneration = 0
 
 // planChains groups active and pending records by plan, orders their starts, and displays
 // the last queued expiry alongside the active subscription's usage.
@@ -386,18 +392,25 @@ const planChains = computed<PlanChain[]>(() => {
     .sort((a, b) => new Date(a.expires_at).getTime() - new Date(b.expires_at).getTime())
 })
 
-// loadSubscriptions replaces the list with the current account subscriptions. Failure
-// reports a localized error and retains the previously fetched records, with the loading
-// flag reset after every request.
+// loadSubscriptions publishes the newest requested allowance-list observation.
+// Native payment status can change while an earlier empty-list request is still
+// running, so each invocation supersedes every previous request before it starts
+// network work. Only the latest generation may replace records, report an error
+// or finish loading. A failed current read retains the last accepted list; an
+// older successful response cannot conceal a grant confirmed by a newer read.
 async function loadSubscriptions() {
+  const generation = ++subscriptionLoadGeneration
   try {
     loading.value = true
-    subscriptions.value = await subscriptionsAPI.getMySubscriptions()
+    const observed = await subscriptionsAPI.getMySubscriptions()
+    if (generation === subscriptionLoadGeneration) subscriptions.value = observed
   } catch (error) {
-    console.error('Failed to load subscriptions:', error)
-    appStore.showError(t('userSubscriptions.failedToLoad'))
+    if (generation === subscriptionLoadGeneration) {
+      console.error('Failed to load subscriptions:', error)
+      appStore.showError(t('userSubscriptions.failedToLoad'))
+    }
   } finally {
-    loading.value = false
+    if (generation === subscriptionLoadGeneration) loading.value = false
   }
 }
 
@@ -686,4 +699,9 @@ onMounted(() => {
   loadSubscriptions()
 })
 useLocaleRefresh(loadSubscriptions)
+onBeforeUnmount(() => {
+  // Invalidate pending list work before disposal so its response cannot publish
+  // stale data or error notifications after this subscription page has closed.
+  subscriptionLoadGeneration += 1
+})
 </script>

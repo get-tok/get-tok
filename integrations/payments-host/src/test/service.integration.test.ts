@@ -11,8 +11,9 @@ import { test } from 'node:test';
 import { Pool } from 'pg';
 import { MockAgent, getGlobalDispatcher, install, setGlobalDispatcher } from 'undici';
 import { createNowPaymentsProvider, verifySandboxIpn } from '@agent-teams/payments-nowpayments';
-import { eventFixture, fixturePeriod, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
-import { PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
+import { adjustmentFixture, eventFixture, fixturePeriod, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
+import { createPostgresPaymentStore, PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
+import { inputRoutes } from '@agent-teams/payments-core/store';
 import type { PaymentRecoverySession, RecoveryCheckpoint } from '@agent-teams/payments-postgres';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
 import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
@@ -61,7 +62,19 @@ function sortIpnValue(value: unknown): unknown {
 /** BridgeInfo identifies the native order retained before any SDK provider dispatch. */
 type BridgeInfo = { url: string; scope: PaymentScope; producerNamespace: string; offer: OfferSnapshot; buyerId: string; requestKey: string };
 /** NativeState contains independently read persisted financial effects and delivery observations. */
-type NativeState = { grants: number; orders: number; receipts: number; cycles: { id: string; startsAt: string; endsAt: string }[]; sdkIntentId: string; bindingId: string; state: string; deliveries: number; appliedDeliveries: number; lostAck: boolean };
+type NativeState = {
+  grants: number;
+  heldGrants: number; // currently held grants
+  orders: number;
+  receipts: number;
+  cycles: { id: string; startsAt: string; endsAt: string }[];
+  sdkIntentId: string;
+  bindingId: string;
+  state: string;
+  deliveries: number;
+  appliedDeliveries: number;
+  lostAck: boolean;
+};
 /** NativeExport retains original SDK bytes and their native custody disposition through the owner export capability. */
 type NativeExport = { messageId: string; bodyDigest: string; bodyBase64: string; purchaseKey: string; disposition: string; reason: string };
 
@@ -268,9 +281,23 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     host = await open([{ ...info.offer, version: '2' }]);
     assert.deepEqual(await bridgeCall(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` }), checkout);
     assert.equal(providerMutations, 1, 'Catalog deployment cannot replace an existing purchase');
-    const event = JSON.stringify(eventFixture('transaction.completed', transactionFixture({ id: providerRefs.transaction,
+    const completion = eventFixture('transaction.completed', transactionFixture({ id: providerRefs.transaction,
       subscriptionRef: providerRefs.subscription, customerRef: providerRefs.customer,
-      intentId, applicationId: info.scope.applicationId }), providerRefs.event));
+      intentId, applicationId: info.scope.applicationId }), providerRefs.event);
+    let providerReads = 0;
+    providers.paddle.intercept({ path: /^\/events\?/u, method: 'GET' }).reply(() => {
+      providerReads++;
+      return { statusCode: 200, data: responseFixture([completion]) };
+    }).persist();
+    // Match the observed sandbox omission without inventing a false raw field.
+    // Only the independently acquired, official-SDK-mapped API event can qualify
+    // the payment; this scenario never calls an operator refresh or scan method.
+    const rawCompletion = structuredClone(completion);
+    const completedData = rawCompletion['data'] as Record<string, unknown>;
+    const details = completedData['details'] as Record<string, unknown>;
+    const rawLines = details['line_items'] as Record<string, unknown>[];
+    for (const line of rawLines) delete line['proration'];
+    const event = JSON.stringify(rawCompletion);
     const ts = Math.floor(Date.now()/1000);
     const signature = `ts=${ts};h1=${createHmac('sha256',webhookSecret).update(`${ts}:${event}`).digest('hex')}`;
     const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json', 'paddle-signature': signature }, body: event });
@@ -295,6 +322,47 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     assert.equal(paid.cycles[0]?.startsAt, fixturePeriod.starts_at);
     assert.equal(paid.cycles[0]?.endsAt, fixturePeriod.ends_at);
     assert.equal(providerMutations, 1);
+    assert.ok(providerReads > 0, 'Incomplete raw completion requires automatic authenticated API acquisition');
+    assert.equal(paid.heldGrants, 0);
+    const readStore = await createPostgresPaymentStore({
+      database: createNodePostgresPaymentDatabase(pool), schema: prefix + '_payments', scope: info.scope,
+    });
+    // Signed simulator data may refer to this real paid fixture. Preserve its
+    // diagnostic custody without issuing financial scans, granting a new cycle,
+    // or putting an adverse barrier on the existing usable allowance.
+    for (const [index, simulated] of [
+      completion,
+      eventFixture('adjustment.updated', adjustmentFixture({ transactionRef: providerRefs.transaction, status: 'approved' })),
+    ].entries()) {
+      const simulatedId = `ntfsimevt_${providerIdentity.slice(0, 25)}${index}`;
+      const body = JSON.stringify({ ...simulated, event_id: simulatedId });
+      const now = Math.floor(Date.now() / 1000);
+      const signed = `ts=${now};h1=${createHmac('sha256', webhookSecret).update(`${now}:${body}`).digest('hex')}`;
+      const result: Response = await fetch(`http://127.0.0.1:${host.port}/webhooks/paddle`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'paddle-signature': signed }, body,
+      });
+      assert.equal(result.status, 200, await result.clone().text());
+      const admitted = await result.json() as { value: { inputId: string } };
+      // The webhook ACK precedes asynchronous inbox processing, so a bounded
+      // 15-second wait samples durable status every 50 milliseconds before assertions.
+      const deadline = Date.now() + 15_000;
+      let loaded = await readStore.loadReductionInput(info.scope, admitted.value.inputId);
+      while (loaded?.state.inbox[admitted.value.inputId]?.state === 'pending' && Date.now() < deadline) {
+        await setTimeout(50);
+        loaded = await readStore.loadReductionInput(info.scope, admitted.value.inputId);
+      }
+      const record = loaded?.state.inbox[admitted.value.inputId];
+      assert.ok(record);
+      assert.equal(record.state, 'processed');
+      assert.equal(record.input.observation.kind, 'unsupported');
+      assert.deepEqual(inputRoutes(record.input), []);
+      assert.equal(await readStore.readCheckpoint(info.scope, `webhook-reconcile-${simulatedId}`), undefined);
+      const unchanged = await bridgeCall<NativeState>(info, '/state');
+      assert.equal(unchanged.grants, paid.grants);
+      assert.equal(unchanged.heldGrants, 0);
+      assert.deepEqual(unchanged.cycles, paid.cycles);
+      assert.equal(providerMutations, 1);
+    }
     const originalCheckpoints = await nativeCheckpoints(info);
     assert.ok(originalCheckpoints.length > 0);
     await host.close(); host = undefined;

@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { digest } from '@agent-teams/payments-core';
-import type { EvidenceMessage, OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
+import type { EvidenceMessage, OfferSnapshot, PaymentScope, VerifiedInput } from '@agent-teams/payments-core';
 import { deliverEvidence, evidenceBytes, privateEndpoint } from '../transport.js';
-import { startHttpHost } from '../http.js';
+import { handlePaymentRequest, startHttpHost } from '../http.js';
 import type { HttpPayments } from '../http.js';
 
 // transport.test.ts exercises actual loopback HTTP and the SDK's canonical
@@ -130,4 +130,50 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
   } finally {
     await host.close();
   }
+});
+
+// A failed scan admission must not ACK an otherwise durable raw webhook. The
+// provider can repeat the same input safely, and rejected custody never gains
+// reconciliation authority. This fixture observes ordering without provider IO.
+await test('webhook ACK follows raw custody and durable reconciliation admission', async () => {
+  const phases: string[] = [];
+  const source = { kind: 'verified_webhook' as const, receiptId: 'synthetic-raw',
+    representationDigest: '0'.repeat(64), decoderVersion: '2', apiProfile: 'paddle-api/1' };
+  const input: VerifiedInput = { scope, inputId: 'synthetic-input', source,
+    observation: { kind: 'unsupported', reason: 'synthetic-transport', source }, retainedRepresentation: null };
+  let rejectCustody = false;
+  let rejectScan = true;
+  const payments: HttpPayments = {
+    async startPurchase() { throw new Error('Unexpected mutation'); },
+    async readOperation() { return undefined; },
+    async readPurchase() { return undefined; },
+    async readObservedSubscription() { return undefined; },
+    async readSubscriptionSelection() { return undefined; },
+    async requestCancellation() { throw new Error('Unexpected mutation'); },
+    async openPaymentUpdate() { throw new Error('Unexpected mutation'); },
+    async ingestVerifiedInput(value) {
+      assert.equal(value, input);
+      phases.push('custody');
+      return rejectCustody ? { kind: 'rejected', code: 'unavailable' } : { kind: 'succeeded', value: undefined };
+    },
+  };
+  const options = { payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer,
+    async verifyWebhook() { phases.push('verify'); return { kind: 'succeeded' as const, value: input }; },
+    async scheduleWebhookReconciliation(value: VerifiedInput) {
+      assert.equal(value, input);
+      phases.push('scan');
+      if (rejectScan) throw new Error('Synthetic scan admission failure');
+    },
+  };
+  const request = () => new Request('http://localhost/webhooks/paddle', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+  });
+  assert.equal((await handlePaymentRequest(request(), options)).status, 503);
+  assert.deepEqual(phases.splice(0), ['verify', 'custody', 'scan']);
+  rejectScan = false;
+  assert.equal((await handlePaymentRequest(request(), options)).status, 200);
+  assert.deepEqual(phases.splice(0), ['verify', 'custody', 'scan']);
+  rejectCustody = true;
+  assert.equal((await handlePaymentRequest(request(), options)).status, 503);
+  assert.deepEqual(phases, ['verify', 'custody']);
 });

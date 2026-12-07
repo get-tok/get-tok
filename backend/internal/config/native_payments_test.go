@@ -1,0 +1,186 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestNativePaymentsConfigCheckoutProfiles selects checkout profiles with an
+// otherwise valid private deployment. It protects explicit sandbox evaluation,
+// merchant binding and the refusal of production or unknown checkout profiles.
+func TestNativePaymentsConfigCheckoutProfiles(t *testing.T) {
+	tests := []struct {
+		name      string                      // Subtest admission case.
+		configure func(*NativePaymentsConfig) // Selected deployment input mutation.
+		wantError string                      // Expected refusal or empty success.
+	}{
+		{name: "reviewed external sandbox evaluation"},
+		{
+			name: "existing synthetic sandbox",
+			configure: func(c *NativePaymentsConfig) {
+				c.QualificationProfile = "synthetic_usd_v1"
+				c.PaymentAccountID = "synthetic-account"
+			},
+		},
+		{
+			name: "production evaluation",
+			configure: func(c *NativePaymentsConfig) {
+				c.Environment = "production"
+			},
+			wantError: "sandbox environment",
+		},
+		{
+			name: "production synthetic",
+			configure: func(c *NativePaymentsConfig) {
+				c.Environment = "production"
+				c.QualificationProfile = "synthetic_usd_v1"
+			},
+			wantError: "sandbox environment",
+		},
+		{
+			name: "missing explicit profile",
+			configure: func(c *NativePaymentsConfig) {
+				c.QualificationProfile = ""
+			},
+			wantError: "admitted sandbox profile",
+		},
+		{
+			name: "unknown profile",
+			configure: func(c *NativePaymentsConfig) {
+				c.QualificationProfile = "paddle_sandbox_evaluation_47300_v2"
+			},
+			wantError: "admitted sandbox profile",
+		},
+		{
+			name: "different merchant",
+			configure: func(c *NativePaymentsConfig) {
+				c.PaymentAccountID = "47301"
+			},
+			wantError: "application gettok and merchant 47300",
+		},
+		{
+			name: "different application",
+			configure: func(c *NativePaymentsConfig) {
+				c.ApplicationID = "another-application"
+			},
+			wantError: "application gettok and merchant 47300",
+		},
+		{
+			name: "missing catalog",
+			configure: func(c *NativePaymentsConfig) {
+				c.CatalogFile = ""
+			},
+			wantError: "requires a catalog",
+		},
+		{
+			name: "shared private credentials",
+			configure: func(c *NativePaymentsConfig) {
+				c.CallbackSecretEnv = c.ServiceSecretEnv
+			},
+			wantError: "separate service and receipt credential references",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := nativePaymentsEvaluationConfig()
+			if tt.configure != nil {
+				tt.configure(&cfg)
+			}
+			err := cfg.Validate()
+			if tt.wantError == "" {
+				if err != nil {
+					t.Fatalf("Validate() unexpected refusal: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("Validate() = %v, want refusal containing %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// TestNativePaymentsConfigDisabledCheckoutPreservesCustody uses an enabled
+// custody deployment with checkout disabled. Catalog and checkout qualification
+// remain optional for sandbox and production retained-evidence recovery.
+func TestNativePaymentsConfigDisabledCheckoutPreservesCustody(t *testing.T) {
+	for _, environment := range []string{"sandbox", "production"} {
+		t.Run(environment, func(t *testing.T) {
+			cfg := nativePaymentsEvaluationConfig()
+			cfg.CheckoutEnabled = false
+			cfg.Environment = environment
+			cfg.CatalogFile = ""
+			cfg.PaymentAccountID = "retained-merchant"
+			for _, profile := range []string{"", "synthetic_usd_v1", "paddle_sandbox_evaluation_47300_v1", "retained-profile"} {
+				cfg.QualificationProfile = profile
+				if err := cfg.Validate(); err != nil {
+					t.Fatalf("Validate() profile %q refused retained custody: %v", profile, err)
+				}
+			}
+			cfg.CallbackSecretEnv = cfg.ServiceSecretEnv
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "separate service and receipt credential references") {
+				t.Fatalf("Validate() = %v, want distinct credential refusal", err)
+			}
+		})
+	}
+}
+
+// TestNativePaymentsConfigDisabledNeedsNoCredentials supplies the inactive zero
+// configuration. It protects default-off installations from requiring payment
+// secrets or admitting checkout merely because an evaluation profile exists.
+func TestNativePaymentsConfigDisabledNeedsNoCredentials(t *testing.T) {
+	cfg := NativePaymentsConfig{}
+	if cfg.Enabled || cfg.CheckoutEnabled {
+		t.Fatal("zero configuration enables native payments or checkout")
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() refused inactive installation: %v", err)
+	}
+}
+
+// TestNativePaymentsConfigSeparateManualScope checks coexistence with the reviewed
+// Paddle merchant. Sharing custody credentials or selecting a recurring profile
+// for the one-time provider must remain invalid even when checkout is enabled.
+func TestNativePaymentsConfigSeparateManualScope(t *testing.T) {
+	cfg := nativePaymentsEvaluationConfig()
+	cfg.Manual = NativeManualPaymentsConfig{
+		Enabled:              true,
+		CheckoutEnabled:      true,
+		PaymentAccountID:     "synthetic-manual",
+		ProducerNamespace:    "synthetic-manual-evidence",
+		ServiceSecretEnv:     "GETTOK_TEST_MANUAL_SERVICE",
+		CallbackSecretEnv:    "GETTOK_TEST_MANUAL_CALLBACK",
+		CatalogFile:          "synthetic-manual-catalog.json",
+		QualificationProfile: "synthetic_crypto_usd_v1",
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("distinct manual scope refused: %v", err)
+	}
+	shared := cfg
+	shared.Manual.ServiceSecretEnv = cfg.ServiceSecretEnv
+	if err := shared.Validate(); err == nil {
+		t.Fatal("shared service credentials admitted")
+	}
+	wrong := cfg
+	wrong.Manual.QualificationProfile = cfg.QualificationProfile
+	if err := wrong.Validate(); err == nil {
+		t.Fatal("recurring profile admitted for manual scope")
+	}
+}
+
+// nativePaymentsEvaluationConfig returns a complete deployment without reading payment secrets.
+func nativePaymentsEvaluationConfig() NativePaymentsConfig {
+	return NativePaymentsConfig{
+		Enabled:              true,
+		CheckoutEnabled:      true,
+		HostURL:              "http://127.0.0.1:18425",
+		ApplicationID:        "gettok",
+		PaymentAccountID:     "47300",
+		Environment:          "sandbox",
+		ProducerNamespace:    "gettok-paddle-sandbox-47300-v1",
+		ServiceSecretEnv:     "GETTOK_TEST_PAYMENT_SERVICE",
+		CallbackSecretEnv:    "GETTOK_TEST_PAYMENT_CALLBACK",
+		CatalogFile:          "reviewed-sandbox-catalog.json",
+		QualificationProfile: "paddle_sandbox_evaluation_47300_v1",
+	}
+}

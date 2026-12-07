@@ -31,6 +31,7 @@ export type HttpOptions = Readonly<{
   verifyWebhook: (body: Uint8Array, signature: string) => Promise<ProviderResult<VerifiedInput>> | ProviderResult<VerifiedInput>; // SDK-owned raw webhook verification.
   webhookPath?: '/webhooks/nowpayments'; // Explicit synthetic manual ingress; default is Paddle.
   signatureHeader?: 'x-nowpayments-sig'; // Provider-specific verification header; default is Paddle.
+  scheduleWebhookReconciliation?: (input: VerifiedInput) => Promise<void>; // Durable provider-read admission after verified custody; never a buyer capability.
   port?: number; // Listener port; zero selects dynamically.
   hostname?: string; // Listener address; defaults to loopback.
 }>;
@@ -126,6 +127,10 @@ export async function handlePaymentRequest(request: Request, options: HttpOption
       const verified = await options.verifyWebhook(bytes, request.headers.get(options.signatureHeader ?? 'paddle-signature') ?? '');
       if (verified.kind !== 'succeeded') return new Response(null, { status: 401, headers });
       const admitted = await options.payments.ingestVerifiedInput(verified.value);
+      // Persist the optional provider-read obligation before acknowledging custody.
+      // A failed admission remains retryable; duplicate raw intake keeps its original
+      // identity, and no provider read or financial effect runs in this HTTP handler.
+      if (admitted.kind === 'succeeded') await options.scheduleWebhookReconciliation?.(verified.value);
       // Only durable SDK intake permits an ACK; native fulfillment remains a separate commit and independently retried delivery.
       return Response.json(admitted, { status: admitted.kind === 'succeeded' ? 200 : 503, headers });
     }

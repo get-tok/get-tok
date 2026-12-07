@@ -245,6 +245,47 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
         return purchase.intent.offer.offerId === offerId ? purchase.intent.offer : undefined;
       },
       verifyWebhook: provider.verifyWebhook.bind(provider),
+      ...(reconciler === undefined ? {} : {
+        /** scheduleWebhookReconciliation persists a read-only SDK scan after raw custody.
+         * The verified event supplies identity and time, while the configured reconciler
+         * supplies financial scope. Unsupported observations, including simulator
+         * diagnostics, cannot schedule financial recovery. Admission uses no provider
+         * network call and finishes before the HTTP acknowledgement. Existing
+         * workers acquire authenticated facts
+         * and retain failures or gaps. Repeated notifications reuse the exact checkpoint;
+         * periodic overlapping scans remain necessary when the event is not yet visible
+         * through Paddle's event listing.
+         */
+        async scheduleWebhookReconciliation(input: VerifiedInput) {
+          const source = input.source;
+          if (source.kind !== 'verified_webhook' || source.eventType !== 'transaction.completed' ||
+              input.observation.kind === 'unsupported') return;
+          if (source.eventId === undefined || source.occurredAt === undefined) {
+            throw new Error('Completed webhook reconciliation identity unavailable');
+          }
+          const occurred = Date.parse(source.occurredAt);
+          if (!Number.isFinite(occurred)) throw new Error('Invalid completed webhook time');
+          // API1 raw completion can omit nullable proration fields. Preserve that
+          // uncertainty and ask the existing SDK worker for authenticated API evidence.
+          // Exclusive bounds overlap the event even with submillisecond timestamps;
+          // stable identity makes replay admit the same checkpoint rather than work
+          // under a new cursor. Periodic scans still cover delayed API visibility.
+          const result = await reconciler.beginScan({
+            scanId: `webhook-reconcile-${source.eventId}`,
+            epoch: 'webhook-reconciliation-v1',
+            query: {
+              kind: 'events',
+              from: new Date(occurred - 1000).toISOString(),
+              to: new Date(occurred + 1000).toISOString(),
+              eventType: 'transaction.completed',
+              perPage: 100,
+              purpose: 'catch_up',
+              queryVersion: 'paddle-events/1',
+            },
+          });
+          if (result.kind !== 'saved') throw new Error('Webhook reconciliation admission unavailable');
+        },
+      }),
       ...(manual ? { webhookPath: '/webhooks/nowpayments', signatureHeader: 'x-nowpayments-sig' } : {}),
     };
   } catch (error) {

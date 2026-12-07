@@ -178,6 +178,7 @@ describe('native browser surfaces', () => {
     )
     expect(wrapper?.text()).toContain('Active')
     expect(wrapper?.text()).not.toContain('Subscribe')
+    expect(wrapper?.emitted('observed')).toHaveLength(2)
   })
 
   // A pending checkout belongs to its initiating account. Replacing that
@@ -206,6 +207,7 @@ describe('native browser surfaces', () => {
     expect(oldSignal.aborted).toBe(true)
     expect(wrapper?.text()).not.toContain('Old payer plan')
     expect(wrapper?.find('a').exists()).toBe(false)
+    expect(wrapper?.emitted('observed')).toHaveLength(2)
   })
 
   it('displays exact synthetic transfer without a payable link or recurring controls', async () => {

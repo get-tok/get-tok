@@ -8,8 +8,9 @@ import { join, resolve } from 'node:path';
 // consumes public package exports only; the candidate remains sandbox-only.
 // Source and artifact hashes remain available for independent review.
 
-/** sdkRevision and packageNames identify the reviewed SDK source and exact host package boundary. */
-const sdkRevision = 'e446eeedcb716b59329a49f041bcc42a7413e385';
+/** sdkRevision, sdkVersion and packageNames identify the reviewed SDK source and exact host package boundary. */
+const sdkRevision = 'c69b004d5822c34c4ce11966333745eeddb24b45';
+const sdkVersion = '0.5.1';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
 /** command invokes one native build tool with the supplied directory and environment, returning bounded standard output. It propagates process failures so an unsuccessful build cannot produce package archives. */
@@ -51,13 +52,13 @@ async function prepareSdk(): Promise<void> {
     }
     console.info(`Packing @agent-teams/payments-${name}`);
     command(process.execPath, [pnpm, 'pack', '--pack-destination', target], packageDirectory, sdkEnvironment);
-    const file = `agent-teams-payments-${name}-0.5.0.tgz`;
+    const file = `agent-teams-payments-${name}-${sdkVersion}.tgz`;
     artifacts[file] = createHash('sha256').update(await readFile(join(target, file))).digest('hex');
   }
   const patch = 'drizzle-orm@1.0.0-rc.5.patch';
   await copyFile(join(sdk, 'patches', patch), join(target, patch));
   artifacts[patch] = createHash('sha256').update(await readFile(join(target, patch))).digest('hex');
-  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: '0.5.0', node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
+  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: sdkVersion, kind: 'unreleased_source_candidate', npmPublished: false, node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
 }
 
 await prepareSdk();

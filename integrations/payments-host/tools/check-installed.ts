@@ -69,11 +69,11 @@ try {
   assert.equal(manifest.dependencies?.['@agent-teams/payments-nowpayments'], undefined,
     'The unqualified NOWPayments candidate must not be a production dependency');
   assert.equal(manifest.devDependencies?.['@agent-teams/payments-nowpayments'],
-    'file:vendor/agent-teams-payments-nowpayments-0.5.0.tgz',
+    'file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz',
     'The NOWPayments candidate remains available only to synthetic qualification tests');
   const vendor = join(packedRoot, 'vendor');
   const sdk = Object.fromEntries(['core', 'paddle', 'postgres', 'nowpayments'].map((name) => [
-    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.5.0.tgz`)}`,
+    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.5.1.tgz`)}`,
   ]));
   // The external consumer installs public packages as runtime dependencies and the private adapter only for its qualification source.
   const runtimeSdk = Object.fromEntries(['core', 'paddle', 'postgres'].map((name) => [

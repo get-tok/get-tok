@@ -13,11 +13,12 @@ payment and inference transports. It does not authorize production activation.
 | --- | --- | --- |
 | `get-tok/get-tok` | `3cf5b613627c5e5ee793dd2871d2bd559d656252` | Native identity, keys, subscriptions, financial settlement and portal |
 | `777genius/agent-teams-ai` | `ece8522d7768e25fcc68de63dbb96ccba68c28f6` | Existing Desktop main, preload, renderer, runtime launch and Usage |
-| `agent-teams-ai/payments-sdk` | `83d8a68fb6b65d4f745368021a374b38e9c311e0` | Embedded payment implementation and sole application Paddle mutator |
+| `agent-teams-ai/payments-sdk` | `c69b004d5822c34c4ce11966333745eeddb24b45` | Embedded payment implementation; Paddle and private synthetic NOWPayments candidate |
 
 The open Desktop runtime migration and Payments SDK adoption PRs are related
 work, not assumed merged dependencies. The host vendors reproducible public SDK
-packages from the inspected source. Foundation remains a development dependency.
+packages pinned by [its artifact manifest](../integrations/payments-host/vendor/source.json).
+Foundation remains a development dependency.
 
 | Requirement | Existing owner | Bounded change | Verification boundary |
 | --- | --- | --- | --- |
@@ -68,6 +69,11 @@ already marked, cancellation is an uncertain outcome, not proof of zero usage;
 the existing settlement and reconciliation owners retain custody. Requests
 without a native dispatch fence keep the ordinary streaming detachment behavior
 so final usage can still be read after a client disconnect.
+
+The input envelope includes the runtime's complete tool schemas and retained team
+context. A larger qualification envelope needs a matching conservative request-cost
+bound in the fresh purchase's terms. Existing paid grants retain their original
+limits, and allowance exhaustion still prevents automatic wallet spending.
 
 Admission converts either supported client output limit into one
 `max_completion_tokens` control, preserving an explicit smaller value and refusing
@@ -133,10 +139,10 @@ historical and required-UX defects must be fixed and rechecked before completion
 
 ## Remaining external qualification
 
-Real Paddle checkout, notification delivery, recurring collection, cancellation
-and adverse events are **NOT RUN / NOT QUALIFIED** until an authorized sandbox
-merchant connection, immutable price, webhook configuration and test customer
-inputs are available. Synthetic evidence cannot establish those provider results.
+Current actual Paddle sandbox coverage and its remaining cases are recorded in
+[the qualification snapshot](validation/paddle-sandbox-qualification.json).
+Actual elapsed monthly renewal and live payments remain unqualified; controlled
+synthetic evidence does not establish those provider outcomes.
 
 The actual DeepInfra route is **NOT RUN / NOT QUALIFIED** until an authorized test
 credential, exact model/group mapping and accepted numerical exposure budget are
@@ -145,7 +151,7 @@ available. No production credential or customer data is required for local work.
 ### NOWPayments synthetic candidate
 
 The private `@agent-teams/payments-nowpayments` candidate is pinned to SDK
-revision `e446eeedcb716b59329a49f041bcc42a7413e385`. GetTok's installed-service
+revision `c69b004d5822c34c4ce11966333745eeddb24b45`. GetTok's installed-service
 test uses intercepted sandbox HTTP and the existing manual one-time scope to
 exercise the fixed USD quote, signed IPN, authenticated API read, SDK custody,
 native paid-cycle transaction and lost-ACK replay. The normal payment-host
@@ -160,7 +166,8 @@ The source of deployment and recovery rules is
 [Native GetTok subscription operations](../docs/operations/native_gettok_subscriptions.md).
 That runbook includes the complete clean Linux prepare/run/cleanup commands and
 ordered external qualification procedures with exact missing inputs. The current
-native checkout gate supports only the synthetic sandbox profile. An external
-Paddle sandbox evaluation requires a reviewed configuration profile once its
-authorized merchant and catalog inputs are supplied; relabeling an external
-profile as synthetic is not a qualification procedure.
+native checkout gate admits the controlled synthetic profile and a distinct
+merchant-specific sandbox evaluation profile. The runbook owns the
+[admitted profiles and evaluation terms](../docs/operations/native_gettok_subscriptions.md#paddle_sandbox_evaluation).
+External evaluation requires a reviewed deployment and catalog; selecting its
+profile does not establish provider qualification or permit production checkout.

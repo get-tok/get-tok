@@ -7,11 +7,12 @@
   },
   "x-sdk-source": {
     "repository": "https://github.com/agent-teams-ai/payments-sdk",
-    "revision": "83d8a68fb6b65d4f745368021a374b38e9c311e0",
-    "version": "0.5.0",
-    "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection"
+    "revision": "c69b004d5822c34c4ce11966333745eeddb24b45",
+    "version": "0.5.1",
+    "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
+    "kind": "unreleased_source_candidate"
   },
-  "x-qualification": "SYNTHETIC fixed USD inclusive price, no discount, one monthly quantity-one line. Production collection is not qualified.",
+  "x-qualification": "Synthetic USD monthly fixed-price recurring and synthetic USD one-time fixed-quote profiles. Reviewed Paddle sandbox evaluation remains merchant-scoped. NOWPayments remains private and synthetic-only. Production collection is not qualified.",
   "paths": {
     "/v1/purchases": {
       "post": {
@@ -632,7 +633,123 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EvidenceBody"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EvidenceBody"
+                  },
+                  {
+                    "properties": {
+                      "scope": {
+                        "properties": {
+                          "provider": {
+                            "const": "paddle"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Native SQL commit confirmed for this original message and digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid digest, namespace, identity or body."
+          },
+          "401": {
+            "description": "Independent private callback credential refused."
+          },
+          "409": {
+            "description": "Contract or retained receipt conflict; delivery remains pending."
+          },
+          "413": {
+            "description": "Raw body exceeds2MiB."
+          },
+          "503": {
+            "description": "Native transaction did not return a committed receipt."
+          }
+        }
+      }
+    },
+    "/internal/payments/evidence/nowpayments": {
+      "post": {
+        "operationId": "receiveNativeManualEvidence",
+        "servers": [
+          {
+            "url": "https://native.example.invalid"
+          }
+        ],
+        "security": [
+          {
+            "NativeCallbackBearer": []
+          }
+        ],
+        "description": "Synthetic NOWPayments evidence only. Uses the manual scope's independent callback credential and the same exact raw-body custody and ACK rules as recurring evidence.",
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Body-Digest",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "X-GetTok-Purchase-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 342,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "Unpadded base64url of UTF-8 original public SDK PurchaseRead.intent.requestKey. Native fulfillment requires exact native order lookup. Missing correlation permits held custody only."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EvidenceBody"
+                  },
+                  {
+                    "properties": {
+                      "scope": {
+                        "properties": {
+                          "provider": {
+                            "const": "nowpayments"
+                          },
+                          "environment": {
+                            "const": "sandbox"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -716,7 +833,10 @@
             "maxLength": 256
           },
           "profile": {
-            "const": "monthly"
+            "enum": [
+              "monthly",
+              "one_time"
+            ]
           },
           "currency": {
             "const": "USD"
@@ -726,7 +846,7 @@
           },
           "lines": {
             "type": "array",
-            "minItems": 1,
+            "minItems": 0,
             "maxItems": 1,
             "items": {
               "type": "object",
@@ -752,8 +872,76 @@
                 }
               }
             }
+          },
+          "fixedQuote": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "quoteId",
+              "benefitSlotId",
+              "amount"
+            ],
+            "properties": {
+              "quoteId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "benefitSlotId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "amount": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "currency",
+                  "minorUnits"
+                ],
+                "properties": {
+                  "currency": {
+                    "const": "USD"
+                  },
+                  "minorUnits": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                }
+              }
+            }
           }
-        }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "profile": {
+                "const": "monthly"
+              },
+              "lines": {
+                "minItems": 1
+              }
+            },
+            "not": {
+              "required": [
+                "fixedQuote"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "profile": {
+                "const": "one_time"
+              },
+              "lines": {
+                "maxItems": 0
+              }
+            },
+            "required": [
+              "fixedQuote"
+            ]
+          }
+        ]
       },
       "Purchase": {
         "type": "object",
@@ -1049,7 +1237,10 @@
                 "maxLength": 256
               },
               "provider": {
-                "const": "paddle"
+                "enum": [
+                  "paddle",
+                  "nowpayments"
+                ]
               },
               "paymentAccountId": {
                 "type": "string",

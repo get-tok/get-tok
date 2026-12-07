@@ -6,13 +6,13 @@ The recurring profile is **synthetic USD monthly, one fixed price, quantity one,
 
 ## Artifacts and Foundation workflow
 
-The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `e446eeedcb716b59329a49f041bcc42a7413e385`. Three public package archives and one private NOWPayments candidate are version `0.5.0`, built by that repository's native build/pack commands because this source generation is not available as an equivalent registry release. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
+The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `c69b004d5822c34c4ce11966333745eeddb24b45`. Three public package archives and one private NOWPayments candidate are version `0.5.1`, built by that repository's native build/pack commands because this source generation is not available as an equivalent registry release. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The source candidate includes official Paddle SDK `3.13.0` and decoder3. These archives are not a published registry or tagged SDK release. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
 
 Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.25.0`, TypeScript `7.0.2`. Foundation `4.2.2` is an exact development dependency. This is a private **Service** with one GetTok-owned REST contract, `contract.json`, an authored TS host facade and an authored Go client at `backend/internal/payment/nativehost`. There are no generated leaves, second IDL or placeholder generator.
 
 ```sh
 git clone https://github.com/agent-teams-ai/payments-sdk /tmp/payments-sdk
-git -C /tmp/payments-sdk checkout --detach e446eeedcb716b59329a49f041bcc42a7413e385
+git -C /tmp/payments-sdk checkout --detach c69b004d5822c34c4ce11966333745eeddb24b45
 pnpm sdk:prepare /tmp/payments-sdk
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm sdk:check
@@ -64,6 +64,22 @@ pnpm start
 Migration installs SDK correctness and worker schemas. Normal startup qualifies them and registers the original consumer before opening ingress. The listener defaults to loopback; deployments provide the HTTPS boundary. Clients allow cleartext only for explicit loopback fixtures. SIGTERM/SIGINT stop ingress and join both SDK drains before closing the borrowed pool. Failed physical cleanup retains its unresolved-work error and does not prematurely close that pool.
 
 Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event/adjustment scans. Their immutable queries/cursors belong to existing SDK custody and queue workers. Operators schedule overlapping required-type windows, wider retention sweeps and relevant adjustment scans only under a qualified API profile. Gaps remain visible; exhausted queries do not prove complete provider history. The default synthetic profile claims no live polling qualification.
+
+After durable intake of a supported verified Paddle `transaction.completed` webhook, the host
+admits a bounded event scan before acknowledging the notification. Its stable
+checkpoint uses the original event ID and overlapping exclusive time bounds.
+Existing SDK workers acquire authenticated API evidence, including when raw
+proration fields are missing. A scan-admission failure returns a retryable HTTP
+response without discarding the already retained webhook. The HTTP handler
+performs no provider read or payment mutation. Periodic scans still cover delayed
+API visibility and explicit gaps; immediate grant availability is not guaranteed.
+The Paddle API credential needs `notification.read` for event acquisition;
+missing permission leaves a visible scan gap and never authorizes fulfillment.
+
+Signed Paddle simulator events are retained as nonfinancial diagnostics. They
+create no payment, grant, adverse route or immediate financial reconciliation
+scan, including when a payload names an existing paid transaction. Simulator
+delivery success does not establish an actual charge or elapsed renewal.
 
 ## Independent restore
 

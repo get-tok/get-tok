@@ -127,6 +127,15 @@ import {
 // recovery. Account switches invalidate pending reads and mutations, preventing
 // an earlier account's checkout result from appearing in the new session.
 // Local messages keep payment lifecycle labels distinct from allowance status.
+// Accepted native observations notify the surrounding page to reread allowance
+// independently; neither the event nor checkout navigation creates a grant.
+
+// Accepted observations belong to the current request controller. The parent
+// refreshes its allowance list from the server when this signal is emitted.
+const emit = defineEmits<{
+  observed: [] // Accepted server observation.
+}>()
+
 const { t } = useI18n({
   useScope: 'local',
   messages: {
@@ -275,8 +284,12 @@ function requestKey(kind: string, scope: string): string {
   return value
 }
 
-// load reads native state without inferring payment from a return URL.
-// Replacing the account cancels older observations before publishing new data.
+// load refreshes catalog and purchase observations for the authenticated account.
+// A new controller aborts the previous observation and clears obsolete navigation
+// before issuing both reads, so one account cannot inherit another account's
+// checkout. Only a live current request may publish its result and signal an
+// independent allowance refresh. Missing optional routes leave ordinary
+// subscriptions available; other current failures remain visible to the user.
 async function load() {
   controller?.abort()
   const current = new AbortController()
@@ -297,6 +310,7 @@ async function load() {
     offers.value = catalog.offers
     enabled.value = catalog.enabled
     purchase.value = retained
+    emit('observed')
   } catch (cause) {
     // Disabled installations may omit this optional route while their ordinary
     // subscription portal remains usable without native payment configuration.
@@ -308,9 +322,13 @@ async function load() {
   }
 }
 
-// purchaseOffer dispatches the original account-scoped payable request identity.
-// A lost response retains the key for retry, including after a browser restart.
-// Only a terminal earlier purchase gives a later explicit action a new scope.
+// purchaseOffer dispatches one payable request under its retained account-scoped
+// identity. It captures the current controller before calling the owner and keeps
+// that controller as the publication boundary when the result returns. A failed
+// or uncertain request retains the original key for recovery, including after a
+// browser restart. Accepted current results update the purchase and notify the
+// allowance view to read its own server state; stale account results publish
+// neither. Only a terminal earlier purchase permits a later distinct scope.
 async function purchaseOffer(offer: NativeOffer) {
   const current = controller
   if (!current || current.signal.aborted || submitting.value || !canPurchase.value) return
@@ -319,7 +337,10 @@ async function purchaseOffer(offer: NativeOffer) {
   try {
     const key = requestKey('purchase', `${purchase.value?.purchaseId ?? 'first'}:${offer.id}`)
     const result = await purchaseNativeSubscription(offer.id, key, current.signal)
-    if (!disposed && !current.signal.aborted) purchase.value = result
+    if (!disposed && !current.signal.aborted) {
+      purchase.value = result
+      emit('observed')
+    }
   } catch {
     if (!disposed && !current.signal.aborted) error.value = t('failed')
   } finally {
@@ -327,9 +348,13 @@ async function purchaseOffer(offer: NativeOffer) {
   }
 }
 
-// recoverPurchase repeats the owner-confirmed original payable identity.
-// This explicit action remains available after a lost browser response or local
-// storage loss. It cannot invent a replacement intent for a pending purchase.
+// recoverPurchase repeats the original request identity returned by the purchase
+// owner. The action requires a retained recoverable purchase and a live
+// controller; browser storage loss cannot create a replacement intent. A result
+// updates the view only while the same purchase object still belongs to that
+// controller, keeping late recovery from replacing a newer observation. Accepted
+// results request an independent allowance read, while failures leave the
+// original purchase available for another explicit recovery.
 async function recoverPurchase() {
   const current = controller
   const retained = purchase.value
@@ -350,7 +375,10 @@ async function recoverPurchase() {
       retained.requestKey,
       current.signal,
     )
-    if (!disposed && !current.signal.aborted && purchase.value === retained) purchase.value = result
+    if (!disposed && !current.signal.aborted && purchase.value === retained) {
+      purchase.value = result
+      emit('observed')
+    }
   } catch {
     if (!disposed && !current.signal.aborted) error.value = t('failed')
   } finally {
@@ -358,9 +386,13 @@ async function recoverPurchase() {
   }
 }
 
-// manage retains uncertain external outcomes under the original operation key.
-// A confirmed payment-update result may be followed by a new explicit user
-// intent; an unknown or failed result never authorizes changing its identity.
+// manage dispatches cancellation or payment-update work under its retained
+// operation key. Unknown or failed outcomes keep that key so the next explicit
+// action recovers the same external operation. The captured purchase and
+// controller must still match before a response may publish a navigation URL;
+// a successful payment-update result permits a later distinct user intent. A
+// final current purchase read updates the lifecycle display and signals the
+// independent allowance view, with stale responses discarded.
 async function manage(action: 'cancel' | 'payment_update') {
   const current = controller
   const retained = purchase.value
@@ -385,7 +417,10 @@ async function manage(action: 'cancel' | 'payment_update') {
         `native-subscription:${auth.user?.id}:${action}:${retained.purchaseId}`,
       )
     const latest = await currentNativePurchase(current.signal)
-    if (!disposed && !current.signal.aborted) purchase.value = latest
+    if (!disposed && !current.signal.aborted) {
+      purchase.value = latest
+      emit('observed')
+    }
   } catch {
     if (!disposed && !current.signal.aborted) error.value = t('failed')
   } finally {
