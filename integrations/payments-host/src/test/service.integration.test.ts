@@ -549,7 +549,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
 
     const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
     assert.equal(paid.orders, 1);
-    assert.equal(paid.receipts, 1);
+    assert.equal(paid.receipts, 2, 'The signed webhook observation and authenticated API read retain separate receipts');
     assert.equal(paid.deliveries, 2);
     assert.equal(paid.appliedDeliveries, 2);
     assert.equal(paid.sdkIntentId, intentId);
