@@ -228,7 +228,7 @@ func TestNativePaidSuccessorHandoffPreservesRecipient(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, grants[0], prepared.ID, "future paid quota is not an earlier funding choice")
 	_, err = store.AdmitNativeUsage(ctx, request)
-	require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+	require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
 	request.GrantID = grants[1]
 	_, err = store.AdmitNativeUsage(ctx, request)
 	require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
