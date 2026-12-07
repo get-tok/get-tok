@@ -60,6 +60,15 @@ cannot create another paid attempt. Current flat prices are checked before
 admission and again before dispatch through the existing price resolver and
 calculator, including the most expensive cache-write bucket.
 
+Native dispatch deliberately retains the caller's request context through the
+upstream Chat exchange. Unlike ordinary streaming, it must not detach from the
+caller cancellation or the 120-second admission deadline: stopping the owning
+Desktop runtime must stop the held upstream request. If durable dispatch was
+already marked, cancellation is an uncertain outcome, not proof of zero usage;
+the existing settlement and reconciliation owners retain custody. Requests
+without a native dispatch fence keep the ordinary streaming detachment behavior
+so final usage can still be read after a client disconnect.
+
 Admission converts either supported client output limit into one
 `max_completion_tokens` control, preserving an explicit smaller value and refusing
 an excessive, null or conflicting limit. An omitted limit receives the purchased
