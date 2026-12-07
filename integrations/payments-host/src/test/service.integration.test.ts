@@ -576,7 +576,11 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.ok(checkpoints.every((checkpoint) =>
       checkpoint.aggregate.type === 'transaction' && checkpoint.aggregate.id === transactionRef,
     ));
-    assert.deepEqual(checkpoints.map((checkpoint) => checkpoint.revision), [1, 2]);
+    // Export pages use opaque message IDs, so their order does not imply aggregate revision order.
+    assert.deepEqual(
+      checkpoints.map((checkpoint) => checkpoint.revision).toSorted((left, right) => left - right),
+      [1, 2],
+    );
     assert.ok(checkpoints.every((checkpoint) => /^[a-f0-9]{64}$/u.test(checkpoint.bodyDigest)));
     t.diagnostic('SYNTHETIC: NOWPayments fixed USD quote → signed IPN → authenticated API read → SDK PostgreSQL custody → Go native receipt and one paid cycle; lost ACK replayed without another provider mutation. No live sandbox or production qualification.');
   } catch (error) {
