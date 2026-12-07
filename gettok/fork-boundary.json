@@ -123,6 +123,8 @@
     "backend/internal/gateway/provider/transport/http.go": "M",
     "backend/internal/gateway/provider/transport/native_transport.go": "A",
     "backend/internal/gateway/provider/transport/native_transport_test.go": "A",
+    "backend/internal/gateway/provider/upstream_context.go": "M",
+    "backend/internal/gateway/provider/upstream_context_test.go": "M",
     "backend/internal/gateway/requeststate/native_dispatch.go": "A",
     "backend/internal/identity/auth_email_binding.go": "M",
     "backend/internal/identity/auth_email_oauth_auto.go": "M",
