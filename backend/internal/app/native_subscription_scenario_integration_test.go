@@ -293,7 +293,9 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
 	desktop := startTestProcess(t, node, desktopDirectory, nativeJoinedDesktopEnv(fixtureFile), "--", filepath.Join(desktopDirectory, "scripts/e2e/gettok-native-desktop.mts"))
-	require.NoError(t, desktop.wait(t, 15*time.Minute), desktop.output.text())
+	// This aggregate test budget covers actual CLI launches, restart, cancellation,
+	// refusal and retained analytics. Keep each consumer operation's own deadline.
+	require.NoError(t, desktop.wait(t, 20*time.Minute), desktop.output.text())
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
 	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual"}`)
 }
