@@ -138,6 +138,7 @@ LIMIT 1 FOR UPDATE`, s.producer, financial, message.Aggregate.ID).Scan(&original
 				}
 			}
 		}
+		// Commit the conflict before returning 409 so the SDK retry observes the same hold and cannot overwrite the original receipt.
 		if err := tx.Commit(); err != nil {
 			return payment.NativeEvidenceReceipt{}, err
 		}
@@ -251,8 +252,9 @@ WHERE c.financial_scope=$1 AND c.transaction_ref=$2`, payment.NativeFinancialSco
 }
 
 // recordConflict retains incoming bytes independently and holds the original affected purchase or grant.
-// Neither the original body nor detached correlation is overwritten. The original receipt remains held,
-// and the caller returns an error after commit so the SDK cannot acknowledge conflicting evidence.
+// The original receipt remains immutable except for its held disposition, and the incoming body and detached key
+// stay in the conflict table. The caller commits this custody before returning an error, so the SDK keeps the
+// conflicting delivery pending for owner reconciliation rather than acknowledging a different purchase identity.
 func (s *NativeStore) recordConflict(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, raw []byte, digest, key, original string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO gettok_native_payment_conflicts(producer_namespace,message_id,body_digest,purchase_key,body,reason)
 VALUES($1,$2,$3,$4,$5,'evidence_conflict') ON CONFLICT DO NOTHING`, s.producer, message.MessageID, digest, key, raw)
