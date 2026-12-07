@@ -280,6 +280,15 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
     // 5-second cron-worker poll. Observe that full path without changing the
     // runtime schedule, forcing a repair or weakening the same-effect assertion.
     const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
+    t.diagnostic(`NOWPayments native paid state: ${JSON.stringify({
+      orders: paid.orders,
+      receipts: paid.receipts,
+      deliveries: paid.deliveries,
+      appliedDeliveries: paid.appliedDeliveries,
+      cycles: paid.cycles.length,
+      sdkIntentId: paid.sdkIntentId,
+      lostAck: paid.lostAck,
+    })}`);
     assert.equal(paid.orders, 1);
     assert.equal(paid.sdkIntentId, intentId);
     assert.equal(paid.lostAck, true);
@@ -384,7 +393,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     scope: primaryScope,
     producerNamespace: info.producerNamespace + '-paddle',
     consumerId: consumerId + '-paddle',
-    onError(error) { workerErrors.push(error.message); },
+    onError(error) { workerErrors.push(error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message); },
   };
   const manualNamespace: HostNamespace = {
     database,
@@ -393,7 +402,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     scope: info.scope,
     producerNamespace: info.producerNamespace,
     consumerId,
-    onError(error) { workerErrors.push(error.message); },
+    onError(error) { workerErrors.push(error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message); },
   };
   const { fixedQuote, ...paddleOffer } = info.offer;
   assert.ok(fixedQuote, 'The one-time bridge fixture must retain its fixed USD quote');
