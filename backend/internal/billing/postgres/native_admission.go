@@ -201,6 +201,25 @@ func (r *SettlementStore) AdmitNativeUsage(ctx context.Context, request billing.
 	if json.Unmarshal(raw, &terms) != nil || terms.Validate() != nil || !slices.Contains(terms.GroupIDs, request.GroupID) || !slices.Contains(terms.Models, request.Model) || request.InputBytes > terms.MaxInputBytes || request.OutputTokens > terms.MaxOutputTokens {
 		return nil, billing.ErrNativeAdmissionInvalid
 	}
+	// Quota may have changed since HTTP authorization. Preserve the exact
+	// locked window refusal, even when outstanding capacity is also full.
+	// A missing purchased limit is invalid, not confirmed exhaustion.
+	snapshot := settlementSubscriptionSnapshot(row)
+	snapshot.NativePaidPeriod = true
+	snapshot = billing.NormalizeSettlementSubscription(snapshot, now.In(r.calendar.Now().Location()))
+	remaining := snapshot.MonthlyLimitUSD
+	if remaining == nil {
+		return nil, billing.ErrNativeAdmissionInvalid
+	}
+	if *remaining <= snapshot.MonthlyUsageUSD {
+		return nil, billing.ErrMonthlyLimitExceeded
+	}
+	if snapshot.DailyLimitUSD != nil && *snapshot.DailyLimitUSD > 0 && snapshot.DailyUsageUSD >= *snapshot.DailyLimitUSD {
+		return nil, billing.ErrDailyLimitExceeded
+	}
+	if snapshot.WeeklyLimitUSD != nil && *snapshot.WeeklyLimitUSD > 0 && snapshot.WeeklyUsageUSD >= *snapshot.WeeklyLimitUSD {
+		return nil, billing.ErrWeeklyLimitExceeded
+	}
 	// Older paid profiles can retain larger per-request ceilings after expiry.
 	// Count and sum the same payer-wide custody under this lock, so a cheaper
 	// successor profile cannot add work beyond its declared total exposure envelope.
@@ -211,17 +230,6 @@ func (r *SettlementStore) AdmitNativeUsage(ctx context.Context, request billing.
 		return nil, err
 	}
 	if outstanding >= terms.MaxAccepted || !withinExposure {
-		return nil, billing.ErrNativeAdmissionInvalid
-	}
-	snapshot := settlementSubscriptionSnapshot(row)
-	snapshot.NativePaidPeriod = true
-	snapshot = billing.NormalizeSettlementSubscription(snapshot, now.In(r.calendar.Now().Location()))
-	remaining := snapshot.MonthlyLimitUSD
-	if remaining == nil || *remaining <= snapshot.MonthlyUsageUSD {
-		return nil, billing.ErrNativeAdmissionInvalid
-	}
-	if (snapshot.DailyLimitUSD != nil && *snapshot.DailyLimitUSD > 0 && snapshot.DailyUsageUSD >= *snapshot.DailyLimitUSD) ||
-		(snapshot.WeeklyLimitUSD != nil && *snapshot.WeeklyLimitUSD > 0 && snapshot.WeeklyUsageUSD >= *snapshot.WeeklyLimitUSD) {
 		return nil, billing.ErrNativeAdmissionInvalid
 	}
 	// Short-window normalization and accepted custody commit together. A later

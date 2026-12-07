@@ -216,3 +216,26 @@ func TestNativeAdmissionCapacityRefusalKeeps429(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
 	require.JSONEq(t, `{"error":{"type":"rate_limit_error","code":"NATIVE_ALLOWANCE_UNAVAILABLE","message":"The paid allowance or accepted-request capacity is unavailable.","param":null}}`, recorder.Body.String())
 }
+
+// TestNativeLockedQuotaRefusalUsesPublicMessage verifies the final-admission
+// domain errors have the same terminal wire contract as the HTTP precheck.
+func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
+	for _, tc := range []struct {
+		cause   error
+		message string
+	}{
+		{billing.ErrMonthlyLimitExceeded, "monthly usage limit exceeded"},
+		{billing.ErrDailyLimitExceeded, "daily usage limit exceeded"},
+		{billing.ErrWeeklyLimitExceeded, "weekly usage limit exceeded"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			AbortNativePaidQuotaError(c, tc.cause)
+			require.True(t, c.IsAborted())
+			require.Equal(t, http.StatusPaymentRequired, recorder.Code)
+			require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"`+tc.message+`","param":null}}`, recorder.Body.String())
+			require.NotContains(t, recorder.Body.String(), "429")
+		})
+	}
+}

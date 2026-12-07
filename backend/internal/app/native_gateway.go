@@ -148,6 +148,10 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	}
 	attribution, err := p.funds.AdmitNativeUsage(c.Request.Context(), billing.NativeAdmissionRequest{UserID: key.UserID, KeyID: key.ID, KeyCredential: key.Key, GrantID: grant.ID, GroupID: *key.GroupID, Model: model, InputBytes: len(bounded), OutputTokens: tokens, AuthorityEpoch: p.epoch, CurrentAccountVersion: nativeAccountVersion}, p.client.checkCentralAuthority)
 	if err != nil {
+		if billing.IsSubscriptionQuotaExceeded(err) {
+			gatewayhttp.AbortNativePaidQuotaError(c, err)
+			return false
+		}
 		gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
 		return false
 	}
