@@ -528,6 +528,34 @@ func (f *nativeFinancialFixture) manualCompletion(t *testing.T, index int, revis
 	return message
 }
 
+// expireManualCycleForTest advances only the isolated fixture's paid interval without weakening the production immutability trigger.
+func expireManualCycleForTest(t *testing.T, f *nativeFinancialFixture) {
+	t.Helper()
+	tx, err := f.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(f.ctx, `ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Add(-31 * 24 * time.Hour).Truncate(time.Microsecond)
+	end := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
+	if _, err := tx.ExecContext(f.ctx, `UPDATE gettok_native_paid_cycles SET starts_at=$2,ends_at=$3 WHERE purchase_id=$1`, f.purchase.ID, start, end); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(f.ctx, `UPDATE user_subscriptions SET starts_at=$2,monthly_window_start=$2,expires_at=$3
+WHERE native_paid_cycle_id=(SELECT id FROM gettok_native_paid_cycles WHERE purchase_id=$1)`, f.purchase.ID, start, end); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(f.ctx, `ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestNativePaymentsManualCustody verifies one paid cycle, exact repeat delivery and duplicate-payment hold in PostgreSQL.
 // A different provider cannot occupy the payer while the original paid interval remains active.
 func TestNativePaymentsManualCustody(t *testing.T) {
@@ -568,6 +596,33 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	catalog.Offer.Lines = []payment.NativeOfferLine{{ProviderPriceRef: "price-fixture", BenefitSlotID: "native_allowance", Quantity: 1}}
 	if _, err := store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-other", other, catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
 		t.Fatalf("concurrent collection allowed: %v", err)
+	}
+	expireManualCycleForTest(t, f)
+	if got := f.receive(t, f.manualCompletion(t, 2, 1)); got.Disposition != "held" {
+		t.Fatalf("late manual payment: %+v", got)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-after-held", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("held duplicate or late payment released the payer slot: %v", err)
+	}
+}
+
+// TestNativePaymentsManualExpiredUnheldCycleReleasesPayer verifies that an expired, fully reconciled one-time grant releases the same payer lock.
+func TestNativePaymentsManualExpiredUnheldCycleReleasesPayer(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("manual first payment: %+v", got)
+	}
+	expireManualCycleForTest(t, f)
+	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next-period", f.scope, f.purchase.Catalog)
+	if err != nil {
+		t.Fatalf("expired unheld manual period did not release payer slot: %v", err)
+	}
+	if next.State != "pending" || next.ID == f.purchase.ID {
+		t.Fatalf("next manual purchase was not independently retained: %+v", next)
+	}
+	previous, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey)
+	if err != nil || previous.State != "expired" {
+		t.Fatalf("old manual purchase was not retired: purchase=%+v err=%v", previous, err)
 	}
 }
 

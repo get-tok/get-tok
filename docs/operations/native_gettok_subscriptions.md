@@ -432,8 +432,16 @@ The first retained qualifying receipt anchors one UTC calendar month; later
 revisions reuse that interval. No external subscription reference is synthesized.
 The original payer lock and unique native purchase slot apply across collection
 methods. An extra transaction for an already fulfilled manual purchase is held.
-After a completed, unheld manual period expires, the next purchase can retire its
-occupied slot under the same payer lock.
+Any held receipt for that purchase, including a duplicate or late payment, keeps
+the slot occupied for reconciliation. Only after the completed period expires and
+all its evidence is unheld can the next purchase retire the slot under the same
+payer lock.
+
+The first-receipt month anchor is a synthetic fixture rule, not an approved
+production paid-time policy. Before external qualification or activation, the
+owner must decide whether the commercial period uses a provider-authoritative
+paid timestamp or the persisted first-accepted receipt time. Provider
+`updated_at` is not treated as proof of paid time.
 
 The current NOWPayments candidate is pinned to Payments SDK revision
 `e446eeedcb716b59329a49f041bcc42a7413e385`. Its package remains private and

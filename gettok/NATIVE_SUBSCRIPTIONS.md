@@ -143,6 +143,9 @@ native paid-cycle transaction and lost-ACK replay. The normal payment-host
 entrypoint still composes Paddle only. External NOWPayments A0 sandbox and
 production qualification remain **NOT RUN / NOT QUALIFIED**; keep manual checkout
 disabled until the separate provider evaluation and runtime composition are reviewed.
+The first-receipt month anchor remains a synthetic fixture assumption; production
+paid-time policy (provider-authoritative time versus first accepted receipt time)
+has not been selected by the owner.
 
 The source of deployment and recovery rules is
 [Native GetTok subscription operations](../docs/operations/native_gettok_subscriptions.md).

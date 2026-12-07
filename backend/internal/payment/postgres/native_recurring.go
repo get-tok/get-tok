@@ -32,7 +32,9 @@ const (
 	manualCycleElapsed = `p.state='active' AND p.offer->>'profile'='one_time'
 AND EXISTS(SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id=c.grant_id
 WHERE c.purchase_id=p.id AND c.provider_subscription_ref IS NULL AND c.ends_at<=clock_timestamp()
-AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL)`
+AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL)
+AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
+WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r.disposition='held')`
 
 	// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
 	nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
