@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -147,7 +148,7 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	}
 	attribution, err := p.funds.AdmitNativeUsage(c.Request.Context(), billing.NativeAdmissionRequest{UserID: key.UserID, KeyID: key.ID, KeyCredential: key.Key, GrantID: grant.ID, GroupID: *key.GroupID, Model: model, InputBytes: len(bounded), OutputTokens: tokens, AuthorityEpoch: p.epoch, CurrentAccountVersion: nativeAccountVersion}, p.client.checkCentralAuthority)
 	if err != nil {
-		keyhttp.AbortWithError(c, http.StatusTooManyRequests, "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
+		gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
 		return false
 	}
 	key.NativeUsage = attribution
