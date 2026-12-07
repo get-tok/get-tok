@@ -196,12 +196,12 @@ async function main(): Promise<void> {
       webhook: { endpointId: 'native-joined-synthetic', secret: webhookSecret, apiVersion: 1 } } });
   const catalogFile = join(directory, 'native-catalog.json');
   const model = process.env['GETTOK_NATIVE_E2E_MODEL_ID'] ?? 'gpt-5.1';
-  // The fresh synthetic purchase fits complete team tool schemas; its fixed
-  // input tariff bounds 128 KiB below USD 132.
+  // Working turns retain MCP tool schemas and prior conversation after restart.
+  // Match the full synthetic Desktop qualification ceiling without changing production terms.
   await writeFile(catalogFile, JSON.stringify([{ planId, offer, expectedMinorUnits: '1000', allowanceUsd: 10, terms: {
     planName: 'Native synthetic monthly', offerId: offer.offerId, offerVersion: offer.version, policyVersion: offer.policyVersion,
     groupIds: [groupId], groupRates: { [String(groupId)]: 1 }, models: [model],
-    maxInputBytes: 131072, maxOutputTokens: 32000, maxAccepted: 2, maxRequestCostUsd: 132,
+    maxInputBytes: 262144, maxOutputTokens: 32000, maxAccepted: 2, maxRequestCostUsd: 263,
   } }]), { mode: 0o600, flag: 'wx' });
   await writeFile(readyFile, JSON.stringify({ hostUrl: `http://127.0.0.1:${host.port}`, catalogFile,
     serviceSecret, callbackSecret, offerId: offer.offerId, scope, producerNamespace, consumerId, checkoutOrigin,
