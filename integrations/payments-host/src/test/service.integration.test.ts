@@ -550,7 +550,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
     assert.equal(paid.orders, 1);
     assert.equal(paid.receipts, 2, 'The signed webhook observation and authenticated API read retain separate receipts');
-    assert.equal(paid.deliveries, 2);
+    assert.equal(paid.deliveries, 3);
     assert.equal(paid.appliedDeliveries, 2);
     assert.equal(paid.sdkIntentId, intentId);
     assert.equal(paid.bindingId, '');
@@ -568,7 +568,8 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.equal(paid.lostAck, true);
     assert.equal(providerMutations, 1);
     assert.ok(providerReads >= 1, 'Signed notification must be followed by an independent authenticated payment read');
-    // The signed webhook observation and authenticated API read are two retained revisions of one transaction.
+    // The signed webhook and authenticated API read retain two revisions.
+    // The lost ACK retries the authenticated-read delivery once.
     // Only the authenticated revision may create the single paid cycle asserted above.
     const checkpoints = await nativeCheckpoints(info);
     assert.equal(checkpoints.length, 2);
