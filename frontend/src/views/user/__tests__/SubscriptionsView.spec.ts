@@ -100,6 +100,11 @@ async function mountView() {
       plugins: [pinia, i18n, router],
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
+        NativeSubscriptionPanel: {
+          emits: ['observed'],
+          template:
+            '<button data-testid="native-observed" @click="$emit(\'observed\')">Refresh native status</button>',
+        },
         Icon: { template: '<span />' },
         ConfirmDialog: {
           props: ['show', 'title', 'message', 'confirmText', 'cancelText', 'danger', 'loading'],
@@ -122,6 +127,40 @@ describe('SubscriptionsView', () => {
     mockGetMySubscriptions.mockReset()
     mockGetActiveSubscriptions.mockReset().mockResolvedValue([])
     mockRevokeExhaustedSubscription.mockReset()
+  })
+
+  // A native observation can confirm payment while the original list read is
+  // still pending. Its fresh allowance must survive the older empty response.
+  it('refreshes confirmed native allowance without accepting an older empty list', async () => {
+    let finishOriginal!: (value: unknown[]) => void
+    mockGetMySubscriptions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishOriginal = resolve
+      }),
+    )
+    mockGetMySubscriptions.mockResolvedValueOnce([
+      {
+        id: 4,
+        user_id: 7,
+        plan_id: 101,
+        status: 'active',
+        starts_at: '2026-12-01T00:00:00Z',
+        expires_at: '2027-01-01T00:00:00Z',
+        monthly_limit_usd: 20,
+        monthly_usage_usd: 0,
+        plan: { id: 101, name: 'Confirmed native allowance', description: '', features: [] },
+      },
+    ])
+    const wrapper = await mountView()
+    await wrapper.get('[data-testid="native-observed"]').trigger('click')
+    await flushPromises()
+    expect(mockGetMySubscriptions).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Confirmed native allowance')
+    finishOriginal([])
+    await flushPromises()
+    expect(wrapper.text()).toContain('Confirmed native allowance')
+    expect(wrapper.text()).not.toContain('No active subscriptions')
+    wrapper.unmount()
   })
 
   // Active and pending records share one plan while another plan has its own active record.

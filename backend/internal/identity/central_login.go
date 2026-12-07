@@ -408,7 +408,14 @@ func (f *CentralFlow) Authenticate(ctx context.Context, secret string) (CentralA
 	if !centralSecret(secret) {
 		return CentralAuthenticated{}, ErrCentralSessionExpired
 	}
-	digest := CentralSecretDigest(secret)
+	return f.authenticateSessionDigest(ctx, CentralSecretDigest(secret))
+}
+
+// authenticateSessionDigest evaluates a retained server-owned session reference.
+// Only Identity-owned entry points call this method; browser authentication
+// still requires the opaque cookie and native callers supply a persisted grant.
+// Resolving fresh account status never renews its original proof or deadlines.
+func (f *CentralFlow) authenticateSessionDigest(ctx context.Context, digest string) (CentralAuthenticated, error) {
 	issued, err := f.Store.ReadSession(ctx, digest)
 	if err != nil {
 		return CentralAuthenticated{}, err

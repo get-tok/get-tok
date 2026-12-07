@@ -505,7 +505,8 @@ func tryServeOverrideFile(c *gin.Context, overrideDir, cleanPath string) bool {
 // The shared /models path first permits browser marketplace navigation through
 // shouldServeModelMarketplace. Other /models requests bypass the frontend. API,
 // versioned, backend, setup, Antigravity, response, image, and video path
-// families are forwarded, along with MCP, health, and AlphaSearch entry paths.
+// families are forwarded, along with MCP, health, AlphaSearch and the exact
+// private payment evidence callback. Its registered owner retains authentication.
 // Unrecognized paths stay available for the frontend's SPA fallback.
 func shouldBypassEmbeddedFrontend(request *http.Request) bool {
 	if request == nil || request.URL == nil {
@@ -519,6 +520,7 @@ func shouldBypassEmbeddedFrontend(request *http.Request) bool {
 	}
 
 	return strings.HasPrefix(trimmed, "/api/") ||
+		trimmed == "/internal/payments/evidence" ||
 		strings.HasPrefix(trimmed, "/.well-known/oauth-") ||
 		trimmed == "/mcp" ||
 		strings.HasPrefix(trimmed, "/mcp/") ||

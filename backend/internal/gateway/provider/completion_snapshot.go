@@ -103,6 +103,7 @@ func ProjectCompletionKey(v *apikey.APIKey) *completion.KeySnapshot {
 		GroupID:                 v.GroupID,
 		TeamID:                  v.TeamID,
 		PreferredSubscriptionID: v.PreferredSubscriptionID,
+		NativeUsage:             v.NativeUsage,
 		BillingMode:             apikey.APIKeyEffectiveBillingMode(policy),
 		Quota:                   v.Quota,
 		HasRateLimits:           policy.HasRateLimits(),

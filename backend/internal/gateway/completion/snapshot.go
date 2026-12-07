@@ -113,6 +113,10 @@ func SnapshotKey(in *KeySnapshot) *KeySnapshot {
 	out.GroupID = cloneInt64(in.GroupID)
 	out.TeamID = cloneInt64(in.TeamID)
 	out.PreferredSubscriptionID = cloneInt64(in.PreferredSubscriptionID)
+	if in.NativeUsage != nil {
+		attribution := *in.NativeUsage
+		out.NativeUsage = &attribution
+	}
 	if in.Group != nil {
 		g := *in.Group
 		g.WebSearchPricePerCall = cloneFloat(g.WebSearchPricePerCall)

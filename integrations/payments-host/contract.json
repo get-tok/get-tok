@@ -1,0 +1,1305 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GetTok private Payments SDK host",
+    "version": "1.0.0",
+    "description": "Authored owner REST contract. Foundation Service workflow; no generated DTO leaves or alternate RPC API. Browser callers use existing GetTok JWT routes, never these service credentials."
+  },
+  "x-sdk-source": {
+    "repository": "https://github.com/agent-teams-ai/payments-sdk",
+    "revision": "c69b004d5822c34c4ce11966333745eeddb24b45",
+    "version": "0.5.1",
+    "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
+    "kind": "unreleased_source_candidate"
+  },
+  "x-qualification": "Synthetic USD monthly fixed-price recurring and synthetic USD one-time fixed-quote profiles. Reviewed Paddle sandbox evaluation remains merchant-scoped. NOWPayments remains private and synthetic-only. Production collection is not qualified.",
+  "paths": {
+    "/v1/purchases": {
+      "post": {
+        "operationId": "startPurchase",
+        "description": "Compare the complete expectedOffer against the immutable server catalog before SDK mutation admission. Preserve the original request key on every retry.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Purchase"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/v1/operations/read": {
+      "post": {
+        "operationId": "readOperation",
+        "description": "Read only an operation belonging to the specified authenticated native buyer.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/v1/purchases/read": {
+      "post": {
+        "operationId": "readPurchase",
+        "description": "Return the original public SDK PurchaseRead without monetary number conversion. Intent.requestKey supplies detached callback correlation.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/read": {
+      "post": {
+        "operationId": "readSubscription",
+        "description": "Read the public SDK recurring binding owned by this buyer.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/cancel": {
+      "post": {
+        "operationId": "cancelAtPeriodEnd",
+        "description": "Schedule collection cancellation at period end. This command cannot request immediate cancellation or issue native allowance.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/v1/subscriptions/payment-update": {
+      "post": {
+        "operationId": "openPaymentUpdate",
+        "description": "Open a payment update for the existing buyer binding. A successful update checkout cannot itself issue allowance.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/internal/payments/evidence": {
+      "post": {
+        "operationId": "receiveNativeEvidence",
+        "servers": [
+          {
+            "url": "https://native.example.invalid"
+          }
+        ],
+        "security": [
+          {
+            "NativeCallbackBearer": []
+          }
+        ],
+        "description": "Send canonicalJson(SDK message without bodyDigest), <=2MiB, without redirects. Verify SHA256 of raw bytes against detached digest. Native receipt plus grant or durable held obligation commits before exact ACK. Conflicting bytes or detached purchase identity remain unacknowledged.",
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Body-Digest",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "X-GetTok-Purchase-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 342,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "Unpadded base64url of UTF-8 original public SDK PurchaseRead.intent.requestKey. Native fulfillment requires exact native order lookup. Missing correlation permits held custody only."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EvidenceBody"
+                  },
+                  {
+                    "properties": {
+                      "scope": {
+                        "properties": {
+                          "provider": {
+                            "const": "paddle"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Native SQL commit confirmed for this original message and digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid digest, namespace, identity or body."
+          },
+          "401": {
+            "description": "Independent private callback credential refused."
+          },
+          "409": {
+            "description": "Contract or retained receipt conflict; delivery remains pending."
+          },
+          "413": {
+            "description": "Raw body exceeds2MiB."
+          },
+          "503": {
+            "description": "Native transaction did not return a committed receipt."
+          }
+        }
+      }
+    },
+    "/internal/payments/evidence/nowpayments": {
+      "post": {
+        "operationId": "receiveNativeManualEvidence",
+        "servers": [
+          {
+            "url": "https://native.example.invalid"
+          }
+        ],
+        "security": [
+          {
+            "NativeCallbackBearer": []
+          }
+        ],
+        "description": "Synthetic NOWPayments evidence only. Uses the manual scope's independent callback credential and the same exact raw-body custody and ACK rules as recurring evidence.",
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Body-Digest",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "X-GetTok-Purchase-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 342,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "Unpadded base64url of UTF-8 original public SDK PurchaseRead.intent.requestKey. Native fulfillment requires exact native order lookup. Missing correlation permits held custody only."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EvidenceBody"
+                  },
+                  {
+                    "properties": {
+                      "scope": {
+                        "properties": {
+                          "provider": {
+                            "const": "nowpayments"
+                          },
+                          "environment": {
+                            "const": "sandbox"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Native SQL commit confirmed for this original message and digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid digest, namespace, identity or body."
+          },
+          "401": {
+            "description": "Independent private callback credential refused."
+          },
+          "409": {
+            "description": "Contract or retained receipt conflict; delivery remains pending."
+          },
+          "413": {
+            "description": "Raw body exceeds2MiB."
+          },
+          "503": {
+            "description": "Native transaction did not return a committed receipt."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "NativeServiceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Private native service secret; independent from browser and callback."
+      },
+      "NativeCallbackBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Independent private native receipt credential."
+      }
+    },
+    "schemas": {
+      "OfferSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "applicationId",
+          "offerId",
+          "version",
+          "policyVersion",
+          "profile",
+          "currency",
+          "allowZeroTotal",
+          "lines"
+        ],
+        "properties": {
+          "applicationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "policyVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "profile": {
+            "enum": [
+              "monthly",
+              "one_time"
+            ]
+          },
+          "currency": {
+            "const": "USD"
+          },
+          "allowZeroTotal": {
+            "const": false
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "providerPriceRef",
+                "benefitSlotId",
+                "quantity"
+              ],
+              "properties": {
+                "providerPriceRef": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "benefitSlotId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "quantity": {
+                  "const": 1
+                }
+              }
+            }
+          },
+          "fixedQuote": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "quoteId",
+              "benefitSlotId",
+              "amount"
+            ],
+            "properties": {
+              "quoteId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "benefitSlotId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "amount": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "currency",
+                  "minorUnits"
+                ],
+                "properties": {
+                  "currency": {
+                    "const": "USD"
+                  },
+                  "minorUnits": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "profile": {
+                "const": "monthly"
+              },
+              "lines": {
+                "minItems": 1
+              }
+            },
+            "not": {
+              "required": [
+                "fixedQuote"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "profile": {
+                "const": "one_time"
+              },
+              "lines": {
+                "maxItems": 0
+              }
+            },
+            "required": [
+              "fixedQuote"
+            ]
+          }
+        ]
+      },
+      "Purchase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerId",
+          "offerId",
+          "requestKey",
+          "expectedOffer"
+        ],
+        "properties": {
+          "buyerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "requestKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "expectedOffer": {
+            "$ref": "#/components/schemas/OfferSnapshot"
+          }
+        }
+      },
+      "OperationQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerId",
+          "operationId"
+        ],
+        "properties": {
+          "buyerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "PurchaseQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerId",
+          "intentId"
+        ],
+        "properties": {
+          "buyerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "intentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "SubscriptionQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerId",
+          "bindingId"
+        ],
+        "properties": {
+          "buyerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "bindingId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "SubscriptionCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerId",
+          "bindingId",
+          "requestKey"
+        ],
+        "properties": {
+          "buyerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "bindingId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "requestKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "Result": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "value"
+            ],
+            "properties": {
+              "kind": {
+                "const": "succeeded"
+              },
+              "value": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "operationId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "pending"
+              },
+              "operationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "operationId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "outcome_unknown"
+              },
+              "operationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "operationId",
+              "reason"
+            ],
+            "properties": {
+              "kind": {
+                "const": "deferred"
+              },
+              "operationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "reason": {
+                "const": "mutation_capacity"
+              },
+              "retryAt": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "code"
+            ],
+            "properties": {
+              "kind": {
+                "const": "rejected"
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "capability"
+            ],
+            "properties": {
+              "kind": {
+                "const": "unsupported"
+              },
+              "capability": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        ]
+      },
+      "Receipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "messageId",
+          "bodyDigest"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "bodyDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "EvidenceBody": {
+        "description": "Exact SDK canonical message excluding bodyDigest. Native custody supports structurally valid unknown evidence revisions as held work. Paid fulfillment requires envelopeVersion=1 and schemaVersion=1; all SDK facts remain in the original bytes.",
+        "x-sdk-public-type": "@agent-teams/payments-core EvidenceMessage",
+        "type": "object",
+        "required": [
+          "envelopeVersion",
+          "schemaVersion",
+          "producerNamespace",
+          "scope",
+          "aggregate",
+          "revision",
+          "messageId",
+          "kind"
+        ],
+        "properties": {
+          "envelopeVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "producerNamespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "applicationId",
+              "provider",
+              "paymentAccountId",
+              "environment"
+            ],
+            "properties": {
+              "applicationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "provider": {
+                "enum": [
+                  "paddle",
+                  "nowpayments"
+                ]
+              },
+              "paymentAccountId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "environment": {
+                "enum": [
+                  "sandbox",
+                  "production"
+                ]
+              }
+            }
+          },
+          "aggregate": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "id"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "transaction",
+                  "subscription"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "messageId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "enum": [
+              "complete",
+              "held",
+              "subscription_complete"
+            ]
+          }
+        },
+        "not": {
+          "required": [
+            "bodyDigest"
+          ]
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

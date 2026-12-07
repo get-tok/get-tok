@@ -21,6 +21,19 @@ func TestDependencyBoundaries(t *testing.T) {
 		imported string // candidate dependency import path
 		allowed  bool   // expected dependency admission result
 	}{
+		{"internal/billing/postgres/native_subscription_scenario_integration_test.go", modulePath + "/internal/testutil/postgrescontainer", true},
+		{"internal/billing/postgres/other_test.go", modulePath + "/internal/testutil/postgrescontainer", false},
+		{"internal/billing/other_test.go", modulePath + "/internal/testutil/postgrescontainer", false},
+		{"internal/payment/postgres/native_evidence_integration_test.go", modulePath + "/internal/infra/postgres", true},
+		{"internal/payment/postgres/other_test.go", modulePath + "/internal/infra/postgres", false},
+		{"internal/payment/other_test.go", modulePath + "/internal/infra/postgres", false},
+		{"internal/payment/nativehost/client.go", "net/http", true},
+		{"internal/payment/nativehost/other.go", "net/http", false},
+		{"internal/payment/nativehost/client.go", "database/sql", false},
+		{"internal/payment/nativehost/client.go", "github.com/stripe/stripe-go/v85", false},
+		{"internal/gateway/requeststate/native_dispatch.go", "net/http", true},
+		{"internal/gateway/requeststate/other.go", "net/http", false},
+		{"internal/gateway/requeststate/native_dispatch.go", "net/http/httptest", false},
 		{"internal/app/runtime_shared_billing.go", "github.com/get-tok/get-tok/backend/shared-billing", true},
 		{"internal/app/runtime_shared_billing.go", "github.com/get-tok/get-tok/backend/shared-billing/flexprice", true},
 		{"internal/app/runtime_shared_billing.go", "github.com/get-tok/get-tok/backend/shared-billing/flexprice/child", false},

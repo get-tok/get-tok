@@ -1,0 +1,8 @@
+engineStrict: true
+strictPeerDependencies: true
+strictDepBuilds: true
+saveExact: true
+overrides:
+  '@agent-teams/payments-core@0.5.1': file:vendor/agent-teams-payments-core-0.5.1.tgz
+patchedDependencies:
+  drizzle-orm@1.0.0-rc.5: vendor/drizzle-orm@1.0.0-rc.5.patch

@@ -1,0 +1,81 @@
+Native workflow 47605753426, job 145943839189
+GetTok commit 21835025b79bd9d74a674b7b444921adb4cd2b48
+Selected original stage lines: native SQL/source SDK passed; actual installed scenario retained held receipts.
+Setup, package inventory and duplicate exception rendering omitted; trailing whitespace normalized.
+
+2026-12-06T03:59:42.0788706Z Native payment qualification migrations applied
+2026-12-06T03:59:42.0915534Z === RUN   TestNativePaymentsCommitAndDuplicate
+2026-12-06T03:59:42.1490404Z --- PASS: TestNativePaymentsCommitAndDuplicate (0.06s)
+2026-12-06T03:59:42.1492550Z === RUN   TestNativePaymentsRenewalReorderAndAdverse
+2026-12-06T03:59:42.1854131Z --- PASS: TestNativePaymentsRenewalReorderAndAdverse (0.04s)
+2026-12-06T03:59:42.1855380Z === RUN   TestNativePaymentsConflictingDelivery
+2026-12-06T03:59:42.2109567Z --- PASS: TestNativePaymentsConflictingDelivery (0.03s)
+2026-12-06T03:59:42.2111149Z === RUN   TestNativePaymentsRejectUnqualifiedFacts
+2026-12-06T03:59:42.2355664Z --- PASS: TestNativePaymentsRejectUnqualifiedFacts (0.02s)
+2026-12-06T03:59:42.2357183Z === RUN   TestNativePaymentsImmutableGrantAndOverlap
+2026-12-06T03:59:42.2558878Z --- PASS: TestNativePaymentsImmutableGrantAndOverlap (0.02s)
+2026-12-06T03:59:42.2560318Z === RUN   TestNativePaymentsLifecycleAndLateInitial
+2026-12-06T03:59:42.2901264Z --- PASS: TestNativePaymentsLifecycleAndLateInitial (0.03s)
+2026-12-06T03:59:42.2902777Z === RUN   TestNativePaymentsCalendarLengths
+2026-12-06T03:59:42.2903813Z === RUN   TestNativePaymentsCalendarLengths/february28
+2026-12-06T03:59:42.3079326Z === RUN   TestNativePaymentsCalendarLengths/leap_february29
+2026-12-06T03:59:42.3270315Z === RUN   TestNativePaymentsCalendarLengths/april30
+2026-12-06T03:59:42.3409746Z === RUN   TestNativePaymentsCalendarLengths/january31
+2026-12-06T03:59:42.3573865Z --- PASS: TestNativePaymentsCalendarLengths (0.07s)
+2026-12-06T03:59:42.3574819Z     --- PASS: TestNativePaymentsCalendarLengths/february28 (0.02s)
+2026-12-06T03:59:42.3575417Z     --- PASS: TestNativePaymentsCalendarLengths/leap_february29 (0.02s)
+2026-12-06T03:59:42.3575979Z     --- PASS: TestNativePaymentsCalendarLengths/april30 (0.02s)
+2026-12-06T03:59:42.3576501Z     --- PASS: TestNativePaymentsCalendarLengths/january31 (0.02s)
+2026-12-06T03:59:42.3576976Z === RUN   TestNativePaymentsPastDueDoesNotRenew
+2026-12-06T03:59:42.3787819Z --- PASS: TestNativePaymentsPastDueDoesNotRenew (0.02s)
+2026-12-06T03:59:42.3788757Z === RUN   TestNativePaymentsServiceBridge
+2026-12-06T03:59:42.3790755Z     native_service_scenario_integration_test.go:55: installed service qualification owns this bridge
+2026-12-06T03:59:42.3791808Z --- SKIP: TestNativePaymentsServiceBridge (0.00s)
+2026-12-06T03:59:42.3792402Z PASS
+2026-12-06T03:59:42.7957988Z $ node --test dist/test/*.test.js
+2026-12-06T04:00:22.6693621Z ✔ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (39398.776195ms)
+2026-12-06T04:00:22.6698964Z ℹ SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.
+2026-12-06T04:00:22.6822146Z ✔ native callback preserves SDK digest and detached purchase identity (37.960974ms)
+2026-12-06T04:00:22.6823579Z ✔ callback rejects mismatched receipt and malformed SDK digest (12.60055ms)
+2026-12-06T04:00:22.6824756Z ✔ private HTTP rejects scope, shape and changed terms before SDK roles (33.284726ms)
+2026-12-06T04:00:22.6825521Z ℹ tests 4
+2026-12-06T04:00:22.6825908Z ℹ suites 0
+2026-12-06T04:00:22.6826279Z ℹ pass 4
+2026-12-06T04:00:22.6826607Z ℹ fail 0
+2026-12-06T04:00:22.6826972Z ℹ cancelled 0
+2026-12-06T04:00:22.6827340Z ℹ skipped 0
+2026-12-06T04:00:22.6827683Z ℹ todo 0
+2026-12-06T04:00:22.6828089Z ℹ duration_ms 39851.153616
+2026-12-06T04:00:26.1371990Z Done in 2.4s using pnpm v11.25.0
+2026-12-06T04:02:59.0154469Z ✖ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (150818.154598ms)
+2026-12-06T04:02:59.0155623Z ℹ SDK worker observations: []
+2026-12-06T04:02:59.0157026Z ✔ native callback preserves SDK digest and detached purchase identity (50.734345ms)
+2026-12-06T04:02:59.0158553Z ✔ callback rejects mismatched receipt and malformed SDK digest (16.352759ms)
+2026-12-06T04:02:59.0160026Z ✔ private HTTP rejects scope, shape and changed terms before SDK roles (54.1941ms)
+2026-12-06T04:02:59.0160702Z ℹ tests 4
+2026-12-06T04:02:59.0161856Z ℹ suites 0
+2026-12-06T04:02:59.0162660Z ℹ pass 3
+2026-12-06T04:02:59.0163119Z ℹ fail 1
+2026-12-06T04:02:59.0163645Z ℹ cancelled 0
+2026-12-06T04:02:59.0164251Z ℹ skipped 0
+2026-12-06T04:02:59.0164762Z ℹ todo 0
+2026-12-06T04:02:59.0165279Z ℹ duration_ms 151306.395104
+2026-12-06T04:02:59.0165631Z
+2026-12-06T04:02:59.0165955Z ✖ failing tests:
+2026-12-06T04:02:59.0166221Z
+2026-12-06T04:02:59.0167924Z test at node_modules/.pnpm/@get-tok+payments-host@file+..+artifacts+get-tok-payments-host-0.1.0.tgz_@opentelemetry+api@1.10.0_@types+pg@8.20.0/node_modules/@get-tok/payments-host/dist/test/service.integration.test.js:173:7
+2026-12-06T04:02:59.0171005Z ✖ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (150818.154598ms)
+2026-12-06T04:02:59.0173304Z   AssertionError [ERR_ASSERTION]: {"appliedDeliveries":0,"bindingId":"","cycles":[],"deliveries":2,"grants":0,"lostAck":false,"orders":1,"receipts":2,"sdkIntentId":"","state":"pending"}
+2026-12-06T04:02:59.0177648Z       at waitState (file:///tmp/gettok-host-installed-XgMJEj/consumer/node_modules/.pnpm/@get-tok+payments-host@file+..+artifacts+get-tok-payments-host-0.1.0.tgz_@opentelemetry+api@1.10.0_@types+pg@8.20.0/node_modules/@get-tok/payments-host/dist/test/service.integration.test.js:128:12)
+2026-12-06T04:02:59.0180539Z       at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-12-06T04:02:59.0183962Z       at async TestContext.<anonymous> (file:///tmp/gettok-host-installed-XgMJEj/consumer/node_modules/.pnpm/@get-tok+payments-host@file+..+artifacts+get-tok-payments-host-0.1.0.tgz_@opentelemetry+api@1.10.0_@types+pg@8.20.0/node_modules/@get-tok/payments-host/dist/test/service.integration.test.js:241:22)
+2026-12-06T04:02:59.0186975Z       at async Test.run (node:internal/test_runner/test:1409:7)
+2026-12-06T04:02:59.0188430Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+2026-12-06T04:02:59.0192259Z       at async file:///tmp/gettok-host-installed-XgMJEj/consumer/node_modules/.pnpm/@get-tok+payments-host@file+..+artifacts+get-tok-payments-host-0.1.0.tgz_@opentelemetry+api@1.10.0_@types+pg@8.20.0/node_modules/@get-tok/payments-host/dist/test/service.integration.test.js:173:1 {
+2026-12-06T04:02:59.0194491Z     generatedMessage: false,
+2026-12-06T04:02:59.0195174Z     code: 'ERR_ASSERTION',
+2026-12-06T04:02:59.0195790Z     actual: false,
+2026-12-06T04:02:59.0196312Z     expected: true,
+2026-12-06T04:02:59.0196911Z     operator: '==',
+2026-12-06T04:02:59.0197455Z     diff: 'simple'
+2026-12-06T04:02:59.0197910Z   }

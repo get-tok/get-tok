@@ -1,0 +1,67 @@
+Native payment qualification migrations applied
+$ node tools/check-installed.ts
+package: @get-tok/payments-host@0.1.0
+Tarball Contents
+contract.json
+dist/http.d.ts
+dist/http.js
+dist/index.d.ts
+dist/index.js
+dist/main.d.ts
+dist/main.js
+dist/runtime.d.ts
+dist/runtime.js
+dist/test/service.integration.test.d.ts
+dist/test/service.integration.test.js
+dist/test/synthetic-host.d.ts
+dist/test/synthetic-host.js
+dist/test/transport.test.d.ts
+dist/test/transport.test.js
+dist/transport.d.ts
+dist/transport.js
+package.json
+README.md
+vendor/agent-teams-payments-core-0.5.0.tgz
+vendor/agent-teams-payments-paddle-0.5.0.tgz
+vendor/agent-teams-payments-postgres-0.5.0.tgz
+vendor/drizzle-orm@1.0.0-rc.5.patch
+vendor/source.json
+Tarball Details
+/tmp/gettok-host-installed-LX2xRF/artifacts/get-tok-payments-host-0.1.0.tgz
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Progress: resolved 55, reused 32, downloaded 4, added 0
+Packages: +36
+++++++++++++++++++++++++++++++++++++
+Progress: resolved 55, reused 32, downloaded 4, added 1
+Packages are copied from the content-addressable store to the virtual store.
+  Content-addressable store is at: /native-gettok-work/pnpm-store/v11
+  Virtual store is at:             node_modules/.pnpm
+Progress: resolved 55, reused 32, downloaded 4, added 36, done
+
+dependencies:
++ @agent-teams/payments-core 0.5.0
++ @agent-teams/payments-paddle 0.5.0
++ @agent-teams/payments-postgres 0.5.0
++ @get-tok/payments-host 0.1.0
+
+devDependencies:
++ @types/node 24.13.3 (26.6.11 is available)
++ @types/pg 8.20.0 (8.23.1 is available)
++ typescript 7.0.2
++ undici 7.30.1 (8.14.1 is available)
+
+Done in 7.8s using pnpm v11.25.0
+✔ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (38187.118481ms)
+ℹ SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.
+✔ native callback preserves SDK digest and detached purchase identity (41.873003ms)
+✔ callback rejects mismatched receipt and malformed SDK digest (10.559932ms)
+✔ private HTTP rejects scope, shape and changed terms before SDK roles (27.32761ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 38834.789282
+Installed archive, public TS declarations and service consumers passed.

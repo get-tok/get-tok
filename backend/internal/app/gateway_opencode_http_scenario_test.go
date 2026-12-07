@@ -125,7 +125,7 @@ func TestOpenCodePublicTextHTTP(t *testing.T) {
 					Funding: newFundingAdmissionFixture(eligibility, cfg), Keys: keys,
 					Concurrency: resources.Concurrency, MaxSwitches: 1,
 				})
-				auth := provideAPIKeyAuth(keys, nil, cfg)
+				auth := provideAPIKeyAuth(keys, nil, cfg, nil)
 				guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, nil, cfg))
 				format := gatewayhttp.GroupClientProtocolErrorOpenAI
 				handler := endpoints.ChatCompletions

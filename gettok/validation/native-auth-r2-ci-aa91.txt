@@ -1,0 +1,18 @@
+Independent reviewer retrieved job 145937467061 in CI run 47603709090.
+GetTok commit aa91abc421fdc53381ff79f3fa492f721e959348.
+Job steps, including unfiltered make test-integration and completion, succeeded.
+The log reports package totals; the source test and fixture contain no skip path.
+
+2026-12-06T03:32:04.4515775Z   GOFLAGS: -count=1
+2026-12-06T03:32:10.8656281Z   GOFLAGS: -count=1
+2026-12-06T03:32:10.8758861Z   GOFLAGS: -count=1
+2026-12-06T03:32:12.3555701Z   GOFLAGS: -count=1
+2026-12-06T03:33:14.0426315Z   GOFLAGS: -count=1
+2026-12-06T03:33:22.2616085Z   GOFLAGS: -count=1
+2026-12-06T03:36:47.3908957Z ok  	github.com/TokenFlux/TokenRouter/internal/app	20.532s
+2026-12-06T03:36:48.2702014Z ##[group]Run make test-integration
+2026-12-06T03:36:48.2733300Z   GOFLAGS: -count=1
+2026-12-06T03:36:48.8453188Z cd backend && go test -tags=integration -p=4 ./cmd/native-payments-migrate ./internal/apikey/rediscache ./internal/app ./internal/app/bootstrap ./internal/batchimage/postgres ./internal/batchimage/rediscache ./internal/billing/postgres ./internal/billing/rediscache ./internal/gateway/media ./internal/gateway/rediscache ./internal/idempotency/postgres ./internal/identity/postgres ./internal/identity/rediscache ./internal/infra/httpclient/tlsfingerprint ./internal/infra/redis ./internal/mcp/httpapi ./internal/ops/postgres ./internal/ops/rediscache ./internal/payment/postgres ./internal/plugin/postgres ./internal/provider/postgres ./internal/provider/rediscache ./internal/requestlog/postgres ./internal/routing/postgres ./internal/scheduler/postgres ./internal/scheduler/rediscache ./internal/search/provider ./internal/settings/postgres ./internal/site/postgres ./internal/testutil/postgrescontainer ./internal/testutil/rediscontainer ./internal/upstream/anthropic/rediscache ./internal/usage/postgres ./internal/usage/rediscache ./migrations ./tests/integration/apikey ./tests/integration/billing ./tests/integration/identity ./tests/integration/maintenance ./tests/integration/migrations ./tests/integration/ops ./tests/integration/payment ./tests/integration/plugins ./tests/integration/promotion ./tests/integration/provider ./tests/integration/routing ./tests/integration/subscriptions ./tests/integration/team
+2026-12-06T03:44:52.7524777Z ok  	github.com/TokenFlux/TokenRouter/internal/app	407.193s
+2026-12-06T03:44:52.7539613Z ok  	github.com/TokenFlux/TokenRouter/internal/identity/postgres	222.590s
+2026-12-06T03:44:52.7568475Z ok  	github.com/TokenFlux/TokenRouter/tests/integration/apikey	40.086s

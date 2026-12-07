@@ -3,6 +3,7 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/subscriptionplan"
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // UserSubscription is the model entity for the UserSubscription schema.
@@ -59,6 +61,12 @@ type UserSubscription struct {
 	AssignedAt time.Time `json:"assigned_at,omitempty"`
 	// SourceOrderID holds the value of the "source_order_id" field.
 	SourceOrderID *int64 `json:"source_order_id,omitempty"`
+	// NativePaidCycleID holds the value of the "native_paid_cycle_id" field.
+	NativePaidCycleID *string `json:"native_paid_cycle_id,omitempty"`
+	// FundingPolicy holds the value of the "funding_policy" field.
+	FundingPolicy string `json:"funding_policy,omitempty"`
+	// PaidTerms holds the value of the "paid_terms" field.
+	PaidTerms billing.NativePaidTerms `json:"paid_terms,omitempty"`
 	// RefundHoldOperationID holds the value of the "refund_hold_operation_id" field.
 	RefundHoldOperationID *string `json:"refund_hold_operation_id,omitempty"`
 	// Notes holds the value of the "notes" field.
@@ -131,11 +139,13 @@ func (*UserSubscription) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case usersubscription.FieldPaidTerms:
+			values[i] = new([]byte)
 		case usersubscription.FieldDailyLimitUsd, usersubscription.FieldWeeklyLimitUsd, usersubscription.FieldMonthlyLimitUsd, usersubscription.FieldDailyUsageUsd, usersubscription.FieldWeeklyUsageUsd, usersubscription.FieldMonthlyUsageUsd:
 			values[i] = new(sql.NullFloat64)
 		case usersubscription.FieldID, usersubscription.FieldUserID, usersubscription.FieldPlanID, usersubscription.FieldAssignedBy, usersubscription.FieldSourceOrderID:
 			values[i] = new(sql.NullInt64)
-		case usersubscription.FieldStatus, usersubscription.FieldRefundHoldOperationID, usersubscription.FieldNotes:
+		case usersubscription.FieldStatus, usersubscription.FieldNativePaidCycleID, usersubscription.FieldFundingPolicy, usersubscription.FieldRefundHoldOperationID, usersubscription.FieldNotes:
 			values[i] = new(sql.NullString)
 		case usersubscription.FieldCreatedAt, usersubscription.FieldUpdatedAt, usersubscription.FieldDeletedAt, usersubscription.FieldStartsAt, usersubscription.FieldExpiresAt, usersubscription.FieldDailyWindowStart, usersubscription.FieldWeeklyWindowStart, usersubscription.FieldMonthlyWindowStart, usersubscription.FieldAssignedAt:
 			values[i] = new(sql.NullTime)
@@ -289,6 +299,27 @@ func (_m *UserSubscription) assignValues(columns []string, values []any) error {
 				_m.SourceOrderID = new(int64)
 				*_m.SourceOrderID = value.Int64
 			}
+		case usersubscription.FieldNativePaidCycleID:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field native_paid_cycle_id", values[i])
+			} else if value.Valid {
+				_m.NativePaidCycleID = new(string)
+				*_m.NativePaidCycleID = value.String
+			}
+		case usersubscription.FieldFundingPolicy:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field funding_policy", values[i])
+			} else if value.Valid {
+				_m.FundingPolicy = value.String
+			}
+		case usersubscription.FieldPaidTerms:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field paid_terms", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.PaidTerms); err != nil {
+					return fmt.Errorf("unmarshal field paid_terms: %w", err)
+				}
+			}
 		case usersubscription.FieldRefundHoldOperationID:
 			if value, ok := values[i].(*sql.NullString); !ok {
 				return fmt.Errorf("unexpected type %T for field refund_hold_operation_id", values[i])
@@ -436,6 +467,17 @@ func (_m *UserSubscription) String() string {
 		builder.WriteString("source_order_id=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
+	builder.WriteString(", ")
+	if v := _m.NativePaidCycleID; v != nil {
+		builder.WriteString("native_paid_cycle_id=")
+		builder.WriteString(*v)
+	}
+	builder.WriteString(", ")
+	builder.WriteString("funding_policy=")
+	builder.WriteString(_m.FundingPolicy)
+	builder.WriteString(", ")
+	builder.WriteString("paid_terms=")
+	builder.WriteString(fmt.Sprintf("%v", _m.PaidTerms))
 	builder.WriteString(", ")
 	if v := _m.RefundHoldOperationID; v != nil {
 		builder.WriteString("refund_hold_operation_id=")

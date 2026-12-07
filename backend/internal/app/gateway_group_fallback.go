@@ -67,6 +67,12 @@ func provideGroupFallbackResolver(keys *apikey.APIKeyService, funding *admission
 	}
 	isolate := messageSessionIsolation(cache)
 	return func(ctx context.Context, key *apikey.APIKey, id int64, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+		// Native admission has retained this group's price and paid-period facts.
+		// A different group requires a separately admitted request rather than a
+		// fallback that changes the financial basis of accepted work.
+		if key != nil && key.NativeUsage != nil {
+			return nil, nil, apperror.Forbidden("NATIVE_GROUP_FALLBACK_UNSUPPORTED", "the purchased request profile requires its admitted group")
+		}
 		// Resolve the destination first so protocol, funds, and isolation checks
 		// consume an authorized group view rather than the current group's settings.
 		resolved, err := keys.ResolveRuntimeGroup(ctx, key, id)

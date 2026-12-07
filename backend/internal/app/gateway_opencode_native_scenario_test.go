@@ -169,8 +169,8 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				recording.Dependencies.Calculator = calculator
 				recording.Dependencies.Prices = prices
 				recorders := GatewayCompletionRecorders{Forward: recording.Core(nil, false), OpenAI: recording.Core(nil, true)}
-				auth := provideAPIKeyAuth(keys, nil, cfg)
-				middleware := provideGatewayRouteMiddleware(auth, keys, nil, nil, cfg, nil, nil, nil, nil)
+				auth := provideAPIKeyAuth(keys, nil, cfg, nil)
+				middleware := provideGatewayRouteMiddleware(auth, keys, nil, nil, cfg, nil, nil, nil, nil, nil)
 				guards := gatewayhttp.NewRouteGuards(middleware)
 				router := gin.New()
 				if endpoint.protocol == protocol.ProtocolGeminiGenerateContent {

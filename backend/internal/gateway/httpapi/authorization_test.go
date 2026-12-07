@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 )
 
 // Key request admission translates the limiter result into either standard or
@@ -157,4 +160,82 @@ func TestGetAPIKeyIDFromContext(t *testing.T) {
 		c.Set("api_key", &apikey.APIKey{ID: 12345})
 		require.Equal(t, int64(12345), APIKeyIDFromContext(c))
 	})
+}
+
+// TestSubscriptionLimitRefusalSeparatesNativePaymentFromThrottling verifies
+// that known native Chat exhaustion is terminal and preserves its owner code.
+// Ordinary subscriptions and other endpoints retain their original 429 shape.
+func TestSubscriptionLimitRefusalSeparatesNativePaymentFromThrottling(t *testing.T) {
+	cycle := "paid-cycle"
+	native := &billing.UserSubscription{
+		NativePaidCycleID: &cycle,
+		FundingPolicy:     billing.NativeSubscriptionOnlyV1,
+		StartsAt:          time.Unix(1000, 0),
+		ExpiresAt:         time.Unix(2000, 0),
+	}
+	failure := &admission.ConsumptionFailure{Kind: admission.SubscriptionLimitExceeded, Cause: billing.ErrMonthlyLimitExceeded}
+	for _, tc := range []struct {
+		name         string
+		method       string
+		path         string
+		subscription *billing.UserSubscription
+		status       int
+		nativeChat   bool
+	}{
+		{"native chat", http.MethodPost, "/v1/chat/completions", native, http.StatusPaymentRequired, true},
+		{"ordinary chat", http.MethodPost, "/v1/chat/completions", &billing.UserSubscription{}, http.StatusTooManyRequests, false},
+		{"native other endpoint", http.MethodPost, "/v1/responses", native, http.StatusTooManyRequests, false},
+		{"native read", http.MethodGet, "/v1/chat/completions", native, http.StatusTooManyRequests, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(tc.method, tc.path, nil)
+			abortSubscriptionLimitExceeded(c, tc.subscription, failure)
+			require.True(t, c.IsAborted())
+			require.Equal(t, tc.status, recorder.Code)
+			if tc.nativeChat {
+				require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"monthly usage limit exceeded","param":null}}`, recorder.Body.String())
+				require.NotContains(t, recorder.Body.String(), "429")
+			} else {
+				require.Contains(t, recorder.Body.String(), "USAGE_LIMIT_EXCEEDED")
+				require.Contains(t, recorder.Body.String(), "429")
+				require.NotContains(t, recorder.Body.String(), "insufficient_quota")
+			}
+		})
+	}
+}
+
+// TestNativeAdmissionCapacityRefusalKeeps429 verifies the ambiguous post-check
+// capacity refusal remains retryable while exposing the owner's exact code.
+func TestNativeAdmissionCapacityRefusalKeeps429(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
+	require.True(t, c.IsAborted())
+	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
+	require.JSONEq(t, `{"error":{"type":"rate_limit_error","code":"NATIVE_ALLOWANCE_UNAVAILABLE","message":"The paid allowance or accepted-request capacity is unavailable.","param":null}}`, recorder.Body.String())
+}
+
+// TestNativeLockedQuotaRefusalUsesPublicMessage verifies the final-admission
+// domain errors have the same terminal wire contract as the HTTP precheck.
+func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
+	for _, tc := range []struct {
+		cause   error
+		message string
+	}{
+		{billing.ErrMonthlyLimitExceeded, "monthly usage limit exceeded"},
+		{billing.ErrDailyLimitExceeded, "daily usage limit exceeded"},
+		{billing.ErrWeeklyLimitExceeded, "weekly usage limit exceeded"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			AbortNativePaidQuotaError(c, tc.cause)
+			require.True(t, c.IsAborted())
+			require.Equal(t, http.StatusPaymentRequired, recorder.Code)
+			require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"`+tc.message+`","param":null}}`, recorder.Body.String())
+			require.NotContains(t, recorder.Body.String(), "429")
+		})
+	}
 }

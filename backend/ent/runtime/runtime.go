@@ -2915,6 +2915,10 @@ func init() {
 	usersubscriptionDescAssignedAt := usersubscriptionFields[15].Descriptor()
 	// usersubscription.DefaultAssignedAt holds the default value on creation for the assigned_at field.
 	usersubscription.DefaultAssignedAt = usersubscriptionDescAssignedAt.Default.(func() time.Time)
+	// usersubscriptionDescFundingPolicy is the schema descriptor for funding_policy field.
+	usersubscriptionDescFundingPolicy := usersubscriptionFields[18].Descriptor()
+	// usersubscription.DefaultFundingPolicy holds the default value on creation for the funding_policy field.
+	usersubscription.DefaultFundingPolicy = usersubscriptionDescFundingPolicy.Default.(string)
 }
 
 const (

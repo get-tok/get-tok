@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/usagelog"
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // UserSubscriptionCreate is the builder for creating a UserSubscription entity.
@@ -273,6 +274,48 @@ func (_c *UserSubscriptionCreate) SetNillableSourceOrderID(v *int64) *UserSubscr
 	return _c
 }
 
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (_c *UserSubscriptionCreate) SetNativePaidCycleID(v string) *UserSubscriptionCreate {
+	_c.mutation.SetNativePaidCycleID(v)
+	return _c
+}
+
+// SetNillableNativePaidCycleID sets the "native_paid_cycle_id" field if the given value is not nil.
+func (_c *UserSubscriptionCreate) SetNillableNativePaidCycleID(v *string) *UserSubscriptionCreate {
+	if v != nil {
+		_c.SetNativePaidCycleID(*v)
+	}
+	return _c
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (_c *UserSubscriptionCreate) SetFundingPolicy(v string) *UserSubscriptionCreate {
+	_c.mutation.SetFundingPolicy(v)
+	return _c
+}
+
+// SetNillableFundingPolicy sets the "funding_policy" field if the given value is not nil.
+func (_c *UserSubscriptionCreate) SetNillableFundingPolicy(v *string) *UserSubscriptionCreate {
+	if v != nil {
+		_c.SetFundingPolicy(*v)
+	}
+	return _c
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (_c *UserSubscriptionCreate) SetPaidTerms(v billing.NativePaidTerms) *UserSubscriptionCreate {
+	_c.mutation.SetPaidTerms(v)
+	return _c
+}
+
+// SetNillablePaidTerms sets the "paid_terms" field if the given value is not nil.
+func (_c *UserSubscriptionCreate) SetNillablePaidTerms(v *billing.NativePaidTerms) *UserSubscriptionCreate {
+	if v != nil {
+		_c.SetPaidTerms(*v)
+	}
+	return _c
+}
+
 // SetRefundHoldOperationID sets the "refund_hold_operation_id" field.
 func (_c *UserSubscriptionCreate) SetRefundHoldOperationID(v string) *UserSubscriptionCreate {
 	_c.mutation.SetRefundHoldOperationID(v)
@@ -419,6 +462,10 @@ func (_c *UserSubscriptionCreate) defaults() error {
 		v := usersubscription.DefaultAssignedAt()
 		_c.mutation.SetAssignedAt(v)
 	}
+	if _, ok := _c.mutation.FundingPolicy(); !ok {
+		v := usersubscription.DefaultFundingPolicy
+		_c.mutation.SetFundingPolicy(v)
+	}
 	return nil
 }
 
@@ -461,6 +508,14 @@ func (_c *UserSubscriptionCreate) check() error {
 	}
 	if _, ok := _c.mutation.AssignedAt(); !ok {
 		return &ValidationError{Name: "assigned_at", err: errors.New(`ent: missing required field "UserSubscription.assigned_at"`)}
+	}
+	if _, ok := _c.mutation.FundingPolicy(); !ok {
+		return &ValidationError{Name: "funding_policy", err: errors.New(`ent: missing required field "UserSubscription.funding_policy"`)}
+	}
+	if v, ok := _c.mutation.PaidTerms(); ok {
+		if err := v.Validate(); err != nil {
+			return &ValidationError{Name: "paid_terms", err: fmt.Errorf(`ent: validator failed for field "UserSubscription.paid_terms": %w`, err)}
+		}
 	}
 	if len(_c.mutation.UserIDs()) == 0 {
 		return &ValidationError{Name: "user", err: errors.New(`ent: missing required edge "UserSubscription.user"`)}
@@ -562,6 +617,18 @@ func (_c *UserSubscriptionCreate) createSpec() (*UserSubscription, *sqlgraph.Cre
 	if value, ok := _c.mutation.SourceOrderID(); ok {
 		_spec.SetField(usersubscription.FieldSourceOrderID, field.TypeInt64, value)
 		_node.SourceOrderID = &value
+	}
+	if value, ok := _c.mutation.NativePaidCycleID(); ok {
+		_spec.SetField(usersubscription.FieldNativePaidCycleID, field.TypeString, value)
+		_node.NativePaidCycleID = &value
+	}
+	if value, ok := _c.mutation.FundingPolicy(); ok {
+		_spec.SetField(usersubscription.FieldFundingPolicy, field.TypeString, value)
+		_node.FundingPolicy = value
+	}
+	if value, ok := _c.mutation.PaidTerms(); ok {
+		_spec.SetField(usersubscription.FieldPaidTerms, field.TypeJSON, value)
+		_node.PaidTerms = value
 	}
 	if value, ok := _c.mutation.RefundHoldOperationID(); ok {
 		_spec.SetField(usersubscription.FieldRefundHoldOperationID, field.TypeString, value)
@@ -1011,6 +1078,54 @@ func (u *UserSubscriptionUpsert) AddSourceOrderID(v int64) *UserSubscriptionUpse
 // ClearSourceOrderID clears the value of the "source_order_id" field.
 func (u *UserSubscriptionUpsert) ClearSourceOrderID() *UserSubscriptionUpsert {
 	u.SetNull(usersubscription.FieldSourceOrderID)
+	return u
+}
+
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (u *UserSubscriptionUpsert) SetNativePaidCycleID(v string) *UserSubscriptionUpsert {
+	u.Set(usersubscription.FieldNativePaidCycleID, v)
+	return u
+}
+
+// UpdateNativePaidCycleID sets the "native_paid_cycle_id" field to the value that was provided on create.
+func (u *UserSubscriptionUpsert) UpdateNativePaidCycleID() *UserSubscriptionUpsert {
+	u.SetExcluded(usersubscription.FieldNativePaidCycleID)
+	return u
+}
+
+// ClearNativePaidCycleID clears the value of the "native_paid_cycle_id" field.
+func (u *UserSubscriptionUpsert) ClearNativePaidCycleID() *UserSubscriptionUpsert {
+	u.SetNull(usersubscription.FieldNativePaidCycleID)
+	return u
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (u *UserSubscriptionUpsert) SetFundingPolicy(v string) *UserSubscriptionUpsert {
+	u.Set(usersubscription.FieldFundingPolicy, v)
+	return u
+}
+
+// UpdateFundingPolicy sets the "funding_policy" field to the value that was provided on create.
+func (u *UserSubscriptionUpsert) UpdateFundingPolicy() *UserSubscriptionUpsert {
+	u.SetExcluded(usersubscription.FieldFundingPolicy)
+	return u
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (u *UserSubscriptionUpsert) SetPaidTerms(v billing.NativePaidTerms) *UserSubscriptionUpsert {
+	u.Set(usersubscription.FieldPaidTerms, v)
+	return u
+}
+
+// UpdatePaidTerms sets the "paid_terms" field to the value that was provided on create.
+func (u *UserSubscriptionUpsert) UpdatePaidTerms() *UserSubscriptionUpsert {
+	u.SetExcluded(usersubscription.FieldPaidTerms)
+	return u
+}
+
+// ClearPaidTerms clears the value of the "paid_terms" field.
+func (u *UserSubscriptionUpsert) ClearPaidTerms() *UserSubscriptionUpsert {
+	u.SetNull(usersubscription.FieldPaidTerms)
 	return u
 }
 
@@ -1470,6 +1585,62 @@ func (u *UserSubscriptionUpsertOne) UpdateSourceOrderID() *UserSubscriptionUpser
 func (u *UserSubscriptionUpsertOne) ClearSourceOrderID() *UserSubscriptionUpsertOne {
 	return u.Update(func(s *UserSubscriptionUpsert) {
 		s.ClearSourceOrderID()
+	})
+}
+
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (u *UserSubscriptionUpsertOne) SetNativePaidCycleID(v string) *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.SetNativePaidCycleID(v)
+	})
+}
+
+// UpdateNativePaidCycleID sets the "native_paid_cycle_id" field to the value that was provided on create.
+func (u *UserSubscriptionUpsertOne) UpdateNativePaidCycleID() *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.UpdateNativePaidCycleID()
+	})
+}
+
+// ClearNativePaidCycleID clears the value of the "native_paid_cycle_id" field.
+func (u *UserSubscriptionUpsertOne) ClearNativePaidCycleID() *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.ClearNativePaidCycleID()
+	})
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (u *UserSubscriptionUpsertOne) SetFundingPolicy(v string) *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.SetFundingPolicy(v)
+	})
+}
+
+// UpdateFundingPolicy sets the "funding_policy" field to the value that was provided on create.
+func (u *UserSubscriptionUpsertOne) UpdateFundingPolicy() *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.UpdateFundingPolicy()
+	})
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (u *UserSubscriptionUpsertOne) SetPaidTerms(v billing.NativePaidTerms) *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.SetPaidTerms(v)
+	})
+}
+
+// UpdatePaidTerms sets the "paid_terms" field to the value that was provided on create.
+func (u *UserSubscriptionUpsertOne) UpdatePaidTerms() *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.UpdatePaidTerms()
+	})
+}
+
+// ClearPaidTerms clears the value of the "paid_terms" field.
+func (u *UserSubscriptionUpsertOne) ClearPaidTerms() *UserSubscriptionUpsertOne {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.ClearPaidTerms()
 	})
 }
 
@@ -2101,6 +2272,62 @@ func (u *UserSubscriptionUpsertBulk) UpdateSourceOrderID() *UserSubscriptionUpse
 func (u *UserSubscriptionUpsertBulk) ClearSourceOrderID() *UserSubscriptionUpsertBulk {
 	return u.Update(func(s *UserSubscriptionUpsert) {
 		s.ClearSourceOrderID()
+	})
+}
+
+// SetNativePaidCycleID sets the "native_paid_cycle_id" field.
+func (u *UserSubscriptionUpsertBulk) SetNativePaidCycleID(v string) *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.SetNativePaidCycleID(v)
+	})
+}
+
+// UpdateNativePaidCycleID sets the "native_paid_cycle_id" field to the value that was provided on create.
+func (u *UserSubscriptionUpsertBulk) UpdateNativePaidCycleID() *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.UpdateNativePaidCycleID()
+	})
+}
+
+// ClearNativePaidCycleID clears the value of the "native_paid_cycle_id" field.
+func (u *UserSubscriptionUpsertBulk) ClearNativePaidCycleID() *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.ClearNativePaidCycleID()
+	})
+}
+
+// SetFundingPolicy sets the "funding_policy" field.
+func (u *UserSubscriptionUpsertBulk) SetFundingPolicy(v string) *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.SetFundingPolicy(v)
+	})
+}
+
+// UpdateFundingPolicy sets the "funding_policy" field to the value that was provided on create.
+func (u *UserSubscriptionUpsertBulk) UpdateFundingPolicy() *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.UpdateFundingPolicy()
+	})
+}
+
+// SetPaidTerms sets the "paid_terms" field.
+func (u *UserSubscriptionUpsertBulk) SetPaidTerms(v billing.NativePaidTerms) *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.SetPaidTerms(v)
+	})
+}
+
+// UpdatePaidTerms sets the "paid_terms" field to the value that was provided on create.
+func (u *UserSubscriptionUpsertBulk) UpdatePaidTerms() *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.UpdatePaidTerms()
+	})
+}
+
+// ClearPaidTerms clears the value of the "paid_terms" field.
+func (u *UserSubscriptionUpsertBulk) ClearPaidTerms() *UserSubscriptionUpsertBulk {
+	return u.Update(func(s *UserSubscriptionUpsert) {
+		s.ClearPaidTerms()
 	})
 }
 

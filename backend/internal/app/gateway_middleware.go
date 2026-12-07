@@ -41,6 +41,7 @@ func provideGatewayRouteMiddleware(
 	clients *messageHTTPBindings,
 	attributes *routing.ModelAttributeService,
 	settings *gateway.RuntimeSettings,
+	native *nativeGatewayPolicy,
 ) gatewayhttp.RouteMiddleware {
 	var clientFallback gatewayhttp.ClientGroupFallbackResolver
 	if clients != nil {
@@ -61,7 +62,7 @@ func provideGatewayRouteMiddleware(
 		},
 		ClientGroupFallback:   clientFallback,
 		APIKeyAuth:            gin.HandlerFunc(apiKeyAuth),
-		GoogleAPIKeyAuth:      newGatewayAuthorization(apiKeyService, subscriptionService, cfg, true),
+		GoogleAPIKeyAuth:      newGatewayAuthorization(apiKeyService, subscriptionService, cfg, true, native),
 		BodyLimit:             middleware.RequestBodyLimit(cfg.Gateway.MaxRequestBodyBytes),
 		TextBodyLimit:         middleware.RequestBodyLimit(cfg.Gateway.TextMaxRequestBodyBytes),
 		ClientRequestID:       middleware.ClientRequestID(),

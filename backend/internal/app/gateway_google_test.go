@@ -162,8 +162,8 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 			recording.Dependencies.Prices = prices
 			recorders := GatewayCompletionRecorders{Forward: recording.Core(nil, false), OpenAI: recording.Core(nil, true)}
 
-			auth := provideAPIKeyAuth(keys, nil, cfg)
-			middleware := provideGatewayRouteMiddleware(auth, keys, nil, nil, cfg, nil, nil, nil, nil)
+			auth := provideAPIKeyAuth(keys, nil, cfg, nil)
+			middleware := provideGatewayRouteMiddleware(auth, keys, nil, nil, cfg, nil, nil, nil, nil, nil)
 			guards := gatewayhttp.NewRouteGuards(middleware)
 			choices := selection.NewGeneric(selection.GenericDependencies{
 				Reads:  selection.Reads{Providers: providers},

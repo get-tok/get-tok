@@ -2,11 +2,11 @@
 
 ## Starting a task
 
-Use the repository's [project-doc](.agents/skills/project-doc/SKILL.md) skill first when working on this repository.
+Use the repository's [project-doc](.agents/skills/project-doc/SKILL.md) workflow first when working on this repository.
 
-- Before any repository task, confirm that the current agent session can invoke a skill named `project-doc`. Claude Code reads skill files directly from `.agents/skills`.
-- If the skill is unavailable, stop immediately. The only permitted next action is to reply: "The current environment has not installed or loaded the `project-doc` skill, so repository rules prevent further work. Please install or enable the skill and retry in a new session."
-- When the skill is available, use `project-doc` first. On the session's first task in this repository, read all of `docs/index.md`, then follow its routing for the task.
+- Read and follow `.agents/skills/project-doc/SKILL.md` before inspecting domain code. A native skill loader may invoke it when available; reading the checked-in file in the current session is sufficient.
+- The file's presence on disk alone does not mean the workflow has been loaded. The current session must read and apply its instructions. Lack of a native skill registry or invocation command is not a reason to stop.
+- On the session's first task in this repository, read all of `docs/index.md`, then follow its routing for the task. If the root index is missing, check for the bootstrap memo and report an incomplete documentation setup when both are absent.
 - Reuse skill instructions, indexes, and sections already read in the same session while enough of their content remains in context. This also applies when editing files, continuing subtasks, and finishing work. If content is missing, relevant files change, or routing conflicts arise, reread the affected material under the skill's "Reading and context reuse" rules.
 
 ## Coding and writing

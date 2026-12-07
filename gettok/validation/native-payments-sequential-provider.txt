@@ -1,0 +1,30 @@
+Two actual source SDK/Go scenarios in the same native database; no reset between invocations.
+Trailing whitespace normalized. This is not an installed-consumer run.
+
+Native payment qualification migrations applied
+✔ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (68160.415716ms)
+ℹ SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 68737.37348
+✔ actual SDK and Go owner retain lost ACK, consumer replay and producer-restore fence (38148.551687ms)
+ℹ SYNTHETIC: actual SDK HTTP/PG jobs → native Go SQL; original payment idempotency, commit-before-lost-ACK, full consumer dump replay, full producer dump blocked. No live Paddle/PITR/HA qualification.
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 38906.001106
+ paid_cycles | financial_scopes | provider_transactions | provider_subscriptions
+-------------+------------------+-----------------------+------------------------
+           2 |                1 |                     2 |                      2
+(1 row)
+
+DO

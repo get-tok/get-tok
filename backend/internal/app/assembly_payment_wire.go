@@ -21,6 +21,7 @@ var (
 	// paymentAssemblyProviders supplies payment runtime, expiry handling, and
 	// public, administrator, and webhook HTTP constructors for application routes.
 	paymentAssemblyProviders = wire.NewSet(
+		provideNativePayments,
 		providePaymentExpiry,
 		providePaymentHTTP,
 		providePaymentAdminHTTP,

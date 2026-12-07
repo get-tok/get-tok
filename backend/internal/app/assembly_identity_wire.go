@@ -23,6 +23,7 @@ import (
 // services, challenge verifiers, and HTTP authorization dependencies for
 // application routes.
 var identityAssemblyProviders = wire.NewSet(
+	provideNativeClient,
 	provideIdentityAdminHTTP,
 	identityhttp.NewTotpHandler,
 	provideIdentityAuthSettings,

@@ -1,0 +1,351 @@
+package postgres
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/payment"
+)
+
+// native_recurring.go persists the native payer's immutable recurring purchase
+// and its existing payment order before any external dispatch. The payer row
+// serializes new checkout admission across server processes; the request key
+// recovers the same saved commercial terms after a lost response or catalog edit.
+// A still-paid canceled cycle prevents a new overlapping first collection.
+//
+// Provider operations belong to the Payments SDK host. This store records its
+// original intent, binding and uncertainty without implementing mutation retries.
+// Checkout responses cannot replace paid evidence or downgrade a receipt already
+// committed by the callback. Management request keys retain separate user intents
+// while cancellation leaves existing grants and accepted usage unchanged.
+
+const (
+	// manualCycleElapsed defines when the already funded manual period can release its payer slot.
+	// No uncertain or held purchase is retired by a clock alone.
+	manualCycleElapsed = `p.state='active' AND p.offer->>'profile'='one_time'
+AND EXISTS(SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id=c.grant_id
+WHERE c.purchase_id=p.id AND c.provider_subscription_ref IS NULL AND c.ends_at<=clock_timestamp()
+AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL)
+AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
+WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r.disposition='held')`
+
+	// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
+	nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
+p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
+COALESCE(p.sdk_intent_id,''),COALESCE(p.sdk_operation_id,''),COALESCE(p.sdk_binding_id,''),
+COALESCE(p.provider_subscription_ref,''),CASE WHEN ` + manualCycleElapsed + ` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
+p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_transfer,
+(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)`
+)
+
+// NativeStore owns native purchase, receipt and grant SQL within the existing database.
+type NativeStore struct {
+	db       *sql.DB                    // Borrowed native database pool.
+	scope    payment.NativePaymentScope // Configured verified financial connection.
+	producer string                     // Configured immutable SDK publisher.
+}
+
+// nativeScanner accepts a row from either an owned transaction or the borrowed pool.
+type nativeScanner interface {
+	// Scan reads the complete selected native purchase into its caller-owned destinations.
+	Scan(...any) error
+}
+
+// NewNativeStore binds native custody to one configured provider namespace.
+// It does not migrate or close the borrowed pool. Migration and process lifetime
+// remain with the existing application composition and its migration role.
+func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer string) (*NativeStore, error) {
+	if db == nil || !payment.ValidNativePaymentScope(scope) || producer == "" {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	return &NativeStore{db: db, scope: scope, producer: producer}, nil
+}
+
+// scanNativePurchase decodes the retained native terms without consulting the mutable current catalog.
+func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
+	p := &payment.NativePurchase{}
+	var scope, offer, terms, transfer []byte
+	var daily, weekly sql.NullFloat64
+	var cancellation, paidUntil sql.NullTime
+	err := row.Scan(&p.ID, &p.UserID, &p.OrderID, &p.Catalog.PlanID, &p.RequestKey, &scope, &offer, &terms,
+		&p.Catalog.ExpectedMinorUnits, &p.Catalog.AllowanceUSD, &daily, &weekly,
+		&p.SDKIntentID, &p.SDKOperationID, &p.SDKBindingID, &p.ProviderSubscriptionRef, &p.State,
+		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, payment.ErrNativePurchaseNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(scope, &p.Scope) != nil || json.Unmarshal(offer, &p.Catalog.Offer) != nil || json.Unmarshal(terms, &p.Catalog.Terms) != nil {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	if len(transfer) != 0 && json.Unmarshal(transfer, &p.CheckoutTransfer) != nil {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	if paidUntil.Valid {
+		p.PaidUntil = &paidUntil.Time
+	}
+	if daily.Valid {
+		p.Catalog.DailyLimitUSD = &daily.Float64
+	}
+	if weekly.Valid {
+		p.Catalog.WeeklyLimitUSD = &weekly.Float64
+	}
+	if cancellation.Valid {
+		p.CancellationEffectiveAt = &cancellation.Time
+	}
+	return p, nil
+}
+
+// nativeIdentity creates an opaque random identifier without exposing payer or provider credentials.
+func nativeIdentity(prefix string) (string, error) {
+	var entropy [16]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(entropy[:]), nil
+}
+
+// Prepare commits a payer-serialized order and immutable quote before checkout can begin.
+// An existing request returns its original snapshot. A different live recurring
+// purchase or unexpired paid cycle refuses another collection, including after
+// a future-cancellation request. Order and purchase either both commit or both
+// roll back, so the callback never needs to reconstruct purchased terms from
+// a current catalog or infer an order from only payer and offer identity.
+func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, scope payment.NativePaymentScope, catalog payment.NativeCatalogOffer) (*payment.NativePurchase, error) {
+	if scope != s.scope || !payment.ValidNativeOfferScope(scope, catalog) {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Every pre-commit return rolls back both native records; external dispatch starts only after the owning transaction succeeds.
+	defer func() { _ = tx.Rollback() }()
+	var payer int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL AND status='active' FOR UPDATE`, userID).Scan(&payer); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, payment.ErrNativePurchaseNotFound
+		}
+		return nil, err
+	}
+	existing, err := scanNativePurchase(tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 AND p.request_key=$2`, userID, key))
+	if err == nil {
+		if existing.Scope != scope || existing.Catalog.Offer.OfferID != catalog.Offer.OfferID {
+			return nil, payment.ErrNativePurchaseConflict
+		}
+		return existing, tx.Commit()
+	}
+	if !errors.Is(err, payment.ErrNativePurchaseNotFound) {
+		return nil, err
+	}
+	// Only a completed manual cycle with no reconciliation hold can release its payer slot.
+	// The payer lock covers both this retirement and admission of the next purchase.
+	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases p SET state='expired',updated_at=clock_timestamp()
+WHERE p.user_id=$1 AND `+manualCycleElapsed, userID); err != nil {
+		return nil, err
+	}
+	var occupied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired'))
+OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp())`, userID).Scan(&occupied); err != nil {
+		return nil, err
+	}
+	if occupied {
+		return nil, payment.ErrNativePurchaseExists
+	}
+	var planID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM subscription_plans WHERE id=$1 AND for_sale=true`, catalog.PlanID).Scan(&planID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, payment.ErrNativePurchaseConflict
+		}
+		return nil, err
+	}
+	id, err := nativeIdentity("native_")
+	if err != nil {
+		return nil, err
+	}
+	orderID, err := createNativeOrder(ctx, tx, userID, catalog, id, "PENDING", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	scopeJSON, err := json.Marshal(scope)
+	if err != nil {
+		return nil, err
+	}
+	offerJSON, err := json.Marshal(catalog.Offer)
+	if err != nil {
+		return nil, err
+	}
+	termsJSON, err := json.Marshal(catalog.Terms)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO gettok_native_purchases
+(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,daily_limit_usd,weekly_limit_usd)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, userID, orderID, planID, key,
+		payment.NativeFinancialScope(scope), scopeJSON, offerJSON, termsJSON, catalog.ExpectedMinorUnits,
+		catalog.AllowanceUSD, catalog.DailyLimitUSD, catalog.WeeklyLimitUSD)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.FindRequest(ctx, userID, key)
+}
+
+// createNativeOrder inserts one existing order row for the original or renewed paid cycle.
+// Exact decimal cents are converted by PostgreSQL, without a floating-point payment
+// amount. The native recurring type keeps legacy one-off fulfillment from writing
+// this grant; its complete purchased catalog remains in the order snapshot.
+func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog payment.NativeCatalogOffer, identity, state, transaction string, expiresAt *time.Time) (int64, error) {
+	snapshot, err := json.Marshal(catalog)
+	if err != nil {
+		return 0, err
+	}
+	method := "paddle_native"
+	if catalog.Offer.Profile == "one_time" {
+		method = "crypto_native"
+	}
+	var id int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO payment_orders
+(user_id,user_email,user_name,amount,pay_amount,payment_type,payment_trade_no,order_type,plan_id,provider_key,status,
+expires_at,paid_at,completed_at,plan_snapshot,billing_snapshot,out_trade_no)
+SELECT id,email,username,$2::numeric/100,$2::numeric/100,$9,$3,'native_recurring',$4,'payments_sdk',$5::text,
+COALESCE($6::timestamptz,clock_timestamp()+interval '24 hours'),
+CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,
+CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,$7,$7,$8 FROM users WHERE id=$1 RETURNING id`,
+		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
+	return id, err
+}
+
+// FindRequest returns only the authenticated payer's exact original purchase identity.
+func (s *NativeStore) FindRequest(ctx context.Context, userID int64, key string) (*payment.NativePurchase, error) {
+	return scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 AND p.request_key=$2`, userID, key))
+}
+
+// Current returns the latest native purchase while preserving pending and expired history.
+func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.NativePurchase, error) {
+	return scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
+}
+
+// FindOrder maps the payer's original or renewal order back to its retained recurring terms.
+func (s *NativeStore) FindOrder(ctx context.Context, userID, orderID int64) (*payment.NativePurchase, error) {
+	p, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
+WHERE p.user_id=$1 AND (p.order_id=$2 OR EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id AND c.order_id=$2))`, userID, orderID))
+	if err == nil {
+		p.OrderID = orderID
+	}
+	return p, err
+}
+
+// SaveCheckout atomically retains one SDK dispatch result without replacing a saved payment identity.
+// The update accepts only matching intent, operation, binding, URL, and transfer values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
+func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase, value payment.NativeCheckout) error {
+	if p.Scope != s.scope {
+		return payment.ErrNativePurchaseConflict
+	}
+	var transfer any
+	if value.Transfer != nil {
+		if p.Catalog.Offer.Profile != "one_time" || p.Scope.Environment != "sandbox" || !value.Transfer.Valid() || value.CheckoutURL != "" {
+			return payment.ErrNativePurchaseConflict
+		}
+		encoded, err := json.Marshal(value.Transfer)
+		if err != nil {
+			return err
+		}
+		// Pass JSON text so the explicit JSONB cast decodes an object rather than a driver bytea value.
+		transfer = string(encoded)
+	}
+	if p.Catalog.Offer.Profile == "one_time" && (value.CheckoutURL != "" || (value.State == "succeeded" && value.Transfer == nil)) {
+		return payment.ErrNativePurchaseConflict
+	}
+	state := value.State
+	if state == "succeeded" || state == "deferred" {
+		state = "pending"
+	}
+	if state == "outcome_unknown" {
+		state = "unknown"
+	}
+	if state == "unsupported" {
+		state = "rejected"
+	}
+	if state != "pending" && state != "unknown" && state != "rejected" {
+		return payment.ErrNativePurchaseConflict
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE gettok_native_purchases SET
+sdk_intent_id=COALESCE(sdk_intent_id,NULLIF($3,'')),sdk_operation_id=COALESCE(sdk_operation_id,NULLIF($4,'')),
+sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($5,'')),checkout_url=COALESCE(NULLIF($6,''),checkout_url),
+checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),
+state=CASE WHEN state IN ('pending','unknown') THEN $7 ELSE state END,updated_at=clock_timestamp()
+WHERE id=$1 AND user_id=$2 AND ($3='' OR sdk_intent_id IS NULL OR sdk_intent_id=$3)
+AND ($5='' OR sdk_binding_id IS NULL OR sdk_binding_id=$5)
+AND ($4='' OR sdk_operation_id IS NULL OR sdk_operation_id=$4)
+AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed != 1 {
+		return payment.ErrNativePurchaseConflict
+	}
+	return err
+}
+
+// SaveManagement retains one user-requested action before the SDK can dispatch it.
+// A repeated client request key must identify the same action. A later deliberate
+// action can use a new key, including renewal of an expired payment-update link.
+func (s *NativeStore) SaveManagement(ctx context.Context, p payment.NativePurchase, action, requestKey string) (string, error) {
+	key := "native_manage:" + strconv.FormatInt(p.UserID, 10) + ":" + requestKey
+	var existing string
+	err := s.db.QueryRowContext(ctx, `INSERT INTO gettok_native_management_requests(purchase_id,request_key,kind)
+VALUES($1,$2,$3) ON CONFLICT(purchase_id,request_key) DO UPDATE SET request_key=EXCLUDED.request_key RETURNING kind`, p.ID, key, action).Scan(&existing)
+	if err != nil {
+		return "", err
+	}
+	if existing != action {
+		return "", payment.ErrNativePurchaseConflict
+	}
+	return key, nil
+}
+
+// SaveManagementResult commits the retained action result and an observed cancellation schedule.
+// It changes no allowance, paid boundary or usage counter. Pending and unknown
+// results leave the action available for recovery through its original SDK key.
+func (s *NativeStore) SaveManagementResult(ctx context.Context, p payment.NativePurchase, action, key string, value payment.NativeCheckout) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// Preserve management custody and purchase schedule together, rolling back both if either ordered update cannot complete.
+	defer func() { _ = tx.Rollback() }()
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE gettok_native_management_requests SET state=$4,result=$5,updated_at=clock_timestamp()
+WHERE purchase_id=$1 AND request_key=$2 AND kind=$3`, p.ID, key, action, value.State, data)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return fmt.Errorf("native management custody: %w", payment.ErrNativePurchaseConflict)
+	}
+	if action == "cancel" && value.State == "succeeded" && value.EffectiveAt != nil {
+		_, err = tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET cancellation_effective_at=$3,
+state=CASE WHEN state IN ('active','past_due','cancel_scheduled') THEN 'cancel_scheduled' ELSE state END,
+updated_at=clock_timestamp() WHERE id=$1 AND user_id=$2`, p.ID, p.UserID, value.EffectiveAt)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

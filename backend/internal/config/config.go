@@ -25,10 +25,12 @@ import (
 // application construction. Load normalizes and validates these values, while
 // the forwarded-IP accessors separately publish copied live policy snapshots.
 type Config struct {
-	APIKey     APIKeyConfig     `yaml:"api_key"`     // api key settings
-	Auth       AuthConfig       `yaml:"auth"`        // process auth settings
-	BatchImage BatchImageConfig `yaml:"batch_image"` // batch image settings
-	Billing    BillingConfig    `yaml:"billing"`     // process billing settings
+	NativePayments NativePaymentsConfig `yaml:"native_payments"` // optional native recurring payment custody
+	NativeClient   NativeClientConfig   `yaml:"native_client"`   // bounded native application authority
+	APIKey         APIKeyConfig         `yaml:"api_key"`         // api key settings
+	Auth           AuthConfig           `yaml:"auth"`            // process auth settings
+	BatchImage     BatchImageConfig     `yaml:"batch_image"`     // batch image settings
+	Billing        BillingConfig        `yaml:"billing"`         // process billing settings
 	// CentralIdentity pins shared authentication independently of mutable legacy
 	// OAuth settings and uses explicit versioned YAML inputs for its credentials.
 	CentralIdentity authconfig.CentralIdentityConfig `yaml:"central_identity"`
@@ -277,6 +279,12 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateOIDC(); err != nil {
+		return err
+	}
+	if err := c.NativeClient.Validate(); err != nil {
+		return err
+	}
+	if err := c.NativePayments.Validate(); err != nil {
 		return err
 	}
 	if err := c.CentralIdentity.Validate(); err != nil {
