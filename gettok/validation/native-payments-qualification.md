@@ -258,23 +258,25 @@ The parent seeds ordinary login, plan, group and routing/pricing records. It
 does not seed a paid grant or managed inference credential. The page's
 `native-synthetic-confirm` button admits actual signed provider completion and
 subscription events. Its paid interval is the current UTC calendar month,
-allowance is USD 10, and admission terms are 131,072 input bytes, 32,000 output
-tokens, two accepted slots and USD 132 per-request maximum. The joined model
+allowance is USD 10, and admission terms are 262,144 input bytes, 32,000 output
+tokens, two accepted slots and USD 263 per-request maximum. The joined model
 tariff is supplied separately by the native owner. The isolated browser must
 explicitly trust the temporary checkout certificate; normal transports retain
 their TLS rules. SIGTERM closes admission and joins SDK work before pool close.
 
 ## Joined runtime request-profile correction
 
-The joined Desktop fixture uses a 131,072-byte request ceiling for the complete
-OpenCode team context, including MCP tool schemas. The synthetic purchase now
-matches that ceiling, retains 32,000 output tokens and two accepted slots, and
-sets the per-request exposure maximum to USD 132 at the fixed USD 0.001/input-token
-qualification tariff. The USD 10 allowance and provider/production terms are
-unchanged; this is only a synthetic test profile.
+The joined Desktop fixture uses a 262,144-byte request ceiling for the complete
+OpenCode team context, including MCP tool schemas and retained conversation after
+restart. The synthetic purchase now matches that ceiling, retains 32,000 output
+tokens and two accepted slots, and sets the per-request exposure maximum to USD
+263 at the fixed USD 0.001/input-token qualification tariff. The USD 10 allowance
+and provider/production terms are unchanged; this is only a synthetic test profile.
 
 The earlier 65,536-byte / USD 66 profile reached Desktop readiness but failed
 before the first user turn because it did not cover the actual qualified request
-context. The corrected profile requires fresh strict TypeScript 7, installed
-consumer, and joined Desktop qualification on the exact updated heads. No joined
-PASS is claimed until those runs and retained evidence succeed.
+context. The 131,072-byte / USD 132 rerun passed the initial paid turns, tool read,
+and detach, then failed on the first lead turn after restart. The synthetic ceiling
+was therefore raised to cover retained conversation as well. Fresh strict TypeScript
+7, installed-consumer, and joined Desktop qualification are required on the exact
+updated heads. No joined PASS is claimed until those runs and retained evidence succeed.
