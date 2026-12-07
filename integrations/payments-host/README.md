@@ -6,13 +6,13 @@ The recurring profile is **synthetic USD monthly, one fixed price, quantity one,
 
 ## Artifacts and Foundation workflow
 
-The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `5e15c707f3306ee3e29a964997af6458eea7122b`. Three public package archives and one private NOWPayments candidate are version `0.5.0`, built by that repository's native build/pack commands because this source generation is not available as an equivalent registry release. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
+The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `e446eeedcb716b59329a49f041bcc42a7413e385`. Three public package archives and one private NOWPayments candidate are version `0.5.0`, built by that repository's native build/pack commands because this source generation is not available as an equivalent registry release. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
 
 Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.25.0`, TypeScript `7.0.2`. Foundation `4.2.2` is an exact development dependency. This is a private **Service** with one GetTok-owned REST contract, `contract.json`, an authored TS host facade and an authored Go client at `backend/internal/payment/nativehost`. There are no generated leaves, second IDL or placeholder generator.
 
 ```sh
 git clone https://github.com/agent-teams-ai/payments-sdk /tmp/payments-sdk
-git -C /tmp/payments-sdk checkout --detach 5e15c707f3306ee3e29a964997af6458eea7122b
+git -C /tmp/payments-sdk checkout --detach e446eeedcb716b59329a49f041bcc42a7413e385
 pnpm sdk:prepare /tmp/payments-sdk
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm sdk:check
