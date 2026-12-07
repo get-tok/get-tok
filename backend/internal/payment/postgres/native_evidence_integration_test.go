@@ -313,6 +313,59 @@ func TestNativePaymentsConflictingDelivery(t *testing.T) {
 	}
 }
 
+// TestNativePaymentsNewRevisionDetachedKeyConflict holds a funded transaction when a later revision names another purchase.
+// The original receipt stays intact, the grant keeps its usage, and the conflicting delivery receives no ACK.
+func TestNativePaymentsNewRevisionDetachedKeyConflict(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	original := f.manualCompletion(t, 0, 1)
+	originalRaw, originalDigest := evidenceBytes(t, original)
+	if _, err := f.store.Receive(f.ctx, originalRaw, originalDigest, f.purchase.RequestKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=4 WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`, f.purchase.UserID); err != nil {
+		t.Fatal(err)
+	}
+	conflict := f.manualCompletion(t, 0, 2)
+	conflictRaw, conflictDigest := evidenceBytes(t, conflict)
+	wrongKey := f.purchase.RequestKey + "-wrong"
+	if _, err := f.store.Receive(f.ctx, conflictRaw, conflictDigest, wrongKey); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+		t.Fatalf("new revision with a detached-key conflict was acknowledged: %v", err)
+	}
+	var conflicts, conflictingReceipts int
+	if err := f.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM gettok_native_payment_conflicts
+WHERE producer_namespace=$1 AND message_id=$2 AND body_digest=$3 AND purchase_key=$4`, f.producer, conflict.MessageID, conflictDigest, wrongKey).Scan(&conflicts); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM gettok_native_payment_receipts
+WHERE producer_namespace=$1 AND message_id=$2`, f.producer, conflict.MessageID).Scan(&conflictingReceipts); err != nil {
+		t.Fatal(err)
+	}
+	var stored []byte
+	var storedDigest, disposition string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT body,body_digest,disposition FROM gettok_native_payment_receipts
+WHERE producer_namespace=$1 AND message_id=$2`, f.producer, original.MessageID).Scan(&stored, &storedDigest, &disposition); err != nil {
+		t.Fatal(err)
+	}
+	var held bool
+	var used float64
+	if err := f.db.QueryRowContext(f.ctx, `SELECT refund_hold_operation_id IS NOT NULL,monthly_usage_usd
+FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`, f.purchase.UserID).Scan(&held, &used); err != nil {
+		t.Fatal(err)
+	}
+	if conflicts != 1 || conflictingReceipts != 0 || string(stored) != string(originalRaw) ||
+		storedDigest != originalDigest || disposition != "held" || !held || used != 4 ||
+		f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`) != 1 {
+		t.Fatal("detached-key conflict lost original custody, grant hold, or usage")
+	}
+	purchase, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey)
+	if err != nil || purchase.State != "held" {
+		t.Fatalf("original purchase was not held: %+v %v", purchase, err)
+	}
+	if _, err := f.store.Receive(f.ctx, originalRaw, originalDigest, f.purchase.RequestKey); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+		t.Fatalf("conflicted original receipt became an ACK: %v", err)
+	}
+}
+
 // TestNativePaymentsRejectUnqualifiedFacts supplies wrong money, payer, revision
 // and precision without any native allowance. Adverse evidence before completion
 // remains effective when a later apparently positive fact arrives for that transaction.
