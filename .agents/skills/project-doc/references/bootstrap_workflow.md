@@ -94,9 +94,9 @@ The gate block starts with a unique H2 heading, `## Project Doc gate`, and ends 
 ```markdown
 ## Project Doc gate
 
-- Before any repository task, confirm that the current agent session can invoke a skill named `project-doc`.
-- If the skill is unavailable, stop immediately. The only permitted next action is to reply: "The current environment has not installed or loaded the `project-doc` skill, so repository rules prevent further work. Please install or enable the skill and retry in a new session."
-- When the skill is available, use `project-doc` first. On the session's first task in this repository, read all of `<doc_root>/index.md`, then follow its routing for the task.
+- Before any repository task, read and follow the checked-in `.agents/skills/project-doc/SKILL.md`.
+- A native skill loader may invoke the workflow when supported, but native invocation is optional. Reading the version-controlled file in the current session is sufficient.
+- On the session's first task in this repository, read all of `<doc_root>/index.md`, then follow its routing for the task. If both the root index and bootstrap memo are missing, report the incomplete documentation setup.
 - Reuse skill instructions, indexes, and sections already read in the same session while enough of their content remains in context. This also applies when editing files, continuing subtasks, and finishing work. If content is missing, relevant files change, or routing conflicts arise, reread the affected material under the skill's "Reading and context reuse" rules.
 ```
 
@@ -107,8 +107,8 @@ Make gate updates idempotent:
 - If no gate heading exists, append a complete gate section and preserve existing content.
 - If one gate heading exists, update that section in place.
 - If several identical gate headings exist, merge them and report the prior duplication.
-- Determine whether the skill is loaded from the current session's ability to invoke it. A skill directory on disk is a separate fact.
-- Other agents need their own invocable installation of the same skill. This setup workflow writes the gate.
+- Determine whether the current session has read and applied the repository-local skill. A skill directory on disk alone is not proof that its instructions were loaded.
+- Other agents must read and apply the same checked-in instructions. A separate native skill installation is optional.
 
 If existing project instructions directly conflict with the gate, record the evidence and ask the user. Change the conflicting rules after the user resolves them.
 

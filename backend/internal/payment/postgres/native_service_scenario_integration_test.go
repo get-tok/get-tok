@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,9 +21,10 @@ import (
 
 // native_service_scenario_integration_test.go connects the actual Go command client and
 // native SQL evidence owner to the installed TypeScript service qualification.
-// The bridge is compiled only into a test binary and runs inside the disposable
-// PostgreSQL launcher's process tree. It exposes test observation and an explicit
-// external fence; every paid effect still enters through NativeStore.Receive.
+// It covers both recurring Paddle and one-time NOWPayments synthetic scopes without
+// moving payment or grant authority into the bridge. The bridge is compiled only
+// into a test binary and runs inside the disposable PostgreSQL launcher's process tree.
+// Every paid effect still enters through NativeStore.Receive.
 //
 // The fixture intentionally loses the first committed paid acknowledgment and
 // does not save the checkout response into the native order. This tests durable
@@ -32,9 +34,11 @@ import (
 
 const (
 	// Independent synthetic credentials belong only to the isolated test processes and never authorize a real deployment or provider account.
-	nativeBridgeSecret         = "synthetic-native-bridge-secret-000000000000"
-	nativeBridgeCallbackSecret = "synthetic-native-callback-secret-000000000"
-	nativeBridgeServiceSecret  = "synthetic-native-service-secret-0000000000"
+	nativeBridgeSecret               = "synthetic-native-bridge-secret-000000000000"
+	nativeBridgeCallbackSecret       = "synthetic-native-callback-secret-000000000"
+	nativeBridgeServiceSecret        = "synthetic-native-service-secret-0000000000"
+	nativeBridgeManualCallbackSecret = "synthetic-native-manual-callback-secret-0000000000"
+	nativeBridgeManualServiceSecret  = "synthetic-native-manual-service-secret-0000000000"
 )
 
 // nativeServiceBridge retains fixture authority and observations across fenced owner restores.
@@ -47,14 +51,39 @@ type nativeServiceBridge struct {
 	stop              chan struct{}           // Test process shutdown completion signal.
 }
 
-// TestNativePaymentsServiceBridge serves an isolated owner for the installed
-// service qualification. Ordinary native SQL runs skip this opt-in fixture;
-// its parent owns the SDK process and bounded termination deadline.
+// serviceSecret selects the isolated host bearer for the fixture's provider scope.
+// It keeps the manual one-time credential distinct from the recurring Paddle credential used by the same bridge.
+func (b *nativeServiceBridge) serviceSecret() string {
+	if b.fixture.scope.Provider == "nowpayments" {
+		return nativeBridgeManualServiceSecret
+	}
+	return nativeBridgeServiceSecret
+}
+
+// callbackSecret selects the separate evidence bearer for the fixture's provider scope.
+// The manual NOWPayments lane must never accept the Paddle callback credential or vice versa.
+func (b *nativeServiceBridge) callbackSecret() string {
+	if b.fixture.scope.Provider == "nowpayments" {
+		return nativeBridgeManualCallbackSecret
+	}
+	return nativeBridgeCallbackSecret
+}
+
+// TestNativePaymentsServiceBridge serves an isolated native owner for the installed
+// service qualification. The requested fixture profile selects recurring Paddle or
+// one-time NOWPayments; ordinary SQL runs skip this opt-in bridge process.
 func TestNativePaymentsServiceBridge(t *testing.T) {
 	if os.Getenv("GETTOK_NATIVE_SERVICE_BRIDGE") != "true" {
 		t.Skip("installed service qualification owns this bridge")
 	}
-	f := newNativeFinancialFixture(t)
+	profile := strings.TrimSpace(os.Getenv("GETTOK_NATIVE_SERVICE_BRIDGE_PROFILE"))
+	if profile == "" {
+		profile = "monthly"
+	}
+	if profile != "monthly" && profile != "one_time" {
+		t.Fatalf("unsupported native service bridge profile %q", profile)
+	}
+	f := newNativeFinancialProfileFixture(t, profile)
 	bridge := &nativeServiceBridge{fixture: f, stop: make(chan struct{})}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -90,7 +119,8 @@ func (b *nativeServiceBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Payments-Contract", "1")
 	r.Body = http.MaxBytesReader(w, r.Body, 2*1024*1024)
-	if r.URL.Path == "/internal/payments/evidence" {
+	// The manual scope uses the provider-specific application route; the monthly Paddle fixture keeps its original path.
+	if r.URL.Path == "/internal/payments/evidence" || r.URL.Path == "/internal/payments/evidence/nowpayments" {
 		b.evidence(w, r)
 		return
 	}
@@ -145,8 +175,9 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := b.fixture
+	serviceSecret := b.serviceSecret()
 	client, err := nativehost.New(nativehost.Config{
-		BaseURL: request.HostURL, ServiceSecret: nativeBridgeServiceSecret,
+		BaseURL: request.HostURL, ServiceSecret: serviceSecret,
 		ApplicationID: f.scope.ApplicationID, PaymentAccountID: f.scope.PaymentAccountID, Environment: f.scope.Environment,
 	})
 	if err != nil {
@@ -169,7 +200,8 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 // The first successful paid commit closes its connection before acknowledgment;
 // all subsequent attempts return the original committed message and digest.
 func (b *nativeServiceBridge) evidence(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer "+nativeBridgeCallbackSecret {
+	callbackSecret := b.callbackSecret()
+	if r.Header.Get("Authorization") != "Bearer "+callbackSecret {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -218,8 +250,8 @@ func (b *nativeServiceBridge) evidence(w http.ResponseWriter, r *http.Request) {
 }
 
 // state exports persisted native outcomes for independent service assertions.
-// Counts and exact paid intervals come from the real owner database; no
-// fixture command changes grants, usage, receipts or payment operation state.
+// Counts, financial holds and exact paid intervals come from the real owner
+// database; no fixture command changes grants, usage, receipts or payment state.
 func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 	f := b.fixture
 	purchase, err := f.store.FindRequest(r.Context(), f.purchase.UserID, f.purchase.RequestKey)
@@ -227,11 +259,12 @@ func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 		b.respond(w, nil, err)
 		return
 	}
-	var grants, orders, receipts int
+	var grants, heldGrants, orders, receipts int
 	err = f.db.QueryRowContext(r.Context(), `SELECT
 	(SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1),
+	(SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND refund_hold_operation_id IS NOT NULL),
 	(SELECT COUNT(*) FROM payment_orders WHERE user_id=$1),
-	(SELECT COUNT(*) FROM gettok_native_payment_receipts WHERE producer_namespace=$2)`, f.purchase.UserID, f.producer).Scan(&grants, &orders, &receipts)
+	(SELECT COUNT(*) FROM gettok_native_payment_receipts WHERE producer_namespace=$2)`, f.purchase.UserID, f.producer).Scan(&grants, &heldGrants, &orders, &receipts)
 	if err != nil {
 		b.respond(w, nil, err)
 		return
@@ -253,7 +286,7 @@ func (b *nativeServiceBridge) state(w http.ResponseWriter, r *http.Request) {
 		cycles = append(cycles, map[string]any{"id": id, "startsAt": start.UTC(), "endsAt": end.UTC()})
 	}
 	b.respond(w, map[string]any{
-		"grants": grants, "orders": orders, "receipts": receipts, "cycles": cycles,
+		"grants": grants, "heldGrants": heldGrants, "orders": orders, "receipts": receipts, "cycles": cycles,
 		"sdkIntentId": purchase.SDKIntentID, "bindingId": purchase.SDKBindingID, "state": purchase.State,
 		"deliveries": b.deliveries.Load(), "appliedDeliveries": b.appliedDeliveries.Load(), "lostAck": b.lost.Load(),
 	}, rows.Err())

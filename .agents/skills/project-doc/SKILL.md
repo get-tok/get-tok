@@ -56,6 +56,6 @@ If project instructions declare a Project Doc gate but both the root index and b
 
 ## Integration requirements
 
-During initial creation, install the project-level skill gate described in [references/bootstrap_workflow.md](references/bootstrap_workflow.md). It requires agents to confirm that the current session can invoke `project-doc` before any repository operation and to stop immediately if it cannot. A file with that name on disk does not establish that the session has loaded the skill.
+During initial creation, install the project-level gate described in [references/bootstrap_workflow.md](references/bootstrap_workflow.md). It requires agents to read and follow the checked-in `.agents/skills/project-doc/SKILL.md` before repository work. Native skill invocation is optional; the version-controlled instructions are the source of truth and can be read directly in any agent environment. A file on disk alone does not establish that the current session has loaded the workflow, so the agent must read and apply it.
 
 When building or auditing the library, check for a missing or outdated gate. Repair it in write tasks and report it in read-only tasks.

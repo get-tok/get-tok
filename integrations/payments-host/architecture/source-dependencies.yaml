@@ -20,7 +20,7 @@ boundaries:
     entrypoints: []
     allow:
       boundaries: [native.host]
-      packages: ['@agent-teams/payments-core', '@agent-teams/payments-paddle', '@agent-teams/payments-postgres', pg, undici]
+      packages: ['@agent-teams/payments-core', '@agent-teams/payments-nowpayments', '@agent-teams/payments-paddle', '@agent-teams/payments-postgres', pg, undici]
       builtins: [node:assert/strict, node:child_process, node:crypto, node:fs/promises, node:http, node:https, node:os, node:path, node:readline, node:timers/promises, node:util, node:test]
       runtimeReferences: []
   - id: native.tools

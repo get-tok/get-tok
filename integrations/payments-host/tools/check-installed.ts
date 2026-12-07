@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 // check-installed.ts packs the actual private service and installs that archive
-// in a clean external consumer. SDK dependencies come from public archives
-// extracted from the reviewed host artifact, with the original Drizzle patch.
-// The consumer resolves exports and strict declarations without source aliases.
+// in a clean external consumer. SDK dependencies include the three public
+// archives and the private NOWPayments candidate from the reviewed host artifact.
+// The consumer resolves public exports and strict declarations without source aliases.
 //
 // Normal transport tests run against installed files. When the shared database
 // launcher supplies the actual Go bridge binary, the installed service also
@@ -60,14 +60,30 @@ try {
   assert.equal(archives.length, 1, 'Native pack must produce one host artifact');
   const archive = join(artifacts, archives[0]!);
   await command('tar', ['-xf', archive, '-C', artifacts], artifacts);
-  const vendor = join(artifacts, 'package', 'vendor');
-  const sdk = Object.fromEntries(['core', 'paddle', 'postgres'].map((name) => [
-    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.5.0.tgz`)}`,
+  // The packed host must not install an unqualified provider in production; only the isolated test consumer may install it for adapter checks.
+  const packedRoot = join(artifacts, 'package');
+  const manifest = JSON.parse(await readFile(join(packedRoot, 'package.json'), 'utf8')) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  assert.equal(manifest.dependencies?.['@agent-teams/payments-nowpayments'], undefined,
+    'The unqualified NOWPayments candidate must not be a production dependency');
+  assert.equal(manifest.devDependencies?.['@agent-teams/payments-nowpayments'],
+    'file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz',
+    'The NOWPayments candidate remains available only to synthetic qualification tests');
+  const vendor = join(packedRoot, 'vendor');
+  const sdk = Object.fromEntries(['core', 'paddle', 'postgres', 'nowpayments'].map((name) => [
+    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.5.1.tgz`)}`,
   ]));
+  // The external consumer installs public packages as runtime dependencies and the private adapter only for its qualification source.
+  const runtimeSdk = Object.fromEntries(['core', 'paddle', 'postgres'].map((name) => [
+    `@agent-teams/payments-${name}`, sdk[`@agent-teams/payments-${name}`],
+  ]));
+  const qualificationSdk = { '@agent-teams/payments-nowpayments': sdk['@agent-teams/payments-nowpayments'] };
   await writeFile(join(consumer, 'package.json'), JSON.stringify({
     name: 'native-host-installed-consumer', private: true, type: 'module', packageManager: 'pnpm@11.25.0',
-    dependencies: { '@get-tok/payments-host': `file:${archive}`, ...sdk },
-    devDependencies: { typescript: '7.0.2', '@types/node': '24.13.3', '@types/pg': '8.20.0', undici: '7.30.1' },
+    dependencies: { '@get-tok/payments-host': `file:${archive}`, ...runtimeSdk },
+    devDependencies: { ...qualificationSdk, typescript: '7.0.2', '@types/node': '24.13.3', '@types/pg': '8.20.0', undici: '7.30.1' },
   }, null, 2));
   await writeFile(join(consumer, 'pnpm-workspace.yaml'), 'engineStrict: true\nstrictPeerDependencies: true\n' +
     'overrides:\n' + Object.entries(sdk).map(([name, path]) => `  ${JSON.stringify(name)}: ${JSON.stringify(path)}\n`).join('') +
@@ -77,11 +93,13 @@ try {
   }, include: ['consumer.mts'] }));
   await writeFile(join(consumer, 'consumer.mts'), `import assert from 'node:assert/strict';\n` +
     `import { startRuntime, openRecovery, migrateHost, handlePaymentRequest } from '@get-tok/payments-host';\n` +
+    `import { createNowPaymentsProvider } from '@agent-teams/payments-nowpayments';\n` +
     `import type { RuntimeOptions, HostNamespace } from '@get-tok/payments-host';\n` +
     `const start: (options: RuntimeOptions) => ReturnType<typeof startRuntime> = startRuntime;\n` +
     `const recover: (namespace: HostNamespace) => ReturnType<typeof openRecovery> = openRecovery;\n` +
     `assert.equal(typeof start, 'function'); assert.equal(typeof recover, 'function');\n` +
-    `assert.equal(typeof migrateHost, 'function'); assert.equal(typeof handlePaymentRequest, 'function');\n`);
+    `assert.equal(typeof migrateHost, 'function'); assert.equal(typeof handlePaymentRequest, 'function');\n` +
+    `assert.equal(typeof createNowPaymentsProvider, 'function');\n`);
 
   // Hiding the author build makes an accidental source dependency fail before
   // installed declaration resolution and real service behavior are qualified.

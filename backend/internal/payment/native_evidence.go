@@ -49,16 +49,25 @@ type NativeOfferLine struct {
 	Quantity         int    `json:"quantity"`         // supported quantity one
 }
 
+// NativeFixedQuote identifies one locally purchased allowance without inventing a provider price line.
+// The exact USD amount belongs to the server catalog, and the SDK independently verifies collection.
+type NativeFixedQuote struct {
+	QuoteID       string      `json:"quoteId"`       // Immutable local quote identity.
+	BenefitSlotID string      `json:"benefitSlotId"` // Purchased allowance slot.
+	Amount        NativeMoney `json:"amount"`        // Exact positive USD price.
+}
+
 // NativeOffer retains the public offer purchased by this native order.
 type NativeOffer struct {
-	ApplicationID  string            `json:"applicationId"`  // owning payment application
-	OfferID        string            `json:"offerId"`        // immutable catalog offer
-	Version        string            `json:"version"`        // purchased offer revision
-	PolicyVersion  string            `json:"policyVersion"`  // purchased policy revision
-	Profile        string            `json:"profile"`        // supported monthly profile
-	Currency       string            `json:"currency"`       // exact checkout currency
-	AllowZeroTotal bool              `json:"allowZeroTotal"` // explicit zero-payment policy
-	Lines          []NativeOfferLine `json:"lines"`          // purchased commercial lines
+	ApplicationID  string            `json:"applicationId"`        // owning payment application
+	OfferID        string            `json:"offerId"`              // immutable catalog offer
+	Version        string            `json:"version"`              // purchased offer revision
+	PolicyVersion  string            `json:"policyVersion"`        // purchased policy revision
+	Profile        string            `json:"profile"`              // supported monthly or one-time profile
+	Currency       string            `json:"currency"`             // exact checkout currency
+	AllowZeroTotal bool              `json:"allowZeroTotal"`       // explicit zero-payment policy
+	Lines          []NativeOfferLine `json:"lines"`                // purchased commercial lines
+	FixedQuote     *NativeFixedQuote `json:"fixedQuote,omitempty"` // local one-time quote; absent for recurring
 }
 
 // NativeMoney preserves exact minor units until validation and SQL conversion.
@@ -84,7 +93,7 @@ type NativeCompletionLine struct {
 
 // NativeEvidenceSource identifies the SDK's verified provider observation provenance.
 type NativeEvidenceSource struct {
-	Kind                 string `json:"kind"`                 // webhook or authenticated read
+	Kind                 string `json:"kind"`                 // verified_webhook or authenticated_api
 	ReceiptID            string `json:"receiptId"`            // retained SDK observation
 	RepresentationDigest string `json:"representationDigest"` // observed representation identity
 	DecoderVersion       string `json:"decoderVersion"`       // qualified decoder revision
@@ -98,9 +107,9 @@ type NativeCompletion struct {
 	TransactionRef          string                 `json:"transactionRef"`          // external paid transaction
 	IntentID                string                 `json:"intentId"`                // original SDK purchase
 	BuyerID                 string                 `json:"buyerId"`                 // authorized native payer
-	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding
-	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription
-	Classification          string                 `json:"classification"`          // initial or renewal
+	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding; empty for one-time purchases
+	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription; empty for one-time purchases
+	Classification          string                 `json:"classification"`          // initial, renewal, or one_time
 	Offer                   NativeOffer            `json:"offer"`                   // immutable purchased offer
 	Total                   NativeMoney            `json:"total"`                   // exact collected total
 	Lines                   []NativeCompletionLine `json:"lines"`                   // paid commercial lines
@@ -201,7 +210,7 @@ func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, p
 // qualifies this bounded representation only; arbitrary tax calculations require
 // additional evidence and separate provider qualification before activation.
 func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeValidatedCycle, error) {
-	if message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
+	if expected.Offer.Profile != "monthly" || message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
 		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
 		message.Adjustments == nil || len(message.Adjustments) != 0 {
 		return nil, ErrNativeEvidenceHeld
@@ -250,6 +259,53 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 	}, nil
 }
 
+// ValidateNativeOneTimeCycle checks an authenticated one-time completion against its retained native purchase.
+// The sandbox-only profile has no recurring stream, external price line or provider-reported paid period.
+// The caller supplies the first committed qualifying receipt's time, or the already retained cycle start.
+// A repeated receipt cannot move the interval: its identity belongs to the original local purchase and slot.
+func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt time.Time) (*NativeValidatedCycle, error) {
+	if message == nil || message.Scope.Environment != "sandbox" || expected.Offer.Profile != "one_time" ||
+		message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
+		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
+		message.Adjustments == nil || len(message.Adjustments) != 0 || purchaseID == "" || acceptedAt.IsZero() {
+		return nil, ErrNativeEvidenceHeld
+	}
+	fact := message.Completion
+	if fact.Scope != message.Scope || fact.TransactionRef != message.Aggregate.ID || fact.FactID == "" ||
+		fact.BuyerID != strconv.FormatInt(expected.UserID, 10) || fact.IntentID == "" ||
+		(expected.SDKIntentID != "" && fact.IntentID != expected.SDKIntentID) || expected.SDKBindingID != "" ||
+		expected.ProviderSubscriptionRef != "" || fact.SubscriptionBasisID != "" || fact.ProviderSubscriptionRef != "" ||
+		fact.Classification != "one_time" || fact.Lines == nil || len(fact.Lines) != 0 {
+		return nil, ErrNativeEvidenceHeld
+	}
+	if !sameNativeOffer(fact.Offer, expected.Offer) || expected.Offer.FixedQuote == nil ||
+		fact.Total != expected.Offer.FixedQuote.Amount || fact.Total.MinorUnits != expected.ExpectedMinorUnits ||
+		fact.Source.Kind != "authenticated_api" || fact.Source.ReceiptID == "" ||
+		!nativeDigestPattern.MatchString(fact.Source.RepresentationDigest) || fact.Source.DecoderVersion == "" || fact.Source.APIProfile == "" {
+		return nil, ErrNativeEvidenceHeld
+	}
+	start := acceptedAt.UTC().Truncate(time.Microsecond)
+	end := nativeNextPaidMonth(start)
+	// Unlike a recurring provider stream, the native purchase and benefit slot are the only grant identity.
+	identity, err := json.Marshal([]string{"one_time", NativeFinancialScope(message.Scope), purchaseID, expected.Offer.FixedQuote.BenefitSlotID})
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(identity)
+	return &NativeValidatedCycle{
+		CycleID: hex.EncodeToString(hash[:]), TransactionRef: fact.TransactionRef, SDKIntentID: fact.IntentID,
+		StartsAt: start, EndsAt: end, MinorUnits: fact.Total.MinorUnits,
+	}, nil
+}
+
+// nativeNextPaidMonth preserves the UTC time of day and clamps month-end dates.
+// The synthetic manual profile grants one calendar month, not an elapsed thirty-day reset.
+func nativeNextPaidMonth(start time.Time) time.Time {
+	lastDay := time.Date(start.Year(), start.Month()+2, 0, 0, 0, 0, 0, time.UTC).Day()
+	day := min(start.Day(), lastDay)
+	return time.Date(start.Year(), start.Month()+1, day, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), time.UTC)
+}
+
 // NativeFinancialScope identifies money independently from application aliases and SDK storage.
 // Credential rotation cannot turn an existing provider transaction into another
 // payable cycle. Merchant identity and environment remain separate financial owners.
@@ -258,15 +314,23 @@ func NativeFinancialScope(scope NativePaymentScope) string {
 	return string(encoded)
 }
 
-// sameNativeOffer compares every supported purchased field without catalog lookup.
-// Both inputs require one quantity-one USD monthly line. Unsupported shapes stay
-// held instead of being reduced to a partial display-price comparison.
+// sameNativeOffer compares the retained complete offer without consulting current catalog prices.
+// Recurring orders require one external quantity-one line; manual orders require an exact local quote.
+// The two profiles cannot substitute for one another, even if their displayed prices match.
 func sameNativeOffer(actual, expected NativeOffer) bool {
-	if len(actual.Lines) != 1 || len(expected.Lines) != 1 || actual.Profile != "monthly" || actual.Currency != "USD" ||
-		actual.AllowZeroTotal || actual.Lines[0].Quantity != 1 || actual.Lines[0].ProviderPriceRef == "" || actual.Lines[0].BenefitSlotID == "" {
+	if actual.ApplicationID != expected.ApplicationID || actual.OfferID != expected.OfferID || actual.Version != expected.Version ||
+		actual.PolicyVersion != expected.PolicyVersion || actual.Profile != expected.Profile || actual.Currency != "USD" ||
+		actual.Currency != expected.Currency || actual.AllowZeroTotal || expected.AllowZeroTotal {
 		return false
 	}
-	return actual.ApplicationID == expected.ApplicationID && actual.OfferID == expected.OfferID && actual.Version == expected.Version &&
-		actual.PolicyVersion == expected.PolicyVersion && actual.Profile == expected.Profile && actual.Currency == expected.Currency &&
-		actual.AllowZeroTotal == expected.AllowZeroTotal && actual.Lines[0] == expected.Lines[0]
+	if actual.Profile == "one_time" {
+		return actual.FixedQuote != nil && expected.FixedQuote != nil && actual.Lines != nil && expected.Lines != nil &&
+			len(actual.Lines) == 0 && len(expected.Lines) == 0 && *actual.FixedQuote == *expected.FixedQuote &&
+			actual.FixedQuote.QuoteID != "" && actual.FixedQuote.BenefitSlotID != "" &&
+			actual.FixedQuote.Amount.Currency == "USD" && nativeMoneyPattern.MatchString(actual.FixedQuote.Amount.MinorUnits) &&
+			actual.FixedQuote.Amount.MinorUnits != "0"
+	}
+	return actual.Profile == "monthly" && actual.FixedQuote == nil && expected.FixedQuote == nil &&
+		len(actual.Lines) == 1 && len(expected.Lines) == 1 && actual.Lines[0].Quantity == 1 &&
+		actual.Lines[0].ProviderPriceRef != "" && actual.Lines[0].BenefitSlotID != "" && actual.Lines[0] == expected.Lines[0]
 }

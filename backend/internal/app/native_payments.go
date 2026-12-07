@@ -48,30 +48,59 @@ func provideNativePayments(cfg *config.Config, db *sql.DB) (*nativePaymentsRunti
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	serviceSecret, callbackSecret := os.Getenv(settings.ServiceSecretEnv), os.Getenv(settings.CallbackSecretEnv)
-	if !nativePaymentsSecret(serviceSecret) || !nativePaymentsSecret(callbackSecret) || serviceSecret == callbackSecret {
-		return nil, errors.New("native payments requires valid distinct private service credentials")
-	}
-	client, err := nativehost.New(nativehost.Config{BaseURL: settings.HostURL, ServiceSecret: serviceSecret, ApplicationID: settings.ApplicationID, PaymentAccountID: settings.PaymentAccountID, Environment: settings.Environment})
+	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly")
 	if err != nil {
 		return nil, err
 	}
-	scope := payment.NativePaymentScope{ApplicationID: settings.ApplicationID, Provider: "paddle", PaymentAccountID: settings.PaymentAccountID, Environment: settings.Environment}
-	store, err := paymentpostgres.NewNativeStore(db, scope, settings.ProducerNamespace)
-	if err != nil {
-		return nil, err
+	var additional []payment.NativePaymentConnection
+	var manualRoutes []paymenthttp.NativeEvidenceRoute
+	if settings.Manual.Enabled {
+		manual, manualStore, manualSecret, err := nativePaymentConnection(settings.ManualSettings(), db, "nowpayments", "one_time")
+		if err != nil {
+			return nil, err
+		}
+		if manualSecret == secret || manualSecret == os.Getenv(settings.ServiceSecretEnv) ||
+			os.Getenv(settings.Manual.ServiceSecretEnv) == secret || os.Getenv(settings.Manual.ServiceSecretEnv) == os.Getenv(settings.ServiceSecretEnv) {
+			return nil, errors.New("native payment scopes require distinct credentials")
+		}
+		additional = append(additional, manual)
+		manualRoutes = append(manualRoutes, paymenthttp.NativeEvidenceRoute{Receiver: manualStore, Secret: manualSecret})
 	}
-	catalog, err := readNativePaymentCatalog(settings.CatalogFile)
-	if err != nil {
-		return nil, err
-	}
-	service, err := payment.NewNativeRecurring(store, nativePaymentsHost{client: client}, scope, catalog, settings.CheckoutEnabled)
+	service, err := payment.NewNativeRecurring(primary.Store, primary.Host, primary.Scope, primary.Offers, primary.Enabled, additional...)
 	if err != nil {
 		return nil, err
 	}
 	result.Service, result.Store = service, store
-	result.Handler = paymenthttp.NewNativePaymentsHandler(service, store, callbackSecret)
+	result.Handler = paymenthttp.NewNativePaymentsHandler(service, store, secret, manualRoutes...)
 	return result, nil
+}
+
+// nativePaymentConnection composes one provider scope without granting access to the other scope's credentials.
+func nativePaymentConnection(settings config.NativePaymentsConfig, db *sql.DB, provider, profile string) (payment.NativePaymentConnection, *paymentpostgres.NativeStore, string, error) {
+	var empty payment.NativePaymentConnection
+	serviceSecret, callbackSecret := os.Getenv(settings.ServiceSecretEnv), os.Getenv(settings.CallbackSecretEnv)
+	if !nativePaymentsSecret(serviceSecret) || !nativePaymentsSecret(callbackSecret) || serviceSecret == callbackSecret {
+		return empty, nil, "", errors.New("native payments requires valid distinct private service credentials")
+	}
+	client, err := nativehost.New(nativehost.Config{BaseURL: settings.HostURL, ServiceSecret: serviceSecret, ApplicationID: settings.ApplicationID, PaymentAccountID: settings.PaymentAccountID, Environment: settings.Environment})
+	if err != nil {
+		return empty, nil, "", err
+	}
+	scope := payment.NativePaymentScope{ApplicationID: settings.ApplicationID, Provider: provider, PaymentAccountID: settings.PaymentAccountID, Environment: settings.Environment}
+	store, err := paymentpostgres.NewNativeStore(db, scope, settings.ProducerNamespace)
+	if err != nil {
+		return empty, nil, "", err
+	}
+	catalog, err := readNativePaymentCatalog(settings.CatalogFile)
+	if err != nil {
+		return empty, nil, "", err
+	}
+	for _, offer := range catalog {
+		if offer.Offer.Profile != profile {
+			return empty, nil, "", payment.ErrNativePurchaseConflict
+		}
+	}
+	return payment.NativePaymentConnection{Store: store, Host: nativePaymentsHost{client: client}, Scope: scope, Offers: catalog, Enabled: settings.CheckoutEnabled}, store, callbackSecret, nil
 }
 
 // nativePaymentsSecret validates private credential material without including it in diagnostics.

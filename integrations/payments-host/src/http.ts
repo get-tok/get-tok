@@ -28,7 +28,10 @@ export type HttpOptions = Readonly<{
   scope: PaymentScope; // Fixed merchant application namespace.
   serviceSecret: string; // Private native-service bearer credential.
   resolvePurchaseOffer: (buyerId: string, offerId: string, requestKey: string) => Promise<OfferSnapshot | undefined>; // Original intent or immutable catalog lookup.
-  verifyWebhook: (body: Uint8Array, signature: string) => Promise<ProviderResult<VerifiedInput>>; // SDK-owned raw webhook verification.
+  verifyWebhook: (body: Uint8Array, signature: string) => Promise<ProviderResult<VerifiedInput>> | ProviderResult<VerifiedInput>; // SDK-owned raw webhook verification.
+  webhookPath?: '/webhooks/nowpayments'; // Explicit synthetic manual ingress; default is Paddle.
+  signatureHeader?: 'x-nowpayments-sig'; // Provider-specific verification header; default is Paddle.
+  scheduleWebhookReconciliation?: (input: VerifiedInput) => Promise<void>; // Durable provider-read admission after verified custody; never a buyer capability.
   port?: number; // Listener port; zero selects dynamically.
   hostname?: string; // Listener address; defaults to loopback.
 }>;
@@ -101,7 +104,7 @@ export async function handlePaymentRequest(request: Request, options: HttpOption
   const path = new URL(request.url).pathname;
   const headers = { 'x-payments-contract': contractVersion, 'cache-control': 'no-store' };
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } });
-  const webhook = path === '/webhooks/paddle';
+  const webhook = path === (options.webhookPath ?? '/webhooks/paddle');
   const fields = commandFields[path];
   if (!webhook && fields === undefined) return new Response(null, { status: 404, headers });
   if (!webhook) {
@@ -121,9 +124,13 @@ export async function handlePaymentRequest(request: Request, options: HttpOption
   try {
     const bytes = await readBoundedBody(request, webhook ? evidenceBodyLimit : commandBodyLimit);
     if (webhook) {
-      const verified = await options.verifyWebhook(bytes, request.headers.get('paddle-signature') ?? '');
+      const verified = await options.verifyWebhook(bytes, request.headers.get(options.signatureHeader ?? 'paddle-signature') ?? '');
       if (verified.kind !== 'succeeded') return new Response(null, { status: 401, headers });
       const admitted = await options.payments.ingestVerifiedInput(verified.value);
+      // Persist the optional provider-read obligation before acknowledging custody.
+      // A failed admission remains retryable; duplicate raw intake keeps its original
+      // identity, and no provider read or financial effect runs in this HTTP handler.
+      if (admitted.kind === 'succeeded') await options.scheduleWebhookReconciliation?.(verified.value);
       // Only durable SDK intake permits an ACK; native fulfillment remains a separate commit and independently retried delivery.
       return Response.json(admitted, { status: admitted.kind === 'succeeded' ? 200 : 503, headers });
     }
@@ -153,8 +160,8 @@ export async function handlePaymentRequest(request: Request, options: HttpOption
  * The request deadline belongs to the listener. Bytes remain unchanged for Paddle verification, and
  * private commands have a smaller allocation bound before their JSON objects are decoded.
  */
-async function nodeRequest(incoming: IncomingMessage): Promise<Request> {
-  const maximum = incoming.url === '/webhooks/paddle' ? evidenceBodyLimit : commandBodyLimit;
+async function nodeRequest(incoming: IncomingMessage, options: HttpOptions): Promise<Request> {
+  const maximum = new URL(incoming.url ?? '/', 'http://localhost').pathname === (options.webhookPath ?? '/webhooks/paddle') ? evidenceBodyLimit : commandBodyLimit;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of incoming) {
@@ -178,7 +185,7 @@ async function nodeRequest(incoming: IncomingMessage): Promise<Request> {
 /** respond writes one safe HTTP result and never includes SDK exceptions or credentials in its body. */
 async function respond(incoming: IncomingMessage, outgoing: ServerResponse, options: HttpOptions): Promise<void> {
   try {
-    const response = await handlePaymentRequest(await nodeRequest(incoming), options);
+    const response = await handlePaymentRequest(await nodeRequest(incoming, options), options);
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {
@@ -191,10 +198,20 @@ async function respond(incoming: IncomingMessage, outgoing: ServerResponse, opti
  * Closing stops new connections and waits for already accepted handlers. The composition must close
  * this listener before stopping SDK workers, and keep database pools open until physical drain ends.
  */
-export async function startHttpHost(options: HttpOptions) {
-  if (!validSecret(options.serviceSecret)) throw new TypeError('Invalid private payment service credential');
+export async function startHttpHost(options: HttpOptions, additional: readonly HttpOptions[] = []) {
+  const routes = [options, ...additional];
+  const webhooks = routes.map((route) => route.webhookPath ?? '/webhooks/paddle');
+  const scopes = routes.map((route) => JSON.stringify([route.scope.applicationId, route.scope.paymentAccountId, route.scope.environment]));
+  if (routes.some((route) => !validSecret(route.serviceSecret)) || new Set(webhooks).size !== routes.length || new Set(scopes).size !== routes.length) {
+    throw new TypeError('Invalid or ambiguous private payment route');
+  }
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (incoming, outgoing) => {
-    void respond(incoming, outgoing, options).catch(() => outgoing.destroy());
+    const path = new URL(incoming.url ?? '/', 'http://localhost').pathname;
+    const route = routes.find((candidate) => path === (candidate.webhookPath ?? '/webhooks/paddle')) ??
+      routes.find((candidate) => incoming.headers['x-payments-application'] === candidate.scope.applicationId &&
+        incoming.headers['x-payments-account'] === candidate.scope.paymentAccountId &&
+        incoming.headers['x-payments-environment'] === candidate.scope.environment) ?? options;
+    void respond(incoming, outgoing, route).catch(() => outgoing.destroy());
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

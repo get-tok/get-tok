@@ -22,19 +22,25 @@ allowance does not itself revoke permission to read account status or open the
 existing portal. A revoked account or application grant still denies its scoped
 operations. Browser redirects and local timers are not payment evidence.
 
+The subscription portal rereads the allowance list after an accepted native
+purchase observation, including an explicit status refresh or purchase recovery.
+The allowance read independently determines which paid grants are displayed.
+An older list response cannot replace a newer accepted observation.
+
 ## Enablement and shutdown
 
 1. Apply the complete production migration set before opening traffic. Migrations
-   324 and 325 add native authority and recurring-payment records alongside the
-   existing owners; they do not create a second migrator.
+   324 through 326 add native authority, recurring-payment and manual-cycle
+   records alongside the existing owners; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
 3. Configure independent private-host command and callback credentials through
    their environment references. Provider credentials remain with the SDK host.
 4. Keep new checkout disabled until the selected merchant, catalog and request
-   profile are qualified. This implementation admits new collection only under
-   the explicit synthetic sandbox qualification profile.
+   profile have been reviewed for the intended test. Select only an admitted
+   sandbox profile under [Paddle sandbox evaluation](#paddle_sandbox_evaluation).
+   Production checkout remains unavailable.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
@@ -273,7 +279,7 @@ printf '%s' 'synthetic-native-keyring-password' | gnome-keyring-daemon --foregro
 native_keyring_pid=$!
 trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 20 org.freedesktop.secrets
-  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
 NATIVE_RUN
 ) 2>&1 | tee "$RUNNER_TEMP/native-joined-qualification.log"
 ```
@@ -304,25 +310,46 @@ case "$native_work" in
 esac
 ```
 
+<a id="paddle_sandbox_evaluation"></a>
 ### Remaining Paddle sandbox qualification
 
-This boundary is **NOT RUN / NOT QUALIFIED**. Required inputs are an authorized
+The isolated merchant 47300 evaluation has verified three actual sandbox
+payments, native allowance grants, cancellation scheduling, two full refunds,
+and recovery after lost responses and database commit failures. See the
+[qualification handoff](native_gettok_paddle_handoff.md) for scope and the
+[redacted results](../../gettok/validation/paddle-sandbox-qualification.json)
+for the final sandbox capture.
+Actual monthly renewal and the complete Desktop paid-usage journey remain
+**NOT RUN / NOT QUALIFIED**. A separate evaluation requires an authorized
 Paddle sandbox merchant and canonical account ID, sandbox API key, immutable
 monthly USD price with quantity one and inclusive total, an owned test-customer
 email, a working sandbox checkout destination, and an HTTPS notification
 destination with its endpoint ID and signing secret. The test deployment also
 needs isolated native/SDK databases, independent private command and receipt
-credentials, and reachable private host/callback origins. None was supplied for
-this delivery. No production account or customer data is an acceptable substitute.
+credentials, and reachable private host/callback origins. No production account
+or customer data is an acceptable substitute.
 
-The current native checkout gate accepts only `synthetic_usd_v1` in sandbox.
-There is no externally qualified checkout profile. Keep `checkout_enabled:false`
-until the exact authorized merchant, catalog and request-profile inputs support
-a reviewed, narrow sandbox-evaluation configuration change in the native owner.
-Do not label an external evaluation as synthetic to pass this gate. Public SDK
-host evaluation can establish a narrower provider boundary, but cannot qualify
-the joined native checkout. The loopback-only joined fixture above is not an
-external-provider runner and must not receive these credentials.
+| Checkout profile | Admission | Meaning |
+| --- | --- | --- |
+| `synthetic_usd_v1` | Sandbox with a native catalog | Existing controlled fixture qualification |
+| `paddle_sandbox_evaluation_47300_v1` | Sandbox, application `gettok`, merchant `47300`, with a native catalog | Explicit permission for the bounded external evaluation only |
+| Other profiles or production checkout | Refused | No admitted collection profile |
+
+Both `enabled` and `checkout_enabled` default to false. Keep
+`checkout_enabled:false` until the native deployment configuration and catalog
+have been reviewed. The evaluation profile does not establish provider
+qualification or production readiness. Catalog loading, immutable purchase terms
+and exact paid-evidence validation remain authoritative. Disabling checkout leaves
+enabled evidence custody and recovery available, including production custody.
+
+The owner-approved evaluation uses product `pro_01m95qprnytdqadecnwxp1q3t5`,
+price `pri_01m95qv6h547q1vs490m27b65x`, USD 20 per month inclusive, quantity one,
+no trial or discount, and USD 20 native test allowance with no automatic wallet
+overage. Bind those terms in the reviewed native catalog and matching host offer;
+the profile name alone does not validate the catalog or provider evidence.
+Do not label external evaluation as synthetic. Public SDK host evaluation can
+establish a narrower provider boundary, but cannot qualify joined native checkout.
+The loopback-only joined fixture above must not receive external credentials.
 
 Paddle documents separate sandbox credentials, catalog and test cards in its
 [sandbox guide](https://developer.paddle.com/sdks/sandbox/). Its
@@ -422,3 +449,39 @@ model name or its fixture prices identify any DeepInfra product.
    recipients and revoke only the test provider credential. Retain exact source,
    profile, provider observations and pass/fail/unsupported outcomes. Production
    route enablement remains a separate decision outside this task.
+
+
+## Manual one-time sandbox qualification
+
+The manual profile reuses native purchases, receipts, paid cycles and grants. It
+accepts a fixed USD quote and authenticated collection evidence only in sandbox.
+The first retained qualifying receipt anchors one UTC calendar month; later
+revisions reuse that interval. No external subscription reference is synthesized.
+The original payer lock and unique native purchase slot apply across collection
+methods. An extra transaction for an already fulfilled manual purchase is held.
+Any held receipt for that purchase, including a duplicate or late payment, keeps
+the slot occupied for reconciliation. Only after the completed period expires and
+all its evidence is unheld can the next purchase retire the slot under the same
+payer lock.
+
+The first-receipt month anchor is a synthetic fixture rule, not an approved
+production paid-time policy. Before external qualification or activation, the
+owner must decide whether the commercial period uses a provider-authoritative
+paid timestamp or the persisted first-accepted receipt time. Provider
+`updated_at` is not treated as proof of paid time.
+
+The current NOWPayments candidate is pinned to Payments SDK revision
+`c69b004d5822c34c4ce11966333745eeddb24b45`. Its package remains private and
+accepts only an injected synthetic transport. The installed-service E2E uses
+`ManualScopeOptions` and intercepted sandbox HTTP to verify the fixed USD quote,
+USDT TRC20 transfer instructions, signed IPN, independent authenticated payment
+read, SDK PostgreSQL custody, native receipt, lost-ACK retry and one paid cycle.
+It uses no live provider credential or real transaction.
+
+When the native manual scope is enabled, GetTok registers the separate
+`/internal/payments/evidence/nowpayments` callback with its own secret and
+receiver. The normal `integrations/payments-host/src/main.ts` entrypoint still
+composes Paddle only; it does not deploy this manual provider scope. Keep manual
+checkout disabled. External NOWPayments A0 sandbox and production qualification
+remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
+merchant, network, fee or finality behavior.

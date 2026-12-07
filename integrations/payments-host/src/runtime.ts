@@ -1,5 +1,6 @@
 import { createPaymentReconciler, createPayments, sameScope } from '@agent-teams/payments-core';
-import type { EvidenceMessage, OfferSnapshot, PaymentScope, Payments, ReconciliationQuery } from '@agent-teams/payments-core';
+import type { EvidenceMessage, OfferSnapshot, PaymentScope, Payments, ReconciliationQuery, VerifiedInput } from '@agent-teams/payments-core';
+import type { PaymentProvider, ProviderResult } from '@agent-teams/payments-core/provider';
 import { createPaddleProvider, createPaddleReconciliationSource } from '@agent-teams/payments-paddle';
 import type { PaddleProviderOptions } from '@agent-teams/payments-paddle';
 import { createPostgresPaymentJobs, createPostgresPaymentRecovery, createPostgresPaymentStore, migratePaymentSchema } from '@agent-teams/payments-postgres';
@@ -7,6 +8,7 @@ import type { PaymentJobStopResult, PaymentPostgresDatabase, PostgresPaymentJobs
 import { createPgBossPaymentTransport } from '@agent-teams/payments-postgres/pg-boss';
 import { deliverEvidence, privateEndpoint, validSecret } from './transport.js';
 import { startHttpHost } from './http.js';
+import type { HttpOptions } from './http.js';
 
 // runtime.ts composes the existing Payments SDK with one durable PostgreSQL
 // namespace and its existing pg-boss worker transport. GetTok calls the private
@@ -32,16 +34,28 @@ export type HostNamespace = Readonly<{
   onError: (error: Error) => void; // Host-owned diagnostic error sink.
 }>;
 
-/** RuntimeOptions supplies the deployed catalog and separate credentials for commands, webhooks and delivery. */
-export type RuntimeOptions = HostNamespace & Readonly<{
+/** Shared scoped options retain the existing custody and delivery boundaries. */
+type ScopedOptions = HostNamespace & Readonly<{
   offers: readonly OfferSnapshot[]; // Immutable server-owned catalog revisions.
-  paddle: Omit<PaddleProviderOptions, 'scope'>; // Provider credential and webhook configuration.
   serviceSecret: string; // Private GetTok command credential.
   callbackSecret: string; // Independent native receipt credential.
   callbackUrl: string; // Authenticated native consumer endpoint.
-  port?: number; // Host listener TCP port.
-  hostname?: string; // Default loopback listening address.
   maxConcurrentMutations?: number; // Per-process external mutation ceiling.
+}>;
+
+/** ManualScopeOptions accepts only a composed synthetic provider and its separate trusted scope. */
+export type ManualScopeOptions = ScopedOptions & Readonly<{
+  provider: PaymentProvider & Readonly<{
+    verifyWebhook: (body: Uint8Array, signature: string) => ProviderResult<VerifiedInput> | Promise<ProviderResult<VerifiedInput>>;
+  }>;
+}>;
+
+/** RuntimeOptions preserves the original Paddle deployment and admits at most one explicit synthetic manual scope. */
+export type RuntimeOptions = ScopedOptions & Readonly<{
+  paddle: Omit<PaddleProviderOptions, 'scope'>;
+  manual?: ManualScopeOptions;
+  port?: number;
+  hostname?: string;
 }>;
 
 /** RuntimeCloseError retains every failed cleanup and the SDK's unresolved-work report for operators. */
@@ -143,21 +157,29 @@ async function nativePurchaseKey(message: EvidenceMessage, payments: Payments): 
  * Recovery administration and provider reconciliation stay separate capabilities from buyer commands,
  * while the existing SDK worker executes admitted scans, inbox work, publications and receipt delivery.
  */
-export async function startRuntime(options: RuntimeOptions) {
+async function startScope(options: RuntimeOptions | ManualScopeOptions) {
   if (!validSecret(options.serviceSecret) || !validSecret(options.callbackSecret) || options.serviceSecret === options.callbackSecret) {
     throw new TypeError('Payment command and callback credentials must be valid and distinct');
   }
   privateEndpoint(options.callbackUrl);
+  const manual = 'provider' in options;
   const offers = new Map<string, OfferSnapshot>();
   for (const offer of options.offers) {
-    if (offer.applicationId !== options.scope.applicationId || offer.profile !== 'monthly' ||
-        offer.currency !== 'USD' || offer.allowZeroTotal !== false ||
-        offer.lines.length !== 1 || offer.lines[0]?.quantity !== 1 || offers.has(offer.offerId)) {
-      throw new TypeError('Invalid or repeated native recurring offer');
+    const validProfile = manual
+      // The one-time provider has no line items; its exact amount is the retained fixed quote.
+      ? offer.profile === 'one_time' && offer.lines.length === 0 &&
+        offer.fixedQuote !== undefined && offer.fixedQuote.amount.currency === offer.currency
+      : offer.profile === 'monthly' && offer.fixedQuote === undefined &&
+        offer.lines.length === 1 && offer.lines[0]?.quantity === 1;
+    if (offer.applicationId !== options.scope.applicationId || !validProfile ||
+        offer.currency !== 'USD' || offer.allowZeroTotal !== false || offers.has(offer.offerId)) {
+      throw new TypeError('Invalid or repeated native payment offer');
     }
     offers.set(offer.offerId, structuredClone(offer));
   }
-  const provider = createPaddleProvider({ ...options.paddle, scope: options.scope });
+  const paddle = 'paddle' in options ? createPaddleProvider({ ...options.paddle, scope: options.scope }) : undefined;
+  const provider = 'provider' in options ? options.provider : paddle!;
+  if (!sameScope(provider.scope, options.scope)) throw new TypeError('Payment provider scope mismatch');
   const transport = createPgBossPaymentTransport(options);
   const jobs = createPostgresPaymentJobs({ ...options, transport, concurrency: 2 });
   const store = await createPostgresPaymentStore({
@@ -179,8 +201,8 @@ export async function startRuntime(options: RuntimeOptions) {
       },
     },
   });
-  const reconciler = createPaymentReconciler({ scope: options.scope, store, source: createPaddleReconciliationSource(provider) });
-  let http: Awaited<ReturnType<typeof startHttpHost>> | undefined;
+  const reconciler = paddle === undefined ? undefined : createPaymentReconciler({ scope: options.scope, store, source: createPaddleReconciliationSource(paddle) });
+  let http: HttpOptions;
   try {
     await payments.registerConsumer(options.consumerId);
     await jobs.start({
@@ -198,15 +220,15 @@ export async function startRuntime(options: RuntimeOptions) {
           });
         },
       },
-      async resumeScan(checkpoint) {
+      ...(reconciler === undefined ? {} : { async resumeScan(checkpoint: Parameters<typeof reconciler.resumeScan>[0]) {
         await reconciler.resumeScan(checkpoint);
-      },
+      } }),
       // Unknown mutations remain held until an operator reviews correlated evidence; transport retries never permit new provider dispatch.
       async inspectUnknown() {
         return 'review';
       },
     });
-    http = await startHttpHost({
+    http = {
       payments,
       scope: options.scope,
       serviceSecret: options.serviceSecret,
@@ -223,9 +245,49 @@ export async function startRuntime(options: RuntimeOptions) {
         return purchase.intent.offer.offerId === offerId ? purchase.intent.offer : undefined;
       },
       verifyWebhook: provider.verifyWebhook.bind(provider),
-      ...(options.port === undefined ? {} : { port: options.port }),
-      ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
-    });
+      ...(reconciler === undefined ? {} : {
+        /** scheduleWebhookReconciliation persists a read-only SDK scan after raw custody.
+         * The verified event supplies identity and time, while the configured reconciler
+         * supplies financial scope. Unsupported observations, including simulator
+         * diagnostics, cannot schedule financial recovery. Admission uses no provider
+         * network call and finishes before the HTTP acknowledgement. Existing
+         * workers acquire authenticated facts
+         * and retain failures or gaps. Repeated notifications reuse the exact checkpoint;
+         * periodic overlapping scans remain necessary when the event is not yet visible
+         * through Paddle's event listing.
+         */
+        async scheduleWebhookReconciliation(input: VerifiedInput) {
+          const source = input.source;
+          if (source.kind !== 'verified_webhook' || source.eventType !== 'transaction.completed' ||
+              input.observation.kind === 'unsupported') return;
+          if (source.eventId === undefined || source.occurredAt === undefined) {
+            throw new Error('Completed webhook reconciliation identity unavailable');
+          }
+          const occurred = Date.parse(source.occurredAt);
+          if (!Number.isFinite(occurred)) throw new Error('Invalid completed webhook time');
+          // API1 raw completion can omit nullable proration fields. Preserve that
+          // uncertainty and ask the existing SDK worker for authenticated API evidence.
+          // Exclusive bounds overlap the event even with submillisecond timestamps;
+          // stable identity makes replay admit the same checkpoint rather than work
+          // under a new cursor. Periodic scans still cover delayed API visibility.
+          const result = await reconciler.beginScan({
+            scanId: `webhook-reconcile-${source.eventId}`,
+            epoch: 'webhook-reconciliation-v1',
+            query: {
+              kind: 'events',
+              from: new Date(occurred - 1000).toISOString(),
+              to: new Date(occurred + 1000).toISOString(),
+              eventType: 'transaction.completed',
+              perPage: 100,
+              purpose: 'catch_up',
+              queryVersion: 'paddle-events/1',
+            },
+          });
+          if (result.kind !== 'saved') throw new Error('Webhook reconciliation admission unavailable');
+        },
+      }),
+      ...(manual ? { webhookPath: '/webhooks/nowpayments', signatureHeader: 'x-nowpayments-sig' } : {}),
+    };
   } catch (error) {
     // Preserve the initiating failure together with any cleanup failure instead of reporting a partially started host as usable.
     try {
@@ -235,40 +297,77 @@ export async function startRuntime(options: RuntimeOptions) {
     }
     throw error;
   }
-  const listener = http;
+  return {
+    http,
+    reconcile(scanId: string, epoch: string, query: ReconciliationQuery) {
+      if (reconciler === undefined) throw new Error('Provider scan is not qualified');
+      return reconciler.beginScan({ scanId, epoch, query });
+    },
+    close: () => closeWork(payments, jobs),
+    status: () => jobs.status(),
+  };
+}
+
+/** validateManual rejects mixed or overlapping synthetic scopes before any SDK worker or listener is constructed.
+ * Both providers share one sandbox application and database, while merchant, schemas, producer identity and all four private credentials remain separate.
+ */
+function validateManual(options: RuntimeOptions, manual: ManualScopeOptions): void {
+  const schemas = [options.paymentSchema, options.jobSchema, manual.paymentSchema, manual.jobSchema];
+  const credentials = [options.serviceSecret, options.callbackSecret, manual.serviceSecret, manual.callbackSecret];
+  if (options.scope.environment !== 'sandbox' || options.scope.provider !== 'paddle' ||
+      options.scope.applicationId !== manual.scope.applicationId ||
+      manual.scope.environment !== 'sandbox' || manual.scope.provider !== 'nowpayments' ||
+      options.scope.paymentAccountId === manual.scope.paymentAccountId ||
+      options.database !== manual.database || new Set(schemas).size !== schemas.length ||
+      new Set(credentials).size !== credentials.length ||
+      options.producerNamespace === manual.producerNamespace || !sameScope(manual.scope, manual.provider.scope)) {
+    throw new TypeError('Invalid synthetic manual payment namespace');
+  }
+}
+
+/** startRuntime shares one HTTP listener and the caller's pool across independently scoped SDK custody. */
+export async function startRuntime(options: RuntimeOptions) {
+  if (options.manual !== undefined) validateManual(options, options.manual);
+  const scopes: Awaited<ReturnType<typeof startScope>>[] = [];
+  let listener: Awaited<ReturnType<typeof startHttpHost>>;
+  try {
+    scopes.push(await startScope(options));
+    if (options.manual !== undefined) scopes.push(await startScope(options.manual));
+    const first = scopes[0]!;
+    listener = await startHttpHost({
+      ...first.http,
+      ...(options.port === undefined ? {} : { port: options.port }),
+      ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
+    }, scopes.slice(1).map((scope) => scope.http));
+  } catch (error) {
+    const closed = await Promise.allSettled(scopes.map((scope) => scope.close()));
+    const failures = closed.filter((result) => result.status === 'rejected').map((result) => result.reason);
+    if (failures.length !== 0) throw new RuntimeStartupError(error, new AggregateError(failures));
+    throw error;
+  }
   let closing: Promise<PaymentJobStopResult> | undefined;
   return {
     port: listener.port,
-    /** reconcile admits one immutable bounded provider-read scan into the SDK's existing durable worker queue.
-     * The operator supplies stable scan identity and retained coverage windows. This capability performs no
-     * payment mutation, and a scan gap remains explicit until the original query is reviewed and retried.
-     */
-    reconcile(scanId: string, epoch: string, query: ReconciliationQuery) {
-      return reconciler.beginScan({ scanId, epoch, query });
-    },
-    /** close stops ingress before joining accepted SDK work and returns unresolved durable obligations.
-     * Concurrent callers share one physical shutdown. A failed drain remains retryable while the caller
-     * continues to retain the borrowed pool for provider observations and native receipt completion.
-     */
+    // The existing recurring scan API remains scoped to the original provider. Manual collection uses authenticated reads.
+    reconcile: scopes[0]!.reconcile,
     close(): Promise<PaymentJobStopResult> {
       closing ??= (async () => {
-        // Ingress must finish first so no accepted handler starts SDK work after its workers have already stopped admitting it.
-        let ingressFailure: unknown;
+        const failures: unknown[] = [];
         try {
           await listener.close();
         } catch (error) {
-          ingressFailure = error;
+          failures.push(error);
         }
-        let report: PaymentJobStopResult;
-        try {
-          report = await closeWork(payments, jobs);
-        } catch (error) {
-          if (ingressFailure !== undefined && error instanceof RuntimeCloseError) {
-            throw new RuntimeCloseError([ingressFailure, ...error.errors], error.report);
-          }
-          throw error;
-        }
-        if (ingressFailure !== undefined) throw new RuntimeCloseError([ingressFailure], report);
+        const closed = await Promise.allSettled(scopes.map((scope) => scope.close()));
+        for (const result of closed) if (result.status === 'rejected') failures.push(result.reason);
+        const reports = scopes.map((scope) => scope.status());
+        const report = {
+          transportStopped: reports.every((value) => value.transportStopped),
+          admittedHandlers: reports.reduce((sum, value) => sum + value.admittedHandlers, 0),
+          unresolvedExternalCalls: reports.reduce((sum, value) => sum + value.unresolvedExternalCalls, 0),
+          pendingCoreWork: reports.reduce((sum, value) => sum + value.pendingCoreWork, 0),
+        };
+        if (failures.length !== 0) throw new RuntimeCloseError(failures, report);
         return report;
       })().catch((error: unknown) => {
         closing = undefined;

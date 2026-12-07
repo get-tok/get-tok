@@ -68,7 +68,9 @@ func (s *NativeStore) Receive(ctx context.Context, raw []byte, digest, key strin
 // have its grant, preventing a partial native restore from acknowledging a
 // surviving receipt whose financial effect disappeared. Payer and aggregate locks
 // serialize independent deliveries, and rollback covers every failure before the
-// receipt and its effect commit together. A retained conflict requires owner review.
+// receipt and its effect commit together. A detached key that disagrees with an
+// already funded transaction becomes a separate conflict, holds the original grant,
+// and returns an error so the SDK cannot acknowledge the conflicting revision.
 func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key string, replay bool) (payment.NativeEvidenceReceipt, error) {
 	message, err := payment.DecodeNativeEvidence(raw, digest, s.scope, s.producer)
 	if err != nil {
@@ -91,6 +93,18 @@ func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key strin
 	if err != nil {
 		return payment.NativeEvidenceReceipt{}, err
 	}
+	detachedKeyConflict := false
+	if key != "" {
+		transactionPurchase, err := s.evidenceTransactionPurchase(ctx, tx, message)
+		if err != nil {
+			return payment.NativeEvidenceReceipt{}, err
+		}
+		detachedKeyConflict = transactionPurchase != nil &&
+			(purchase == nil || transactionPurchase.ID != purchase.ID)
+		if detachedKeyConflict {
+			purchase = transactionPurchase
+		}
+	}
 	if purchase != nil {
 		var userID int64
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, purchase.UserID).Scan(&userID); err != nil {
@@ -101,9 +115,38 @@ func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key strin
 			return payment.NativeEvidenceReceipt{}, err
 		}
 	}
+	if detachedKeyConflict {
+		var original string
+		err := tx.QueryRowContext(ctx, `SELECT message_id FROM gettok_native_payment_receipts
+WHERE producer_namespace=$1 AND financial_scope=$2 AND aggregate_type='transaction' AND aggregate_id=$3
+AND disposition IN ('applied','observed')
+ORDER BY CASE WHEN disposition='applied' THEN 0 ELSE 1 END,created_at,message_id
+LIMIT 1 FOR UPDATE`, s.producer, financial, message.Aggregate.ID).Scan(&original)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return payment.NativeEvidenceReceipt{}, err
+		}
+		if err := s.recordConflict(ctx, tx, message, raw, digest, key, original); err != nil {
+			return payment.NativeEvidenceReceipt{}, err
+		}
+		if original == "" {
+			if err := holdNativeTransaction(ctx, tx, financial, message.Aggregate.ID, message.MessageID); err != nil {
+				return payment.NativeEvidenceReceipt{}, err
+			}
+			if purchase != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp() WHERE id=$1`, purchase.ID); err != nil {
+					return payment.NativeEvidenceReceipt{}, err
+				}
+			}
+		}
+		// Commit the conflict before returning 409 so the SDK retry observes the same hold and cannot overwrite the original receipt.
+		if err := tx.Commit(); err != nil {
+			return payment.NativeEvidenceReceipt{}, err
+		}
+		return payment.NativeEvidenceReceipt{}, payment.ErrNativeEvidenceHeld
+	}
 	insert, err := tx.ExecContext(ctx, `INSERT INTO gettok_native_payment_receipts
-(producer_namespace,message_id,body_digest,body,purchase_key,financial_scope,aggregate_type,aggregate_id,revision,disposition)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'received') ON CONFLICT DO NOTHING`, s.producer, message.MessageID, digest, raw, key, financial, message.Aggregate.Type, message.Aggregate.ID, message.Revision)
+(producer_namespace,message_id,body_digest,body,purchase_key,financial_scope,aggregate_type,aggregate_id,revision,disposition,created_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'received',clock_timestamp()) ON CONFLICT DO NOTHING`, s.producer, message.MessageID, digest, raw, key, financial, message.Aggregate.Type, message.Aggregate.ID, message.Revision)
 	if err != nil {
 		return payment.NativeEvidenceReceipt{}, err
 	}
@@ -175,9 +218,8 @@ WHERE producer_namespace=$1 AND message_id=$2`, s.producer, message.MessageID, d
 	return result, nil
 }
 
-// evidencePurchase resolves an exact request or an already retained financial aggregate.
-// Missing detached correlation cannot authorize a grant. Existing cycle lookup
-// permits adverse evidence to hold its original grant while correlation is unavailable.
+// evidencePurchase resolves the caller's exact detached request key or an aggregate when no key is available.
+// A supplied key never falls back to a different purchase; receive checks a known transaction owner separately.
 func (s *NativeStore) evidencePurchase(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, key string) (*payment.NativePurchase, error) {
 	var row *sql.Row
 	if key != "" {
@@ -194,9 +236,25 @@ func (s *NativeStore) evidencePurchase(ctx context.Context, tx *sql.Tx, message 
 	return p, err
 }
 
-// recordConflict retains incoming bytes independently and holds the original affected grant.
-// Neither the original body nor detached correlation is overwritten. An error
-// after commit keeps the SDK delivery pending until explicit reconciliation.
+// evidenceTransactionPurchase finds the original native owner of a funded transaction.
+// receive uses it only to detect detached-key conflicts; the transaction reference never authorizes a grant.
+func (s *NativeStore) evidenceTransactionPurchase(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope) (*payment.NativePurchase, error) {
+	if message.Aggregate.Type != "transaction" {
+		return nil, nil
+	}
+	p, err := scanNativePurchase(tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
+JOIN gettok_native_paid_cycles c ON c.purchase_id=p.id
+WHERE c.financial_scope=$1 AND c.transaction_ref=$2`, payment.NativeFinancialScope(message.Scope), message.Aggregate.ID))
+	if errors.Is(err, payment.ErrNativePurchaseNotFound) {
+		return nil, nil
+	}
+	return p, err
+}
+
+// recordConflict retains incoming bytes independently and holds the original affected purchase or grant.
+// The original receipt remains immutable except for its held disposition, and the incoming body and detached key
+// stay in the conflict table. The caller commits this custody before returning an error, so the SDK keeps the
+// conflicting delivery pending for owner reconciliation rather than acknowledging a different purchase identity.
 func (s *NativeStore) recordConflict(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, raw []byte, digest, key, original string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO gettok_native_payment_conflicts(producer_namespace,message_id,body_digest,purchase_key,body,reason)
 VALUES($1,$2,$3,$4,$5,'evidence_conflict') ON CONFLICT DO NOTHING`, s.producer, message.MessageID, digest, key, raw)
@@ -214,7 +272,8 @@ WHERE r.producer_namespace=$1 AND r.message_id=$2 AND r.aggregate_type='transact
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_purchases p SET state='held',updated_at=clock_timestamp()
-FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$1 AND r.message_id=$2 AND r.aggregate_type='subscription' AND p.request_key=r.purchase_key`, s.producer, original)
+FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$1 AND r.message_id=$2
+AND p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope`, s.producer, original)
 	return err
 }
 
@@ -260,6 +319,9 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		return "held", "purchase_correlation_unavailable", nil
 	}
 	if message.Kind == "subscription_complete" {
+		if p.Catalog.Offer.Profile != "monthly" {
+			return "held", "paid_profile_mismatch", nil
+		}
 		return s.applyLifecycle(ctx, tx, message, p)
 	}
 	if message.Kind != "complete" || message.Completion == nil {
@@ -269,12 +331,12 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	if fact.Classification == "renewal" && p.ProviderSubscriptionRef == "" {
 		return "held", "awaiting_initial_cycle", nil
 	}
-	cycle, err := payment.ValidateNativeCycle(message, payment.NativePaymentExpectation{
-		UserID: p.UserID, Offer: p.Catalog.Offer,
-		ExpectedMinorUnits: p.Catalog.ExpectedMinorUnits, SDKIntentID: p.SDKIntentID, SDKBindingID: p.SDKBindingID, ProviderSubscriptionRef: p.ProviderSubscriptionRef,
-	})
-	if err != nil {
+	cycle, err := s.validateCycle(ctx, tx, message, p)
+	if errors.Is(err, payment.ErrNativeEvidenceHeld) {
 		return "held", "paid_profile_mismatch", nil
+	}
+	if err != nil {
+		return "", "", err
 	}
 	var adverse bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_payment_receipts WHERE financial_scope=$1 AND aggregate_type='transaction' AND aggregate_id=$2 AND reason IN ('adverse_evidence','evidence_conflict','paid_cycle_conflict','native_restore_gap'))`, financial, cycle.TransactionRef).Scan(&adverse); err != nil {
@@ -287,11 +349,14 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	var priorStart, priorEnd time.Time
 	var priorGrant sql.NullInt64
 	err = tx.QueryRowContext(ctx, `SELECT id,transaction_ref,purchase_id,starts_at,ends_at,grant_id FROM gettok_native_paid_cycles
-WHERE financial_scope=$1 AND (transaction_ref=$2 OR (provider_subscription_ref=$3 AND starts_at=$4)) ORDER BY id LIMIT 1 FOR UPDATE`, financial, cycle.TransactionRef, cycle.ProviderSubscriptionRef, cycle.StartsAt).
+WHERE financial_scope=$1 AND (transaction_ref=$2 OR (provider_subscription_ref=$3 AND starts_at=$4) OR id=$5) ORDER BY id LIMIT 1 FOR UPDATE`, financial, cycle.TransactionRef, cycle.ProviderSubscriptionRef, cycle.StartsAt, cycle.CycleID).
 		Scan(&priorID, &priorTransaction, &priorPurchase, &priorStart, &priorEnd, &priorGrant)
 	if err == nil {
 		if priorID == cycle.CycleID && priorTransaction == cycle.TransactionRef && priorPurchase == p.ID && priorStart.Equal(cycle.StartsAt) && priorEnd.Equal(cycle.EndsAt) && priorGrant.Valid {
 			return "applied", "", nil
+		}
+		if fact.Classification == "one_time" && priorPurchase == p.ID && priorTransaction != cycle.TransactionRef {
+			return "held", "duplicate_payment", nil
 		}
 		if err := holdNativeTransaction(ctx, tx, financial, priorTransaction, message.MessageID); err != nil {
 			return "", "", err
@@ -300,6 +365,9 @@ WHERE financial_scope=$1 AND (transaction_ref=$2 OR (provider_subscription_ref=$
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", "", err
+	}
+	if fact.Classification == "one_time" && p.State != "pending" && p.State != "unknown" {
+		return "held", "late_one_time_payment", nil
 	}
 	var overlap bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL
@@ -313,7 +381,7 @@ AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Sc
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_paid_cycles WHERE purchase_id=$1 AND order_id=$2)`, p.ID, p.OrderID).Scan(&initialApplied); err != nil {
 		return "", "", err
 	}
-	if initialApplied && fact.Classification == "initial" {
+	if initialApplied && (fact.Classification == "initial" || fact.Classification == "one_time") {
 		return "held", "duplicate_initial_purchase", nil
 	}
 	orderID := p.OrderID
@@ -332,7 +400,7 @@ AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Sc
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO gettok_native_paid_cycles(id,purchase_id,order_id,financial_scope,provider_subscription_ref,transaction_ref,starts_at,ends_at,minor_units)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, cycle.CycleID, p.ID, orderID, financial, cycle.ProviderSubscriptionRef, cycle.TransactionRef, cycle.StartsAt, cycle.EndsAt, cycle.MinorUnits); err != nil {
+VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9)`, cycle.CycleID, p.ID, orderID, financial, cycle.ProviderSubscriptionRef, cycle.TransactionRef, cycle.StartsAt, cycle.EndsAt, cycle.MinorUnits); err != nil {
 		return "", "", err
 	}
 	terms, err := json.Marshal(p.Catalog.Terms)
@@ -349,12 +417,32 @@ VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, p.UserID, 
 	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_paid_cycles SET grant_id=$2 WHERE id=$1`, cycle.CycleID, grantID); err != nil {
 		return "", "", err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET sdk_intent_id=COALESCE(sdk_intent_id,$2),sdk_binding_id=COALESCE(sdk_binding_id,$3),
-provider_subscription_ref=COALESCE(provider_subscription_ref,$4),state=CASE WHEN state IN ('pending','unknown') THEN 'active' ELSE state END,
+	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET sdk_intent_id=COALESCE(sdk_intent_id,$2),sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($3,'')),
+provider_subscription_ref=COALESCE(provider_subscription_ref,NULLIF($4,'')),state=CASE WHEN state IN ('pending','unknown') THEN 'active' ELSE state END,
 updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.BindingID, cycle.ProviderSubscriptionRef); err != nil {
 		return "", "", err
 	}
 	return "applied", "", nil
+}
+
+// validateCycle keeps period authority in the native receipt transaction.
+// Recurring evidence uses the provider's observed paid line; the manual sandbox profile uses the first retained receipt time.
+// A later revision or restored producer reuses the existing paid cycle start, never the current clock.
+func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (*payment.NativeValidatedCycle, error) {
+	expected := payment.NativePaymentExpectation{
+		UserID: p.UserID, Offer: p.Catalog.Offer,
+		ExpectedMinorUnits: p.Catalog.ExpectedMinorUnits, SDKIntentID: p.SDKIntentID, SDKBindingID: p.SDKBindingID, ProviderSubscriptionRef: p.ProviderSubscriptionRef,
+	}
+	if p.Catalog.Offer.Profile != "one_time" {
+		return payment.ValidateNativeCycle(message, expected)
+	}
+	var start time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(
+(SELECT starts_at FROM gettok_native_paid_cycles WHERE purchase_id=$1 AND provider_subscription_ref IS NULL),
+(SELECT created_at FROM gettok_native_payment_receipts WHERE producer_namespace=$2 AND message_id=$3))`, p.ID, s.producer, message.MessageID).Scan(&start); err != nil {
+		return nil, err
+	}
+	return payment.ValidateNativeOneTimeCycle(message, expected, p.ID, start)
 }
 
 // ReplayHeld revisits bounded renewals that arrived before their original paid binding.

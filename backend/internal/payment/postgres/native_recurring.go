@@ -26,12 +26,24 @@ import (
 // committed by the callback. Management request keys retain separate user intents
 // while cancellation leaves existing grants and accepted usage unchanged.
 
-// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
-const nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
+const (
+	// manualCycleElapsed defines when the already funded manual period can release its payer slot.
+	// No uncertain or held purchase is retired by a clock alone.
+	manualCycleElapsed = `p.state='active' AND p.offer->>'profile'='one_time'
+AND EXISTS(SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id=c.grant_id
+WHERE c.purchase_id=p.id AND c.provider_subscription_ref IS NULL AND c.ends_at<=clock_timestamp()
+AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL)
+AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
+WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r.disposition='held')`
+
+	// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
+	nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
 p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
 COALESCE(p.sdk_intent_id,''),COALESCE(p.sdk_operation_id,''),COALESCE(p.sdk_binding_id,''),
-COALESCE(p.provider_subscription_ref,''),p.state,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
-p.subscription_revision,p.subscription_version,p.subscription_status`
+COALESCE(p.provider_subscription_ref,''),CASE WHEN ` + manualCycleElapsed + ` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
+p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_transfer,
+(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)`
+)
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
 type NativeStore struct {
@@ -50,8 +62,7 @@ type nativeScanner interface {
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
 func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer string) (*NativeStore, error) {
-	if db == nil || scope.ApplicationID == "" || scope.Provider != "paddle" || scope.PaymentAccountID == "" || producer == "" ||
-		(scope.Environment != "sandbox" && scope.Environment != "production") {
+	if db == nil || !payment.ValidNativePaymentScope(scope) || producer == "" {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	return &NativeStore{db: db, scope: scope, producer: producer}, nil
@@ -60,13 +71,13 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 // scanNativePurchase decodes the retained native terms without consulting the mutable current catalog.
 func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	p := &payment.NativePurchase{}
-	var scope, offer, terms []byte
+	var scope, offer, terms, transfer []byte
 	var daily, weekly sql.NullFloat64
-	var cancellation sql.NullTime
+	var cancellation, paidUntil sql.NullTime
 	err := row.Scan(&p.ID, &p.UserID, &p.OrderID, &p.Catalog.PlanID, &p.RequestKey, &scope, &offer, &terms,
 		&p.Catalog.ExpectedMinorUnits, &p.Catalog.AllowanceUSD, &daily, &weekly,
 		&p.SDKIntentID, &p.SDKOperationID, &p.SDKBindingID, &p.ProviderSubscriptionRef, &p.State,
-		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus)
+		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, payment.ErrNativePurchaseNotFound
 	}
@@ -75,6 +86,12 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	}
 	if json.Unmarshal(scope, &p.Scope) != nil || json.Unmarshal(offer, &p.Catalog.Offer) != nil || json.Unmarshal(terms, &p.Catalog.Terms) != nil {
 		return nil, payment.ErrNativePurchaseConflict
+	}
+	if len(transfer) != 0 && json.Unmarshal(transfer, &p.CheckoutTransfer) != nil {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	if paidUntil.Valid {
+		p.PaidUntil = &paidUntil.Time
 	}
 	if daily.Valid {
 		p.Catalog.DailyLimitUSD = &daily.Float64
@@ -104,7 +121,7 @@ func nativeIdentity(prefix string) (string, error) {
 // roll back, so the callback never needs to reconstruct purchased terms from
 // a current catalog or infer an order from only payer and offer identity.
 func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, scope payment.NativePaymentScope, catalog payment.NativeCatalogOffer) (*payment.NativePurchase, error) {
-	if scope != s.scope {
+	if scope != s.scope || !payment.ValidNativeOfferScope(scope, catalog) {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -122,7 +139,7 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 	}
 	existing, err := scanNativePurchase(tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 AND p.request_key=$2`, userID, key))
 	if err == nil {
-		if existing.Catalog.Offer.OfferID != catalog.Offer.OfferID {
+		if existing.Scope != scope || existing.Catalog.Offer.OfferID != catalog.Offer.OfferID {
 			return nil, payment.ErrNativePurchaseConflict
 		}
 		return existing, tx.Commit()
@@ -130,8 +147,14 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 	if !errors.Is(err, payment.ErrNativePurchaseNotFound) {
 		return nil, err
 	}
+	// Only a completed manual cycle with no reconciliation hold can release its payer slot.
+	// The payer lock covers both this retirement and admission of the next purchase.
+	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases p SET state='expired',updated_at=clock_timestamp()
+WHERE p.user_id=$1 AND `+manualCycleElapsed, userID); err != nil {
+		return nil, err
+	}
 	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected'))
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired'))
 OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp())`, userID).Scan(&occupied); err != nil {
 		return nil, err
 	}
@@ -188,15 +211,19 @@ func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog pa
 	if err != nil {
 		return 0, err
 	}
+	method := "paddle_native"
+	if catalog.Offer.Profile == "one_time" {
+		method = "crypto_native"
+	}
 	var id int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO payment_orders
 (user_id,user_email,user_name,amount,pay_amount,payment_type,payment_trade_no,order_type,plan_id,provider_key,status,
 expires_at,paid_at,completed_at,plan_snapshot,billing_snapshot,out_trade_no)
-SELECT id,email,username,$2::numeric/100,$2::numeric/100,'paddle_native',$3,'native_recurring',$4,'payments_sdk',$5::text,
+SELECT id,email,username,$2::numeric/100,$2::numeric/100,$9,$3,'native_recurring',$4,'payments_sdk',$5::text,
 COALESCE($6::timestamptz,clock_timestamp()+interval '24 hours'),
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,$7,$7,$8 FROM users WHERE id=$1 RETURNING id`,
-		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity).Scan(&id)
+		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
 	return id, err
 }
 
@@ -220,10 +247,27 @@ WHERE p.user_id=$1 AND (p.order_id=$2 OR EXISTS(SELECT 1 FROM gettok_native_paid
 	return p, err
 }
 
-// SaveCheckout records SDK dispatch results without replacing an established paid identity.
-// Only pending or unknown purchases change checkout state. Concurrent evidence
-// may already have activated or held the purchase, and its result takes priority.
+// SaveCheckout atomically retains one SDK dispatch result without replacing a saved payment identity.
+// The update accepts only matching intent, operation, binding, URL, and transfer values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
 func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase, value payment.NativeCheckout) error {
+	if p.Scope != s.scope {
+		return payment.ErrNativePurchaseConflict
+	}
+	var transfer any
+	if value.Transfer != nil {
+		if p.Catalog.Offer.Profile != "one_time" || p.Scope.Environment != "sandbox" || !value.Transfer.Valid() || value.CheckoutURL != "" {
+			return payment.ErrNativePurchaseConflict
+		}
+		encoded, err := json.Marshal(value.Transfer)
+		if err != nil {
+			return err
+		}
+		// Pass JSON text so the explicit JSONB cast decodes an object rather than a driver bytea value.
+		transfer = string(encoded)
+	}
+	if p.Catalog.Offer.Profile == "one_time" && (value.CheckoutURL != "" || (value.State == "succeeded" && value.Transfer == nil)) {
+		return payment.ErrNativePurchaseConflict
+	}
 	state := value.State
 	if state == "succeeded" || state == "deferred" {
 		state = "pending"
@@ -240,10 +284,12 @@ func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase
 	result, err := s.db.ExecContext(ctx, `UPDATE gettok_native_purchases SET
 sdk_intent_id=COALESCE(sdk_intent_id,NULLIF($3,'')),sdk_operation_id=COALESCE(sdk_operation_id,NULLIF($4,'')),
 sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($5,'')),checkout_url=COALESCE(NULLIF($6,''),checkout_url),
+checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),
 state=CASE WHEN state IN ('pending','unknown') THEN $7 ELSE state END,updated_at=clock_timestamp()
 WHERE id=$1 AND user_id=$2 AND ($3='' OR sdk_intent_id IS NULL OR sdk_intent_id=$3)
 AND ($5='' OR sdk_binding_id IS NULL OR sdk_binding_id=$5)
-AND ($4='' OR sdk_operation_id IS NULL OR sdk_operation_id=$4)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state)
+AND ($4='' OR sdk_operation_id IS NULL OR sdk_operation_id=$4)
+AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer)
 	if err != nil {
 		return err
 	}

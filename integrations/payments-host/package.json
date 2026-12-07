@@ -25,14 +25,15 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
   "files": ["dist", "contract.json", "vendor", "README.md"],
   "dependencies": {
-    "@agent-teams/payments-core": "file:vendor/agent-teams-payments-core-0.5.0.tgz",
-    "@agent-teams/payments-paddle": "file:vendor/agent-teams-payments-paddle-0.5.0.tgz",
-    "@agent-teams/payments-postgres": "file:vendor/agent-teams-payments-postgres-0.5.0.tgz",
+    "@agent-teams/payments-core": "file:vendor/agent-teams-payments-core-0.5.1.tgz",
+    "@agent-teams/payments-paddle": "file:vendor/agent-teams-payments-paddle-0.5.1.tgz",
+    "@agent-teams/payments-postgres": "file:vendor/agent-teams-payments-postgres-0.5.1.tgz",
     "pg": "8.23.1",
     "pg-boss": "12.38.0"
   },
   "devDependencies": {
     "@agent-teams/engineering-foundation": "4.2.2",
+    "@agent-teams/payments-nowpayments": "file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz",
     "@types/node": "24.13.3",
     "@types/pg": "8.20.0",
     "typescript": "7.0.2",

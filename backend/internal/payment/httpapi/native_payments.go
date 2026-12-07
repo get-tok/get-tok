@@ -29,18 +29,25 @@ import (
 // remain unacknowledged after their durable conflict is retained, while ordinary
 // held evidence can acknowledge custody without claiming a paid allowance.
 
+// NativeEvidenceRoute binds the optional manual callback to its own authenticated receiver.
+type NativeEvidenceRoute struct {
+	Receiver payment.NativeEvidenceReceiver
+	Secret   string
+}
+
 // NativePaymentsHandler carries native use cases and independent callback authentication.
 type NativePaymentsHandler struct {
 	service  *payment.NativeRecurring       // Native purchase intention owner.
 	receiver payment.NativeEvidenceReceiver // Atomic native receipt capability.
 	secret   string                         // Independent private callback credential.
+	manual   []NativeEvidenceRoute          // Optional synthetic scope; at most one configured by the composition.
 }
 
 // NewNativePaymentsHandler connects the native browser and private evidence boundaries.
 // Supply a configured service, durable receiver and independent callback secret.
 // Authentication middleware remains owned by the application route composition.
-func NewNativePaymentsHandler(service *payment.NativeRecurring, receiver payment.NativeEvidenceReceiver, secret string) *NativePaymentsHandler {
-	return &NativePaymentsHandler{service: service, receiver: receiver, secret: secret}
+func NewNativePaymentsHandler(service *payment.NativeRecurring, receiver payment.NativeEvidenceReceiver, secret string, manual ...NativeEvidenceRoute) *NativePaymentsHandler {
+	return &NativePaymentsHandler{service: service, receiver: receiver, secret: secret, manual: append([]NativeEvidenceRoute(nil), manual...)}
 }
 
 // RegisterNativePaymentsRoutes mounts optional native browser operations and private receipt custody.
@@ -58,6 +65,12 @@ func RegisterNativePaymentsRoutes(engine *gin.Engine, v1 *gin.RouterGroup, h *Na
 	group.GET("/orders/:id", h.order)
 	group.POST("/manage", h.manage)
 	engine.POST("/internal/payments/evidence", h.Evidence)
+	if len(h.manual) == 1 {
+		route := h.manual[0]
+		engine.POST("/internal/payments/evidence/nowpayments", func(c *gin.Context) {
+			receiveNativeEvidence(c, route.Receiver, route.Secret)
+		})
+	}
 }
 
 // nativePaymentsNoStore bounds browser intentions and prevents caching checkout capabilities.
@@ -110,6 +123,7 @@ func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
 	httpx.Success(c, gin.H{
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
+		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
 	})
 }
 
@@ -123,7 +137,7 @@ func (h *NativePaymentsHandler) offers(c *gin.Context) {
 	for _, offer := range catalog {
 		offers = append(offers, gin.H{
 			"id": offer.Offer.OfferID, "name": offer.Terms.PlanName, "currency": offer.Offer.Currency,
-			"amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
+			"profile": offer.Offer.Profile, "amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
 		})
 	}
 	httpx.Success(c, gin.H{"enabled": enabled, "offers": offers})
@@ -227,9 +241,14 @@ func (h *NativePaymentsHandler) manage(c *gin.Context) {
 // identities return a refusal so the SDK retains its delivery obligation. Response
 // loss after commit is recovered by replaying this same original message.
 func (h *NativePaymentsHandler) Evidence(c *gin.Context) {
+	receiveNativeEvidence(c, h.receiver, h.secret)
+}
+
+// receiveNativeEvidence is the shared authenticated receipt boundary for both scoped SDK producers.
+func receiveNativeEvidence(c *gin.Context, receiver payment.NativeEvidenceReceiver, secret string) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Payments-Contract", "1")
-	if len(h.secret) < 32 || len(c.Request.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(c.GetHeader("Authorization")), []byte("Bearer "+h.secret)) != 1 {
+	if receiver == nil || len(secret) < 32 || len(c.Request.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(c.GetHeader("Authorization")), []byte("Bearer "+secret)) != 1 {
 		c.Status(http.StatusUnauthorized)
 		return
 	}
@@ -260,7 +279,7 @@ func (h *NativePaymentsHandler) Evidence(c *gin.Context) {
 		c.Status(http.StatusRequestEntityTooLarge)
 		return
 	}
-	receipt, err := h.receiver.Receive(c.Request.Context(), raw, c.GetHeader("X-Payments-Body-Digest"), key)
+	receipt, err := receiver.Receive(c.Request.Context(), raw, c.GetHeader("X-Payments-Body-Digest"), key)
 	if err != nil {
 		if errors.Is(err, payment.ErrNativeEvidenceInvalid) {
 			c.Status(http.StatusBadRequest)

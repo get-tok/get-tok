@@ -1,15 +1,16 @@
-# native-subscriptions.yml qualifies the synthetic subscription across its real
-# owners. The pinned Desktop checkout uses a genuine Linux Secret Service and
-# actual CLI, while GetTok runs its normal generated application composition.
-# Disposable PostgreSQL databases, Redis and signed payment fixtures remain local
+# native-subscriptions.yml qualifies the synthetic recurring and one-time payment
+# profiles across their real owners. The pinned Desktop checkout uses a genuine
+# Linux Secret Service and actual CLI; GetTok runs its normal generated application.
+# Disposable PostgreSQL databases, Redis and signed provider fixtures remain local
 # to the runner. Existing repository CI and its required checks remain unchanged.
 name: Native subscription qualification
 
 on:
-  # Run the expensive joined qualification for the exact pushed PR branch as
-  # well as PR events. The branch key below coalesces both event types.
+  # Qualify exact pushed main and PR branches, as well as PR events.
+  # The branch key below coalesces duplicate branch/PR runs.
   push:
     branches:
+      - main
       - feat/native-gettok-subscriptions
       - feat/paddle-sandbox-evaluation
       - feat/native-crypto-payments
@@ -26,7 +27,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: 5b6c83647c10d6e7d6f3e98f52d5445232e914b7
+  GETTOK_DESKTOP_REVISION: fe79c3c1c12c7023c795d2f99ac67eb00ccaf8bc
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -39,6 +40,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Checkout the reviewed Payments SDK source outside the GetTok workspace
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/agent-teams-ai/payments-sdk "$RUNNER_TEMP/payments-sdk"
+          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin c69b004d5822c34c4ce11966333745eeddb24b45
+          git -C "$RUNNER_TEMP/payments-sdk" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "c69b004d5822c34c4ce11966333745eeddb24b45"
       - name: Require an immutable Desktop input
         run: test "${#GETTOK_DESKTOP_REVISION}" -eq 40 && [[ "$GETTOK_DESKTOP_REVISION" =~ ^[0-9a-f]+$ ]]
       - uses: actions/checkout@v6
@@ -82,6 +89,17 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: integrations/payments-host/package.json
+      - name: Prepare exact Payments SDK archives
+        working-directory: integrations/payments-host
+        run: |
+          export PNPM_EXEC_PATH="$(find -L "$PNPM_HOME" -type f -path '*/node_modules/pnpm/bin/pnpm.mjs' -print -quit)"
+          test -n "$PNPM_EXEC_PATH"
+          node tools/prepare-sdk.ts "$RUNNER_TEMP/payments-sdk"
+      - name: Regenerate the host lockfile from the exact reviewed SDK archives
+        working-directory: integrations/payments-host
+        run: |
+          pnpm install --lockfile-only --no-frozen-lockfile --fix-lockfile --ignore-scripts
+          git diff --exit-code -- vendor pnpm-lock.yaml
       - name: Install and check the payment Service package
         working-directory: integrations/payments-host
         run: |
@@ -173,7 +191,7 @@ jobs:
           native_keyring_pid=$!
           trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
           gdbus wait --session --timeout 20 org.freedesktop.secrets
-          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
           NATIVE_RUN
       - name: Observe native runtime after a failed journey
         if: ${{ failure() && steps.native_joined.outcome == 'failure' }}
@@ -190,6 +208,8 @@ jobs:
           path: |
             ${{ runner.temp }}/native-*-qualification.log
             ${{ runner.temp }}/native-*-source.txt
+            integrations/payments-host/vendor/source.json
+            integrations/payments-host/pnpm-lock.yaml
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.png
             ${{ runner.temp }}/native-gettok-runtime-diagnostic/evidence/*.json

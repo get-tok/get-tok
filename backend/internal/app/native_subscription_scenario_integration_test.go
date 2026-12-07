@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -56,13 +57,19 @@ import (
 // Services run beneath one test process so namespace-isolated executors can
 // reach their loopback listeners. PostgreSQL uses the existing migrated fixture,
 // Redis runs as an owned child, and production Initialize/Run serves every route.
-// Browser purchase precedes Desktop authorization. Children finish before the
-// application drains and disposable storage closes. A missing real OS keychain
-// fails qualification; the fixture never substitutes an insecure credential store.
+// Browser purchase commits before the payment SDK drains and Desktop authorizes.
+// Other children finish before the application drains and disposable storage
+// closes. A missing real OS keychain fails qualification; the fixture never
+// substitutes an insecure credential store.
 
-// nativeJoinedModelCatalog fixes the synthetic tariff in the ordinary catalog
-// source. Explicit free output and cache buckets cannot inherit commercial rates.
-const nativeJoinedModelCatalog = `{
+const (
+	// nativeJoinedInputCaptureLimit bounds private diagnostic storage independently of
+	// purchased input admission; neither the real handler nor its limit uses it.
+	nativeJoinedInputCaptureLimit = 1 << 20
+
+	// nativeJoinedModelCatalog fixes the synthetic tariff in the ordinary catalog
+	// source. Explicit free output and cache buckets cannot inherit commercial rates.
+	nativeJoinedModelCatalog = `{
   "openai": {
     "id": "openai",
     "models": {
@@ -82,6 +89,7 @@ const nativeJoinedModelCatalog = `{
     }
   }
 }`
+)
 
 // nativeJoinedFixture gives the browser and Desktop synthetic user inputs only.
 type nativeJoinedFixture struct {
@@ -114,6 +122,14 @@ type nativeJoinedEvidenceReceive func(context.Context, []byte, string, string) (
 
 // nativeJoinedPublicSettings supplies empty public browser data to the embedded middleware regression.
 type nativeJoinedPublicSettings struct{}
+
+// nativeJoinedInputCapture retains only a bounded private prefix of consumed
+// bytes. data contains already-read input while read counts the full stream;
+// neither field changes how many bytes the original handler receives.
+type nativeJoinedInputCapture struct {
+	data []byte // private observed prefix
+	read int    // consumed byte count
+}
 
 // Receive delegates to the explicit test observation of the actual handler's authenticated ingress.
 func (receive nativeJoinedEvidenceReceive) Receive(ctx context.Context, raw []byte, digest, key string) (payment.NativeEvidenceReceipt, error) {
@@ -212,9 +228,64 @@ func TestNativeSubscriptionFixtureCatalog(t *testing.T) {
 	})
 }
 
+// TestNativeJoinedInputObserver streams private synthetic input past the capture
+// boundary. The original reader, closer and SSE writer remain authoritative,
+// while serialized diagnostics contain only fixed numeric and boolean fields.
+func TestNativeJoinedInputObserver(t *testing.T) {
+	const sentinel = "PRIVATE-NATIVE-INPUT-SENTINEL"
+	// Keep the complete sentinel inside the private prefix at its exact ceiling.
+	raw := strings.Repeat(" ", nativeJoinedInputCaptureLimit-len(sentinel)) + sentinel + "-unread-suffix"
+	source, err := os.CreateTemp(t.TempDir(), "private-body")
+	require.NoError(t, err)
+	// Close the fixture even after an early assertion failure; the handler may
+	// already have closed this same descriptor during the successful path.
+	t.Cleanup(func() { _ = source.Close() })
+	_, err = source.WriteString(raw)
+	require.NoError(t, err)
+	_, err = source.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	writer := httptest.NewRecorder()
+	var summary []byte
+	handler := nativeJoinedObserveInput(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Same(t, writer, w)
+		body, readErr := io.ReadAll(r.Body)
+		require.NoError(t, readErr)
+		require.Equal(t, sha256.Sum256([]byte(raw)), sha256.Sum256(body))
+		require.NoError(t, r.Body.Close())
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, writeErr := io.WriteString(w, "data: unchanged\n\n")
+		require.NoError(t, writeErr)
+		flusher, ok := w.(http.Flusher)
+		require.True(t, ok)
+		flusher.Flush()
+	}), func(value []byte) { summary = value })
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", source)
+	request.Header.Set("Authorization", "Bearer "+identity.NativeKeyPrefix+sentinel)
+	request.ContentLength = int64(len(raw))
+	handler.ServeHTTP(writer, request)
+	_, err = source.Stat()
+	require.ErrorIs(t, err, os.ErrClosed)
+	require.True(t, writer.Flushed)
+	require.Equal(t, "data: unchanged\n\n", writer.Body.String())
+	require.NotContains(t, string(summary), sentinel)
+	var observed map[string]any
+	require.NoError(t, json.Unmarshal(summary, &observed))
+	require.Equal(t, float64(len(raw)), observed["bytesRead"])
+	require.Equal(t, float64(len(raw)), observed["declaredContentLength"])
+	require.Equal(t, true, observed["truncated"])
+	require.Equal(t, true, observed["nativeCredentialPresent"])
+	require.Len(t, observed, 9)
+	for _, value := range observed {
+		_, numeric := value.(float64)
+		_, boolean := value.(bool)
+		require.True(t, numeric || boolean)
+	}
+}
+
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
-// application, then lets actual Desktop authorize and execute its recipients.
-// Native SQL observations verify fulfillment, settlement and final withdrawal.
+// application, then drains the payment SDK before actual Desktop executes its
+// recipients. Native SQL observations verify fulfillment, settlement and final
+// withdrawal while paid usage remains independent of payment-host availability.
 func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	require.Equal(t, "true", os.Getenv("GETTOK_NATIVE_SUBSCRIPTIONS_E2E"), "explicit synthetic qualification enablement is required")
 	require.True(t, web.HasEmbeddedFrontend(), "build the real frontend before qualification")
@@ -262,6 +333,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	t.Cleanup(restarter.Close)
 	application, err := Initialize(run, cfg, BuildInfo{Version: "native-subscriptions-synthetic"}, restarter)
 	require.NoError(t, err)
+	application.Server.Handler = nativeJoinedObserveInput(application.Server.Handler, func(summary []byte) { t.Log(string(summary)) })
 	finished := make(chan error, 1)
 	go func() { finished <- application.Run(run) }()
 	// Drain HTTP and financial workers before the fixture closes its storage.
@@ -289,6 +361,17 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT cycle.grant_id::text FROM gettok_native_paid_cycles cycle JOIN gettok_native_purchases purchase ON purchase.id=cycle.purchase_id WHERE purchase.user_id=$1 AND purchase.state='active'`, fixture.UserID).Scan(&fixture.SubscriptionID))
 	paidIdentity := nativeJoinedPaidIdentity(t, db, fixture)
 	nativeJoinedPaidTariff(t, cfg, fixture, paidIdentity)
+	// Paid custody is already committed. Drain the SDK before Desktop starts so
+	// inference, restarts and exhaustion must use native state without a payment
+	// host or a direct provider fallback; the original cleanup remains idempotent.
+	nativeJoinedStopPaymentHost(t, host)
+	select {
+	case <-host.done:
+		require.NoError(t, host.err)
+	default:
+		t.Fatal("payment host must finish draining before Desktop qualification")
+	}
+	t.Log(`{"nativePaymentHost":"stopped","phase":"before-desktop"}`)
 	fixtureFile = filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
@@ -298,6 +381,68 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	require.NoError(t, desktop.wait(t, 20*time.Minute), desktop.output.text())
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
 	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual"}`)
+}
+
+// nativeJoinedObserveInput observes only bytes the real handler consumes from
+// the first matching requests. The tee retains a private prefix, while its
+// writer always accepts the full read and the original closer remains attached.
+// The response writer passes through unchanged, preserving streaming interfaces.
+// After the handler returns, only fixed predicate results and byte counts leave
+// this helper; partial captured JSON never establishes validity or admission.
+func nativeJoinedObserveInput(next http.Handler, emit func([]byte)) http.Handler {
+	var observed atomic.Uint32
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Keep the observation count finite; requests outside this diagnostic window
+		// still reach the original handler without a body wrapper.
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") || observed.Add(1) > 32 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		capture := &nativeJoinedInputCapture{}
+		declaredContentLength := r.ContentLength
+		credential := strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+identity.NativeKeyPrefix)
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(r.Body, capture), r.Body}
+		next.ServeHTTP(w, r)
+		var fields map[string]json.RawMessage
+		complete := capture.read == len(capture.data)
+		decoded := complete && json.Unmarshal(capture.data, &fields) == nil
+		var model string
+		// Malformed model JSON remains private and evaluates false; only its
+		// equality result enters the finite diagnostic summary alongside counts.
+		_ = json.Unmarshal(fields["model"], &model)
+		// Match the fixture's purchased ceiling without changing any request limit.
+		bounded, _, _, boundErr := boundNativeChat(capture.data, 32000)
+		// These fixed integer and boolean values always support JSON encoding, so
+		// serialization cannot fail or include captured request and credential strings.
+		summary, _ := json.Marshal(map[string]any{
+			"bytesRead":               capture.read,
+			"declaredContentLength":   declaredContentLength,
+			"truncated":               !complete,
+			"normalizedBoundedBytes":  len(bounded),
+			"nativeChatFields":        decoded && nativeChatFields(fields),
+			"nativeTextMessages":      decoded && nativeTextMessages(fields["messages"]),
+			"boundNativeChat":         complete && boundErr == nil,
+			"modelMatchesFixture":     decoded && model == "gpt-5.1",
+			"nativeCredentialPresent": credential,
+		})
+		emit(summary)
+	})
+}
+
+// Write accepts every observed byte while retaining one bounded private prefix.
+// Truncation affects diagnostics only; every read requested by the handler
+// continues through its original reader, preserving reader errors and closing
+// through the original request body.
+func (capture *nativeJoinedInputCapture) Write(data []byte) (int, error) {
+	// Retain only the private prefix so diagnostics cannot grow with the full
+	// consumed stream; production admission independently enforces the purchased ceiling.
+	capture.read += len(data)
+	remaining := min(len(data), nativeJoinedInputCaptureLimit-len(capture.data))
+	capture.data = append(capture.data, data[:remaining]...)
+	return len(data), nil
 }
 
 // nativeJoinedRoot resolves checked-out sources independently of test working
