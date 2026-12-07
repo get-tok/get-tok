@@ -33,7 +33,7 @@ async function prepareSdk(): Promise<void> {
   await mkdir(target, { recursive: true });
   const store = process.env['GETTOK_PAYMENTS_PACKAGE_STORE'];
   // Remove inherited pnpm workspace roots; cwd now selects the reviewed SDK workspace and its lockfile.
-  const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk };
+  const sdkEnvironment: NodeJS.ProcessEnv = { ...process.env, INIT_CWD: sdk, PWD: sdk };
   for (const name of Object.keys(sdkEnvironment)) {
     if (/^(?:npm|pnpm)_config_(?:workspace_dir|local_prefix|prefix)$/iu.test(name)) delete sdkEnvironment[name];
   }
