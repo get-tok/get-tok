@@ -133,6 +133,17 @@ The actual DeepInfra route is **NOT RUN / NOT QUALIFIED** until an authorized te
 credential, exact model/group mapping and accepted numerical exposure budget are
 available. No production credential or customer data is required for local work.
 
+### NOWPayments synthetic candidate
+
+The private `@agent-teams/payments-nowpayments` candidate is pinned to SDK
+revision `51e40658d6301d31ae27b0887df0bbb8e04c92b2`. GetTok's installed-service
+test uses intercepted sandbox HTTP and the existing manual one-time scope to
+exercise the fixed USD quote, signed IPN, authenticated API read, SDK custody,
+native paid-cycle transaction and lost-ACK replay. The normal payment-host
+entrypoint still composes Paddle only. External NOWPayments A0 sandbox and
+production qualification remain **NOT RUN / NOT QUALIFIED**; keep manual checkout
+disabled until the separate provider evaluation and runtime composition are reviewed.
+
 The source of deployment and recovery rules is
 [Native GetTok subscription operations](../docs/operations/native_gettok_subscriptions.md).
 That runbook includes the complete clean Linux prepare/run/cleanup commands and

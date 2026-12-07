@@ -166,8 +166,11 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
   const offers = new Map<string, OfferSnapshot>();
   for (const offer of options.offers) {
     const validProfile = manual
-      ? offer.profile === 'one_time' && offer.lines.length === 0
-      : offer.profile === 'monthly' && offer.lines.length === 1 && offer.lines[0]?.quantity === 1;
+      // The one-time provider has no line items; its exact amount is the retained fixed quote.
+      ? offer.profile === 'one_time' && offer.lines.length === 0 &&
+        offer.fixedQuote !== undefined && offer.fixedQuote.amount.currency === offer.currency
+      : offer.profile === 'monthly' && offer.fixedQuote === undefined &&
+        offer.lines.length === 1 && offer.lines[0]?.quantity === 1;
     if (offer.applicationId !== options.scope.applicationId || !validProfile ||
         offer.currency !== 'USD' || offer.allowZeroTotal !== false || offers.has(offer.offerId)) {
       throw new TypeError('Invalid or repeated native payment offer');
@@ -264,11 +267,15 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
   };
 }
 
-/** Validate the two fixed namespaces before constructing any workers. */
+/** validateManual rejects mixed or overlapping synthetic scopes before any SDK worker or listener is constructed.
+ * Both providers share one sandbox application and database, while merchant, schemas, producer identity and all four private credentials remain separate.
+ */
 function validateManual(options: RuntimeOptions, manual: ManualScopeOptions): void {
   const schemas = [options.paymentSchema, options.jobSchema, manual.paymentSchema, manual.jobSchema];
   const credentials = [options.serviceSecret, options.callbackSecret, manual.serviceSecret, manual.callbackSecret];
-  if (manual.scope.environment !== 'sandbox' || manual.scope.provider !== 'nowpayments' ||
+  if (options.scope.environment !== 'sandbox' || options.scope.provider !== 'paddle' ||
+      options.scope.applicationId !== manual.scope.applicationId ||
+      manual.scope.environment !== 'sandbox' || manual.scope.provider !== 'nowpayments' ||
       options.scope.paymentAccountId === manual.scope.paymentAccountId ||
       options.database !== manual.database || new Set(schemas).size !== schemas.length ||
       new Set(credentials).size !== credentials.length ||

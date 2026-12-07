@@ -25,8 +25,8 @@ operations. Browser redirects and local timers are not payment evidence.
 ## Enablement and shutdown
 
 1. Apply the complete production migration set before opening traffic. Migrations
-   324 and 325 add native authority and recurring-payment records alongside the
-   existing owners; they do not create a second migrator.
+   324 through 326 add native authority, recurring-payment and manual-cycle
+   records alongside the existing owners; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -433,6 +433,20 @@ revisions reuse that interval. No external subscription reference is synthesized
 The original payer lock and unique native purchase slot apply across collection
 methods. An extra transaction for an already fulfilled manual purchase is held.
 After a completed, unheld manual period expires, the next purchase can retire its
-occupied slot under the same payer lock. Production remains disabled for this
-profile. The provider's external sandbox and production fee/finality policies
-require separate qualification.
+occupied slot under the same payer lock.
+
+The current NOWPayments candidate is pinned to Payments SDK revision
+`51e40658d6301d31ae27b0887df0bbb8e04c92b2`. Its package remains private and
+accepts only an injected synthetic transport. The installed-service E2E uses
+`ManualScopeOptions` and intercepted sandbox HTTP to verify the fixed USD quote,
+USDT TRC20 transfer instructions, signed IPN, independent authenticated payment
+read, SDK PostgreSQL custody, native receipt, lost-ACK retry and one paid cycle.
+It uses no live provider credential or real transaction.
+
+When the native manual scope is enabled, GetTok registers the separate
+`/internal/payments/evidence/nowpayments` callback with its own secret and
+receiver. The normal `integrations/payments-host/src/main.ts` entrypoint still
+composes Paddle only; it does not deploy this manual provider scope. Keep manual
+checkout disabled. External NOWPayments A0 sandbox and production qualification
+remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
+merchant, network, fee or finality behavior.

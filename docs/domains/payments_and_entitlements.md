@@ -36,6 +36,8 @@
 
 订阅计划是可修改的商品配置，用户订阅才是已发放权益。购买订单保存计划快照，履约按下单时的价格和权益执行；后续修改或删除套餐不影响已付款订单。余额和订阅订单共用支付确认流程，确认后进入各自履约分支。
 
+Native GetTok 支付沿用独立的原生收据和额度所有者：Payments SDK 负责渠道操作、验签与证据投递，GetTok native store 独占购买快照、paid cycle 和额度发放。NOWPayments 一次性 profile 复用这条路径；配置与资格边界见 [Native GetTok subscription operations](../operations/native_gettok_subscriptions.md)。
+
 ## 订单与快照
 
 创建订单前依次校验：

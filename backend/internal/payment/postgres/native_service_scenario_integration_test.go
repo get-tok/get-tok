@@ -119,7 +119,8 @@ func (b *nativeServiceBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Payments-Contract", "1")
 	r.Body = http.MaxBytesReader(w, r.Body, 2*1024*1024)
-	if r.URL.Path == "/internal/payments/evidence" {
+	// The manual scope uses the provider-specific application route; the monthly Paddle fixture keeps its original path.
+	if r.URL.Path == "/internal/payments/evidence" || r.URL.Path == "/internal/payments/evidence/nowpayments" {
 		b.evidence(w, r)
 		return
 	}
@@ -149,14 +150,6 @@ func (b *nativeServiceBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// paymentSecrets selects separate service and callback credentials for the bridge's exact provider scope.
-func (b *nativeServiceBridge) paymentSecrets() (string, string) {
-	if b.fixture.scope.Provider == "nowpayments" {
-		return nativeBridgeManualServiceSecret, nativeBridgeManualCallbackSecret
-	}
-	return nativeBridgeServiceSecret, nativeBridgeCallbackSecret
-}
-
 // respond retains actual fixture failures without fabricating a successful protocol result.
 func (b *nativeServiceBridge) respond(w http.ResponseWriter, value any, err error) {
 	if err != nil {
@@ -182,7 +175,7 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := b.fixture
-	serviceSecret, _ := b.paymentSecrets()
+	serviceSecret := b.serviceSecret()
 	client, err := nativehost.New(nativehost.Config{
 		BaseURL: request.HostURL, ServiceSecret: serviceSecret,
 		ApplicationID: f.scope.ApplicationID, PaymentAccountID: f.scope.PaymentAccountID, Environment: f.scope.Environment,
@@ -207,7 +200,7 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 // The first successful paid commit closes its connection before acknowledgment;
 // all subsequent attempts return the original committed message and digest.
 func (b *nativeServiceBridge) evidence(w http.ResponseWriter, r *http.Request) {
-	_, callbackSecret := b.paymentSecrets()
+	callbackSecret := b.callbackSecret()
 	if r.Header.Get("Authorization") != "Bearer "+callbackSecret {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

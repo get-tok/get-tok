@@ -39,6 +39,12 @@ type nativeFinancialFixture struct {
 	ctx      context.Context            // Bounded integration operation context.
 }
 
+// nativeManualPaymentHostFixture returns stable synthetic transfer instructions for one-time dispatch tests.
+type nativeManualPaymentHostFixture struct {
+	calls      int    // Number of idempotent host dispatch attempts.
+	requestKey string // First native request identity observed by the fixture.
+}
+
 // newNativeFinancialFixture seeds a distinct payer in the fully migrated test database.
 // Public purchase preparation retains the quote before any evidence is submitted.
 // Cleanup closes only this fixture's pool and leaves assertions' durable rows intact.
@@ -565,11 +571,6 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 }
 
-// nativeManualPaymentHostFixture returns stable synthetic transfer instructions for one-time dispatch tests.
-type nativeManualPaymentHostFixture struct {
-	calls      int    // Number of idempotent host dispatch attempts.
-	requestKey string // First native request identity observed by the fixture.
-}
 
 // Start accepts only the retained one-time NOWPayments quote and returns stable synthetic transfer instructions.
 // The fixture records the original request identity so the coordinator cannot replace the native order key.
@@ -598,8 +599,8 @@ func (h *nativeManualPaymentHostFixture) Manage(context.Context, payment.NativeP
 	return payment.NativeCheckout{}, errors.New("one-time payment does not support recurring management")
 }
 
-// TestNativePaymentsManualPurchaseDispatch persists the one-time quote and transfer before any payment evidence.
-// The coordinator persists the original transfer, while only a later paid receipt creates the allowance.
+// TestNativePaymentsManualPurchaseDispatch persists the one-time quote and transfer, then retries the same request key.
+// Only a later authenticated paid receipt creates the native allowance.
 func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	host := &nativeManualPaymentHostFixture{}
@@ -607,7 +608,7 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	purchase, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, f.purchase.RequestKey)
+	purchase, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, "financial-test-order")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,8 +620,14 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
 		t.Fatal("checkout instructions created a paid allowance")
 	}
-	if host.calls != 1 || host.requestKey != purchase.RequestKey || purchase.RequestKey != f.purchase.RequestKey {
-		t.Fatalf("manual host did not receive the retained request identity: calls=%d first=%+v", host.calls, purchase)
+	repeated, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, "financial-test-order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.calls != 2 || host.requestKey != purchase.RequestKey || purchase.RequestKey != f.purchase.RequestKey ||
+		repeated.SDKIntentID != purchase.SDKIntentID || repeated.CheckoutTransfer == nil ||
+		*repeated.CheckoutTransfer != *purchase.CheckoutTransfer {
+		t.Fatalf("manual retry changed its original intent: calls=%d first=%+v repeated=%+v", host.calls, purchase, repeated)
 	}
 	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
 		t.Fatalf("manual paid receipt: %+v", got)

@@ -100,9 +100,9 @@ async function startBridge(binary: string, profile: 'monthly' | 'one_time' = 'mo
   } };
 }
 
-/** emulateProviderTransports intercepts both sandbox providers while allowing actual loopback service traffic.
- * Each official adapter still builds requests, verifies its own signature and decodes its own responses.
- * Restoring global descriptors and the previous dispatcher keeps both fixtures isolated from other tests.
+/** emulateProviderTransports installs one MockAgent for both provider sandbox origins while allowing only loopback calls to the Go bridge.
+ * It snapshots the existing fetch-related global descriptors and dispatcher before replacing them, then exposes separate provider pools for precise request assertions.
+ * Close restores the dispatcher before closing the agent and restores every prior descriptor in a finally block, so a failed agent shutdown cannot leak mocked network behavior into later tests.
  */
 function emulateProviderTransports() {
   const names = ['fetch', 'Headers', 'Response', 'Request', 'FormData', 'WebSocket', 'CloseEvent', 'ErrorEvent', 'MessageEvent', 'EventSource'] as const;
@@ -117,13 +117,17 @@ function emulateProviderTransports() {
     paddle: agent.get('https://sandbox-api.paddle.com'),
     nowpayments: agent.get('https://api-sandbox.nowpayments.io'),
     async close() {
-    setGlobalDispatcher(previous);
-    await agent.close();
-    for (const [name, descriptor] of descriptors) {
-      if (descriptor !== undefined) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
-  } };
+      try {
+        setGlobalDispatcher(previous);
+        await agent.close();
+      } finally {
+        for (const [name, descriptor] of descriptors) {
+          if (descriptor !== undefined) Object.defineProperty(globalThis, name, descriptor);
+          else Reflect.deleteProperty(globalThis, name);
+        }
+      }
+    },
+  };
 }
 
 /** waitState observes actual native commits under a bounded SDK retry deadline.
@@ -375,8 +379,10 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     consumerId,
     onError(error) { workerErrors.push(error.message); },
   };
+  const { fixedQuote, ...paddleOffer } = info.offer;
+  assert.ok(fixedQuote, 'The one-time bridge fixture must retain its fixed USD quote');
   const primaryOffer: OfferSnapshot = {
-    ...info.offer,
+    ...paddleOffer,
     offerId: 'unused-paddle-monthly',
     profile: 'monthly',
     lines: [{ providerPriceRef: 'price_unused', benefitSlotId: 'native_allowance', quantity: 1 }],
@@ -451,7 +457,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
         offers: [info.offer],
         serviceSecret: manualServiceSecret,
         callbackSecret: manualCallbackSecret,
-        callbackUrl: info.url + '/internal/payments/evidence',
+        callbackUrl: info.url + '/internal/payments/evidence/nowpayments',
         provider: createNowPaymentsProvider({
           scope: info.scope,
           transport: fetch,
@@ -483,6 +489,18 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     const callbackBody = JSON.stringify(callback);
     // The provider verifies a sorted flat-JSON signature; preserve each numeric token exactly to match its canonical payload bytes.
     const canonical = \`{\${Object.keys(callback).sort().map((key) => \`\${JSON.stringify(key)}:\${JSON.stringify(callback[key as keyof typeof callback])}\`).join(',')}}\`;
+    const invalid = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nowpayments-sig': '0'.repeat(128) },
+      body: callbackBody,
+    });
+    assert.equal(invalid.status, 401, await invalid.text());
+    assert.equal(providerReads, 0, 'An invalid IPN signature must be rejected before an authenticated API read');
+    const unpaid = await bridgeCall<NativeState>(info, '/state');
+    assert.equal(unpaid.grants, 0);
+    assert.equal(unpaid.receipts, 0);
+    assert.equal(unpaid.deliveries, 0);
+
     const signature = createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex');
     const accepted = await fetch(\`http://127.0.0.1:\${host.port}/webhooks/nowpayments\`, {
       method: 'POST',
@@ -493,14 +511,31 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
 
     const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
     assert.equal(paid.orders, 1);
+    assert.equal(paid.receipts, 1);
+    assert.equal(paid.deliveries, 2);
+    assert.equal(paid.appliedDeliveries, 2);
     assert.equal(paid.sdkIntentId, intentId);
     assert.equal(paid.bindingId, '');
     assert.equal(paid.cycles.length, 1);
+    const cycle = paid.cycles[0];
+    assert.ok(cycle);
+    const startsAt = new Date(cycle.startsAt);
+    const endsAt = new Date(cycle.endsAt);
+    assert.ok(Number.isFinite(startsAt.getTime()) && Number.isFinite(endsAt.getTime()));
+    const lastDayOfNextMonth = new Date(Date.UTC(startsAt.getUTCFullYear(), startsAt.getUTCMonth() + 2, 0)).getUTCDate();
+    const expectedEnd = new Date(startsAt);
+    expectedEnd.setUTCDate(Math.min(startsAt.getUTCDate(), lastDayOfNextMonth));
+    expectedEnd.setUTCMonth(startsAt.getUTCMonth() + 1);
+    assert.equal(endsAt.getTime(), expectedEnd.getTime(), 'The first retained manual receipt anchors one UTC calendar month');
     assert.equal(paid.lostAck, true);
     assert.equal(providerMutations, 1);
     assert.ok(providerReads >= 1, 'Signed notification must be followed by an independent authenticated payment read');
     const checkpoints = await nativeCheckpoints(info);
-    assert.ok(checkpoints.length > 0);
+    assert.equal(checkpoints.length, 1);
+    assert.equal(checkpoints[0]?.aggregate.type, 'transaction');
+    assert.equal(checkpoints[0]?.aggregate.id, transactionRef);
+    assert.equal(checkpoints[0]?.revision, 1);
+    assert.match(checkpoints[0]?.bodyDigest ?? '', /^[a-f0-9]{64}$/u);
     t.diagnostic('SYNTHETIC: NOWPayments fixed USD quote → signed IPN → authenticated API read → SDK PostgreSQL custody → Go native receipt and one paid cycle; lost ACK replayed without another provider mutation. No live sandbox or production qualification.');
   } catch (error) {
     t.diagnostic(\`NOWPayments worker observations: \${JSON.stringify(workerErrors)}\`);

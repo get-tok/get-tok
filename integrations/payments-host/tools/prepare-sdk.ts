@@ -17,30 +17,31 @@ function command(executable: string, args: readonly string[], cwd: string, env: 
   return execFileSync(executable, [...args], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 }
 
-/** prepareSdk verifies the supplied checkout is clean and pinned, installs and builds the SDK in its own package-manager context, and packs the reviewed public packages plus the private NOWPayments candidate.
- * It retains the exact archives and their hashes beside the host vendor kit so the installed consumer tests the same bytes; the candidate must remain private until external qualification.
- * The SDK repository remains authoritative for its compiler, lockfile and package contents, while GetTok only records and consumes those archives.
+/** prepareSdk validates the pinned clean SDK checkout, installs and builds its workspace, then packs the public packages and private NOWPayments candidate.
+ * It selects the SDK workspace and lockfile explicitly so the enclosing GetTok package manager cannot substitute its dependency graph.
+ * Each archive is hashed before the source manifest is written, and the candidate is rejected if its package metadata no longer marks it private.
  */
 async function prepareSdk(): Promise<void> {
   const source = process.argv[2];
   const pnpm = process.env['npm_execpath'];
   if (source === undefined || pnpm === undefined || !pnpm.includes('pnpm')) throw new Error('Run pnpm sdk:prepare /path/to/clean/payments-sdk');
   const sdk = resolve(source);
-  if (command('git', ['rev-parse', 'HEAD'], sdk).trim() !== sdkRevision || command('git', ['status', '--porcelain', '--untracked-files=no'], sdk).trim() !== '') {
+  if (command('git', ['rev-parse', 'HEAD'], sdk).trim() !== sdkRevision || command('git', ['status', '--porcelain', '--untracked-files=all'], sdk).trim() !== '') {
     throw new Error('Payments SDK source does not match the clean reviewed revision');
   }
   const target = resolve(import.meta.dirname, '../vendor');
   await mkdir(target, { recursive: true });
   const store = process.env['GETTOK_PAYMENTS_PACKAGE_STORE'];
-  // The outer host pnpm process exports its workspace root; explicit SDK directories and a clean environment keep its lockfile isolated.
-  const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk, npm_config_workspace_dir: sdk, NPM_CONFIG_WORKSPACE_DIR: sdk, npm_config_local_prefix: sdk, NPM_CONFIG_LOCAL_PREFIX: sdk };
-  sdkEnvironment['npm_config_workspace_dir'] = sdk;
-  sdkEnvironment['npm_config_local_prefix'] = sdk;
+  // Force nested pnpm commands to use the SDK workspace and lockfile instead of inherited GetTok paths.
+  const sdkEnvironment = { ...process.env, INIT_CWD: sdk, PWD: sdk };
+  for (const name of Object.keys(sdkEnvironment)) {
+    if (/^(?:npm|pnpm)_config_(?:workspace_dir|local_prefix|prefix)$/iu.test(name)) delete sdkEnvironment[name];
+  }
   sdkEnvironment['NPM_CONFIG_WORKSPACE_DIR'] = sdk;
-  sdkEnvironment['NPM_CONFIG_LOCAL_PREFIX'] = sdk;
-  delete sdkEnvironment['NPM_CONFIG_WORKSPACE_DIR'];
-  delete sdkEnvironment['NPM_CONFIG_LOCAL_PREFIX'];
-  command(process.execPath, [pnpm, '--dir', sdk, 'install', '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
+  sdkEnvironment['PNPM_CONFIG_WORKSPACE_DIR'] = sdk;
+  console.info(`Installing Payments SDK workspace ${sdkRevision}`);
+  command(process.execPath, [pnpm, '--dir', sdk, 'install', '--lockfile-dir', sdk, '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
+  console.info('Building the reviewed Payments SDK workspace');
   command(process.execPath, [pnpm, '--dir', sdk, 'build'], sdk, sdkEnvironment);
   const artifacts: Record<string, string> = {};
   for (const name of packageNames) {
@@ -50,7 +51,8 @@ async function prepareSdk(): Promise<void> {
       const candidate = JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8')) as { private?: boolean };
       if (candidate.private !== true) throw new Error('NOWPayments candidate must remain private until external qualification');
     }
-command(process.execPath, [pnpm, '--dir', packageDirectory, 'pack', '--pack-destination', target], sdk, sdkEnvironment);
+    console.info(`Packing @agent-teams/payments-${name}`);
+    command(process.execPath, [pnpm, 'pack', '--pack-destination', target], packageDirectory, sdkEnvironment);
     const file = `agent-teams-payments-${name}-0.5.0.tgz`;
     artifacts[file] = createHash('sha256').update(await readFile(join(target, file))).digest('hex');
   }
