@@ -606,7 +606,7 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	purchase, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, "financial-test-order")
+	purchase, err := service.Purchase(f.ctx, f.purchase.UserID, f.purchase.Catalog.Offer.OfferID, f.purchase.RequestKey)
 	if err != nil {
 		t.Fatal(err)
 	}
