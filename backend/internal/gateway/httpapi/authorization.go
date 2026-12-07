@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // authorization.go authenticates gateway requests, resolves their group and
@@ -206,7 +207,7 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 				case admission.MaintenanceFailed:
 					keyhttp.AbortWithError(c, 500, "SUBSCRIPTION_MAINTENANCE_FAILED", "Failed to maintain subscription usage windows")
 				case admission.SubscriptionLimitExceeded:
-					keyhttp.AbortWithError(c, 429, "USAGE_LIMIT_EXCEEDED", failure.Error())
+					abortSubscriptionLimitExceeded(c, subscription, failure)
 				case admission.SubscriptionInvalid:
 					keyhttp.AbortWithError(c, 403, "SUBSCRIPTION_INVALID", failure.Error())
 				case admission.InsufficientBalance:
@@ -444,15 +445,33 @@ func IsOpenAICompatibleAPIKeyRequest(c *gin.Context) bool {
 // Callers choose the status and safe message. The type and code remain
 // insufficient_quota so Responses clients can classify quota exhaustion before Gin processing is aborted.
 func AbortOpenAIQuotaError(c *gin.Context, statusCode int, message string) {
+	AbortOpenAIAdmissionError(c, statusCode, "insufficient_quota", "insufficient_quota", message)
+}
+
+// AbortOpenAIAdmissionError writes the uncommitted OpenAI error envelope for
+// an ingress refusal and aborts before downstream provider execution.
+func AbortOpenAIAdmissionError(c *gin.Context, statusCode int, kind, code, message string) {
 	c.JSON(statusCode, gin.H{
 		"error": gin.H{
 			"message": message,
-			"type":    "insufficient_quota",
+			"type":    kind,
 			"param":   nil,
-			"code":    "insufficient_quota",
+			"code":    code,
 		},
 	})
 	c.Abort()
+}
+
+// abortSubscriptionLimitExceeded preserves existing subscription responses
+// except for the managed native Chat profile. A known exhausted paid allowance
+// is a terminal payment refusal, not transient request throttling. Use the
+// public message without the internal 429 diagnostic to prevent blind retries.
+func abortSubscriptionLimitExceeded(c *gin.Context, subscription *billing.UserSubscription, failure *admission.ConsumptionFailure) {
+	if subscription.HasNativePaidPeriod() && c.Request.Method == http.MethodPost && c.Request.URL.Path == "/v1/chat/completions" {
+		AbortOpenAIAdmissionError(c, http.StatusPaymentRequired, "insufficient_quota", "USAGE_LIMIT_EXCEEDED", apperror.Message(failure))
+		return
+	}
+	keyhttp.AbortWithError(c, http.StatusTooManyRequests, "USAGE_LIMIT_EXCEEDED", failure.Error())
 }
 
 // abortAuthorizationGroupUnavailable rejects missing or unavailable groups on standard endpoints.

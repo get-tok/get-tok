@@ -118,6 +118,7 @@
     "backend/internal/gateway/completion/settlement.go": "M",
     "backend/internal/gateway/completion/snapshot.go": "M",
     "backend/internal/gateway/httpapi/authorization.go": "M",
+    "backend/internal/gateway/httpapi/authorization_test.go": "M",
     "backend/internal/gateway/provider/completion_snapshot.go": "M",
     "backend/internal/gateway/provider/transport/http.go": "M",
     "backend/internal/gateway/provider/transport/native_transport.go": "A",
