@@ -104,7 +104,7 @@ func TestNativePaymentsManualEvidenceUsesSeparateCredential(t *testing.T) {
 	require.Equal(t, "native:1:request-key", manual.key)
 
 	require.Equal(t, http.StatusUnauthorized, post("/internal/payments/evidence", manualSecret).Code)
-	require.Equal(t, 1, primary.calls)
+	require.Zero(t, primary.calls)
 	primaryResponse := post("/internal/payments/evidence", primarySecret)
 	require.Equal(t, http.StatusOK, primaryResponse.Code, primaryResponse.Body.String())
 	require.Equal(t, 1, primary.calls)
