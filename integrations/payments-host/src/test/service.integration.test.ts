@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { MockAgent, getGlobalDispatcher, install, setGlobalDispatcher } from 'undici';
-import { createNowPaymentsProvider } from '@agent-teams/payments-nowpayments';
+import { createNowPaymentsProvider, verifySandboxIpn } from '@agent-teams/payments-nowpayments';
 import { eventFixture, fixturePeriod, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
 import { PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
 import type { PaymentRecoverySession, RecoveryCheckpoint } from '@agent-teams/payments-postgres';
@@ -403,6 +403,12 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     profile: 'monthly',
     lines: [{ providerPriceRef: 'price_unused', benefitSlotId: 'native_allowance', quantity: 1 }],
   };
+  const manualProvider = createNowPaymentsProvider({
+    scope: info.scope,
+    transport: fetch,
+    apiKey: 'synthetic-nowpayments-api-key',
+    webhook: { endpointId: 'synthetic-nowpayments-endpoint', secret: manualWebhookSecret },
+  });
   let host: Awaited<ReturnType<typeof startRuntime>> | undefined;
   const transactionRef = 'pay_' + randomUUID().replaceAll('-', '').slice(0, 24);
   const transferAddress = 'syntheticTRONaddress123456789';
@@ -475,12 +481,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
         serviceSecret: manualServiceSecret,
         callbackSecret: manualCallbackSecret,
         callbackUrl: info.url + '/internal/payments/evidence/nowpayments',
-        provider: createNowPaymentsProvider({
-          scope: info.scope,
-          transport: fetch,
-          apiKey: 'synthetic-nowpayments-api-key',
-          webhook: { endpointId: 'synthetic-nowpayments-endpoint', secret: manualWebhookSecret },
-        }),
+        provider: manualProvider,
       },
     });
 
@@ -520,6 +521,16 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.equal(unpaid.deliveries, 0);
 
     const signature = createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex');
+    assert.equal(
+      verifySandboxIpn(Buffer.from(callbackBody), signature, manualWebhookSecret).signatureMatched,
+      true,
+      'The independently signed nested callback must match the SDK IPN verifier',
+    );
+    assert.equal(
+      manualProvider.verifyWebhook(Buffer.from(callbackBody), signature).kind,
+      'succeeded',
+      'The SDK provider must admit the signed callback before HTTP routing',
+    );
     const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-nowpayments-sig': signature },
