@@ -245,23 +245,23 @@ WHERE p.user_id=$1 AND (p.order_id=$2 OR EXISTS(SELECT 1 FROM gettok_native_paid
 	return p, err
 }
 
-// SaveCheckout records SDK dispatch results without replacing an established paid identity.
-// Only pending or unknown purchases change checkout state. Concurrent evidence
-// may already have activated or held the purchase, and its result takes priority.
+// SaveCheckout atomically retains one SDK dispatch result without replacing a saved payment identity.
+// The update accepts only matching intent, operation, binding, URL, and transfer values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
 func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase, value payment.NativeCheckout) error {
 	if p.Scope != s.scope {
 		return payment.ErrNativePurchaseConflict
 	}
-	var transfer []byte
+	var transfer any
 	if value.Transfer != nil {
 		if p.Catalog.Offer.Profile != "one_time" || p.Scope.Environment != "sandbox" || !value.Transfer.Valid() || value.CheckoutURL != "" {
 			return payment.ErrNativePurchaseConflict
 		}
-		var err error
-		transfer, err = json.Marshal(value.Transfer)
+		encoded, err := json.Marshal(value.Transfer)
 		if err != nil {
 			return err
 		}
+		// Pass JSON text so the explicit JSONB cast decodes an object rather than a driver bytea value.
+		transfer = string(encoded)
 	}
 	if p.Catalog.Offer.Profile == "one_time" && (value.CheckoutURL != "" || (value.State == "succeeded" && value.Transfer == nil)) {
 		return payment.ErrNativePurchaseConflict
