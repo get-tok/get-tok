@@ -61,6 +61,11 @@ cannot create another paid attempt. Current flat prices are checked before
 admission and again before dispatch through the existing price resolver and
 calculator, including the most expensive cache-write bucket.
 
+The input envelope includes the runtime's complete tool schemas and retained team
+context. A larger qualification envelope needs a matching conservative request-cost
+bound in the fresh purchase's terms. Existing paid grants retain their original
+limits, and allowance exhaustion still prevents automatic wallet spending.
+
 Admission converts either supported client output limit into one
 `max_completion_tokens` control, preserving an explicit smaller value and refusing
 an excessive, null or conflicting limit. An omitted limit receives the purchased
@@ -125,10 +130,10 @@ historical and required-UX defects must be fixed and rechecked before completion
 
 ## Remaining external qualification
 
-Real Paddle checkout, notification delivery, recurring collection, cancellation
-and adverse events are **NOT RUN / NOT QUALIFIED** until an authorized sandbox
-merchant connection, immutable price, webhook configuration and test customer
-inputs are available. Synthetic evidence cannot establish those provider results.
+Current actual Paddle sandbox coverage and its remaining cases are recorded in
+[the qualification snapshot](validation/paddle-sandbox-qualification.json).
+Actual elapsed monthly renewal and live payments remain unqualified; controlled
+synthetic evidence does not establish those provider outcomes.
 
 The actual DeepInfra route is **NOT RUN / NOT QUALIFIED** until an authorized test
 credential, exact model/group mapping and accepted numerical exposure budget are
