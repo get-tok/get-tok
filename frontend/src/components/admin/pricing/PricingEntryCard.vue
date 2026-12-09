@@ -1,7 +1,7 @@
 <template>
   <!-- Reveal the card before field validation requests focus so the targeted price input and its error can be displayed. -->
   <div
-    class="rounded-surface border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800"
+    class="rounded-surface border border-gray-200 bg-surface-subtle p-3 dark:border-dark-600"
     @form-field-reveal="collapsed = false"
   >
     <!-- Collapsed summary header (clickable) -->
@@ -47,7 +47,7 @@
         <template v-else>
           <!-- Billing mode badge -->
           <span
-            class="flex-shrink-0 rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+            class="flex-shrink-0 rounded-full border border-black/6 bg-surface px-2 py-0.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
           >
             {{ billingModeLabel }}
           </span>
@@ -57,7 +57,7 @@
               entry.price_multiplier !== undefined &&
               entry.price_multiplier !== ''
             "
-            class="flex-shrink-0 rounded-compact bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-600 dark:text-gray-300"
+            class="flex-shrink-0 rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
           >
             {{ entry.price_multiplier }}x
           </span>
@@ -89,13 +89,13 @@
             v-if="
               props.enableTierMultipliers &&
               entry.billing_mode === 'token' &&
-              entry.flex_multiplier !== null &&
-              entry.flex_multiplier !== undefined &&
-              entry.flex_multiplier !== ''
+              entry.ultrafast_multiplier !== null &&
+              entry.ultrafast_multiplier !== undefined &&
+              entry.ultrafast_multiplier !== ''
             "
             class="flex-shrink-0 rounded-compact bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
           >
-            Flex {{ entry.flex_multiplier }}x
+            Ultrafast {{ entry.ultrafast_multiplier }}x
           </span>
           <span
             v-if="
@@ -424,16 +424,18 @@
               </div>
               <div>
                 <label class="text-xs text-gray-400">
-                  {{ t('admin.pricing.form.flexMultiplier', 'Flex 倍率') }}
+                  {{ t('admin.pricing.form.ultrafastMultiplier', 'Ultrafast 倍率') }}
                 </label>
                 <input
-                  :value="entry.flex_multiplier"
-                  @input="emitField('flex_multiplier', ($event.target as HTMLInputElement).value)"
+                  :value="entry.ultrafast_multiplier"
+                  @input="
+                    emitField('ultrafast_multiplier', ($event.target as HTMLInputElement).value)
+                  "
                   type="number"
                   step="any"
                   min="0.000001"
                   class="input mt-0.5 text-sm"
-                  data-testid="flex-multiplier"
+                  data-testid="ultrafast-multiplier"
                   :placeholder="t('admin.pricing.form.multiplierPlaceholder', '沿用默认')"
                 />
               </div>
@@ -841,7 +843,7 @@ function onBillingModeUpdate(billingMode: BillingMode) {
     billing_mode: billingMode,
     fast_mode_multiplier: billingMode === 'token' ? props.entry.fast_mode_multiplier : null,
     fast_multiplier: billingMode === 'token' ? props.entry.fast_multiplier : null,
-    flex_multiplier: billingMode === 'token' ? props.entry.flex_multiplier : null,
+    ultrafast_multiplier: billingMode === 'token' ? props.entry.ultrafast_multiplier : null,
     max_reasoning_effort_multiplier:
       billingMode === 'token' ? props.entry.max_reasoning_effort_multiplier : null,
     intervals: [],

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"slices"
 	"strings"
 
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -79,10 +80,10 @@ func (r *Record) ConfiguredAPIProtocol() string {
 // connecting; protocol admission and Gemini version suffix handling remain with
 // the request builder consuming this base. OpenCode selects its mode and exact
 // protocol slot here. Other providers retain their platform-specific lookup,
-// including the Kimi, Zhipu, and DeepSeek distinction between fixed legacy
-// bases and adaptive slots. Endpoint selection does not enable a protocol or
-// apply request-body storage policy; callers establish an admitted route
-// separately before dispatch.
+// including the Kimi, Zhipu, DeepSeek, and MiniMax distinction between fixed
+// legacy bases and adaptive slots. Endpoint selection does not enable a
+// protocol or apply request-body storage policy; callers establish an admitted
+// route separately before dispatch.
 func (a ProtocolTarget) BaseURL() string {
 	if a.Record == nil {
 		return ""
@@ -108,14 +109,117 @@ func (a ProtocolTarget) BaseURL() string {
 		if _, unified := a.Credentials[UpstreamProtocolsKey]; a.UsesResponsesEndpointSlots() && (unified || a.ConfiguredAPIProtocol() == APIProtocolAdaptive) {
 			return a.GetTextAPIKeyProtocolBaseURL(APIProtocolResponses)
 		}
+	case protocolcore.ProtocolDeepSeekSearch, protocolcore.ProtocolDeepSeekFetch, protocolcore.ProtocolDeepSeekOCR, protocolcore.ProtocolDeepSeekTTS, protocolcore.ProtocolDeepSeekASR, protocolcore.ProtocolAlphaSearch:
+		if a.Platform == PlatformDeepseek {
+			return a.DeepSeekToolsBaseURL()
+		}
 	}
 	return a.GetOpenAIBaseURL()
 }
 
+// DeepSeekToolsBaseURL resolves the root URL for DeepSeek standalone tool and
+// Alpha Search endpoints. Non-DeepSeek or nil records return empty.
+//
+// Provider forms prefill built-in official DeepSeek addresses across all three
+// protocol slots. When any text protocol is enabled, customized non-default
+// addresses on enabled text slots win first, followed by legacy base_url (when
+// no enabled slot carries an explicit api_base_urls entry) and official enabled
+// slots, never consulting disabled slot remnants. Tool-only records with no
+// enabled text slots fall back to customized base_url or saved slot values
+// before DefaultDeepseekBaseURL.
+func (a ProtocolTarget) DeepSeekToolsBaseURL() string {
+	if a.Record == nil || a.Platform != PlatformDeepseek {
+		return ""
+	}
+	enabled := a.UpstreamProtocols()
+	textSlots := []struct {
+		slot  string
+		proto protocolcore.ProtocolID
+	}{
+		{APIProtocolResponses, protocolcore.ProtocolOpenAIResponses},
+		{APIProtocolChatCompletions, protocolcore.ProtocolOpenAIChatCompletions},
+		{APIProtocolAnthropic, protocolcore.ProtocolAnthropicMessages},
+	}
+	hasEnabledTextSlot := false
+	hasExplicitEnabledSlotURL := false
+	var firstEnabledSlotURL string
+	for _, entry := range textSlots {
+		if !slices.Contains(enabled, entry.proto) {
+			continue
+		}
+		hasEnabledTextSlot = true
+		slotURL := a.protocolSlotBaseURL(entry.slot)
+		if slotURL == "" {
+			continue
+		}
+		hasExplicitEnabledSlotURL = true
+		normalized := slotURL
+		if entry.slot == APIProtocolAnthropic {
+			normalized = StripAnthropicPathSuffix(slotURL)
+		}
+		if firstEnabledSlotURL == "" {
+			firstEnabledSlotURL = normalized
+		}
+		if !isBuiltInDeepSeekBaseURL(slotURL) {
+			return normalized
+		}
+	}
+	if hasEnabledTextSlot {
+		if !hasExplicitEnabledSlotURL {
+			if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" && !isBuiltInDeepSeekBaseURL(baseURL) {
+				return StripAnthropicPathSuffix(baseURL)
+			}
+		}
+		if firstEnabledSlotURL != "" {
+			return firstEnabledSlotURL
+		}
+		if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" {
+			if IsDefaultTextAPIKeyMessagesBaseURL(baseURL) {
+				return DefaultDeepseekBaseURL
+			}
+			return StripAnthropicPathSuffix(baseURL)
+		}
+		return DefaultDeepseekBaseURL
+	}
+	if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" && !isBuiltInDeepSeekBaseURL(baseURL) {
+		return StripAnthropicPathSuffix(baseURL)
+	}
+	for _, entry := range textSlots {
+		if baseURL := a.protocolSlotBaseURL(entry.slot); baseURL != "" && !isBuiltInDeepSeekBaseURL(baseURL) {
+			if entry.slot == APIProtocolAnthropic {
+				return StripAnthropicPathSuffix(baseURL)
+			}
+			return baseURL
+		}
+	}
+	if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" {
+		if IsDefaultTextAPIKeyMessagesBaseURL(baseURL) {
+			return DefaultDeepseekBaseURL
+		}
+		return StripAnthropicPathSuffix(baseURL)
+	}
+	return DefaultDeepseekBaseURL
+}
+
+// isBuiltInDeepSeekBaseURL reports whether raw matches one of DeepSeek's three
+// built-in official protocol root addresses ignoring case and trailing slashes.
+func isBuiltInDeepSeekBaseURL(raw string) bool {
+	trimmed := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	switch trimmed {
+	case "https://api.deepseek.com",
+		"https://api.deepseek.com/v1",
+		"https://api.deepseek.com/anthropic":
+		return true
+	default:
+		return false
+	}
+}
+
 // GetOpenAIBaseURL returns the provider's ordinary OpenAI-compatible base. The
-// record must be nonnil. Adaptive Kimi, Zhipu, and DeepSeek configuration
-// selects its Chat slot; callers needing a selected protocol's endpoint use
-// BaseURL before validation.
+// record must be nonnil. Adaptive Kimi, Zhipu, DeepSeek, and MiniMax
+// configuration selects its Chat slot unless Chat is disabled on a unified
+// MiniMax record; callers needing a selected protocol's endpoint use BaseURL
+// before validation.
 func (a ProtocolTarget) GetOpenAIBaseURL() string {
 	return a.OpenAIBaseURL(a.IsAdaptiveAPIProtocol())
 }
@@ -125,11 +229,11 @@ func (a ProtocolTarget) GetOpenAIBaseURL() string {
 // override the record's variant even on another platform; other identifiers
 // defer to ConfiguredAPIProtocol.
 //
-// A nil record resolves to Chat, while a unified Kimi, Zhipu, and DeepSeek
-// record with no recognized operation selection resolves to adaptive. This
-// helper does not validate native membership or execution support. Callers
-// supply a separately admitted route before treating its selected variant as an
-// executable endpoint.
+// A nil record resolves to Chat, while a unified Kimi, Zhipu, DeepSeek, or
+// MiniMax record with no recognized operation selection resolves to adaptive.
+// This helper does not validate native membership or execution support.
+// Callers supply a separately admitted route before treating its selected
+// variant as an executable endpoint.
 func (a ProtocolTarget) GetAPIProtocol() string {
 	if a.Record != nil && a.Protocol != "" {
 		switch a.Protocol {
@@ -196,11 +300,11 @@ func (a ProtocolTarget) IsAdaptiveAPIProtocol() bool {
 	return a.GetAPIProtocol() == APIProtocolAdaptive
 }
 
-// GetTextAPIKeyProtocolBaseURL returns a configured or default Kimi, Zhipu, and
-// DeepSeek address for a supported text protocol. Other platforms and nil
-// records return empty. A unified key or adaptive operation first checks that
-// exact protocol slot for a nonblank string, then Chat alone accepts a nonblank
-// legacy base_url. Chosen custom strings are trimmed.
+// GetTextAPIKeyProtocolBaseURL returns a configured or default Kimi, Zhipu,
+// DeepSeek, or MiniMax address for a supported text protocol. Other platforms
+// and nil records return empty. A unified key or adaptive operation first
+// checks that exact protocol slot for a nonblank string, then Chat alone
+// accepts a nonblank legacy base_url. Chosen custom strings are trimmed.
 //
 // Other cases use DefaultTextAPIKeyProtocolBaseURL's platform and provider-mode
 // defaults, which return empty for unknown variants unless the earlier slot
@@ -237,14 +341,15 @@ func (a ProtocolTarget) IsAnthropicProtocol() bool {
 
 // GetAnthropicProtocolBaseURL returns the Messages address for fixed Messages
 // or adaptive lookup. Nil records and other resolved variants return empty. A
-// present unified key or adaptive variant delegates to Kimi, Zhipu, and
-// DeepSeek slot lookup, which also returns empty for records from other platforms.
+// present unified key or adaptive variant delegates to Kimi, Zhipu, DeepSeek,
+// and MiniMax slot lookup, which also returns empty for records from other
+// platforms.
 //
 // Fixed Messages lookup on API-key and upstream records prefers a trimmed
 // base_url, including operation-selected Messages on a legacy record. Supported
-// Kimi, Zhipu, and DeepSeek platforms then use their Messages defaults with
-// Kimi's mode distinction. This keeps a legacy single-protocol relay address
-// separate from unified slots. The helper performs no URL validation or
+// Kimi, Zhipu, DeepSeek, and MiniMax platforms then use their Messages defaults
+// with Kimi's mode distinction. This keeps a legacy single-protocol relay
+// address separate from unified slots. The helper performs no URL validation or
 // enabled-selection check; execution callers establish those requirements
 // before sending requests.
 func (a ProtocolTarget) GetAnthropicProtocolBaseURL() string {
@@ -265,18 +370,18 @@ func (a ProtocolTarget) GetAnthropicProtocolBaseURL() string {
 }
 
 // GetOpenAIFormatBaseURL returns the model-list and OpenAI-format address for
-// the selected provider, or empty for a nil record. Kimi, Zhipu, and DeepSeek
-// Messages-derived addresses use platform Chat defaults for built-in endpoints.
-// Custom bases delegate terminal /anthropic path removal to
+// the selected provider, or empty for a nil record. Kimi, Zhipu, DeepSeek, and
+// MiniMax Messages-derived addresses use platform Chat defaults for built-in
+// endpoints. Custom bases delegate terminal /anthropic path removal to
 // StripAnthropicPathSuffix.
 //
-// On unified Kimi, Zhipu, and DeepSeek records, raw slot strings identify a
-// migrated Messages base: Chat is empty, Messages is nonempty, and Messages
-// exactly equals base_url. These comparisons precede trimming and override the
-// operation's Messages flag. Other configurations delegate to GetOpenAIBaseURL.
-// Path stripping uses decoded URL paths and clears RawPath when removing the
-// suffix, so escaping can change. Parse failures return trimmed input.
-// Connecting callers validate the resulting address before use.
+// On unified Kimi, Zhipu, DeepSeek, and MiniMax records, raw slot strings
+// identify a migrated Messages base: Chat is empty, Messages is nonempty, and
+// Messages exactly equals base_url. These comparisons precede trimming and
+// override the operation's Messages flag. Other configurations delegate to
+// GetOpenAIBaseURL. Path stripping uses decoded URL paths and clears RawPath
+// when removing the suffix, so escaping can change. Parse failures return
+// trimmed input. Connecting callers validate the resulting address before use.
 func (a ProtocolTarget) GetOpenAIFormatBaseURL() string {
 	if a.Record == nil {
 		return ""

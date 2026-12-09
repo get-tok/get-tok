@@ -122,6 +122,22 @@ type CreateGroupRequest struct {
 	// a nonblank named selection takes precedence over legacy ForceOpenAIFast
 	// input.
 	OpenAIFastPolicy *string `json:"openai_fast_policy"` // named OpenAI acceleration input
+	// OpenAIFastAllowedTiers limits permitted accelerated tiers on OpenAI routes;
+	// nil defaults to priority only (or both for force_ultrafast), while an empty
+	// array disallows both.
+	OpenAIFastAllowedTiers *[]string `json:"openai_fast_allowed_tiers"` // permitted accelerated tier set
+	// OpenAIFastDisallowedAction selects block, downgrade, or filter for
+	// disallowed accelerated tiers; an empty string defaults to downgrade.
+	OpenAIFastDisallowedAction string `json:"openai_fast_disallowed_action"` // disallowed accelerated tier action
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields configure Anthropic Fast Mode, 1M Context, prompt-cache breakpoint
+	// placement, and cache TTL rewrites; empty strings default to filter, pass,
+	// passthrough, explicit, and follow_request.
+	AnthropicFastPolicy            string `json:"anthropic_fast_policy"`             // group Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       string `json:"anthropic_context_1m_policy"`       // group Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy string `json:"anthropic_cache_breakpoint_policy"` // group Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   string `json:"anthropic_cache_breakpoint_mode"`   // group Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        string `json:"anthropic_cache_ttl_policy"`        // group Anthropic cache TTL policy
 
 	// RequireOAuthOnly requests runtime candidates with OAuth or Setup Token
 	// credentials. Provider-copy filtering excludes API Key records; runtime
@@ -247,6 +263,21 @@ type UpdateGroupRequest struct {
 	// absent boolean as false, which selects follow_request.
 	ForceOpenAIFast  *bool   `json:"force_openai_fast"`  // legacy forced-priority input
 	OpenAIFastPolicy *string `json:"openai_fast_policy"` // named OpenAI acceleration input
+	// OpenAIFastAllowedTiers retains the stored allowed-tier set when nil; a
+	// supplied array replaces it, including an empty array disallowing both tiers.
+	OpenAIFastAllowedTiers *[]string `json:"openai_fast_allowed_tiers"` // permitted accelerated tier set
+	// OpenAIFastDisallowedAction retains the stored action when nil; a supplied
+	// blank string resets the action to GroupAdmin's default downgrade action.
+	OpenAIFastDisallowedAction *string `json:"openai_fast_disallowed_action"` // disallowed accelerated tier action
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields retain stored policies when nil; blank strings reset Fast Mode to
+	// filter, 1M Context to pass, cache breakpoints to passthrough, breakpoint
+	// mode to explicit, and cache TTL to follow_request.
+	AnthropicFastPolicy            *string `json:"anthropic_fast_policy"`             // group Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       *string `json:"anthropic_context_1m_policy"`       // group Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy *string `json:"anthropic_cache_breakpoint_policy"` // group Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   *string `json:"anthropic_cache_breakpoint_mode"`   // group Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        *string `json:"anthropic_cache_ttl_policy"`        // group Anthropic cache TTL policy
 
 	// RequireOAuthOnly retains the stored restriction when nil; a supplied true
 	// limits runtime candidates to OAuth or Setup Token credentials.
@@ -538,6 +569,13 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		AllowLive:                       req.AllowLive,
 		ForceOpenAIFast:                 req.ForceOpenAIFast,
 		OpenAIFastPolicy:                req.OpenAIFastPolicy,
+		OpenAIFastAllowedTiers:          req.OpenAIFastAllowedTiers,
+		OpenAIFastDisallowedAction:      req.OpenAIFastDisallowedAction,
+		AnthropicFastPolicy:             req.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        req.AnthropicContext1MPolicy,
+		AnthropicCacheBreakpointPolicy:  req.AnthropicCacheBreakpointPolicy,
+		AnthropicCacheBreakpointMode:    req.AnthropicCacheBreakpointMode,
+		AnthropicCacheTTLPolicy:         req.AnthropicCacheTTLPolicy,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
 		DefaultMappedModel:              req.DefaultMappedModel,
@@ -676,6 +714,13 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		AllowLive:                       req.AllowLive,
 		ForceOpenAIFast:                 req.ForceOpenAIFast,
 		OpenAIFastPolicy:                req.OpenAIFastPolicy,
+		OpenAIFastAllowedTiers:          req.OpenAIFastAllowedTiers,
+		OpenAIFastDisallowedAction:      req.OpenAIFastDisallowedAction,
+		AnthropicFastPolicy:             req.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        req.AnthropicContext1MPolicy,
+		AnthropicCacheBreakpointPolicy:  req.AnthropicCacheBreakpointPolicy,
+		AnthropicCacheBreakpointMode:    req.AnthropicCacheBreakpointMode,
+		AnthropicCacheTTLPolicy:         req.AnthropicCacheTTLPolicy,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
 		DefaultMappedModel:              req.DefaultMappedModel,

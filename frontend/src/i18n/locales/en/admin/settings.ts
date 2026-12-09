@@ -633,16 +633,19 @@ export default {
       description: 'Control API Key scheduling behavior',
       providerSchedulingThresholdsTitle: 'Platform Provider Auto-Pause Thresholds',
       providerSchedulingThresholdsDescription:
-        "When a provider's current native usage window (OpenAI Codex/Anthropic session, or Grok request/token utilization) reaches this percentage, it is temporarily removed from scheduling until the window resets. Use 100 to disable.",
+        "When a provider's current native usage window (OpenAI Codex, Anthropic session, Grok request or token utilization, or Kimi, Zhipu, and MiniMax plan windows) reaches this percentage, it is temporarily removed from scheduling until the window resets. Use 100 to disable.",
       providerSchedulingThresholdsGlobalHint:
         'System-wide default for every provider on that platform. Individual providers can override this value in the provider editor.',
       providerSchedulingThresholdsDisabledHint:
         '100 disables platform auto-pause. Values 1-99 pause scheduling once utilization reaches that percentage.',
       providerSchedulingThresholdsRangeHint:
-        'Integer 1-100 (percent). OpenAI, Anthropic, and Grok only.',
+        'Integer 1-100 (percent) for the platforms listed above.',
       advancedTitle: 'General Advanced Scheduler',
       advancedDescription:
         'Advanced scheduling is enabled per group. It uses shared candidate scoring, Top-K weighted selection, and runtime error-rate and time-to-first-token feedback. Basic groups keep the existing scheduler.',
+      priorityModeTitle: 'Priority mode',
+      priorityModeHint:
+        'Controls how providers with different numeric priorities share traffic. Tiered spillover uses the healthy tier with the lowest number first and opens the next tier only when that tier is out of concurrency, at 85% load, or degraded; it applies only when the priority weight is above 0. Linear weighted mixing samples all priority tiers together by weight. Groups without their own setting use this default.',
       stickyWeightedTitle: 'Sticky weighting',
       stickyWeightedDescription:
         'When enabled, previous-response and session affinity participate as score signals; when disabled, existing sticky-first behavior is preserved.',
@@ -654,12 +657,20 @@ export default {
         'When a bound provider exceeds the error-rate or TTFT threshold, this request may switch providers while preserving the original sticky binding.',
       stickyEscapeEnabled: 'Enable forced sticky switching',
       stickyEscapeTTFT: 'TTFT switch threshold (ms)',
+      stickyEscapeTTFTHint:
+        "When the bound provider's recent smoothed time to first token exceeds this many milliseconds, this request may pick another provider. Latency samples that have not been refreshed for a long time are ignored. Leave blank to use the config or default value.",
       stickyEscapeErrorRate: 'Error-rate switch threshold (0-1)',
+      stickyEscapeErrorRateHint:
+        "Switch when the bound provider's recent error rate, which decays while the provider is idle, is above this value. 0 switches on any error. With a threshold above 0 and up to 0.5, two consecutive failures also trigger a switch. Leave blank to use the config or default value.",
       ewmaTitle: 'EWMA feedback factors',
       ewmaDescription:
         'Control how strongly runtime error-rate and TTFT feedback respond to the latest sample; higher values react faster.',
       ewmaErrorRateAlpha: 'Error-rate EWMA factor',
+      ewmaErrorRateAlphaHint:
+        'Each request result enters the error rate with this weight: new = factor × latest result (1 for failure, 0 for success) + (1 - factor) × previous. Use a value above 0 and up to 1. Higher values react faster to recent failures; lower values give a smoother curve. Leave blank to use the config or default value.',
       ewmaTTFTAlpha: 'TTFT EWMA factor',
+      ewmaTTFTAlphaHint:
+        'Each time-to-first-token sample enters the smoothed latency with this weight, using the same formula as the error-rate factor. Use a value above 0 and up to 1; higher values follow latency changes faster. Leave blank to use the config or default value.',
       weightsTitle: 'Advanced scheduler weights',
       weightsDescription:
         'Blank values use config or built-in defaults. Non-blank settings take precedence and apply to every advanced group.',
@@ -759,12 +770,6 @@ export default {
       claudeOAuthSystemPromptBlocksPlaceholder: `{'{"blocks":[{"type":"text","text":"{billing_header}"},{"type":"text","text":"{claude_code_system_prompt}"},{"type":"text","text":"{claude_code_expansion_prompt}","cache_control":true}]}'}`,
       claudeOAuthSystemPromptBlocksHint:
         "Supports {'{'}billing_header{'}'}, {'{'}cc_version{'}'}, {'{'}fp{'}'}, {'{'}claude_code_system_prompt{'}'}, and {'{'}claude_code_expansion_prompt{'}'}; leave empty for the built-in three blocks.",
-      anthropicCacheTTL1hInjection: 'Anthropic Cache TTL Injection',
-      anthropicCacheTTL1hInjectionHint:
-        'When enabled, existing ephemeral cache_control blocks in Anthropic OAuth/Setup Token request bodies are forced to 1h; response usage is billed back as 5m by default, with provider-level TTL billing override taking priority.',
-      rewriteMessageCacheControl: 'Rewrite Message Cache Breakpoints',
-      rewriteMessageCacheControlHint:
-        'Default off: preserve client cache_control on message content blocks. When enabled, client breakpoints are stripped and proxy breakpoints are injected for clients that do not manage caching themselves.',
       clientDatelineNormalization: 'Client Dateline Normalization',
       clientDatelineNormalizationHint:
         'Default on. Rewrites the "Today\'s date is …" sentence in Anthropic OAuth/Setup Token requests back to a canonical ASCII apostrophe and hyphen date format, erasing steganographic fingerprint bits some clients inject when they detect a non-official base URL. Applies to system prompts and <system-reminder> blocks only; API-Key providers are unaffected.',
@@ -979,14 +984,31 @@ export default {
       enabledHint: 'Enable or disable the payment system',
       enabledPaymentTypes: 'Enabled Providers',
       enabledPaymentTypesHint: 'Disabling a provider will also disable its instances.',
+      baseCurrency: 'Pricing Base Currency',
+      baseCurrencyHint:
+        '3-letter ISO currency code used for balance top-ups, global limits, and unlabeled plans (default CNY)',
+      exchangeRatesTitle: 'Settlement Exchange Rates',
+      exchangeRatesHint:
+        'Enter rates as 1 foreign unit = X {baseCurrency} (for example, 1 USD = 7.25 CNY). Cross-currency gateways without a positive rate remain disabled at checkout.',
+      exchangeRatesEmpty:
+        'No foreign settlement rates configured. Same-currency gateways work directly; add a rate before enabling foreign-currency gateways.',
+      addExchangeRate: 'Add Currency Rate',
+      quickAddExchangeRate: 'Add {currency} Rate',
+      missingProviderRatesNotice:
+        'Configured {currencies} provider instances have no exchange rate yet. Those methods remain disabled at checkout until a rate is configured.',
+      removeExchangeRate: 'Remove rate',
+      exchangeRatePlaceholder: 'e.g. 7.25',
+      exchangeRatePositiveRequired:
+        'Enter a valid exchange rate greater than 0 for {currency}, or remove its row.',
+      exchangeRateCurrencyInvalid:
+        'Exchange rate currency must be a 3-letter ISO code different from base currency {baseCurrency}.',
       minAmount: 'Minimum Amount',
       maxAmount: 'Maximum Amount',
       dailyLimit: 'Daily Limit',
       balanceRechargeMultiplier: 'Balance Recharge Multiplier',
       balanceRechargeMultiplierHint:
-        'Multiplies the numeric recharge amount to calculate credited {unitName}. Applies to every payment currency.',
-      balanceRechargePreview:
-        'Example: a recharge amount of 1 credits {amount} {unitName}, in any payment currency.',
+        'Multiplies the recharge principal in the pricing base currency to calculate credited {unitName}. Credited balance stays consistent across settlement currencies.',
+      balanceRechargePreview: 'Example: recharging 1 {baseCurrency} credits {amount} {unitName}.',
       subscriptionUsdToCnyRate: 'Subscription USD to CNY Rate',
       subscriptionUsdToCnyRateHint:
         'CNY charged per 1 USD of plan price on CNY channels (e.g. 7.15). 0 or empty = disabled, plan price is charged as-is. When enabled, all plan prices must be set in USD',
@@ -994,16 +1016,16 @@ export default {
       rechargeFeeRate: 'Global Default Fee Rate',
       rechargeFeeRateHint:
         'Default percentage used when a payment method has no separate fee setting, 0 means no fee',
-      rechargeFeePreview: 'Preview: Recharge 100, fee {fee}',
+      rechargeFeePreview: 'Preview: Recharge {base}, fee {fee}',
       methodFeesTitle: 'Payment Method Fees',
       methodFeesHint:
-        'When separate settings are enabled, the method uses fixed fee plus fee rate. Otherwise it uses the global default rate.',
+        'When separate settings are enabled, the method charges fixed fee plus fee rate in its settlement currency. Otherwise it uses the global default rate.',
       paymentMethod: 'Payment Method',
       fixedFee: 'Fixed Fee',
       feeRate: 'Fee Rate',
       methodFeeResult: 'Fee Preview',
       methodFeeFallback: 'Uses global default fee rate',
-      methodFeePreview: 'Preview: fee {fee} on 100, pay {amount}',
+      methodFeePreview: 'Preview: fee {fee} on {base}, pay {amount}',
       orderTimeout: 'Order Timeout',
       orderTimeoutHint: 'In minutes, minimum 1',
       maxPendingOrders: 'Max Pending Orders',
@@ -1045,6 +1067,7 @@ export default {
       providerStripe: 'Stripe',
       providerAirwallex: 'Airwallex',
       providerEPUSDT: 'EPUSDT / GMPay (EPay protocol)',
+      providerInfini: 'Infini',
       field_epusdtApiBaseHint:
         'Enter the EPUSDT HTTPS base URL, such as https://pay.example.com. Uses the EPay submit.php flow with MD5 signatures and the merchant API key secret.',
       typeDisabled: 'type disabled',
@@ -1071,6 +1094,7 @@ export default {
       testConnection: 'Test Connection',
       testingConnection: 'Testing...',
       connectionTestSuccess: 'EasyPay connection test succeeded',
+      infiniConnectionTestSuccess: 'Infini connection test succeeded',
       field_apiBase: 'API Base URL',
       field_notifyUrl: 'Notify URL',
       field_returnUrl: 'Return URL',
@@ -1124,6 +1148,35 @@ export default {
         'When creating an Airwallex scoped API key, select Read and Write for Payment Acceptance under account-level permissions.',
       airwallexGuideNote:
         'Do not grant unrelated permissions such as Spend, Payouts, Transfers, Funds Splits, or POS Terminals unless you explicitly need them. For webhooks, select at least payment_intent.succeeded, preferably also payment_intent.cancelled, and use the account default or latest stable API version.',
+      field_keyId: 'Key ID',
+      field_merchantAlias: 'Merchant Alias',
+      field_payMethods: 'Allowed Checkout Channels',
+      field_infiniApiBaseHint:
+        'Match the API key environment: use https://openapi.infini.money for production and https://openapi-sandbox.infini.money for sandbox.',
+      field_infiniKeyIdHint:
+        'Enter the 32-character Base58 Key ID issued in the Infini developer console.',
+      field_infiniPrivateKeyHint:
+        'Paste the unencrypted Ed25519 PKCS#8 PEM private key (-----BEGIN PRIVATE KEY-----) paired with the public key uploaded to Infini.',
+      field_infiniCurrencyHint:
+        'Defaults to USD. Infini Acquiring v2 supports USD, EUR, GBP, CAD, SGD, AUD, HKD, JPY, and KRW (JPY and KRW use whole-unit amounts).',
+      field_infiniMerchantAliasHint:
+        'Merchant name shown on Infini Hosted Checkout. Leave empty to use your account default.',
+      field_infiniPayMethodsHint:
+        'Restrict which payment channels appear on checkout. Leave all unselected to inherit your Infini merchant console defaults.',
+      infiniPayMethodCrypto: 'Crypto',
+      infiniPayMethodCard: 'Card',
+      infiniPayMethodBinancePay: 'Binance Pay',
+      infiniPayMethodApplePay: 'Apple Pay',
+      infiniPayMethodGooglePay: 'Google Pay',
+      infiniAcceptLatePayment: 'Recover late payments after expiry',
+      infiniAcceptLatePaymentHint:
+        'When enabled, confirmed full payments that settle after local expiry (order.late_payment) still recover the order and grant entitlements. Disable this option if Automatic Refund for Abnormal Payments is turned on in the Infini merchant console.',
+      infiniWebhookHint:
+        'Configure the following URL as a Webhook endpoint in the Infini merchant console and subscribe to order.processing, order.completed, and order.late_payment:',
+      infiniGuideSummary:
+        'Calls Infini Acquiring v2 Hosted Checkout with Ed25519 PKCS#8 request signatures and verifies webhook deliveries with HMAC-SHA256.',
+      infiniGuideNote:
+        'Infini does not expose an automated refund API; issue refunds from the Infini merchant console when needed. Turn off late-payment recovery below if Automatic Refund for Abnormal Payments is enabled in Infini.',
       limitsTitle: 'Limits',
       limitSingleMin: 'Min per order',
       limitSingleMax: 'Max per order',
@@ -1411,94 +1464,6 @@ export default {
       addPattern: 'Add Pattern',
       saveFailed: 'Failed to save rectifier settings',
     },
-    betaPolicy: {
-      title: 'Beta Policy',
-      description:
-        'How to handle Beta features when configuring the forwarding of Anthropic API requests. Applicable only to the /v1/messages endpoint.',
-      action: 'Action',
-      actionPass: 'Pass (transparent)',
-      actionFilter: 'Filter (remove)',
-      actionBlock: 'Block (reject)',
-      scope: 'Scope',
-      scopeAll: 'All providers',
-      scopeOAuth: 'OAuth only',
-      scopeAPIKey: 'API Key only',
-      scopeBedrock: 'Bedrock only',
-      errorMessage: 'Error message',
-      errorMessagePlaceholder: 'Custom error message when blocked',
-      errorMessageHint: 'Leave empty for default message',
-      saveFailed: 'Failed to save beta policy settings',
-      modelWhitelist: 'Model Whitelist',
-      modelWhitelistHint:
-        'Leave empty to apply to all models. Supports exact match and wildcard prefix (e.g., claude-opus-*)',
-      modelPatternPlaceholder: 'e.g., claude-opus-* or claude-opus-4-6',
-      addModelPattern: 'Add model pattern',
-      removePattern: 'Remove',
-      fallbackAction: 'Fallback Action',
-      fallbackActionHint: 'Action for models not matching the whitelist',
-      fallbackErrorMessagePlaceholder:
-        'Custom error message when non-whitelisted models are blocked',
-      quickPresets: 'Quick Presets',
-      presetOpusOnly: 'Opus only for 1M',
-      presetOpusOnlyDesc: 'Pass for Opus, filter others',
-      commonPatterns: 'Common patterns',
-    },
-    openaiFastPolicy: {
-      title: 'OpenAI Fast/Flex Policy',
-      description:
-        'Intercept, filter, or pass OpenAI fast(priority), ultrafast, or flex requests based on the request body service_tier field. Applies to the OpenAI gateway only.',
-      empty: 'No rules configured. Click the button below to add one.',
-      ruleHeader: 'Rule #{index}',
-      removeRule: 'Remove rule',
-      addRule: 'Add rule',
-      saveHint:
-        'Saved together with system settings (click the global Save button at the bottom of the page).',
-      serviceTier: 'service_tier match',
-      tierAll: 'All tier values',
-      tierPriority: 'priority (fast)',
-      tierUltrafast: 'ultrafast',
-      tierFlex: 'flex',
-      action: 'Action',
-      actionPass: 'Pass (keep service_tier)',
-      actionFilter: 'Filter (remove service_tier)',
-      actionForcePriority: 'Force priority (fast)',
-      actionForceUltrafast: 'Force Ultra Fast (ultrafast)',
-      actionBlock: 'Block (reject request)',
-      scope: 'Scope',
-      scopeAll: 'All providers',
-      scopeOAuth: 'OAuth only',
-      scopeAPIKey: 'API Key only',
-      scopeBedrock: 'Bedrock only',
-      userIds: 'Specific users',
-      userIdsHint:
-        'Type any part of a user email to search. Leave empty to apply to all GetTok users. Selected users match requests from their API keys and take precedence over global rules.',
-      userSearchPlaceholder: 'Search by user email',
-      userSearchEmpty: 'No matching users found',
-      userDeleted: '(deleted)',
-      userIdFallback: 'User #{id}',
-      removeUser: 'Remove user',
-      errorMessage: 'Error message',
-      errorMessagePlaceholder: 'Custom error message when blocked',
-      errorMessageHint: 'Leave empty for the default message.',
-      modelWhitelist: 'Target models',
-      modelWhitelistHint:
-        'Models in this list use Action; models outside it use Other models action. Leave empty to apply Action to all models. Supports exact matches and wildcard prefixes (e.g., gpt-5.6*).',
-      modelPatternPlaceholder: 'e.g., gpt-5.6-sol or gpt-5.6*',
-      addModelPattern: 'Add target model',
-      fallbackAction: 'Other models action',
-      fallbackActionHint: 'Applies only to models outside the target list.',
-      fallbackErrorMessagePlaceholder: 'Custom error message when other models are blocked',
-      summaryTargetModels: 'Target models',
-      summaryAllModels: 'All models',
-      summaryOtherModels: 'Other models',
-      summaryAction: {
-        pass: 'Pass',
-        filter: 'Filter',
-        block: 'Block',
-        force_priority: 'Force priority',
-        force_ultrafast: 'Force Ultra Fast',
-      },
-    },
     emailOAuth: {
       title: 'Email OAuth Sign-in',
       description:
@@ -1703,6 +1668,26 @@ export default {
       title: 'Usage Records',
       description: 'Settings for usage and failed-request records visible to end users.',
     },
+    chatCostGuard: {
+      title: 'Chat Cost Guard',
+      description:
+        'Estimate chat request cost before forwarding and hold the estimate in Redis while requests run to limit balance overdraft.',
+      enabled: 'Enable Chat Cost Guard',
+      enabledHint:
+        'When enabled, text and Gemini generation requests check single-request cost caps and reserve an estimated hold while in flight.',
+      maxRequestCost: 'Max Single-Request Cost',
+      maxRequestCostHint:
+        'Reject requests whose estimated cost exceeds this cap. Set to 0 to disable the per-request cap.',
+      overdraftTolerance: 'Overdraft Tolerance',
+      overdraftToleranceHint:
+        'Extra balance headroom allowed for concurrent holds before rejecting new requests. Default is 10.',
+      estimateMultiplier: 'Estimate Multiplier',
+      estimateMultiplierHint:
+        'Scale factor applied to the pre-flight cost estimate (range 0.1 to 5.0, default 1.0). Higher values reserve more headroom.',
+      maxRequestCostError: 'Max single-request cost must be a non-negative number',
+      overdraftToleranceError: 'Overdraft tolerance must be a non-negative number',
+      estimateMultiplierError: 'Estimate multiplier must be between 0.1 and 5.0',
+    },
     user_error_view: {
       label: 'Allow users to view their own error requests',
       description:
@@ -1735,6 +1720,7 @@ export default {
     code: 'Code',
     body: 'Body',
     skipMonitoring: 'Skip Monitoring',
+    skipSLA: 'Skip SLA only',
 
     // Columns
     columns: {
@@ -1782,6 +1768,9 @@ export default {
       skipMonitoring: 'Skip monitoring',
       skipMonitoringHint:
         'When enabled, errors matching this rule will not be recorded in ops monitoring',
+      skipSLA: 'Skip SLA counting only',
+      skipSLAHint:
+        'When enabled, matched errors are still recorded in ops monitoring for troubleshooting, but excluded from SLA and error rate metrics',
       enabled: 'Enable this rule',
     },
 

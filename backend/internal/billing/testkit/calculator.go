@@ -8,7 +8,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	billingadapter "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
@@ -101,7 +100,7 @@ func Calculator(catalog *catalogprovider.Service, prices map[string]*pricing.Mod
 				LongContextInputTokenThreshold:      price.LongContextInputThreshold,
 				LongContextInputCostMultiplier:      price.LongContextInputMultiplier, LongContextOutputCostMultiplier: price.LongContextOutputMultiplier,
 				InputCostPerImageToken: price.ImageInputPricePerToken, OutputCostPerImageToken: price.ImageOutputPricePerToken,
-				CatalogRules: pricing.CatalogRules{FastMultiplier: price.FastMultiplier, FlexMultiplier: price.FlexMultiplier, MaxReasoningEffortMultiplier: price.MaxReasoningEffortMultiplier, TimePricing: price.TimePricing},
+				CatalogRules: pricing.CatalogRules{FastMultiplier: price.FastMultiplier, UltrafastMultiplier: price.UltrafastMultiplier, MaxReasoningEffortMultiplier: price.MaxReasoningEffortMultiplier, TimePricing: price.TimePricing},
 			}
 			// A split-cache fixture supplies its five-minute amount as the aggregate
 			// catalog write bucket, while its hourly amount and presence flag retain
@@ -132,6 +131,6 @@ func Calculator(catalog *catalogprovider.Service, prices map[string]*pricing.Mod
 	}
 	return billing.NewCalculator(source, billing.CalculatorOptions{
 		Now:          timezone.NewCalendar(time.Local).Now,
-		LoadLocation: billingadapter.LoadPricingLocation,
+		LoadLocation: pricing.LoadPricingLocation,
 	})
 }

@@ -3,7 +3,7 @@
     <!-- The toggle exposes expansion state while its trailing arrow follows the same state visually. -->
     <button
       type="button"
-      class="mt-3 flex w-full items-center justify-between gap-2 border-t border-gray-100 pt-3 text-sm font-medium text-primary-600 transition hover:text-primary-700 dark:border-dark-700 dark:text-primary-300 dark:hover:text-primary-200"
+      class="mt-3 flex w-full items-center justify-between gap-2 border-t border-gray-100 pt-3 text-sm font-medium text-gray-900 transition-colors hover:text-primary-600 focus-visible:text-primary-600 dark:border-dark-700 dark:text-white dark:hover:text-primary-500 dark:focus-visible:text-primary-500"
       data-testid="model-pricing-toggle"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
@@ -21,8 +21,8 @@
       />
     </button>
 
-    <!-- Retain pricing selections when the panel closes, and let Collapse coordinate its height during exit. -->
-    <Collapse :open="expanded">
+    <!-- Defer detail DOM creation until first expand, then retain pricing selections across later collapses. -->
+    <Collapse :open="expanded" lazy>
       <div class="pt-3">
         <!-- Keep context, speed, effort, and time controls together so their selections update the same displayed quote. -->
         <div
@@ -161,7 +161,15 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { formatCompactTokenRange } from '@/utils/formatters'
-import { formatPriceNumber, pricingKind, videoPricingEntries } from '@/utils/marketplacePricing'
+import {
+  defaultNumberLocale,
+  formatPriceNumber,
+  pricingKind,
+  requestPricingEntries,
+  requestUnitRowLabel,
+  requestUnitSuffix,
+  videoPricingEntries,
+} from '@/utils/marketplacePricing'
 import type {
   MarketplaceModel,
   MarketplaceModelPricing,
@@ -172,15 +180,16 @@ import type {
 // ModelPricingPanel.vue presents public model prices inside an expandable
 // marketplace card. Backend quotes already contain the group multiplier; the
 // display adds the selected balance unit and billing unit. Token pricing chooses
-// a context interval, speed tier, reasoning tier, and time period, while image
-// and video rows retain their own units and zero-price handling.
+// a context interval, speed tier, reasoning tier, and time period, while
+// per-request, image, and video rows retain their own units and zero-price handling.
 //
-// Selection state belongs to the mounted panel and survives collapsing its
-// content. Available intervals and periods clamp stale selection indexes when
-// pricing data changes. The default time choice samples the configured timezone
-// when its computed dependencies update; no timer continuously advances that
-// choice. Explicit user selections take precedence over the sampled default,
-// and only token rows apply the time and reasoning multipliers.
+// Selection state belongs to the mounted panel, defers detail DOM creation until
+// the first expansion, and survives collapsing its content afterward. Available
+// intervals and periods clamp stale selection indexes when pricing data changes.
+// The default time choice samples the configured timezone when its computed
+// dependencies update; no timer continuously advances that choice. Explicit user
+// selections take precedence over the sampled default, and only token rows apply
+// the time and reasoning multipliers.
 
 // The model supplies a server-prepared public quote; this panel only chooses
 // display variants and never requests prices or persists its local selections.
@@ -218,8 +227,10 @@ function hasNonNegativeValue(value?: number | null): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
-// formatPrice appends the selected balance unit to the shared numerical formatter.
+// formatPrice appends the selected balance unit to the shared numerical formatter
+// after subscribing active computed rows to runtime default number-locale changes.
 function formatPrice(value: number): string {
+  void defaultNumberLocale.value
   return `${formatPriceNumber(value)} ${balanceUnitName.value}`
 }
 
@@ -417,6 +428,18 @@ function zeroTokenPricingRows(): PricingRow[] {
 }
 
 /**
+ * requestPricingRows formats per-request and standalone-tool unit prices using
+ * the displayed balance unit and localized scale suffix.
+ */
+function requestPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
+  return requestPricingEntries(pricing).map((item) => ({
+    key: item.key,
+    label: requestUnitRowLabel(item, t),
+    value: `${formatPrice(item.price)} ${requestUnitSuffix(item, t)}`,
+  }))
+}
+
+/**
  * videoPricingRows formats video dimensions using the displayed balance unit.
  * Named dimensions use their supplied labels; the explicit default uses a
  * translated label, and every row retains the per-second billing unit.
@@ -458,13 +481,16 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
 // server's ordered context ranges and are clamped again before selecting a source.
 const hasDisplayPricing = computed(() => pricingKind(props.model.pricing) !== 'unpriced')
 
-// Context ranges remain selectable even when zero-valued price fields were
-// omitted from JSON, because those ranges still represent explicit free pricing.
+// Context ranges apply only to token-mode quotes and remain selectable even when
+// zero-valued price fields were omitted from JSON, because those ranges still
+// represent explicit free pricing.
 const selectableIntervals = computed(() =>
-  (props.model.pricing.context_intervals ?? []).map((interval, index) => ({
-    interval,
-    key: `${interval.min_tokens}-${interval.max_tokens ?? 'up'}-${index}`,
-  })),
+  pricingKind(props.model.pricing) === 'token'
+    ? (props.model.pricing.context_intervals ?? []).map((interval, index) => ({
+        interval,
+        key: `${interval.min_tokens}-${interval.max_tokens ?? 'up'}-${index}`,
+      }))
+    : [],
 )
 
 const activeIntervalIndex = computed(() =>
@@ -480,6 +506,9 @@ const activeSource = computed<MarketplaceModelPricing | MarketplacePricingInterv
 // standardRows dispatches to the quote's billing mode before applying token
 // fallback rules; named video dimensions and image resolutions keep separate rows.
 const standardRows = computed<PricingRow[]>(() => {
+  if (pricingKind(props.model.pricing) === 'per_request') {
+    return requestPricingRows(props.model.pricing)
+  }
   if (pricingKind(props.model.pricing) === 'video') {
     return videoPricingRows(props.model.pricing)
   }
@@ -501,14 +530,9 @@ const fastRows = computed(() => fastTokenPricingRows(activeSource.value))
 // Only tiers with a price for the selected context receive a control.
 const availableServiceTiers = computed(() => {
   if (pricingKind(props.model.pricing) !== 'token') return []
-  const { flex, ultrafast } = activeSource.value
+  const { ultrafast } = activeSource.value
   return [
     { key: 'fast', label: t('marketplace.pricingFast'), rows: fastRows.value },
-    {
-      key: 'flex',
-      label: t('marketplace.pricingFlex'),
-      rows: flex ? tokenPricingRowsFromValues(flex) : [],
-    },
     {
       key: 'ultrafast',
       label: t('marketplace.pricingUltrafast'),

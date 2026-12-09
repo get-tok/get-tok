@@ -25,7 +25,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -92,12 +91,10 @@ type creativeModelCandidateReaderStub struct {
 // response-stage snapshot.
 type settingsResponseSource struct {
 	*composite.Runtime // actual preparation and reads
-	// snapshot replaces Runtime reads when reads reaches responseRead, while
-	// fastPolicy supplies response-only policy data. Both returned pointers remain owned by the scenario for its assertions.
-	snapshot     *composite.Snapshot                  // configured response settings
-	fastPolicy   *tierpolicy.OpenAIFastPolicySettings // configured Fast response
-	responseRead int                                  // first fixture snapshot read
-	reads        int                                  // attempted settings reads
+	// snapshot replaces Runtime reads when reads reaches responseRead.
+	snapshot     *composite.Snapshot // configured response settings
+	responseRead int                 // first fixture snapshot read
+	reads        int                 // attempted settings reads
 	// calls is shared with payment and monitoring fixtures and appended before
 	// every selected read. Tests keep the pointer initialized while synchronous response assembly records its order.
 	calls *[]string
@@ -172,9 +169,6 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 					}
 					var calls []string
 					source := &settingsResponseSource{Runtime: base, snapshot: snapshot, responseRead: 1, calls: &calls}
-					if paymentCase == "configured" {
-						source.fastPolicy = &tierpolicy.OpenAIFastPolicySettings{Rules: []tierpolicy.OpenAIFastPolicyRule{{ServiceTier: "priority", Action: "filter", Scope: "all", UserIDs: []int64{42}}}}
-					}
 					if method == http.MethodPut {
 						source.responseRead = 2
 					}
@@ -184,6 +178,8 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 					if paymentCase == "configured" || paymentCase == "config with error" {
 						payment.config = &paymentcore.PaymentConfig{}
 						fillSettingsResponseScalars(payment.config)
+						payment.config.BaseCurrency = "USD"
+						payment.config.ExchangeRates = paymentcore.ExchangeRateSettings{"EUR": 0.92}
 						payment.config.EnabledTypes = []string{"alipay", "wxpay"}
 						payment.config.MethodFees = paymentcore.MethodFeeSettings{"alipay": {Enabled: true, FixedFee: 0.25, FeeRate: 1.5}}
 					}
@@ -216,7 +212,7 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 						return
 					}
 					require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-					require.Equal(t, append(wantCalls, "totp", "fast"), calls)
+					require.Equal(t, append(wantCalls, "totp"), calls)
 					var response struct {
 						Data map[string]json.RawMessage `json:"data"` // decoded combined response values
 					}
@@ -274,14 +270,12 @@ func assertSettingsResponseFields(t *testing.T, data map[string]json.RawMessage,
 	responseType := reflect.TypeFor[settingsdto.SystemSettings]()
 	for field := range responseType.Fields() {
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if (field.Name == "OpenAIFastPolicySettings" && source.fastPolicy == nil) || (field.Name == "ProviderSchedulingThresholds" && method == http.MethodPut) {
+		if field.Name == "ProviderSchedulingThresholds" && method == http.MethodPut {
 			require.NotContains(t, data, name)
 			continue
 		}
 		var expected any
 		switch field.Name {
-		case "OpenAIFastPolicySettings":
-			expected = source.fastPolicy
 		case "TotpEncryptionKeyConfigured":
 			expected = true
 		case "OpsMonitoringEnabled":
@@ -295,6 +289,10 @@ func assertSettingsResponseFields(t *testing.T, data map[string]json.RawMessage,
 			expected = []any{}
 		case "CustomMenuItems", "CustomEndpoints", "FooterLinks", "HomeFeaturedModels":
 			expected = json.RawMessage(settingsValue.FieldByName(field.Name).String())
+		case "PaymentBaseCurrency":
+			expected = payment.EffectiveBaseCurrency()
+		case "PaymentExchangeRates":
+			expected = payment.EffectiveExchangeRates()
 		case "PaymentMethodFees":
 			expected = payment.MethodFees
 			if payment.MethodFees == nil {
@@ -374,14 +372,6 @@ func (s *settingsResponseSource) IsTotpEncryptionKeyConfigured() bool {
 	return true
 }
 
-// GetOpenAIFastPolicySettings records the read and returns the configured
-// shared policy pointer. Nil policy remains nil, letting response tests check
-// optional omission rather than constructing another policy snapshot.
-func (s *settingsResponseSource) GetOpenAIFastPolicySettings(context.Context) (*tierpolicy.OpenAIFastPolicySettings, error) {
-	*s.calls = append(*s.calls, "fast")
-	return s.fastPolicy, nil
-}
-
 // GetPaymentConfig records the payment read and returns config with err
 // unchanged. Both may be nonnil, allowing GET and PUT response assembly to
 // exercise their different payment failure handling.
@@ -410,7 +400,6 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 	store := settingscore.New(repo)
 	oauth := provideOAuthSettings(store, cfg)
 	grants := identity.NewGrantSettings(store, identity.GrantSettingsOptions{DefaultBalance: cfg.UserDefaults.Balance, DefaultConcurrency: cfg.UserDefaults.Concurrency})
-	gatewayRuntime := provideGatewaySettings(store)
 	rules := provideGatewayAdminRules()
 	defaults := provideSchedulerAdminDefaults(cfg)
 	forwarded := provideForwardedSettings(store, cfg)
@@ -434,7 +423,7 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 		}},
 		{Module: "site", Apply: func(context.Context, *composite.Snapshot) error { store.NotifyUpdated(); return nil }},
 	}
-	source := composite.NewRuntime(store, read, prepare, grants, gatewayRuntime, cfg.Security.SecretEncryptionKeyConfigured, applications)
+	source := composite.NewRuntime(store, read, prepare, grants, cfg.Security.SecretEncryptionKeyConfigured, applications)
 	participants := staticSettingsParticipants(&paymentcore.Runtime{}, grants, nil, defaults, rules)
 	// Retain payment field preparation while disabling provider refresh for the
 	// fixture, so combined persistence and response tests do not need configured payment-channel instances.
@@ -444,7 +433,7 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 }
 
 // TestSettingsFieldOwnership enumerates static participants and the flattened
-// update request type. It checks unique ownership, all 287 request fields are
+// update request type. It checks unique ownership, all 291 request fields are
 // represented, and no participant declares an extra field outside that request.
 func TestSettingsFieldOwnership(t *testing.T) {
 	defaults := scheduler.DefaultAdminSettingsDefaults()
@@ -477,18 +466,8 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 288, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 292, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
-}
-
-// TestSettingsRejectedFastPolicyHasNoWrites combines a site-name change with
-// invalid Fast policy. It checks BadRequest and that the site name remains its
-// previously stored value after the rejected patch.
-func TestSettingsRejectedFastPolicyHasNoWrites(t *testing.T) {
-	h, repo := newStepUpSwitchTestHandler(t, map[string]string{site.SettingKeySiteName: "before"})
-	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "openai_fast_policy_settings": map[string]any{"rules": []map[string]any{{"service_tier": "priority", "action": "bogus", "scope": "all"}}}}, nil)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Equal(t, "before", repo.values[site.SettingKeySiteName], "后段校验拒绝后不应保存站点名称")
 }
 
 // SetMultiple counts the attempt before optionally returning an injected write
@@ -512,21 +491,20 @@ func (r *settingAtomicRepo) GetAll(ctx context.Context) (map[string]string, erro
 	return r.settingHandlerRepoStub.GetAll(ctx)
 }
 
-// TestSettingsCombinedUpdateCommitsOnce updates site, payment, and Fast policy
+// TestSettingsCombinedUpdateCommitsOnce updates site and payment settings
 // through combined HTTP. It checks successful response, one fixture batch
-// write, and all three stored values from that accepted update.
+// write, and both stored values from that accepted update.
 func TestSettingsCombinedUpdateCommitsOnce(t *testing.T) {
 	repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{site.SettingKeySiteName: "before"}}}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
 	payment := paymentcore.NewConfigService(nil, repo, nil, nil, paymentcore.ConfigurationRuntime{})
 	options.Payment = payment
 	h := settingshttp.NewHandler(options)
-	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true, "openai_fast_policy_settings": map[string]any{"rules": []any{}}}, nil)
+	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true}, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, 1, repo.writes)
 	require.Equal(t, "after", repo.values[site.SettingKeySiteName])
 	require.Equal(t, "true", repo.values[paymentcore.SettingPaymentEnabled])
-	require.Equal(t, `{"rules":[]}`, repo.values[gateway.SettingKeyOpenAIFastPolicySettings])
 }
 
 // TestSettingsCombinedWriteAndApplyErrors injects failure before the batch
@@ -780,9 +758,10 @@ func TestSettingHandler_UpdateSettings_RejectsEmptyMarkdownCustomMenuSlug(t *tes
 }
 
 // TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedScheduler
-// updates visible channels, subscription priority, and quota pause thresholds
-// over existing Ops JSON. It checks canonical storage and response values,
-// retained retention fields, and removed aggregation data.
+// updates visible channels, subscription priority, the priority-pool strategy,
+// and quota pause thresholds over existing Ops JSON. It checks canonical
+// storage and response values, retained retention fields, and removed
+// aggregation data.
 func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedScheduler(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
@@ -802,6 +781,7 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 		"payment_visible_method_alipay_enabled":            true,
 		"payment_visible_method_wxpay_enabled":             false,
 		"advanced_scheduler_subscription_priority_enabled": true,
+		"advanced_scheduler_priority_mode":                 " Weighted ",
 		"openai_provider_quota_auto_pause": map[string]any{
 			"default_threshold_5h": 0.95,
 			"default_threshold_7d": 0.9,
@@ -823,6 +803,7 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 	require.Equal(t, "true", repo.values[paymentcore.SettingPaymentVisibleMethodAlipayEnabled])
 	require.Equal(t, "false", repo.values[paymentcore.SettingPaymentVisibleMethodWxpayEnabled])
 	require.Equal(t, "true", repo.values[scheduler.SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled])
+	require.Equal(t, "weighted", repo.values[scheduler.SettingKeyAdvancedSchedulerPriorityMode])
 	var advanced ops.OpsAdvancedSettings
 	require.NoError(t, json.Unmarshal([]byte(repo.values[ops.SettingKeyOpsAdvancedSettings]), &advanced))
 	require.True(t, advanced.DataRetention.CleanupEnabled)
@@ -840,10 +821,39 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 	require.Equal(t, true, data["payment_visible_method_alipay_enabled"])
 	require.Equal(t, false, data["payment_visible_method_wxpay_enabled"])
 	require.Equal(t, true, data["advanced_scheduler_subscription_priority_enabled"])
+	require.Equal(t, "weighted", data["advanced_scheduler_priority_mode"])
 	quota, ok := data["openai_provider_quota_auto_pause"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, 0.95, quota["default_threshold_5h"])
 	require.Equal(t, 0.9, quota["default_threshold_7d"])
+}
+
+// TestSettingHandler_UpdateSettings_RejectsUnknownAdvancedSchedulerPriorityMode
+// submits a priority-pool strategy outside tiered_spillover and weighted. It
+// checks that the update fails with 400 and leaves the stored strategy unset.
+func TestSettingHandler_UpdateSettings_RejectsUnknownAdvancedSchedulerPriorityMode(t *testing.T) {
+	repo := &settingHandlerRepoStub{
+		values: map[string]string{
+			promotion.SettingKeyPromoCodeEnabled: "true",
+		},
+	}
+	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
+	handler := settingshttp.NewHandler(options)
+
+	rawBody, err := json.Marshal(map[string]any{
+		"advanced_scheduler_priority_mode": "round_robin",
+	})
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", bytes.NewReader(rawBody))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	handler.UpdateSettings(c)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.NotContains(t, repo.values, scheduler.SettingKeyAdvancedSchedulerPriorityMode)
 }
 
 // TestSettingHandler_UpdateSettings_PreservesLegacyBlankPaymentVisibleMethodSource

@@ -36,7 +36,7 @@
           </button>
         </div>
         <MotionTransition name="pop-float">
-          <div v-if="settingsOpen" class="settings-pop-float dropdown left-0 top-12 w-56 py-0">
+          <div v-if="settingsOpen" class="settings-pop-float dropdown left-0 top-12 w-56 p-0">
             <div class="menu-section">
               <button type="button" class="menu-item" @click="onResetCanvas">
                 <Icon name="trash" size="sm" />
@@ -81,7 +81,7 @@
               class="canvas-island empty-guide-chip"
               @click="useExamplePrompt(example)"
             >
-              <Icon name="sparkles" size="sm" class="text-primary-600 dark:text-primary-500" />
+              <Icon name="sparkles" size="sm" class="text-gray-500 dark:text-dark-400" />
               {{ t(`creative.empty.examples.${example}.label`) }}
             </button>
           </div>

@@ -107,7 +107,9 @@ type MediaFailurePorts interface {
 // branch; image selection with no prior exclusions can classify an
 // unavailable model separately from limited capacity.
 //
-// Unexpected image errors first record Cyber evidence and scheduling failure,
+// Unexpected image errors short-circuit on client disconnection via
+// FailoverClientGone before Cyber warnings, provider feedback, or fallback
+// synthesis. Otherwise they first record Cyber evidence and scheduling failure,
 // then check whether forwarding already communicated the error. A generic
 // response is attempted only when communication is absent and warning
 // handling has not changed the writer in the relevant case. Logs distinguish
@@ -122,9 +124,10 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 	}
 	switch f.Stage {
 	case "selection", "empty_selection":
-		// Empty selections and selections with no exclusions use route classification.
-		// This keeps model denial separate from capacity observation and retained errors.
-		if f.Stage == "empty_selection" || f.Excluded == 0 {
+		// Empty selections and selections with neither exclusions nor a prior
+		// classified failure use route classification, keeping model denial
+		// separate from capacity observation and retained upstream errors.
+		if f.Stage == "empty_selection" || (f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) {
 			classification := p.MediaClassify()
 			if !classification.ModelNotFound {
 				p.MediaCapacity(f.Err, f.Stage != "empty_selection")
@@ -144,6 +147,12 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 	case "exhausted":
 		p.MediaFailover(f.Outcome.Err, f.Outcome.OutputChanged || state.StreamStarted)
 	case "unexpected":
+		// Stop before Cyber warnings, provider penalties, or fallback synthesis when
+		// the client disconnected, preserving committed output or selecting 499.
+		if FailoverClientGone(state.Context) {
+			state.Log.Info("openai.images.client_disconnected", zap.Int64("provider_id", state.ProviderID), zap.Error(f.Err))
+			return
+		}
 		recorded := p.MediaForwardCyber(f.Err)
 		if !recorded {
 			p.MediaCyber(f.Err)
@@ -172,7 +181,9 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 // unavailable-eligibility error before ordinary no-provider classification.
 //
 // A saved video provider that cannot be selected produces not found.
-// Forwarding errors append a generic response only when communication and
+// Unexpected forwarding errors short-circuit on client disconnection via
+// FailoverClientGone, retaining committed output or selecting 499. Otherwise
+// forwarding errors append a generic response only when communication and
 // changed output are both absent. Exhaustion carries output change into
 // failover presentation, which determines whether a response can still be
 // written.
@@ -185,14 +196,15 @@ func writeGrokGenerationFailure(f media.GenerationFailure, state MediaFailureCon
 		state.Log.Warn("grok_media.video_lookup_bound_provider_unavailable", zap.Int64("bound_provider_id", state.BoundProviderID), zap.Int64("selected_provider_id", f.SelectedID))
 		p.MediaError(404, "not_found_error", "Video request not found", false)
 	case "selection", "empty_selection":
-		if state.Generation && (f.Stage == "empty_selection" || (p.MediaNoAvailable(f.Err) && (f.Excluded == 0 || (f.EligibilityRejected && f.Outcome.Err == nil)))) {
+		if state.Generation && (f.Stage == "empty_selection" || (p.MediaNoAvailable(f.Err) && ((f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) || (f.EligibilityRejected && f.Outcome.Err == nil)))) {
 			p.MediaCapacity(f.Err, f.Stage != "empty_selection")
 			p.MediaError(503, "grok_media_no_eligible_provider", "No eligible Grok media providers", false)
 			return
 		}
-		// Empty selections and selections with no exclusions use route classification.
-		// This keeps model denial separate from capacity observation and retained errors.
-		if f.Stage == "empty_selection" || f.Excluded == 0 {
+		// Empty selections and selections with neither exclusions nor a prior
+		// classified failure use route classification, keeping model denial
+		// separate from capacity observation and retained upstream errors.
+		if f.Stage == "empty_selection" || (f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) {
 			classification := p.MediaClassify()
 			if !classification.ModelNotFound {
 				p.MediaCapacity(f.Err, f.Stage != "empty_selection")
@@ -208,6 +220,12 @@ func writeGrokGenerationFailure(f media.GenerationFailure, state MediaFailureCon
 	case "exhausted":
 		p.MediaFailover(f.Outcome.Err, f.Outcome.OutputChanged)
 	case "unexpected":
+		// Stop before synthesizing a 502 error when the client disconnected,
+		// retaining committed media output or selecting 499 for access logs.
+		if FailoverClientGone(state.Context) {
+			state.Log.Info("grok_media.client_disconnected", zap.Int64("provider_id", state.ProviderID), zap.Error(f.Err))
+			return
+		}
 		// Grok output may have already reached the client before the error. Preserve
 		// that document or content stream and present a generic error before output only.
 		if !p.MediaCommunicated(f.Err) && !f.Outcome.OutputChanged {

@@ -19,12 +19,13 @@ import (
 
 // checkout.go validates purchases, selects provider instances, and coordinates
 // local order creation with external payment initiation.
-// Checkout separates credited entitlement, purchase principal and fee-bearing
-// gateway money before selecting a merchant instance. Balance credit can use a
-// multiplier, subscriptions use the sale plan price and optional CNY
-// conversion, and channel fees follow the chosen payment currency. Official
-// WeChat payer context can require a matching OAuth app before any local order
-// is created.
+// Checkout separates credited entitlement, pricing-currency principal and
+// fee-bearing settlement money before selecting a merchant instance. Balance
+// credit uses the base-currency principal and optional multiplier,
+// subscriptions resolve plan or base pricing currency, and pivot exchange
+// rates convert principal into the payment method's settlement currency before
+// channel fees apply. Official WeChat payer context can require a matching
+// OAuth app before any local order is created.
 //
 // A usable selection produces an order-owned provider snapshot and a committed
 // local checkout before external initiation. Return URLs are canonicalized and
@@ -41,14 +42,16 @@ import (
 //
 // Credited entitlement and limit principal are calculated separately. Personal
 // recharge terms override global settings only for new balance orders.
-// Subscription currency conversion precedes fees, and a selected currency
-// difference recalculates gateway charge after instance selection. Stripe
-// retains validated billing information; other providers discard it.
-// OAuth-required output returns before local creation. Otherwise the store
-// commits the draft before InvokeProvider initiates payment and persists its
-// response. Unconfirmed EPUSDT EPay initiation retains its pending order and returns
-// its identity for recovery. Other invocation errors trigger best-effort
-// FailCheckout, retaining the original error for the caller.
+// Pricing-currency conversion into the method's settlement currency precedes
+// fees, missing exchange rates fail closed before order creation, and a
+// selected currency difference recalculates gateway charge after instance
+// selection. Stripe retains validated billing information; other providers
+// discard it. OAuth-required output returns before local creation. Otherwise
+// the store commits the draft before InvokeProvider initiates payment and
+// persists its response. Unconfirmed EPUSDT or Infini initiation retains its
+// pending order and returns its identity for recovery. Other invocation errors
+// trigger best-effort FailCheckout, retaining the original error for the
+// caller.
 func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*CreateOrderResponse, error) {
 	req.Locale = locale.Negotiate(req.Locale, locale.FromContext(ctx))
 	ctx = locale.WithLanguage(ctx, req.Locale)
@@ -87,6 +90,11 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if plan != nil {
 		orderAmount = plan.Price
 		limitAmount = plan.Price
+		// Guard against legacy oversized plan prices even when FX conversion
+		// would reduce the gateway settlement principal below PaymentAmountCeiling.
+		if !IsValidPaymentAmount(orderAmount) {
+			return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount must be positive and less than 1000000000000")
+		}
 	} else if req.OrderType == OrderTypeBalance {
 		rates, err := ResolveBalanceRechargeRates(cfg.BalanceRechargeMultiplier, user.BalanceRechargeMultiplier)
 		if err != nil {
@@ -100,6 +108,20 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 		}
 	}
 	methodFee := cfg.EffectiveMethodFee(req.PaymentType)
+	pricingCurrency, err := ResolveOrderPricingCurrency(req.OrderType, plan, cfg)
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_AMOUNT", err.Error())
+	}
+	baseCurrency := cfg.EffectiveBaseCurrency()
+	exchangeRates := cfg.EffectiveExchangeRates()
+	if cfg.DailyLimit > 0 && pricingCurrency != baseCurrency && !CanConvertCurrency(pricingCurrency, baseCurrency, baseCurrency, exchangeRates) {
+		return nil, infraerrors.BadRequest(CodePaymentCurrencyRateMissing, "exchange rate is not configured for daily limit evaluation").
+			WithMetadata(map[string]string{
+				"from_currency": pricingCurrency,
+				"to_currency":   baseCurrency,
+				"base_currency": baseCurrency,
+			})
+	}
 	methodCurrency := DefaultPaymentCurrency
 	if s.configService != nil {
 		methodCurrency, err = s.configService.ValidateMethodCurrencyConsistency(ctx, req.PaymentType)
@@ -107,13 +129,19 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 			return nil, err
 		}
 	}
-	// Compute subscription gateway currency before fees while retaining
-	// plan/credited Amount separately. The selector sees fee-bearing gateway
-	// money, and draft daily limits still receive the original purchase
-	// principal.
-	feeBreakdown, payAmountStr, payAmount, err := CalculateCreateOrderPayAmountForOrderType(limitAmount, methodFee, methodCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
-	if err != nil {
-		return nil, err
+	// Convert the pricing principal into the method's settlement currency before
+	// fee calculation when an exchange rate is available; otherwise defer strict
+	// conversion enforcement until the actual instance currency is selected.
+	var (
+		feeBreakdown FeeBreakdown
+		payAmountStr string
+		payAmount    float64
+	)
+	if CanConvertCurrency(pricingCurrency, methodCurrency, baseCurrency, exchangeRates) {
+		feeBreakdown, payAmountStr, payAmount, err = CalculateOrderSettlementAmounts(limitAmount, pricingCurrency, methodFee, methodCurrency, cfg)
+		if err != nil {
+			return nil, err
+		}
 	}
 	sel, err := s.SelectCreateOrderInstance(ctx, req, cfg, payAmount)
 	if err != nil {
@@ -126,11 +154,11 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if sel != nil {
 		selectedCurrency = ProviderConfigCurrency(sel.ProviderKey, sel.Config)
 	}
-	// Selection can supply a currency differing from the earlier method
-	// observation. Recalculate converted base and fees for that winner before
-	// amount validation and persistence, retaining the selected account.
-	if selectedCurrency != methodCurrency {
-		feeBreakdown, payAmountStr, payAmount, err = CalculateCreateOrderPayAmountForOrderType(limitAmount, methodFee, selectedCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
+	// Enforce settlement conversion and fees against the selected instance's
+	// actual currency whenever it differs from the provisional method currency or
+	// had no pre-selection rate.
+	if selectedCurrency != methodCurrency || payAmountStr == "" {
+		feeBreakdown, payAmountStr, payAmount, err = CalculateOrderSettlementAmounts(limitAmount, pricingCurrency, methodFee, selectedCurrency, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -167,8 +195,8 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if err != nil {
 		appErr := new(infraerrors.ApplicationError)
 		if errors.As(err, &appErr) && appErr.Reason == CodePaymentCreateUnconfirmed {
-			// EPUSDT EPay may have committed a checkout before its response was lost. Keep
-			// this merchant number pending so a later signed callback can complete it.
+			// Hosted gateway initiation may have committed a checkout before its response
+			// was saved. Keep this merchant number pending so a later signed callback can complete it.
 			return nil, appErr.WithMetadata(map[string]string{
 				"order_id": strconv.FormatInt(order.ID, 10), "out_trade_no": order.OutTradeNo,
 				"amount":     strconv.FormatFloat(order.Amount, 'f', -1, 64),
@@ -202,8 +230,9 @@ func (s *Checkout) GetBalanceRechargeRates(ctx context.Context, userID int64, gl
 
 // ValidateOrderInput rejects unsupported order types before selecting balance
 // or subscription rules. CreateOrder normalizes omitted types to balance;
-// balance purchases require finite positive principal within configured limits,
-// while subscriptions delegate sale-plan lookup using nonnil configuration.
+// balance purchases require finite positive principal below PaymentAmountCeiling
+// and within configured limits, while subscriptions delegate sale-plan lookup
+// using nonnil configuration.
 func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*SubscriptionPlan, error) {
 	if req.OrderType != OrderTypeBalance && req.OrderType != OrderTypeSubscription {
 		return nil, infraerrors.BadRequest("INVALID_CHECKOUT_ORDER_TYPE", "order_type must be balance or subscription")
@@ -216,6 +245,12 @@ func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderReques
 	}
 	if math.IsNaN(req.Amount) || math.IsInf(req.Amount, 0) || req.Amount <= 0 {
 		return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount must be a positive number")
+	}
+	if req.Amount >= PaymentAmountCeiling {
+		return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount must be less than 1000000000000")
+	}
+	if err := ValidateCreateOrderAmountCurrency(req.Amount, cfg.EffectiveBaseCurrency()); err != nil {
+		return nil, err
 	}
 	if (cfg.MinAmount > 0 && req.Amount < cfg.MinAmount) || (cfg.MaxAmount > 0 && req.Amount > cfg.MaxAmount) {
 		return nil, infraerrors.BadRequest("INVALID_AMOUNT", "amount out of range").
@@ -256,9 +291,9 @@ func (s *Checkout) CreateOrderInTx(ctx context.Context, req CreateOrderRequest, 
 // merchant/currency values are added to a newly allocated map.
 //
 // Official WeChat app identity follows the payer/OpenID mode, Alipay stores
-// appId, EasyPay/EPUSDT store pid, and Airwallex stores accountId. Currency for
-// EPUSDT, Stripe and Airwallex comes from selected configuration; WeChat records
-// CNY. Secret
+// appId, EasyPay/EPUSDT store pid, Airwallex stores accountId, and Infini
+// stores keyId. Currency for EPUSDT, Stripe, Airwallex, and Infini comes from
+// selected configuration; WeChat records CNY. Secret
 // credentials remain outside this snapshot and are read from current instance
 // configuration during provider construction. A map containing only
 // schema_version is discarded as no usable binding data.
@@ -311,6 +346,12 @@ func BuildPaymentOrderProviderSnapshot(sel *InstanceSelection, req CreateOrderRe
 	if providerKey == TypeAirwallex {
 		if accountID := strings.TrimSpace(sel.Config["accountId"]); accountID != "" {
 			snapshot["merchant_id"] = accountID
+		}
+		snapshot["currency"] = ProviderConfigCurrency(providerKey, sel.Config)
+	}
+	if providerKey == TypeInfini {
+		if keyID := strings.TrimSpace(sel.Config["keyId"]); keyID != "" {
+			snapshot["merchant_id"] = keyID
 		}
 		snapshot["currency"] = ProviderConfigCurrency(providerKey, sel.Config)
 	}
@@ -508,7 +549,7 @@ func (s *Checkout) InvokeProvider(ctx context.Context, order *Order, req CreateO
 	SanitizeCreatePaymentResponseDetails(pr)
 	order, err = s.PersistCreatePaymentResponse(ctx, order.ID, sel, pr)
 	if err != nil {
-		if sel.ProviderKey == TypeEPUSDT {
+		if sel.ProviderKey == TypeEPUSDT || sel.ProviderKey == TypeInfini {
 			// The cashier already exists even if its detail write failed. Preserve the
 			// pending merchant order for a later signed callback instead of failure marking.
 			return nil, infraerrors.ServiceUnavailable(CodePaymentCreateUnconfirmed, "payment details could not be saved")
@@ -631,12 +672,12 @@ func (s *Checkout) BuildPaymentSubject(plan *SubscriptionPlan, limitAmount float
 // name wins; an absent name uses a language-specific subscription label plus
 // the supplied plan name.
 //
-// Balance presentation formats limitAmount in the selected provider currency
-// or default CNY. Configured nonblank prefix/suffix replaces the generic
-// brand/currency wrapping around that amount, while subscription names also
-// receive those affixes. This helper consumes plan display text rather than
-// localizing it, and CreateOrder records its returned subject for later
-// initiation to reuse.
+// Balance presentation converts limitAmount from the configured base currency
+// into the selected provider currency before formatting its precision.
+// Configured nonblank affixes retain the base-currency amount and replace the
+// generic GetTok/currency wrapping, while subscription names also receive those
+// affixes. This helper consumes plan display text rather than localizing it,
+// and CreateOrder records its returned subject for later initiation to reuse.
 func PaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection, language string) string {
 	if plan != nil {
 		productName := plan.ProductName
@@ -651,14 +692,19 @@ func PaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentCon
 		}
 		return ApplyPaymentProductNameAffix(productName, cfg)
 	}
+	baseCurrency := cfg.EffectiveBaseCurrency()
+	if HasPaymentProductNameAffix(cfg) {
+		return ApplyPaymentProductNameAffix(FormatAmountForCurrency(limitAmount, baseCurrency), cfg)
+	}
 	currency := DefaultPaymentCurrency
 	if sel != nil {
 		currency = ProviderConfigCurrency(sel.ProviderKey, sel.Config)
 	}
-	amountStr := FormatAmountForCurrency(limitAmount, currency)
-	if HasPaymentProductNameAffix(cfg) {
-		return ApplyPaymentProductNameAffix(amountStr, cfg)
+	displayAmount := limitAmount
+	if converted, _, err := ConvertCurrencyAmount(limitAmount, baseCurrency, currency, baseCurrency, cfg.EffectiveExchangeRates()); err == nil && converted > 0 {
+		displayAmount = converted
 	}
+	amountStr := FormatAmountForCurrency(displayAmount, currency)
 	return "GetTok " + amountStr + " " + currency
 }
 
@@ -759,18 +805,22 @@ func (s *Checkout) ValidateSelectedCreateOrderInstance(ctx context.Context, req 
 	return nil
 }
 
-// CalculateCreateOrderPayAmount validates input currency precision, computes
-// configured fees and returns the formatted and float gateway charge. The fee
-// helper requires finite numeric inputs, while minor-unit conversion validates
+// CalculateCreateOrderPayAmount validates principal bounds and input currency
+// precision, computes configured fees, and returns the formatted and float
+// gateway charge. Both the settlement principal and the fee-inclusive gateway
+// charge must satisfy IsValidPaymentAmount before minor-unit conversion checks
 // the formatted representation.
 //
-// Input precision is checked before fee rounding, so unsupported fractional
-// base input is rejected rather than silently reduced. The completed fee
-// charge is formatted using currency precision, then checked for API
-// conversion before ParseFloat produces the response value. No independent
-// positive-business-amount or int64-overflow validation is added here;
-// checkout input and downstream participants retain those obligations.
+// Input range and precision are checked before fee rounding, so oversized or
+// unsupported fractional inputs are rejected rather than silently reduced or
+// persisted beyond safe storage precision. The completed fee charge is
+// formatted using currency precision, checked for API conversion, and parsed
+// back before verifying the upper bound again.
 func CalculateCreateOrderPayAmount(limitAmount float64, methodFee FeeConfig, currency string) (FeeBreakdown, string, float64, error) {
+	if !IsValidPaymentAmount(limitAmount) {
+		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "payment amount must be positive and less than 1000000000000").
+			WithMetadata(map[string]string{"currency": currency})
+	}
 	if err := ValidateCreateOrderAmountCurrency(limitAmount, currency); err != nil {
 		return FeeBreakdown{}, "", 0, err
 	}
@@ -785,7 +835,38 @@ func CalculateCreateOrderPayAmount(limitAmount float64, methodFee FeeConfig, cur
 		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "invalid payment amount").
 			WithMetadata(map[string]string{"currency": currency})
 	}
+	if !IsValidPaymentAmount(payAmount) {
+		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "payment amount must be positive and less than 1000000000000").
+			WithMetadata(map[string]string{"currency": currency})
+	}
 	return feeBreakdown, payAmountStr, payAmount, nil
+}
+
+// CalculateOrderSettlementAmounts converts a pricing-currency principal into
+// settlementCurrency through cfg's base currency and exchange-rate table before
+// computing gateway fees. Missing foreign-currency rates return
+// CodePaymentCurrencyRateMissing, and positive principals that round down to
+// zero in the settlement currency return INVALID_AMOUNT.
+func CalculateOrderSettlementAmounts(pricingAmount float64, pricingCurrency string, methodFee FeeConfig, settlementCurrency string, cfg *PaymentConfig) (FeeBreakdown, string, float64, error) {
+	baseCurrency := cfg.EffectiveBaseCurrency()
+	settlementBase, _, err := ConvertCurrencyAmount(pricingAmount, pricingCurrency, settlementCurrency, baseCurrency, cfg.EffectiveExchangeRates())
+	if err != nil {
+		if errors.Is(err, ErrCurrencyExchangeRateMissing) {
+			return FeeBreakdown{}, "", 0, infraerrors.BadRequest(CodePaymentCurrencyRateMissing, "exchange rate is not configured for the selected payment currency").
+				WithMetadata(map[string]string{
+					"from_currency": pricingCurrency,
+					"to_currency":   settlementCurrency,
+					"base_currency": baseCurrency,
+				})
+		}
+		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", err.Error()).
+			WithMetadata(map[string]string{"currency": settlementCurrency})
+	}
+	if pricingAmount > 0 && settlementBase <= 0 {
+		return FeeBreakdown{}, "", 0, infraerrors.BadRequest("INVALID_AMOUNT", "converted payment amount is too small for "+settlementCurrency).
+			WithMetadata(map[string]string{"currency": settlementCurrency})
+	}
+	return CalculateCreateOrderPayAmount(settlementBase, methodFee, settlementCurrency)
 }
 
 // CalculateCreateOrderPayAmountForOrderType converts the subscription
@@ -899,6 +980,10 @@ func ClassifyCreatePaymentError(req CreateOrderRequest, providerKey string, err 
 // deep-link availability are assigned by InvokeProvider afterward; this helper
 // does not requery current state.
 func BuildCreateOrderResponse(order *Order, req CreateOrderRequest, payAmount float64, sel *InstanceSelection, pr *CreatePaymentResponse, resultType CreatePaymentResultType) *CreateOrderResponse {
+	currency := pr.Currency
+	if currency == "" && order.ProviderSnapshot != nil {
+		currency = PsSnapshotStringValue(order.ProviderSnapshot["currency"])
+	}
 	return &CreateOrderResponse{
 		OrderID:        order.ID,
 		Amount:         order.Amount,
@@ -921,7 +1006,7 @@ func BuildCreateOrderResponse(order *Order, req CreateOrderRequest, payAmount fl
 		InvoicePDF:     pr.InvoicePDF,
 		InvoiceStatus:  pr.InvoiceStatus,
 		IntentID:       pr.IntentID,
-		Currency:       pr.Currency,
+		Currency:       currency,
 		CountryCode:    pr.CountryCode,
 		PaymentEnv:     pr.PaymentEnv,
 		OAuth:          pr.OAuth,

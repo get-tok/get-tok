@@ -127,6 +127,20 @@ type AdminGroup[A any] struct {
 	// selection.
 	ForceOpenAIFast  bool   `json:"force_openai_fast"`  // legacy forced-priority policy mirror
 	OpenAIFastPolicy string `json:"openai_fast_policy"` // effective OpenAI acceleration policy
+	// OpenAIFastAllowedTiers and OpenAIFastDisallowedAction expose the group's
+	// permitted accelerated tier set and disallowed-tier action to
+	// administrators while staying absent from public Group responses.
+	OpenAIFastAllowedTiers     []string `json:"openai_fast_allowed_tiers"`     // effective permitted accelerated tier set
+	OpenAIFastDisallowedAction string   `json:"openai_fast_disallowed_action"` // effective disallowed accelerated tier action
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields expose the group's Anthropic Fast Mode, 1M Context, prompt-cache
+	// breakpoint, and cache TTL policies to administrators while staying absent
+	// from public Group responses.
+	AnthropicFastPolicy            string `json:"anthropic_fast_policy"`             // effective Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       string `json:"anthropic_context_1m_policy"`       // effective Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy string `json:"anthropic_cache_breakpoint_policy"` // effective Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   string `json:"anthropic_cache_breakpoint_mode"`   // effective Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        string `json:"anthropic_cache_ttl_policy"`        // effective Anthropic cache TTL policy
 
 	SchedulerType string `json:"scheduler_type"` // provider scheduler selection
 	// AdvancedSchedulerOverrides contains optional advanced scheduling values;

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
 	"reflect"
@@ -1587,18 +1586,6 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ClaudeOAuthSystemPromptBlocks
 		}(),
-		EnableAnthropicCacheTTL1hInjection: func() bool {
-			if req.EnableAnthropicCacheTTL1hInjection != nil {
-				return *req.EnableAnthropicCacheTTL1hInjection
-			}
-			return previousSettings.EnableAnthropicCacheTTL1hInjection
-		}(),
-		RewriteMessageCacheControl: func() bool {
-			if req.RewriteMessageCacheControl != nil {
-				return *req.RewriteMessageCacheControl
-			}
-			return previousSettings.RewriteMessageCacheControl
-		}(),
 		EnableClientDatelineNormalization: func() bool {
 			if req.EnableClientDatelineNormalization != nil {
 				return *req.EnableClientDatelineNormalization
@@ -1653,6 +1640,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.PaymentVisibleMethodWxpayEnabled
 		}(),
+		AdvancedSchedulerPriorityMode: stringSetting(req.AdvancedSchedulerPriorityMode, previousSettings.AdvancedSchedulerPriorityMode),
 		AdvancedSchedulerStickyWeightedEnabled: func() bool {
 			if req.AdvancedSchedulerStickyWeightedEnabled != nil {
 				return *req.AdvancedSchedulerStickyWeightedEnabled
@@ -1722,6 +1710,30 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.SubscriptionExpiryNotifyEnabled
 		}(),
+		ChatCostGuardEnabled: func() bool {
+			if req.ChatCostGuardEnabled != nil {
+				return *req.ChatCostGuardEnabled
+			}
+			return previousSettings.ChatCostGuardEnabled
+		}(),
+		ChatCostGuardMaxRequestCost: func() float64 {
+			if req.ChatCostGuardMaxRequestCost != nil {
+				return *req.ChatCostGuardMaxRequestCost
+			}
+			return previousSettings.ChatCostGuardMaxRequestCost
+		}(),
+		ChatCostGuardOverdraftTolerance: func() float64 {
+			if req.ChatCostGuardOverdraftTolerance != nil {
+				return *req.ChatCostGuardOverdraftTolerance
+			}
+			return previousSettings.ChatCostGuardOverdraftTolerance
+		}(),
+		ChatCostGuardEstimateMultiplier: func() float64 {
+			if req.ChatCostGuardEstimateMultiplier != nil {
+				return *req.ChatCostGuardEstimateMultiplier
+			}
+			return previousSettings.ChatCostGuardEstimateMultiplier
+		}(),
 		ProviderQuotaNotifyEnabled: func() bool {
 			if req.ProviderQuotaNotifyEnabled != nil {
 				return *req.ProviderQuotaNotifyEnabled
@@ -1734,6 +1746,22 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ProviderQuotaNotifyEmails
 		}(),
+	}
+	if req.ChatCostGuardMaxRequestCost != nil || req.ChatCostGuardOverdraftTolerance != nil || req.ChatCostGuardEstimateMultiplier != nil {
+		toValidate := billing.DefaultChatCostGuardSettings()
+		if req.ChatCostGuardMaxRequestCost != nil {
+			toValidate.MaxRequestCost = *req.ChatCostGuardMaxRequestCost
+		}
+		if req.ChatCostGuardOverdraftTolerance != nil {
+			toValidate.OverdraftTolerance = *req.ChatCostGuardOverdraftTolerance
+		}
+		if req.ChatCostGuardEstimateMultiplier != nil {
+			toValidate.EstimateMultiplier = *req.ChatCostGuardEstimateMultiplier
+		}
+		if err := billing.ValidateChatCostGuardSettings(toValidate); err != nil {
+			httpx.ErrorFrom(c, err)
+			return
+		}
 	}
 
 	authSourceDefaults := &identity.AuthSourceDefaultSettings{
@@ -1978,13 +2006,6 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 
 	payload := buildSystemSettingsResponse(updatedSettings, updatedPaymentCfg, updatedDefaultSubscriptions, h.settingService.IsTotpEncryptionKeyConfigured())
 	payload.OpsMonitoringEnabled = updatedSettings.OpsMonitoringEnabled
-	// Log optional policy read failures after commit and keep the response's
-	// policy field absent; this read cannot undo the already persisted settings batch.
-	if fastPolicy, err := h.settingService.GetOpenAIFastPolicySettings(c.Request.Context()); err != nil {
-		slog.Error("openai_fast_policy_settings_get_failed", "error", err)
-	} else if fastPolicy != nil {
-		payload.OpenAIFastPolicySettings = openaiFastPolicySettingsToDTO(fastPolicy)
-	}
 
 	httpx.Success(c, systemSettingsResponseData(payload, updatedAuthSourceDefaults))
 }

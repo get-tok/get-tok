@@ -81,8 +81,8 @@
 3. 网关入口与协议解析器在选组、前置审核、模型改写及转发之前校验 JSON 请求对象和 Multipart 标量控制字段，直接拒绝任意深度的解码重名键与协议控制字段的大小写变体碰撞，合法请求的原始字节保持原样。
 4. 等待用户并发槽期间余额、订阅或额度可能变化，拿到用户槽后须经 BillingCache 二次检查权益。
 5. 模型权限、分组白名单和提供商资格按逐层解析后的对应层模型名判断，客户端别名与最终路由模型区分处理。
-6. 统一文本入口与 Gemini 生成动作在选定提供商后检查计费模型价格（每次换号重检），Responses WS 每轮执行同检；缺价返回本地错误，手动零价放行，见[缺价处理](../domains/routing_and_billing.md#missing_model_pricing)。
-7. 上游成功后才递增 RPM 软计数并安排用量结算；本地拦截、内容拒绝和上游失败分记各自审计与运维记录。
+6. 统一文本入口与 Gemini 生成动作在选定提供商后检查计费模型价格（每次换号重检），Responses WS 每轮执行同检；缺价返回本地错误，手动零价放行，见[缺价处理](../domains/routing_and_billing.md#missing_model_pricing)。价格解析通过后立即执行对话费用保护与 Redis 并发软预占，单次超限或额度不足直接中止本次请求且不切换提供商，见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
+7. 上游成功后才递增 RPM 软计数并安排用量结算；费用软预占随完成任务交接给后台 worker，并在余额缓存同步扣减后再释放，本地拦截、内容拒绝和上游失败分记各自审计与运维记录。
 8. HTTP 200 内的失败事件按实际状态执行提供商策略；HTTP 转换或 WS 桥已执行的健康策略经 `AppliedOpenAIResponseEffects` 传给输出端复用，未传入时由输出端执行终态策略；HTTP 提交、重试窗口与实际输出分开记录。
 9. 响应模型别名恢复仅修改协议元数据，正文原样保留；工具恢复状态按请求与 turn 持有（WS 会话更新时，在途 turn 保持自身状态）。
 
@@ -238,7 +238,7 @@ client_model
 - 前导帧暂存与延迟提交：流式转换读取器延迟至首个实际输出帧写出时提交响应头，并在首个 `Semantic == true` 帧或不可重试终态到达前暂存非语义前导帧与待判 `error` 帧，为空完成、静默拒答和紧随其后的可重试错误保留切号窗口。
 - 已提交 SSE 终态错误：保活心跳提前提交 `200 text/event-stream`（`CommittedSSE` 为真）或实际输出开始后，超时与上游失败统一发送无计时的客户端协议终态 SSE 错误帧；非流式仅在未写响应前可 failover。
 - 错误分类与协议拒绝：错误分为本地准入、业务能力不足、调度容量不足、可切换上游错误、不可切换转发错误五类。协议准入拒绝（选号前）错误码：Anthropic 返回 `permission_error`，OpenAI 返回 `protocol_not_allowed`，Google 返回 `PERMISSION_DENIED`。
-- 观测与脱敏：Ops 记录归属、endpoint、实际平台（未选号记 `unknown`）、模型与提供商；对外错误隐去凭据、内部代理和数据库细节。
+- 观测与脱敏：Ops 记录归属、endpoint、实际平台（未选号记 `unknown`）、模型与提供商；对外错误隐去凭据、内部代理和数据库细节。跨平台与全入口（文本、原生 Gemini、媒体、Embeddings、Alpha Search、SystemOne 与 token 计数）在客户端主动取消时不写入 `OpsUpstreamError`、不合成 `502` 或流内错误、不扣减调度健康分；未提交响应置 `499` 并受 `ignore_context_canceled` 控制，已观测的部分用量继续正常结算。
 - 特殊释放与独立租约：Qoder 流式请求进入上游后采用完成后释放（客户端断开停写下游，在预算内收完尾部 usage 后释放槽位）；等待中和非流式按各自取消策略释放。WS 入站连接与 Live 租约各自续租、失租自取消，与请求 Lease 独立。
 
 <a id="sse_keepalive"></a>
@@ -277,7 +277,7 @@ client_model
 
 - 心跳字节口径：`StreamHeartbeatBytes` 汇总排队、图片流读取器、Compact/图片 SSE、图片 JSON 空白和统一文本心跳；`HeartbeatAdjustedWrittenSize` 同口径计算（仅心跳返回 Gin `-1`，无心跳保留原 Size 含仅提交 Header 后的 0，读取异步计数时锁定 writer 大小）。
 - 提交与重试口径：`OutputWriter.Written()` 判 HTTP 是否已提交（能否发头），`ContentWritten()` 判业务输出与重试窗口。
-- 提前提交 200 约束：后续错误以客户端协议的 SSE 错误结束，不可再改 HTTP 状态；迟到的上游响应头不可发送也不登记归属。响应头在读取器私有 map 中准备，`ResponseSink.Begin` 先关闭提前提交窗口再复查提交态，仅仍可应用的头才触发归属登记；已提交后 HTTP writer 返回 Header 副本防止并发冲突；只有心跳的请求仍可在预算内重试或换号。
+- 提前提交 200 约束：后续错误以客户端协议的 SSE 错误结束，不可再改 HTTP 状态；迟到的上游响应头不可发送也不登记归属。响应头在读取器私有 map 中准备，`ResponseSink.Begin` 先关闭提前提交窗口再复查提交态，仅仍可应用的头才触发归属登记；已提交后 HTTP writer 返回 Header 副本防止并发冲突；只有心跳的请求仍可在预算内换号，且未输出业务帧前的首次 HTTP 400 签名与思考预算纠错只要请求 Context 未取消即可继续执行。
 - Gemini 元数据与尾帧：成功请求 ID 等元数据仅在 `OutputContext` 私有 Header 准备，首个业务事件前不碰 Gin Header；原生与转换共用有界消费，终态后用量尾帧最多继续收集 5 秒，见 [Gemini 流生命周期](../interfaces/gemini_upstream.md#gemini_stream_lifecycle)。
 - 上游心跳过滤：读取侧消费注释、`ping`/`heartbeat`/`keepalive` 与空 data 帧；JSON `type` 优先于 event 名（`event: ping` 携带业务数据时保留）。逐行缓冲上限 16 行、16 KiB，遇未知字段、超限或 EOF 不完整候选时保守释放非注释行；明确错误事件不因 data 为空忽略；上游活动计时在过滤前。
 - 独立路径与 TTFT：排队心跳由 `WaitObserver` 在请求 goroutine 写入（Gemini 排队同发空 SSE 事件）；Compact 与图片保留专用控制器，图片错误按已提交 Content-Type 选 SSE 或 JSON（JSON 空白心跳后仍返合法 JSON）。注释、ping 与空文本、thinking、工具参数 delta 不建立 TTFT 数据事件。

@@ -1,6 +1,7 @@
 package messageforward
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // count.go binds token-counting requests to Messages preparation, transport,
@@ -101,10 +103,32 @@ func (a *countAttempt) RectifyCount(ctx context.Context, body []byte, model stri
 	return a.s.shouldRectify(ctx, a.provider, body, model)
 }
 
-// FilterCountRetry delegates model-specific thinking cleanup for a counting
-// retry body.
-func (a *countAttempt) FilterCountRetry(body []byte, model string) []byte {
-	return gatewayprovider.FilterThinkingBlocksForRetry(body, model)
+// FilterCountRetry delegates error-offset-aware thinking cleanup for a counting
+// retry body on model. When signature blocks are removed, the returned commit
+// callback records their digests under this provider, API Key, and model after
+// the retried count request succeeds; unchanged bodies return a nil callback.
+func (a *countAttempt) FilterCountRetry(body, errBody []byte, model string) ([]byte, func()) {
+	repaired, removed := gatewayprovider.FilterThinkingBlocksForRetryFromError(body, errBody, model)
+	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || len(removed) == 0 || bytes.Equal(repaired, body) {
+		return repaired, nil
+	}
+	var apiKeyID int64
+	if a.state != nil {
+		apiKeyID = a.state.APIKeyID
+	}
+	providerID := a.provider.Record.ID
+	return repaired, func() {
+		a.s.rejectedSignatures.Record(providerID, apiKeyID, model, removed...)
+	}
+}
+
+// CountPolicyBlocked reports whether err represents a group Anthropic beta
+// block rejection that should return HTTP 400 invalid_request_error.
+func (a *countAttempt) CountPolicyBlocked(err error) (string, bool) {
+	if blocked, ok := errors.AsType[*anthropic.BetaBlockedError](err); ok {
+		return blocked.Message, true
+	}
+	return "", false
 }
 
 // CountError delegates the supplied counting failure to the current HTTP

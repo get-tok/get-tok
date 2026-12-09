@@ -57,6 +57,14 @@ func (s *OpenAIRequests) Target(c *gin.Context, a *gatewayprovider.ExecutionProv
 // state; provider overrides, OpenCode sessions, beta capabilities, and routing
 // diagnostics use their final inputs.
 func (s *OpenAIRequests) ResponseOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, token, targetURL string, isCodexCLI bool, routerMatch ...egress.TLSFingerprintRouterMatchResult) openai.ResponsesRequestOptions {
+	return s.responseOptions(ctx, c, provider, token, targetURL, "", isCodexCLI, "http", routerMatch...)
+}
+
+// responseOptions binds synchronous header-building callbacks for transport on
+// this HTTP attempt while sharing one final-body model/service_tier lookup across
+// RoutingHint and Diagnostics.
+func (s *OpenAIRequests) responseOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, token, targetURL, upstreamModel string, isCodexCLI bool, transport string, routerMatch ...egress.TLSFingerprintRouterMatchResult) openai.ResponsesRequestOptions {
+	routingHint, diagnostics := BindOpenAIHTTPRoutingCallbacks(ctx, provider, transport)
 	return openai.ResponsesRequestOptions{
 		URL: targetURL, ForwardHeaders: func() http.Header { return c.Request.Header },
 		Authenticate: func(ctx context.Context) (http.Header, error) {
@@ -84,17 +92,15 @@ func (s *OpenAIRequests) ResponseOptions(ctx context.Context, c *gin.Context, pr
 			openai.ApplyCodexProviderIdentityHeaders(headers, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(c, provider.View())), APIKeyIDFromContext(c))
 		},
 		ApplyFingerprint: func(headers http.Header) { ApplyStagedCodexFingerprintHeaders(c, provider.View(), headers) },
-		OverrideHeaders:  gatewayprovider.BindExecutionHeaders(provider),
+		OverrideHeaders:  gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 		FinalizeProviderHeaders: func(headers http.Header) {
 			gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
 		},
 		BetaFeatures: func(headers http.Header) {
 			ApplyOpenAICodexBetaFeatures(c, provider != nil && provider.View().IsOpenAIOAuthLike(), headers)
 		},
-		RoutingHint: func(headers http.Header, body []byte) { SetOpenAICodexRoutingHintFromBody(headers, provider, body) },
-		Diagnostics: func(headers http.Header, body []byte) {
-			LogOpenAIRoutingDiagnosticsFromBody(ctx, provider, "http", headers, body, "not_applicable")
-		},
+		RoutingHint: routingHint,
+		Diagnostics: diagnostics,
 	}
 }
 
@@ -110,10 +116,11 @@ func (s *OpenAIRequests) Build(ctx context.Context, c *gin.Context, provider *ga
 		return nil, err
 	}
 	body = stripOpenAIWireEffortIfMatched(ctx, c, provider, body, protocol.ProtocolOpenAIResponses)
+	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	return forward.BuildResponsesRequest(ctx, body, promptCacheKey, s.Target(c, provider, false), func(path string) { SetActualOpenAIUpstreamEndpoint(c, path) }, func(b []byte) []byte {
 		return forward.NormalizeStatelessResponsesBody(provider != nil && gatewayprovider.ExecutionProtocolTarget(provider).UsesStatelessResponses(), b)
 	}, func(target string) openai.ResponsesRequestOptions {
-		return s.ResponseOptions(ctx, c, provider, token, target, isCodexCLI, routerMatch...)
+		return s.responseOptions(ctx, c, provider, token, target, wireModel, isCodexCLI, "http", routerMatch...)
 	})
 }
 
@@ -136,10 +143,11 @@ func (s *OpenAIRequests) BuildPassthrough(
 		return nil, err
 	}
 	body = stripOpenAIWireEffortIfMatched(ctx, c, provider, body, protocol.ProtocolOpenAIResponses)
+	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	return forward.BuildPassthroughRequest(ctx, body, s.Target(c, provider, true), func(b []byte) []byte {
 		return forward.NormalizeStatelessResponsesBody(provider != nil && gatewayprovider.ExecutionProtocolTarget(provider).UsesStatelessResponses(), b)
 	}, func(target string) openai.PassthroughRequestOptions {
-		options := s.ResponseOptions(ctx, c, provider, token, target, false, routerMatch...)
+		options := s.responseOptions(ctx, c, provider, token, target, wireModel, false, "http_passthrough", routerMatch...)
 		// Passthrough can be built without inbound headers; a nil
 		// source leaves authentication and required upstream headers to
 		// the request builder callbacks.
@@ -150,9 +158,6 @@ func (s *OpenAIRequests) BuildPassthrough(
 			return c.Request.Header
 		}
 		options.ApplyUserAgent = func(req *http.Request) { s.ApplyUserAgent(ctx, c, provider, req, true, routerMatch...) }
-		options.Diagnostics = func(headers http.Header, body []byte) {
-			LogOpenAIRoutingDiagnosticsFromBody(ctx, provider, "http_passthrough", headers, body, "not_applicable")
-		}
 		return openai.PassthroughRequestOptions{
 			ResponsesRequestOptions: options,
 			AllowTimeoutHeaders:     s.AllowTimeoutHeaders,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
@@ -69,6 +70,20 @@ type imageSelectionEntry struct {
 type imageSelectionTarget struct {
 	*keyLimitTarget                      // shared provider fixture operations
 	entry           *imageSelectionEntry // captured selection fixture state
+}
+
+// codexCaptureTarget captures the first WebSocket frame delivered to execution
+// so entry tests can verify Codex standalone output normalization.
+type codexCaptureTarget struct {
+	*keyLimitTarget        // embedded base fixture target
+	captured        []byte // first frame received by Run
+}
+
+// codexCaptureEntry overrides Select to return codexCaptureTarget for inspecting
+// normalized first-frame bytes.
+type codexCaptureEntry struct {
+	*keyLimitEntry                     // embedded base fixture entry
+	captureTarget  *codexCaptureTarget // target capturing Run first-frame bytes
 }
 
 // With discards supplied diagnostic fields and returns the fixture's quiet
@@ -360,7 +375,7 @@ func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, _ []byte,
 	}
 
 	if p.mode == "local_warmup" {
-		hooks.AfterTurn(TurnCapture{Turn: 1, Result: &ForwardResult{LocalWarmup: true, RequestID: "resp_warmup"}})
+		hooks.AfterTurn(TurnCapture{Turn: 1, Result: &forward.OpenAIResult{LocalWarmup: true, RequestID: "resp_warmup"}})
 		require.Zero(p.t, p.active)
 		return nil
 	}
@@ -479,4 +494,44 @@ func TestRunEntryRejectsDuplicateAndCaseVariantFirstFrame(t *testing.T) {
 		require.Zero(t, p.acquired, firstFrame)
 		require.Zero(t, p.attempts, firstFrame)
 	}
+}
+
+// Run records the normalized first frame passed by RunEntry and completes
+// without opening an upstream connection.
+func (p *codexCaptureTarget) Run(_ context.Context, _ ClientSocket, first []byte, _ *EntryHooks) error {
+	p.captured = append([]byte(nil), first...)
+	return nil
+}
+
+// TestRunEntryNormalizesCodexStandaloneFunctionCallOutput sends an initial
+// WebSocket response.create frame containing a missing-call-ID tool output.
+// Official Codex connections must receive a rewritten user message, while
+// non-Codex connections keep the original item unchanged.
+func TestRunEntryNormalizesCodexStandaloneFunctionCallOutput(t *testing.T) {
+	firstFrame := []byte(`{"model":"gpt-6.2-astra","type":"response.create","input":[{"type":"function_call_output","namespace":"codex_tui","name":"goal_objective","call_id":null,"output":"Finish the task"}]}`)
+
+	codexBase := &keyLimitEntry{t: t}
+	codexTarget := &codexCaptureTarget{keyLimitTarget: &keyLimitTarget{root: codexBase}}
+	codexBase.target = codexTarget.keyLimitTarget
+	codexEntry := &codexCaptureEntry{keyLimitEntry: codexBase, captureTarget: codexTarget}
+	RunEntry(context.Background(), codexEntry, EntryInput{Key: &EntryKey{ID: 1}, Codex: true}, nil, firstFrame)
+	require.Contains(t, string(codexTarget.captured), `"role":"user"`)
+	require.NotContains(t, string(codexTarget.captured), `"function_call_output"`)
+
+	plainBase := &keyLimitEntry{t: t}
+	plainTarget := &codexCaptureTarget{keyLimitTarget: &keyLimitTarget{root: plainBase}}
+	plainBase.target = plainTarget.keyLimitTarget
+	plainEntry := &codexCaptureEntry{keyLimitEntry: plainBase, captureTarget: plainTarget}
+	RunEntry(context.Background(), plainEntry, EntryInput{Key: &EntryKey{ID: 1}, Codex: false}, nil, firstFrame)
+	require.Contains(t, string(plainTarget.captured), `"function_call_output"`)
+}
+
+// Select returns the capturing target with a no-op release callback.
+func (p *codexCaptureEntry) Select(context.Context, string, string, string, map[int64]struct{}, bool, bool, string) (*EntrySelection, EntryDecision, error) {
+	return &EntrySelection{
+		Provider:    &EntryProvider{ProviderSnapshot: provider.ProviderSnapshot{ID: 1, Concurrency: 1, Type: "apikey"}},
+		Acquired:    true,
+		ReleaseFunc: func() {},
+		Target:      p.captureTarget,
+	}, EntryDecision{}, nil
 }

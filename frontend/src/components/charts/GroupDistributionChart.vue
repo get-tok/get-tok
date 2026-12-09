@@ -56,27 +56,20 @@
           <template v-for="group in displayGroupStats" :key="group.group_id">
             <tr
               data-icon-trigger
-              class="group/breakdown border-t border-gray-100 transition-colors dark:border-dark-600"
+              class="border-t border-gray-100 transition-colors dark:border-dark-600"
               :class="
-                enableBreakdown && group.group_id > 0
-                  ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40'
-                  : ''
+                enableBreakdown && group.group_id > 0 ? 'cursor-pointer hover:bg-surface-hover' : ''
               "
               @click="
                 enableBreakdown && group.group_id > 0 && toggleBreakdown('group', group.group_id)
               "
             >
               <!--
-                  Color expandable group names on row hover; ungrouped rows keep
-                  ordinary text colors.
+                  Keep expandable group names neutral on row hover so the row hover surface
+                  provides the visual cue without brand-color clutter.
                 -->
               <td
                 class="max-w-[100px] truncate py-1.5 font-medium text-gray-900 dark:text-white"
-                :class="
-                  enableBreakdown && group.group_id > 0
-                    ? 'group-hover/breakdown:text-primary-600 dark:group-hover/breakdown:text-primary-500'
-                    : ''
-                "
                 :title="group.group_name || String(group.group_id)"
               >
                 <span class="inline-flex items-center gap-1">
@@ -98,7 +91,7 @@
                 {{ formatTokens(group.total_tokens) }}
               </td>
               <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                {{ balanceUnitSymbol }}{{ formatCost(group.actual_cost) }}
+                {{ prefixBalanceSymbol(formatCost(group.actual_cost)) }}
               </td>
               <td
                 v-if="showProviderCost"
@@ -129,18 +122,20 @@
         </tbody>
       </table>
     </DistributionChartLayout>
-    <div
+    <EmptyState
       v-else
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+      compact
+      icon-name="chart"
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="h-48 py-0"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { getLocale } from '@/i18n'
 import { vSegmented } from '@/directives/segmented'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ExpandableTableRow from '@/components/common/ExpandableTableRow.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -170,7 +165,7 @@ onBeforeUnmount(hideExternalTooltip)
 // Translations and currency symbols supply the chart headings, table values, and tooltip
 // labels for the active application settings.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // DistributionMetric selects the usage quantity used for chart ordering.
 // tokens uses total_tokens, while actual_cost uses the recorded actual charge.
@@ -320,9 +315,7 @@ const tooltipLabel = (context: any) => {
   // all selected metric values are zero.
   const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
   const formattedValue =
-    props.metric === 'actual_cost'
-      ? `${balanceUnitSymbol.value}${formatCost(value)}`
-      : formatTokens(value)
+    props.metric === 'actual_cost' ? prefixBalanceSymbol(formatCost(value)) : formatTokens(value)
   return `${context.label}: ${formattedValue} (${percentage}%)`
 }
 

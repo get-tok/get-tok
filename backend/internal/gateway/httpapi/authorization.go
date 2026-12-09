@@ -151,6 +151,7 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		}
 		var err error
 
+		ensureRequestValidationMemo(c)
 		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
 		if err != nil {
 			AbortCompositeKeyError(c, err)
@@ -168,6 +169,7 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		requestAccess := *access
 		requestAccess.PayerUserID = apiKey.User.ID
 		ctx := apikey.WithAccessSnapshot(c.Request.Context(), requestAccess)
+		ctx = apikey.WithRuntimeAPIKey(ctx, apiKey)
 		ctx = apikey.WithFastModePolicy(ctx, apiKey.FastModePolicy)
 		c.Request = c.Request.WithContext(apikey.WithForceClaude1hCache(ctx, apiKey.ForceClaude1hCache))
 		ApplyAPIKeyModelRedirect(c, apiKey)
@@ -284,6 +286,7 @@ func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscript
 		}
 		var err error
 
+		ensureRequestValidationMemo(c)
 		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
 		if err != nil {
 			AbortCompositeKeyGoogleError(c, err)
@@ -313,6 +316,7 @@ func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscript
 		requestAccess := *access
 		requestAccess.PayerUserID = apiKey.User.ID
 		ctx := apikey.WithAccessSnapshot(c.Request.Context(), requestAccess)
+		ctx = apikey.WithRuntimeAPIKey(ctx, apiKey)
 		ctx = apikey.WithFastModePolicy(ctx, apiKey.FastModePolicy)
 		c.Request = c.Request.WithContext(apikey.WithForceClaude1hCache(ctx, apiKey.ForceClaude1hCache))
 		ApplyAPIKeyModelRedirect(c, apiKey)

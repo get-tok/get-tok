@@ -11,14 +11,13 @@ import (
 )
 
 // service.go serves usage-history and reporting queries through the configured
-// repository and optional readers.
+// repository.
 // Usage records populate user history, administrator diagnostics, and chart
-// summaries after gateway completion writes them. Query methods use the
-// injected repository, while optional readers carry richer filter shapes and
-// model dimensions for implementations that support them; access control
-// remains with each HTTP or module caller. An explicitly personal query keeps
-// its team exclusion through the selected capability; a missing capability
-// returns a scope-unavailable error before any broader query is attempted.
+// summaries after gateway completion writes them. Query methods forward unified
+// filter shapes and model dimensions directly to the injected repository, while
+// access control remains with each HTTP or module caller. Personal dashboards
+// require a repository capability with persisted team exclusion; unsupported
+// storage returns a scope error before an owner-visible query can run.
 
 // Usage query errors distinguish missing records from unsupported resource
 // scopes for repository, service and HTTP callers.
@@ -26,32 +25,24 @@ var (
 	// ErrUsageLogNotFound identifies an absent usage row for repository and HTTP
 	// callers, allowing the standard application-error mapper to return not found.
 	ErrUsageLogNotFound = infraerrors.NotFound("USAGE_LOG_NOT_FOUND", "usage log not found")
-	// ErrUsageScopeUnsupported prevents a reduced query signature from silently
+	// ErrUsageScopeUnsupported prevents a dashboard reader from silently
 	// discarding the persisted resource restriction required by its caller.
 	ErrUsageScopeUnsupported = infraerrors.ServiceUnavailable("USAGE_SCOPE_UNAVAILABLE", "The requested usage scope is unavailable")
 )
 
-// UsageService exposes recorded usage queries through persistence and optional
-// filter readers.
+// UsageService exposes recorded usage queries through persistence and a
+// short-lived statistics snapshot cache.
 type UsageService struct {
 	statsQueryCache *querycache.Cache  // administrator statistics snapshot cache
 	usageRepo       UsageLogRepository // recorded usage persistence dependency
-	readers         QueryReaders       // optional enhanced query capabilities
 }
 
 // NewUsageService binds recorded-usage queries and creates a thirty-second
-// statistics cache. It discovers optional capabilities from usageRepo; when
-// optional is supplied, its first value replaces the entire discovered
-// capability set.
-func NewUsageService(usageRepo UsageLogRepository, optional ...QueryReaders) *UsageService {
-	readers := queryReaders(usageRepo)
-	if len(optional) > 0 {
-		readers = optional[0]
-	}
+// statistics cache backed by usageRepo.
+func NewUsageService(usageRepo UsageLogRepository) *UsageService {
 	return &UsageService{
 		statsQueryCache: querycache.NewCache(30 * time.Second),
 		usageRepo:       usageRepo,
-		readers:         readers,
 	}
 }
 
@@ -133,8 +124,8 @@ func (s *UsageService) GetUserDashboardStats(ctx context.Context, userID int64) 
 // from keys and usage. An unavailable capability returns an error without calling
 // the broader legacy dashboard, even when the user currently owns no team.
 func (s *UsageService) GetPersonalDashboardStats(ctx context.Context, userID int64) (*UserDashboardStats, error) {
-	reader := s.readers.PersonalDashboardReader
-	if reader == nil {
+	reader, ok := s.usageRepo.(PersonalDashboardReader)
+	if !ok {
 		return nil, ErrUsageScopeUnsupported
 	}
 	stats, err := reader.GetPersonalDashboardStats(ctx, userID)
@@ -167,26 +158,11 @@ func (s *UsageService) GetUserUsageTrendByUserID(ctx context.Context, userID int
 	return trend, nil
 }
 
-// GetUsageTrendWithFilters returns trends through an optional reader accepting
-// the unified filter object. Its base path carries UserID, APIKeyID,
-// ProviderID, GroupID, Model, RequestType, Stream, and BillingType; callers
-// requiring additional selectors choose a reader with those filtering rules.
-// UsageTrendWithFiltersRepo documents PostgreSQL's legacy request-ID limitation.
-// Personal-only queries require the unified reader and never use the scalar fallback.
+// GetUsageTrendWithFilters returns trend buckets over a half-open range using
+// the unified usage filter object. Unknown granularities use daily formatting
+// in PostgreSQL; UsageLogRepository documents its legacy request-ID path.
 func (s *UsageService) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) ([]TrendDataPoint, error) {
-	if filterRepo := s.readers.UsageTrendWithFiltersRepo; filterRepo != nil {
-		trend, err := filterRepo.GetUsageTrendWithUsageFilters(ctx, startTime, endTime, granularity, filters)
-		if err != nil {
-			return nil, fmt.Errorf("get usage trend with filters: %w", err)
-		}
-		return trend, nil
-	}
-	if filters.PersonalOnly {
-		return nil, ErrUsageScopeUnsupported
-	}
-	// The base signature cannot carry team or request-ID selectors. Use the
-	// selected enhanced capability above when those restrictions are required by callers.
-	trend, err := s.usageRepo.GetUsageTrendWithFilters(ctx, startTime, endTime, granularity, filters.UserID, filters.APIKeyID, filters.ProviderID, filters.GroupID, filters.Model, filters.RequestType, filters.Stream, filters.BillingType)
+	trend, err := s.usageRepo.GetUsageTrendWithUsageFilters(ctx, startTime, endTime, granularity, filters)
 	if err != nil {
 		return nil, fmt.Errorf("get usage trend with filters: %w", err)
 	}
@@ -204,64 +180,23 @@ func (s *UsageService) GetUserModelStats(ctx context.Context, userID int64, star
 	return stats, nil
 }
 
-// GetModelStatsWithFiltersBySource returns totals grouped by the normalized
-// model dimension. It prefers the unified-filter reader, then the scalar source
-// reader; the base path groups the request-model dimension. Scalar paths carry
-// UserID, APIKeyID, ProviderID, GroupID, RequestType, Stream, and BillingType;
-// model-text, team, request-ID, and other unified restrictions require the first
-// reader capability.
-// Personal-only queries fail closed when that capability is unavailable.
+// GetModelStatsWithFiltersBySource normalizes modelSource and returns totals
+// grouped by that model dimension under the unified usage filters. Unrecognized
+// model sources default to requested-model grouping before calling storage.
 func (s *UsageService) GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters, modelSource string) ([]ModelStat, error) {
 	normalizedSource := NormalizeModelSource(modelSource)
-
-	if filterRepo := s.readers.ModelStatsWithUsageFiltersRepo; filterRepo != nil {
-		stats, err := filterRepo.GetModelStatsWithUsageFiltersBySource(ctx, startTime, endTime, filters, normalizedSource)
-		if err != nil {
-			return nil, fmt.Errorf("get model stats with filters by source: %w", err)
-		}
-		return stats, nil
-	}
-
-	if filters.PersonalOnly {
-		return nil, ErrUsageScopeUnsupported
-	}
-	if sourceRepo := s.readers.ModelStatsBySourceRepo; sourceRepo != nil {
-		stats, err := sourceRepo.GetModelStatsWithFiltersBySource(ctx, startTime, endTime, filters.UserID, filters.APIKeyID, filters.ProviderID, filters.GroupID, filters.RequestType, filters.Stream, filters.BillingType, normalizedSource)
-		if err != nil {
-			return nil, fmt.Errorf("get model stats with filters by source: %w", err)
-		}
-		return stats, nil
-	}
-	// Repositories without either source capability supply their request-model
-	// totals here. Additional scope and alternate dimensions require an enhanced reader.
-	stats, err := s.usageRepo.GetModelStatsWithFilters(ctx, startTime, endTime, filters.UserID, filters.APIKeyID, filters.ProviderID, filters.GroupID, filters.RequestType, filters.Stream, filters.BillingType)
+	stats, err := s.usageRepo.GetModelStatsWithUsageFiltersBySource(ctx, startTime, endTime, filters, normalizedSource)
 	if err != nil {
-		return nil, fmt.Errorf("get model stats with filters: %w", err)
+		return nil, fmt.Errorf("get model stats with filters by source: %w", err)
 	}
 	return stats, nil
 }
 
-// GetGroupStatsWithFilters returns group totals through a unified-filter reader
-// when one is supplied. The base path forwards UserID, APIKeyID, ProviderID,
-// GroupID, RequestType, Stream, and BillingType, so callers needing additional
-// restrictions supply the enhanced reader.
-// A personal-only request fails closed before the scalar fallback because that
-// signature cannot preserve stored team exclusion. Other selectors retain their
-// existing reduced-reader behavior and callers choose the appropriate capability.
+// GetGroupStatsWithFilters returns routed-group totals over a half-open range
+// using the unified usage filter object. PostgreSQL's model text selector uses
+// the request-model dimension regardless of ModelFilterSource.
 func (s *UsageService) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters) ([]GroupStat, error) {
-	if filterRepo := s.readers.GroupStatsWithUsageFiltersRepo; filterRepo != nil {
-		stats, err := filterRepo.GetGroupStatsWithUsageFilters(ctx, startTime, endTime, filters)
-		if err != nil {
-			return nil, fmt.Errorf("get group stats with filters: %w", err)
-		}
-		return stats, nil
-	}
-	if filters.PersonalOnly {
-		return nil, ErrUsageScopeUnsupported
-	}
-	// The base group query carries its scalar selectors. Team, personal, owned-team,
-	// and request-ID restrictions need the unified-filter capability selected above.
-	stats, err := s.usageRepo.GetGroupStatsWithFilters(ctx, startTime, endTime, filters.UserID, filters.APIKeyID, filters.ProviderID, filters.GroupID, filters.RequestType, filters.Stream, filters.BillingType)
+	stats, err := s.usageRepo.GetGroupStatsWithUsageFilters(ctx, startTime, endTime, filters)
 	if err != nil {
 		return nil, fmt.Errorf("get group stats with filters: %w", err)
 	}
@@ -369,18 +304,11 @@ func (s *UsageService) GetStatsWithFilters(ctx context.Context, filters UsageLog
 	return stats, nil
 }
 
-// GetUserStatsWithFilters uses the reduced user-summary reader when one is
-// available. Otherwise it delegates to GetStatsWithFilters, whose result can
-// include upstream details that the user HTTP caller removes before responding.
+// GetUserStatsWithFilters returns the reduced user summary under the supplied
+// unified scope. Its PostgreSQL implementation skips upstream endpoint and
+// path-detail queries, and the user HTTP caller removes provider cost.
 func (s *UsageService) GetUserStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error) {
-	reader := s.readers.UserStatsReader
-	ok := reader != nil
-	if !ok {
-		// A missing reduced reader still permits a summary through the general
-		// repository path; user HTTP responses remove its provider and upstream fields.
-		return s.GetStatsWithFilters(ctx, filters)
-	}
-	stats, err := reader.GetUserStatsWithFilters(ctx, filters)
+	stats, err := s.usageRepo.GetUserStatsWithFilters(ctx, filters)
 	if err != nil {
 		return nil, fmt.Errorf("get user usage stats with filters: %w", err)
 	}

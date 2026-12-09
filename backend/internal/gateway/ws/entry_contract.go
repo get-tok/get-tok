@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -218,11 +219,11 @@ type EntryTarget interface {
 	// policy against the first request. A failure prevents running that provider
 	// and becomes a local client close response.
 	EnforceClient(context.Context, []byte) error
-	// ResolveRouting validates model eligibility and pricing for this provider and
-	// turn. The context carries the current route plan and image intent;
-	// successful output supplies the group/provider routing model used by
-	// execution.
-	ResolveRouting(context.Context, string, bool) (string, error)
+	// ResolveRouting validates provider eligibility, model pricing, and optional
+	// cost-guard holds for the current turn's payload and mapped model. The
+	// context carries the current route plan and image intent; successful output
+	// supplies the group/provider routing model used by execution.
+	ResolveRouting(context.Context, string, bool, []byte) (string, error)
 	// Warning records upstream risk evidence with the captured prompt and
 	// moderation input for its turn.
 	Warning(context.Context, string, int, []byte, string, EntryCyberSnapshot)
@@ -237,7 +238,7 @@ type EntryTarget interface {
 	// pricing-time data for background settlement. It returns a prepared
 	// completion input whose referenced source values must remain valid until
 	// capture is complete.
-	PrepareCompletion(context.Context, *ForwardResult, TurnCapture, string, routing.GroupMappingResult, []byte, bool) *completion.Input
+	PrepareCompletion(context.Context, *forward.OpenAIResult, TurnCapture, string, routing.GroupMappingResult, []byte, bool) *completion.Input
 	// BeginPreemption optionally registers ownership for the selected provider and
 	// request session. When armed is true, RunEntry adopts the returned context
 	// and invokes cleanup on connection exit, retaining that registration through
@@ -462,7 +463,7 @@ type EntryPorts interface {
 	// count to select submission policy. The task already holds its logical
 	// request context and completion input; submission may choose an inline path
 	// under its configured pool policy.
-	SubmitCompletion(context.Context, *ForwardResult, func(context.Context))
+	SubmitCompletion(context.Context, *forward.OpenAIResult, func(context.Context))
 }
 
 // EntryField identifies a log key and one typed value for the entry logger.

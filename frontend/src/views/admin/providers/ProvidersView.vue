@@ -38,40 +38,38 @@
                   <div
                     v-if="showAutoRefreshDropdown"
                     :inert="!showAutoRefreshDropdown || undefined"
-                    class="dropdown fixed z-50 w-56 origin-top-left overflow-hidden py-0"
+                    class="dropdown fixed z-50 w-56 origin-top-left overflow-hidden"
                     :style="autoRefreshDropdownStyle"
                   >
-                    <div class="p-2">
-                      <button
-                        @click="setAutoRefreshEnabled(!autoRefreshEnabled)"
-                        class="dropdown-item-sm justify-between rounded-control"
-                      >
-                        <span>{{ t('admin.providers.enableAutoRefresh') }}</span>
-                        <Icon
-                          v-if="autoRefreshEnabled"
-                          name="check"
-                          size="sm"
-                          class="text-primary-500"
-                          :animate-on-hover="false"
-                        />
-                      </button>
-                      <div class="my-1 border-t border-gray-100 dark:border-dark-600"></div>
-                      <button
-                        v-for="sec in autoRefreshIntervals"
-                        :key="sec"
-                        @click="setAutoRefreshInterval(sec)"
-                        class="dropdown-item-sm justify-between rounded-control"
-                      >
-                        <span>{{ autoRefreshIntervalLabel(sec) }}</span>
-                        <Icon
-                          v-if="autoRefreshIntervalSeconds === sec"
-                          name="check"
-                          size="sm"
-                          class="text-primary-500"
-                          :animate-on-hover="false"
-                        />
-                      </button>
-                    </div>
+                    <button
+                      @click="setAutoRefreshEnabled(!autoRefreshEnabled)"
+                      class="dropdown-item-sm justify-between"
+                    >
+                      <span>{{ t('admin.providers.enableAutoRefresh') }}</span>
+                      <Icon
+                        v-if="autoRefreshEnabled"
+                        name="check"
+                        size="sm"
+                        class="text-primary-700 dark:text-primary-500"
+                        :animate-on-hover="false"
+                      />
+                    </button>
+                    <div class="my-1 border-t border-gray-100 dark:border-dark-600"></div>
+                    <button
+                      v-for="sec in autoRefreshIntervals"
+                      :key="sec"
+                      @click="setAutoRefreshInterval(sec)"
+                      class="dropdown-item-sm justify-between"
+                    >
+                      <span>{{ autoRefreshIntervalLabel(sec) }}</span>
+                      <Icon
+                        v-if="autoRefreshIntervalSeconds === sec"
+                        name="check"
+                        size="sm"
+                        class="text-primary-700 dark:text-primary-500"
+                        :animate-on-hover="false"
+                      />
+                    </button>
                   </div>
                 </MotionTransition>
               </div>
@@ -99,12 +97,12 @@
                     <div
                       v-if="showProviderToolsDropdown"
                       :inert="!showProviderToolsDropdown || undefined"
-                      class="dropdown fixed z-teleport-tooltip origin-top-right overflow-hidden py-0"
+                      class="dropdown fixed z-teleport-tooltip origin-top-right overflow-hidden p-0"
                       :style="providerToolsDropdownStyle"
                       @click.stop
                     >
                       <div
-                        class="overflow-y-auto p-2"
+                        class="overflow-y-auto p-1.5"
                         :style="{ maxHeight: `${providerToolsDropdownPosition.maxHeight}px` }"
                       >
                         <div class="px-2 py-2">
@@ -115,12 +113,12 @@
                           </div>
                         </div>
                         <button
-                          class="dropdown-item-sm gap-3 rounded-control"
+                          class="dropdown-item-sm gap-3"
                           data-test="bulk-edit-filtered"
                           @click="openBulkEditFilteredFromMenu"
                         >
                           <span
-                            class="provider-tools-menu-icon bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300"
+                            class="provider-tools-menu-icon bg-surface-strong text-gray-600 dark:text-dark-200"
                           >
                             <Icon name="edit" size="sm" />
                           </span>
@@ -128,10 +126,7 @@
                             t('admin.providers.bulkEditFiltered')
                           }}</span>
                         </button>
-                        <button
-                          class="dropdown-item-sm gap-3 rounded-control"
-                          @click="openSyncFromCrs"
-                        >
+                        <button class="dropdown-item-sm gap-3" @click="openSyncFromCrs">
                           <span
                             class="provider-tools-menu-icon bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300"
                           >
@@ -141,10 +136,7 @@
                             t('admin.providers.syncFromCrs')
                           }}</span>
                         </button>
-                        <button
-                          class="dropdown-item-sm gap-3 rounded-control"
-                          @click="openImportData"
-                        >
+                        <button class="dropdown-item-sm gap-3" @click="openImportData">
                           <span
                             class="provider-tools-menu-icon bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300"
                           >
@@ -155,7 +147,7 @@
                           }}</span>
                         </button>
                         <button
-                          class="dropdown-item-sm gap-3 rounded-control"
+                          class="dropdown-item-sm gap-3"
                           @click="openExportDataDialogFromMenu"
                         >
                           <span
@@ -172,7 +164,7 @@
                           </span>
                           <span
                             v-if="selIds.length"
-                            class="rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                            class="rounded-full border border-black/10 bg-surface-hover px-2 py-0.5 text-xs font-medium text-ink dark:border-dark-500 dark:bg-surface-strong dark:text-white"
                           >
                             {{ t('admin.providers.selectedCount', { count: selIds.length }) }}
                           </span>
@@ -186,10 +178,7 @@
                             {{ t('admin.providers.toolActions') }}
                           </div>
                         </div>
-                        <button
-                          class="dropdown-item-sm gap-3 rounded-control"
-                          @click="openErrorPassthrough"
-                        >
+                        <button class="dropdown-item-sm gap-3" @click="openErrorPassthrough">
                           <span
                             class="provider-tools-menu-icon bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300"
                           >
@@ -199,12 +188,9 @@
                             t('admin.errorPassthrough.title')
                           }}</span>
                         </button>
-                        <button
-                          class="dropdown-item-sm gap-3 rounded-control"
-                          @click="openTLSFingerprintProfiles"
-                        >
+                        <button class="dropdown-item-sm gap-3" @click="openTLSFingerprintProfiles">
                           <span
-                            class="provider-tools-menu-icon bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200"
+                            class="provider-tools-menu-icon bg-surface-strong text-gray-600 dark:text-dark-200"
                           >
                             <Icon name="lock" size="sm" />
                           </span>
@@ -212,10 +198,7 @@
                             t('admin.tlsFingerprintProfiles.title')
                           }}</span>
                         </button>
-                        <button
-                          class="dropdown-item-sm gap-3 rounded-control"
-                          @click="openTLSFingerprintRouters"
-                        >
+                        <button class="dropdown-item-sm gap-3" @click="openTLSFingerprintRouters">
                           <span
                             class="provider-tools-menu-icon bg-cyan-50 text-cyan-600 dark:bg-cyan-900/30 dark:text-cyan-300"
                           >
@@ -242,14 +225,14 @@
                             v-for="col in toggleableColumns"
                             :key="col.key"
                             @click="toggleColumn(col.key)"
-                            class="dropdown-item-sm justify-between rounded-control"
+                            class="dropdown-item-sm justify-between"
                           >
                             <span class="truncate">{{ col.label }}</span>
                             <Icon
                               v-if="isColumnVisible(col.key)"
                               name="check"
                               size="sm"
-                              class="text-primary-500"
+                              class="text-primary-700 dark:text-primary-500"
                               :animate-on-hover="false"
                             />
                           </button>
@@ -312,7 +295,7 @@
             <template #header-select>
               <input
                 type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
                 :checked="allVisibleSelected"
                 @click.stop
                 @change="toggleSelectAllVisible($event)"
@@ -323,7 +306,7 @@
                 type="checkbox"
                 :checked="isSelected(row.id)"
                 @change="toggleSel(row.id)"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
               />
             </template>
             <template #cell-id="{ value }">
@@ -479,7 +462,7 @@
                     {{ t('admin.providers.fallbackActive') }}
                   </span>
                   <button
-                    class="text-xs px-1.5 py-0.5 rounded-compact border border-gray-300 dark:border-dark-500 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+                    class="text-xs px-1.5 py-0.5 rounded-compact border border-gray-300 dark:border-dark-500 text-gray-600 dark:text-gray-300 hover:bg-surface-strong"
                     @click="onRevertFallback(row)"
                   >
                     {{ t('admin.providers.revertProxy') }}
@@ -521,7 +504,7 @@
                   <span class="text-gray-300 dark:text-gray-600">/</span>
                   <span>{{ formatSchedulerScore(score.base_score) }}</span>
                   <span class="text-gray-300 dark:text-gray-600">/</span>
-                  <span class="text-primary-700 dark:text-primary-300">{{
+                  <span class="text-gray-900 dark:text-white">{{
                     formatStickySchedulerScore(score)
                   }}</span>
                 </div>
@@ -566,14 +549,14 @@
               <div class="flex items-center gap-1">
                 <button
                   @click="handleEdit(row)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="edit" size="sm" class="h-4 w-4" />
                   <span class="text-xs">{{ t('common.edit') }}</span>
                 </button>
                 <button
                   @click="openMenu(row, $event)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="more" size="sm" class="h-4 w-4" />
                   <span class="text-xs">{{ t('common.more') }}</span>
@@ -727,7 +710,7 @@
       <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
         <input
           type="checkbox"
-          class="h-4 w-4 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+          class="h-4 w-4 rounded-compact border-gray-300"
           v-model="includeProxyOnExport"
         />
         <span>{{ t('admin.providers.dataExportIncludeProxies') }}</span>

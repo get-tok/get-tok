@@ -27,7 +27,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
@@ -35,8 +34,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
-	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -47,8 +44,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
-	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
+	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
 )
 
 // A pooled Responses WS session can retain one upstream lease across turns,
@@ -452,12 +449,7 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 	pool := newOpenAIWSConnPool(options)
 	pool.SetClientDialerForTest(captureDialer)
 
-	repo := &gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{}}
-	filterPolicyJSON, err := json.Marshal(openAIFastFilterPriorityPolicy())
-	require.NoError(t, err)
-	repo.Values[gateway.SettingKeyOpenAIFastPolicySettings] = string(filterPolicyJSON)
-
-	svc := newWSFixture(wsFixtureInputs{options: options, transport: &auxiliaryHTTPRecorder{}, cache: &testkit.StickyCache{}, corrector: openai.NewCodexToolCorrector(), pool: pool, readers: newExecutionReadersFixture(repo, options)})
+	svc := newWSFixture(wsFixtureInputs{options: options, transport: &auxiliaryHTTPRecorder{}, cache: &testkit.StickyCache{}, corrector: openai.NewCodexToolCorrector(), pool: pool, readers: newExecutionReadersFixture(nil, options)})
 
 	provider := &gatewayadapter.ExecutionProvider{
 		Record: providercore.Record{
@@ -495,6 +487,15 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 		req.Header = req.Header.Clone()
 		req.Header.Set("User-Agent", "unit-test-agent/1.0")
 		ginCtx.Request = req
+		ginCtx.Set("api_key", &apikey.APIKey{
+			Group: &routing.Group{
+				ID:               901,
+				Status:           billing.StatusActive,
+				Hydrated:         true,
+				AllowedProtocols: []capability.ProtocolID{capability.ProtocolResponsesWebSocket},
+				OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+			},
+		})
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		_, firstMessage, readErr := conn.Read(readCtx)
@@ -565,22 +566,7 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 	pool := newOpenAIWSConnPool(options)
 	pool.SetClientDialerForTest(captureDialer)
 
-	blockSettings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionBlock,
-			Scope:          claude.BetaPolicyScopeAll,
-			ErrorMessage:   "ws priority blocked for testing",
-			ModelWhitelist: []string{"gpt-5.5"},
-			FallbackAction: claude.BetaPolicyActionPass,
-		}},
-	}
-	repo := &gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{}}
-	raw, err := json.Marshal(blockSettings)
-	require.NoError(t, err)
-	repo.Values[gateway.SettingKeyOpenAIFastPolicySettings] = string(raw)
-
-	svc := newWSFixture(wsFixtureInputs{options: options, transport: &auxiliaryHTTPRecorder{}, cache: &testkit.StickyCache{}, corrector: openai.NewCodexToolCorrector(), pool: pool, readers: newExecutionReadersFixture(repo, options)})
+	svc := newWSFixture(wsFixtureInputs{options: options, transport: &auxiliaryHTTPRecorder{}, cache: &testkit.StickyCache{}, corrector: openai.NewCodexToolCorrector(), pool: pool, readers: newExecutionReadersFixture(nil, options)})
 
 	provider := &gatewayadapter.ExecutionProvider{
 		Record: providercore.Record{
@@ -618,6 +604,17 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 		req.Header = req.Header.Clone()
 		req.Header.Set("User-Agent", "unit-test-agent/1.0")
 		ginCtx.Request = req
+		ginCtx.Set("api_key", &apikey.APIKey{
+			Group: &routing.Group{
+				ID:                         902,
+				Status:                     billing.StatusActive,
+				Hydrated:                   true,
+				AllowedProtocols:           []capability.ProtocolID{capability.ProtocolResponsesWebSocket},
+				OpenAIFastPolicy:           routing.GroupOpenAIFastPolicyFollowRequest,
+				OpenAIFastAllowedTiers:     []string{},
+				OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
+			},
+		})
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		_, firstMessage, readErr := conn.Read(readCtx)
@@ -658,7 +655,7 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 	// Clients need both a policy code and an event ID for correlation.
 	require.Equal(t, "policy_violation", gjson.GetBytes(event, "error.code").String())
 	require.NotEmpty(t, gjson.GetBytes(event, "event_id").String(), "event_id must be present so clients can correlate")
-	require.Contains(t, gjson.GetBytes(event, "error.message").String(), "ws priority blocked for testing")
+	require.Contains(t, gjson.GetBytes(event, "error.message").String(), "openai service_tier=priority is not allowed for this group")
 
 	// The next read must observe the policy close after the error event.
 	readCtx2, cancelRead2 := context.WithTimeout(context.Background(), 3*time.Second)
@@ -915,7 +912,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossT
 				return "", fmt.Errorf("unexpected requested model: %s", requestedModel)
 			}
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
 			turnErr := capture.Err
 			if turnErr == nil && result != nil {
@@ -1948,7 +1945,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PassthroughModeR
 			beforeTurnCalls <- turn
 			return nil
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
 			turnErr := capture.Err
 			if turnErr == nil && result != nil {
@@ -2153,7 +2150,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_HTTPBridgeModeRe
 			}
 			return "channel-bridge-model", nil
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			if capture.Err == nil && capture.Result != nil {
 				resultCh <- capture.Result
 			}
@@ -4544,7 +4541,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 			hooksMu.Unlock()
 			return nil
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			hooksMu.Lock()
 			afterTurnCalls[capture.Turn]++
 			afterTurnRequestBodies[capture.Turn] = append([]byte(nil), capture.RequestBody...)
@@ -5416,7 +5413,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ClientDisconnect
 	serverErrCh := make(chan error, 1)
 	resultCh := make(chan *forwardcore.OpenAIResult, 1)
 	hooks := &ws.OpenAIIngressHooks{
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
 			turnErr := capture.Err
 			if turnErr == nil && result != nil {
@@ -5465,7 +5462,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ClientDisconnect
 	require.NoError(t, err)
 
 	writeCtx, cancelWrite := context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"custom-original-model","stream":false,"service_tier":"flex"}`))
+	err = clientConn.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"custom-original-model","stream":false,"service_tier":"priority"}`))
 	cancelWrite()
 	require.NoError(t, err)
 	// Close after sending the accepted request while the first scripted event is
@@ -5485,7 +5482,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ClientDisconnect
 		require.Equal(t, 2, result.Usage.InputTokens)
 		require.Equal(t, 1, result.Usage.OutputTokens)
 		require.NotNil(t, result.ServiceTier)
-		require.Equal(t, "flex", *result.ServiceTier)
+		require.Equal(t, "priority", *result.ServiceTier)
 	case <-time.After(2 * time.Second):
 		t.Fatal("未收到断连后的 turn 结果回调")
 	}
@@ -7348,7 +7345,7 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 				recorder := httptest.NewRecorder()
 				ginCtx, _ := gin.CreateTestContext(recorder)
 				ginCtx.Request = r.Clone(r.Context())
-				hooks := &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.OpenAITurnCapture) {
+				hooks := &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.TurnCapture) {
 					markCh <- gatewayhttp.GetOpsCyberPolicy(ginCtx)
 				}}
 				serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "sk-test", firstMessage, hooks)
@@ -8104,7 +8101,7 @@ func TestPassthroughLifecycle_CyberTerminalEventsMarkBeforeAfterTurn(t *testing.
 				newPassthroughLifecycleService(passthroughLifecycleConfig(), upstream),
 				passthroughLifecycleProvider(),
 				func(c *gin.Context) *ws.OpenAIIngressHooks {
-					return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.OpenAITurnCapture) {
+					return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.TurnCapture) {
 						afterTurnCalls.Add(1)
 						if mark := gatewayhttp.GetOpsCyberPolicy(c); mark != nil {
 							// Use a nonblocking mark send so an extra callback cannot stall terminal
@@ -8172,7 +8169,7 @@ func TestPassthroughLifecycle_NonCyberFailureKeepsProviderSideEffects(t *testing
 		svc,
 		provider,
 		func(c *gin.Context) *ws.OpenAIIngressHooks {
-			return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.OpenAITurnCapture) {
+			return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.TurnCapture) {
 				markSeen <- gatewayhttp.GetOpsCyberPolicy(c)
 			}}
 		},
@@ -8683,4 +8680,439 @@ func TestPassthroughLifecycle_SecondTurnTimeoutIsNotFailoverSafe(t *testing.T) {
 	case <-time.After(2500 * time.Millisecond):
 		t.Fatal("second turn first semantic output was left unbounded")
 	}
+}
+
+// TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_LocalUpstreamFreshPrewarmAndReuse
+// drives a real local WebSocket upstream across fresh dials, delayed borrows
+// after prewarm first-message expiry, in-flight 1008 close races, and multi-turn
+// reuse. It verifies response.create is executed at most once per turn and that
+// post-dispatch execution failures never re-run a turn on upstream.
+func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_LocalUpstreamFreshPrewarmAndReuse(t *testing.T) {
+	runGatewayClientSession := func(
+		t *testing.T,
+		svc *wsExecutionFixture,
+		provider *gatewayadapter.ExecutionProvider,
+		turns []string,
+		expectSuccess bool,
+	) ([]string, error) {
+		t.Helper()
+		serverErrCh := make(chan error, 1)
+		gwServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				serverErrCh <- err
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+
+			rec := httptest.NewRecorder()
+			ginCtx, _ := gin.CreateTestContext(rec)
+			req := r.Clone(r.Context())
+			req.Header = req.Header.Clone()
+			req.Header.Set("User-Agent", "codex_cli_rs/0.99.0")
+			ginCtx.Request = req
+
+			readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			_, firstMsg, readErr := conn.Read(readCtx)
+			cancel()
+			if readErr != nil {
+				serverErrCh <- readErr
+				return
+			}
+			serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "sk-test", firstMsg, nil)
+		}))
+		defer gwServer.Close()
+
+		dialCtx, cancelDial := context.WithTimeout(context.Background(), 3*time.Second)
+		clientConn, _, err := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(gwServer.URL, "http"), nil)
+		cancelDial()
+		require.NoError(t, err)
+		defer func() { _ = clientConn.CloseNow() }()
+
+		var completedIDs []string
+		for i, payload := range turns {
+			writeCtx, cancelWrite := context.WithTimeout(context.Background(), 3*time.Second)
+			require.NoError(t, clientConn.Write(writeCtx, websocket.MessageText, []byte(payload)))
+			cancelWrite()
+
+			readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
+			_, event, readErr := clientConn.Read(readCtx)
+			cancelRead()
+			if !expectSuccess && i == len(turns)-1 {
+				break
+			}
+			require.NoError(t, readErr)
+			require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
+			completedIDs = append(completedIDs, gjson.GetBytes(event, "response.id").String())
+		}
+
+		if expectSuccess {
+			_ = clientConn.Close(websocket.StatusNormalClosure, "done")
+		}
+		select {
+		case serverErr := <-serverErrCh:
+			return completedIDs, serverErr
+		case <-time.After(5 * time.Second):
+			t.Fatal("gateway websocket session did not exit within timeout")
+			return nil, nil
+		}
+	}
+
+	newLiveFixture := func(t *testing.T, upstreamURL string, minIdle int, maxIdle int, maxConns int) (*wsExecutionFixture, *gatewayadapter.ExecutionProvider, *openaiws.WSConnPool) {
+		t.Helper()
+		options := &wsFixtureOptions{}
+		options.Request.URLPolicy.Enabled = false
+		options.Request.URLPolicy.AllowInsecureHTTP = true
+		options.Pool.MaxConnsPerProvider = maxConns
+		options.Pool.MinIdlePerProvider = minIdle
+		options.Pool.MaxIdlePerProvider = maxIdle
+		options.Pool.QueueLimitPerConn = 8
+		options.WS.DialTimeoutSeconds = 3
+		options.WS.ReadTimeoutSeconds = 3
+		options.WS.WriteTimeoutSeconds = 3
+		options.WS.PrewarmCooldownMS = 0
+
+		pool := newOpenAIWSConnPool(options)
+		pool.Start()
+		t.Cleanup(pool.Close)
+
+		svc := newWSFixture(wsFixtureInputs{
+			options:   options,
+			transport: &auxiliaryHTTPRecorder{},
+			corrector: openai.NewCodexToolCorrector(),
+			pool:      pool,
+		})
+		provider := &gatewayadapter.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation,
+				ID:           3748,
+				Name:         "local-ws-upstream",
+				Platform:     capability.PlatformOpenAI,
+				Type:         capability.ProviderTypeAPIKey,
+				Status:       billing.StatusActive,
+				Schedulable:  true,
+				Concurrency:  maxConns,
+				Credentials: map[string]any{
+					"api_key":  "sk-test",
+					"base_url": upstreamURL + "/v1",
+				},
+				Extra: map[string]any{
+					"responses_websockets_v2_enabled": true,
+				},
+			},
+		}
+		return svc, provider, pool
+	}
+
+	t.Run("fresh_dial_sends_first_frame_once_and_no_duplicate_on_execution_error", func(t *testing.T) {
+		var mode atomic.Int32
+		var executedTurns atomic.Int32
+		var acceptedConns atomic.Int32
+
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			acceptedConns.Add(1)
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+
+			readCtx, cancelRead := context.WithTimeout(r.Context(), 2*time.Second)
+			_, msg, readErr := conn.Read(readCtx)
+			cancelRead()
+			if readErr != nil {
+				return
+			}
+			require.Equal(t, "response.create", gjson.GetBytes(msg, "type").String())
+			turnNum := executedTurns.Add(1)
+
+			switch mode.Load() {
+			case 0:
+				writeCtx, cancelWrite := context.WithTimeout(r.Context(), 2*time.Second)
+				_ = conn.Write(writeCtx, websocket.MessageText, []byte(fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_fresh_%d","model":"gpt-5.4","usage":{"input_tokens":5,"output_tokens":3}}}`, turnNum)))
+				cancelWrite()
+				_, _, _ = conn.Read(r.Context())
+			case 1:
+				_ = conn.Close(websocket.StatusInternalError, "upstream execution failed")
+			case 2:
+				_ = conn.CloseNow()
+			}
+		}))
+		defer upstream.Close()
+
+		svc, provider, pool := newLiveFixture(t, upstream.URL, 0, 0, 4)
+
+		ids, err := runGatewayClientSession(t, svc, provider, []string{`{"type":"response.create","model":"gpt-5.4","input":"hello"}`}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_fresh_1"}, ids)
+		require.Equal(t, int32(1), executedTurns.Load(), "healthy fresh dial must send response.create once")
+		pool.ClearProvider(provider.Record.ID)
+
+		// Mode 1: upstream receives response.create on fresh dial and closes with 1011.
+		executedTurns.Store(0)
+		mode.Store(1)
+		_, err = runGatewayClientSession(t, svc, provider, []string{`{"type":"response.create","model":"gpt-5.4","input":"boom-1011"}`}, false)
+		require.Error(t, err)
+		require.Equal(t, int32(1), executedTurns.Load(), "fresh dial failing with 1011 after reading response.create must not execute turn twice")
+
+		// Mode 2: upstream receives response.create on fresh dial and drops TCP abruptly.
+		executedTurns.Store(0)
+		mode.Store(2)
+		_, err = runGatewayClientSession(t, svc, provider, []string{`{"type":"response.create","model":"gpt-5.4","input":"boom-eof"}`}, false)
+		require.Error(t, err)
+		require.Equal(t, int32(1), executedTurns.Load(), "fresh dial dropping TCP after reading response.create must not execute turn twice")
+	})
+
+	t.Run("prewarm_delayed_borrow_and_inflight_1008_race_execute_once", func(t *testing.T) {
+		const firstMessageTimeout = 80 * time.Millisecond
+		var acceptedConns atomic.Int32
+		var policyClosedPrewarms atomic.Int32
+		var executedTurns atomic.Int32
+
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			acceptedConns.Add(1)
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+
+			firstReadCtx, cancelFirst := context.WithTimeout(r.Context(), firstMessageTimeout)
+			_, msg, readErr := conn.Read(firstReadCtx)
+			cancelFirst()
+			if readErr != nil {
+				policyClosedPrewarms.Add(1)
+				_ = conn.Close(websocket.StatusPolicyViolation, "missing first response.create message")
+				return
+			}
+			for {
+				require.Equal(t, "response.create", gjson.GetBytes(msg, "type").String())
+				n := executedTurns.Add(1)
+				writeCtx, cancelWrite := context.WithTimeout(r.Context(), 2*time.Second)
+				_ = conn.Write(writeCtx, websocket.MessageText, []byte(fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_prewarm_%d","model":"gpt-5.4","usage":{"input_tokens":4,"output_tokens":2}}}`, n)))
+				cancelWrite()
+
+				_, nextMsg, nextErr := conn.Read(r.Context())
+				if nextErr != nil {
+					return
+				}
+				msg = nextMsg
+			}
+		}))
+		defer upstream.Close()
+
+		svc, provider, pool := newLiveFixture(t, upstream.URL, 4, 4, 8)
+
+		// Hold Session 1 open after Turn 1 (matching real Codex sessions waiting for Turn 2)
+		// so Session 1's used socket stays leased and only the 3 prewarmed sockets sit idle.
+		s1Done := make(chan error, 1)
+		s1Turn1Ready := make(chan struct{})
+		releaseS1 := make(chan struct{})
+		gwS1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				s1Done <- err
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			rec := httptest.NewRecorder()
+			ginCtx, _ := gin.CreateTestContext(rec)
+			req := r.Clone(r.Context())
+			req.Header = req.Header.Clone()
+			req.Header.Set("User-Agent", "codex_cli_rs/0.99.0")
+			ginCtx.Request = req
+			readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			_, firstMsg, readErr := conn.Read(readCtx)
+			cancel()
+			if readErr != nil {
+				s1Done <- readErr
+				return
+			}
+			s1Done <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "sk-test", firstMsg, nil)
+		}))
+		defer gwS1.Close()
+
+		go func() {
+			dialCtx, cancelDial := context.WithTimeout(context.Background(), 3*time.Second)
+			c1, _, dialErr := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(gwS1.URL, "http"), nil)
+			cancelDial()
+			if dialErr != nil {
+				close(s1Turn1Ready)
+				return
+			}
+			defer func() { _ = c1.CloseNow() }()
+			writeCtx, cancelWrite := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = c1.Write(writeCtx, websocket.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","input":"seed-prewarm"}`))
+			cancelWrite()
+			readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _, _ = c1.Read(readCtx)
+			cancelRead()
+			close(s1Turn1Ready)
+			<-releaseS1
+			_ = c1.Close(websocket.StatusNormalClosure, "done")
+		}()
+
+		<-s1Turn1Ready
+		require.Equal(t, int32(1), executedTurns.Load())
+
+		require.Eventually(t, func() bool {
+			return acceptedConns.Load() >= 4
+		}, 2*time.Second, 10*time.Millisecond, "pool should prewarm up to MinIdlePerProvider=4 connections")
+
+		// Delay borrow past firstMessageTimeout so every idle prewarmed socket closes with 1008.
+		require.Eventually(t, func() bool {
+			return policyClosedPrewarms.Load() >= 3
+		}, 2*time.Second, 10*time.Millisecond, "unused prewarmed sockets should receive 1008 missing first response.create")
+		time.Sleep(30 * time.Millisecond)
+
+		// Session 2 arrives while Session 1 still holds conn 1: all idle sockets in the pool
+		// are expired prewarms, so Session 2 must evict them, dial fresh, and execute once.
+		executedBeforeDelayedBorrow := executedTurns.Load()
+		connsBeforeDelayedBorrow := acceptedConns.Load()
+		ids2, err := runGatewayClientSession(t, svc, provider, []string{`{"type":"response.create","model":"gpt-5.4","input":"after-delay"}`}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_prewarm_2"}, ids2)
+		require.Greater(t, acceptedConns.Load(), connsBeforeDelayedBorrow, "delayed borrow must dial a fresh socket instead of reusing expired prewarms")
+		require.Equal(t, executedBeforeDelayedBorrow+1, executedTurns.Load(), "delayed borrow must execute response.create once")
+
+		close(releaseS1)
+		require.NoError(t, <-s1Done)
+
+		// Now simulate the in-flight race: 4 pooled sockets sit idle, and all 4 close with 1008
+		// right as a borrowed socket writes response.create, requiring retry with ForceNewConn=true.
+		pool.ClearProvider(provider.Record.ID)
+		var raceConnsMu sync.Mutex
+		var idleBatch []*websocket.Conn
+		var raceExecuted atomic.Int32
+		raceUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+
+			raceConnsMu.Lock()
+			idx := len(idleBatch)
+			if idx < 4 {
+				idleBatch = append(idleBatch, conn)
+			}
+			raceConnsMu.Unlock()
+
+			for {
+				_, msg, readErr := conn.Read(r.Context())
+				if readErr != nil {
+					return
+				}
+				if idx < 4 && raceExecuted.Load() >= 1 {
+					// Once the seed turn finishes, simulate upstream closing the entire batch
+					// of 4 pooled sockets with 1008 right as the borrowed socket receives a frame.
+					raceConnsMu.Lock()
+					batch := append([]*websocket.Conn(nil), idleBatch...)
+					raceConnsMu.Unlock()
+					for _, c := range batch {
+						_ = c.Close(websocket.StatusPolicyViolation, "missing first response.create message")
+					}
+					return
+				}
+				require.Equal(t, "response.create", gjson.GetBytes(msg, "type").String())
+				n := raceExecuted.Add(1)
+				writeCtx, cancelWrite := context.WithTimeout(r.Context(), 2*time.Second)
+				_ = conn.Write(writeCtx, websocket.MessageText, []byte(fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_race_%d","model":"gpt-5.4","usage":{"input_tokens":3,"output_tokens":2}}}`, n)))
+				cancelWrite()
+			}
+		}))
+		defer raceUpstream.Close()
+
+		raceSvc, raceProvider, _ := newLiveFixture(t, raceUpstream.URL, 4, 4, 8)
+		idsSeed, err := runGatewayClientSession(t, raceSvc, raceProvider, []string{`{"type":"response.create","model":"gpt-5.4","input":"seed-batch"}`}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_race_1"}, idsSeed)
+		require.Eventually(t, func() bool {
+			raceConnsMu.Lock()
+			defer raceConnsMu.Unlock()
+			return len(idleBatch) == 4
+		}, 2*time.Second, 10*time.Millisecond)
+
+		idsRecovered, err := runGatewayClientSession(t, raceSvc, raceProvider, []string{`{"type":"response.create","model":"gpt-5.4","input":"race-turn"}`}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_race_2"}, idsRecovered)
+		require.Equal(t, int32(2), raceExecuted.Load(), "in-flight 1008 retry must bypass remaining stale pooled sockets via ForceNewConn and execute once")
+	})
+
+	t.Run("reused_connection_executes_once_per_turn_and_recovers_idle_close_without_duplicate", func(t *testing.T) {
+		var acceptedConns atomic.Int32
+		var executedTurns atomic.Int32
+		var closeAfterTurn atomic.Int32
+		var fail1011OnTurn atomic.Int32
+
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			acceptedConns.Add(1)
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+
+			for {
+				_, msg, readErr := conn.Read(r.Context())
+				if readErr != nil {
+					return
+				}
+				require.Equal(t, "response.create", gjson.GetBytes(msg, "type").String())
+				n := executedTurns.Add(1)
+				if fail1011OnTurn.Load() == n {
+					_ = conn.Close(websocket.StatusInternalError, "turn execution crashed")
+					return
+				}
+				writeCtx, cancelWrite := context.WithTimeout(r.Context(), 2*time.Second)
+				_ = conn.Write(writeCtx, websocket.MessageText, []byte(fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_reuse_%d","model":"gpt-5.4","usage":{"input_tokens":4,"output_tokens":2}}}`, n)))
+				cancelWrite()
+				if closeAfterTurn.Load() == n {
+					_ = conn.Close(websocket.StatusGoingAway, "idle recycle")
+					return
+				}
+			}
+		}))
+		defer upstream.Close()
+
+		svc, provider, _ := newLiveFixture(t, upstream.URL, 0, 2, 4)
+
+		// Healthy two-turn session followed by a second session reusing the pooled socket.
+		ids1, err := runGatewayClientSession(t, svc, provider, []string{
+			`{"type":"response.create","model":"gpt-5.4","input":"t1"}`,
+			`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_reuse_1","input":"t2"}`,
+		}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_reuse_1", "resp_reuse_2"}, ids1)
+		require.Equal(t, int32(1), acceptedConns.Load(), "two sequential turns must reuse one upstream socket")
+		require.Equal(t, int32(2), executedTurns.Load())
+
+		ids2, err := runGatewayClientSession(t, svc, provider, []string{
+			`{"type":"response.create","model":"gpt-5.4","input":"t3-pooled-reuse"}`,
+		}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_reuse_3"}, ids2)
+		require.Equal(t, int32(1), acceptedConns.Load(), "second client session should reuse the healthy pooled socket")
+		require.Equal(t, int32(3), executedTurns.Load())
+
+		// Idle close between Turn 1 and Turn 2 recovers cleanly and executes Turn 2 once.
+		closeAfterTurn.Store(4)
+		ids3, err := runGatewayClientSession(t, svc, provider, []string{
+			`{"type":"response.create","model":"gpt-5.4","input":"t4"}`,
+			`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_reuse_4","input":"t5"}`,
+		}, true)
+		require.NoError(t, err)
+		require.Equal(t, []string{"resp_reuse_4", "resp_reuse_5"}, ids3)
+		require.Equal(t, int32(5), executedTurns.Load(), "idle-closed reused socket must execute Turn 2 once on replacement connection")
+		closeAfterTurn.Store(0)
+
+		// Mid-execution 1011 on Turn 2 over a reused socket must NOT execute Turn 2 twice.
+		fail1011OnTurn.Store(7)
+		_, err = runGatewayClientSession(t, svc, provider, []string{
+			`{"type":"response.create","model":"gpt-5.4","input":"t6"}`,
+			`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_reuse_6","input":"t7-fail"}`,
+		}, false)
+		require.Error(t, err)
+		require.Equal(t, int32(7), executedTurns.Load(), "1011 failure after upstream read Turn 2 response.create must not re-run Turn 2")
+	})
 }

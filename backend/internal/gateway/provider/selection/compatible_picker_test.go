@@ -43,6 +43,15 @@ type mixedSnapshot struct {
 	values []gatewayprovider.ExecutionProvider // cached mixed-group target fixtures
 }
 
+// persistentCompatibleRepoFixture wraps selectionProviderFixture with
+// persistent availability reads so tests can reproduce snapshot or SQL omission
+// of temporarily unavailable providers.
+type persistentCompatibleRepoFixture struct {
+	selectionProviderFixture                                     // schedulable query fixture
+	persistent               []gatewayprovider.ExecutionProvider // persistent active/schedulable pool
+	persistentErr            error                               // optional persistent read failure
+}
+
 // TestAdvancedSchedulerUsesRoutingModelAndKeepsRequestedModel gives the request
 // different client and routing names with a final provider mapping.
 // Compatibility uses the routing identity and retains the client field,
@@ -362,6 +371,115 @@ func TestOpenAISelectProviderWithScheduler_GroupModelUnsupportedError(t *testing
 	require.Equal(t, []string{"gpt-5.4", "gpt-5.4-mini"}, modelErr.AvailableModels)
 	require.Contains(t, err.Error(), `The current group does not support the requested model "o1-preview"`)
 	require.Contains(t, err.Error(), "Available models: gpt-5.4, gpt-5.4-mini")
+}
+
+// TestOpenAISelectProviderWithScheduler_EffortAndAllowlistRegression supplies
+// an effort-only provider and a plain-mapped provider under a group request
+// allowlist. Without effort, rejecting the effort-only model lists supported
+// efforts and filters AvailableModels through the group allowlist.
+func TestOpenAISelectProviderWithScheduler_EffortAndAllowlistRegression(t *testing.T) {
+	groupID := int64(59)
+	group := &routing.Group{
+		ID:       groupID,
+		Hydrated: true,
+		Status:   routing.StatusActive,
+		RoutingPolicy: routing.GroupRoutingPolicy{
+			Enabled:                true,
+			RestrictModels:         true,
+			RestrictionModelSource: routing.BillingModelSourceRequested,
+			AllowedModels:          []string{"gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"},
+		},
+	}
+	ctx := requeststate.WithGroup(context.Background(), group)
+	repo := selectionProviderFixture{
+		providers: []gatewayprovider.ExecutionProvider{
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 1,
+					Platform:    capability.PlatformGemini,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"effort_model_mapping": map[string]any{
+							"gemini-4-hydrogen": map[string]any{
+								"low":    "gemini-4-hydrogen-low",
+								"medium": "gemini-4-hydrogen-medium",
+								"high":   "gemini-4-hydrogen-high",
+								"xhigh":  "gemini-4-hydrogen-xhigh",
+							},
+						},
+						"model_whitelist": []any{
+							"gemini-4-hydrogen-low",
+							"gemini-4-hydrogen-medium",
+							"gemini-4-hydrogen-high",
+							"gemini-4-hydrogen-xhigh",
+						},
+					},
+				},
+			},
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 2,
+					Platform:    capability.PlatformGemini,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{"gemini-4-neon": "gemini-4-neon"},
+					},
+				},
+			},
+		},
+	}
+	svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{
+		Providers: repo,
+	}, Shared: Shared{}}, nil)
+
+	selection, _, err := svc.SelectProviderWithSchedulerForCapability(
+		ctx,
+		&groupID,
+		"",
+		"",
+		"gemini-4-hydrogen",
+		nil, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration,
+		false,
+		false,
+	)
+	require.Error(t, err)
+	require.Nil(t, selection)
+	var modelErr *routing.GroupModelUnsupportedError
+	require.ErrorAs(t, err, &modelErr)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh"}, modelErr.SupportedEfforts)
+	require.Equal(t, []string{"gemini-4-neon"}, modelErr.AvailableModels)
+	require.NotContains(t, modelErr.AvailableModels, "gemini-4-hydrogen")
+}
+
+// TestNoAvailableOpenAISelectionError_LazyPolicyLookup verifies that compatible
+// exhaustion paths caused by compact blocking or temporary capacity do not
+// invoke the group-policy lookup callback.
+func TestNoAvailableOpenAISelectionError_LazyPolicyLookup(t *testing.T) {
+	calls := 0
+	resolvePolicy := func() *routing.GroupPolicyView {
+		calls++
+		return nil
+	}
+	provider := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           1,
+			Platform:     capability.PlatformOpenAI,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Credentials:  map[string]any{"model_whitelist": []any{"gpt-5.4"}},
+		},
+	}
+
+	err := noAvailableOpenAISelectionErrorForRoutingWithDetails(context.Background(), resolvePolicy, "gpt-5.4", "gpt-5.4", true, "", []gatewayprovider.ExecutionProvider{provider})
+	require.ErrorIs(t, err, schedulercore.ErrNoAvailableCompactProviders)
+	require.Zero(t, calls)
+
+	err = noAvailableOpenAISelectionErrorForRoutingWithDetails(context.Background(), resolvePolicy, "gpt-5.4", "gpt-5.4", false, "capacity", []gatewayprovider.ExecutionProvider{provider})
+	require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	require.Zero(t, calls)
 }
 
 // TestCompactSchedulingRechecksAdministratorSwitchFromDatabase makes cached and
@@ -3363,6 +3481,29 @@ func TestReportOpenAIProviderScheduleResultForSelection_UsesCapturedFeedback(t *
 	require.False(t, svc.modelTransient.IsBlocked(providerID, "gpt-5.5", now.Add(2*time.Millisecond)))
 }
 
+// TestReportOpenAIProviderScheduleResult_SkipsContextCanceled reports raw and
+// wrapped context.Canceled failures for a tracked provider. Both calls must
+// return false and leave shared scheduler error samples untouched.
+func TestReportOpenAIProviderScheduleResult_SkipsContextCanceled(t *testing.T) {
+	providerID := int64(21641)
+	stats := schedulercore.NewRuntimeStats(time.Now)
+	stats.Report(providerID, true, intPtrForTest(100))
+	target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+		ID: providerID, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation,
+	}}
+	svc := newCompatibleSelectionForTest(CompatibleDependencies{
+		Shared: Shared{Feedback: stats},
+	}, nil)
+
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(target, "gemini-4-argon", false, nil, context.Canceled))
+	require.False(t, svc.ReportOpenAIProviderScheduleResult(target, "gemini-4-argon", false, nil, fmt.Errorf("wrapped: %w", context.Canceled)))
+
+	snap := stats.FeedbackSnapshot(providerID)
+	require.Equal(t, int64(1), snap.ErrorSamples)
+	require.InDelta(t, 0.0, snap.ErrorRate, 1e-12)
+}
+
 // TestOpenAIGatewayService_SelectProviderWithScheduler_SessionSticky_ForceHTTP
 // binds an advanced OAuth target configured to force HTTP. An unrestricted
 // transport request retains session affinity, protecting protocol choice from
@@ -4360,6 +4501,138 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseIDUsesResolvedRout
 	if selection.ReleaseFunc != nil {
 		selection.ReleaseFunc()
 	}
+}
+
+// ListModelAvailabilityCandidates returns configured persistent candidates or
+// the injected storage failure for unsupported-model confirmation tests.
+func (r persistentCompatibleRepoFixture) ListModelAvailabilityCandidates(context.Context, *int64, []string, bool) ([]gatewayprovider.ExecutionProvider, error) {
+	if r.persistentErr != nil {
+		return nil, r.persistentErr
+	}
+	return r.persistent, nil
+}
+
+// TestOpenAISelectProviderWithScheduler_RuntimeUnavailabilityNotGroupUnsupported
+// verifies that rate-limited, temporarily unschedulable, failover-excluded,
+// and snapshot-omitted supporting providers never trigger
+// GroupModelUnsupportedError, while genuinely unsupported models and effort
+// mismatches retain typed rejections.
+func TestOpenAISelectProviderWithScheduler_RuntimeUnavailabilityNotGroupUnsupported(t *testing.T) {
+	future := time.Now().Add(10 * time.Minute)
+	groupID := int64(71)
+	group := &routing.Group{ID: groupID, Hydrated: true, Status: routing.StatusActive}
+
+	supporting := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           1,
+			Platform:     capability.PlatformOpenAI,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			GroupIDs:     []int64{groupID},
+			Credentials:  map[string]any{"model_whitelist": []any{"gpt-5.4"}},
+		},
+	}
+	other := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           2,
+			Platform:     capability.PlatformOpenAI,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			GroupIDs:     []int64{groupID},
+			Credentials:  map[string]any{"model_whitelist": []any{"gpt-5.4-mini"}},
+		},
+	}
+
+	t.Run("rate limited supporting provider beside non supporting provider", func(t *testing.T) {
+		limited := supporting
+		limited.Record.RateLimitResetAt = &future
+		repo := selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{limited, other}}
+		svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{Providers: repo}}, nil)
+
+		selected, _, err := svc.SelectProviderWithSchedulerForCapability(requeststate.WithGroup(context.Background(), group), &groupID, "", "", "gpt-5.4", nil, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
+		require.Error(t, err)
+		require.Nil(t, selected)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("temporarily unschedulable supporting provider omitted from schedulable pool", func(t *testing.T) {
+		paused := supporting
+		paused.Record.TempUnschedulableUntil = &future
+		repo := persistentCompatibleRepoFixture{
+			selectionProviderFixture: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{other}},
+			persistent:               []gatewayprovider.ExecutionProvider{paused, other},
+		}
+		svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{Providers: repo}}, nil)
+
+		selected, _, err := svc.SelectProviderWithSchedulerForCapability(requeststate.WithGroup(context.Background(), group), &groupID, "", "", "gpt-5.4", nil, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
+		require.Error(t, err)
+		require.Nil(t, selected)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("failover excluded supporting provider beside non supporting provider", func(t *testing.T) {
+		repo := selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{supporting, other}}
+		svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{Providers: repo}}, nil)
+
+		selected, _, err := svc.SelectProviderWithSchedulerForCapability(requeststate.WithGroup(context.Background(), group), &groupID, "", "", "gpt-5.4", map[int64]struct{}{1: {}}, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
+		require.Error(t, err)
+		require.Nil(t, selected)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("effort mismatch on rate limited provider preserves supported efforts", func(t *testing.T) {
+		restrictedGroup := &routing.Group{
+			ID:       groupID,
+			Hydrated: true,
+			Status:   routing.StatusActive,
+			RoutingPolicy: routing.GroupRoutingPolicy{
+				Enabled:                true,
+				RestrictModels:         true,
+				RestrictionModelSource: routing.BillingModelSourceRequested,
+				AllowedModels:          []string{"gpt-5.4", "gpt-5.4-mini"},
+			},
+		}
+		effortOnly := gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation:     time.LoadLocation,
+				ID:               1,
+				Platform:         capability.PlatformOpenAI,
+				Status:           billing.StatusActive,
+				Schedulable:      true,
+				GroupIDs:         []int64{groupID},
+				RateLimitResetAt: &future,
+				Credentials: map[string]any{
+					"effort_model_mapping": map[string]any{
+						"gpt-5.4": map[string]any{"low": "gpt-5.4-low", "high": "gpt-5.4-high"},
+					},
+					"model_whitelist": []any{"gpt-5.4-low", "gpt-5.4-high"},
+				},
+			},
+		}
+		repo := persistentCompatibleRepoFixture{
+			selectionProviderFixture: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{other}},
+			persistent:               []gatewayprovider.ExecutionProvider{effortOnly, other},
+		}
+		svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{Providers: repo}}, nil)
+
+		ctx := requeststate.WithRoutingReasoningEffort(requeststate.WithGroup(context.Background(), restrictedGroup), "medium")
+		selected, _, err := svc.SelectProviderWithSchedulerForCapability(ctx, &groupID, "", "", "gpt-5.4", nil, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
+		require.Error(t, err)
+		require.Nil(t, selected)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.ErrorAs(t, err, &modelErr)
+		require.Equal(t, []string{"low", "high"}, modelErr.SupportedEfforts)
+		require.Equal(t, []string{"gpt-5.4-mini"}, modelErr.AvailableModels)
+		require.NotContains(t, modelErr.AvailableModels, "gpt-5.4")
+	})
 }
 
 // TestSystemOneSelectionHonorsProtocol supplies Jev and OpenAI group members

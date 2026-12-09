@@ -183,7 +183,7 @@
                 class="space-y-2"
               >
                 <div class="flex items-center gap-1">
-                  <span class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+                  <span class="text-sm font-medium text-ink-ui">{{
                     t('admin.providers.cnProviders.zhipuTeam.title')
                   }}</span>
                   <HelpTooltip trigger="click" width-class="w-80">
@@ -705,6 +705,20 @@
                 class="input"
                 :placeholder="item.placeholder"
               />
+              <CnBaseUrlPresets
+                v-if="
+                  isCNApiKeyProvider &&
+                  editApiProtocol === 'adaptive' &&
+                  isCnNativeApiProtocol(item.slot)
+                "
+                class="mt-2"
+                :platform="cnPresetPlatform"
+                :mode="editProviderMode"
+                :protocol="item.slot"
+                :current-url="editAdaptiveBaseUrls[item.slot]"
+                match-mode
+                @select="onCnAdaptiveSlotPresetSelect"
+              />
             </div>
             <p
               v-if="isCNApiKeyProvider && !cnSupportsNativeResponses(provider.platform)"
@@ -975,8 +989,6 @@
           <AnthropicOAuthRequestFields
             v-if="isAnthropicOAuthLikeProvider"
             v-model:session-id-masking-enabled="sessionIdMaskingEnabled"
-            v-model:cache-ttl-enabled="cacheTTLOverrideEnabled"
-            v-model:cache-ttl-target="cacheTTLOverrideTarget"
             v-model:custom-base-url-enabled="customBaseUrlEnabled"
             v-model:custom-base-url="customBaseUrl"
           />
@@ -1101,15 +1113,20 @@ import {
 import { buildPlanTypeOptions } from '@/components/provider/form/planType'
 import {
   apiKeyPreset,
+  applyCnAdaptiveSlotPreset,
   cnSupportsNativeResponses,
   defaultCNAdaptiveBaseUrls,
   defaultCNBaseUrl,
   derivedEndpointOverrides,
   derivedEndpointSlots,
   ENDPOINT_SLOT_PROTOCOLS,
+  isCnNativeApiProtocol,
+  isCnProviderPlatform,
   providerModeChoices,
   type CnProviderMode,
+  type CnProviderPlatform,
   type CnApiProtocol,
+  type CnBaseUrlPreset,
   type CnNativeApiProtocol,
 } from '@/components/provider/form/providerEndpoints'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
@@ -1212,8 +1229,6 @@ const {
   tlsFingerprintProfileId,
   tlsFingerprintRouterId,
   sessionIdMaskingEnabled,
-  cacheTTLOverrideEnabled,
-  cacheTTLOverrideTarget,
   customBaseUrlEnabled,
   customBaseUrl,
   openaiPassthroughEnabled,
@@ -1338,19 +1353,15 @@ const geminiProviderTypeHint = computed(() =>
 // isCNApiKeyProvider reports whether API-key credentials expose editable CN billing modes
 // and protocol-specific forwarding endpoints in this form.
 const isCNApiKeyProvider = computed(
-  () =>
-    props.provider?.type === 'apikey' &&
-    (props.provider.platform === 'kimi' ||
-      props.provider.platform === 'zhipu' ||
-      props.provider.platform === 'deepseek'),
+  () => props.provider?.type === 'apikey' && isCnProviderPlatform(props.provider.platform),
 )
 
 // cnPresetPlatform narrows the provider platform for the CN preset component. The fallback
 // is used while that component is hidden for other providers, keeping its prop within the
 // accepted platform union.
-const cnPresetPlatform = computed<'kimi' | 'zhipu' | 'deepseek'>(() => {
+const cnPresetPlatform = computed<CnProviderPlatform>(() => {
   const platform = props.provider?.platform
-  if (platform === 'kimi' || platform === 'zhipu' || platform === 'deepseek') {
+  if (isCnProviderPlatform(platform)) {
     return platform
   }
   return 'kimi'
@@ -1472,6 +1483,18 @@ function onCnPresetSelect(preset: {
   editProviderMode.value = preset.mode
   editApiProtocol.value = 'adaptive'
   if (preset.protocol !== 'adaptive') editAdaptiveBaseUrls.value[preset.protocol] = preset.url
+  editBaseUrl.value = editAdaptiveBaseUrls.value.chat_completions
+}
+
+// onCnAdaptiveSlotPresetSelect applies a regional or official endpoint preset inside the
+// adaptive request tab without altering editProviderMode. Untouched sibling slots follow
+// the chosen regional host while custom relay addresses remain preserved.
+function onCnAdaptiveSlotPresetSelect(preset: CnBaseUrlPreset) {
+  editAdaptiveBaseUrls.value = applyCnAdaptiveSlotPreset(
+    cnPresetPlatform.value,
+    editAdaptiveBaseUrls.value,
+    preset,
+  )
   editBaseUrl.value = editAdaptiveBaseUrls.value.chat_completions
 }
 
@@ -1794,11 +1817,7 @@ const openAIOAuthClientPolicyOptions = useOpenAIOAuthClientPolicyOptions()
 // providers use their edited billing mode and protocol, preventing their empty address
 // from selecting the Anthropic fallback; other platforms use their preset.
 const defaultBaseUrl = computed(() => {
-  if (
-    props.provider?.platform === 'kimi' ||
-    props.provider?.platform === 'zhipu' ||
-    props.provider?.platform === 'deepseek'
-  ) {
+  if (isCnProviderPlatform(props.provider?.platform)) {
     return defaultCNBaseUrl(props.provider.platform, editProviderMode.value, editApiProtocol.value)
   }
   return platformApiKeyPreset.value.defaultBaseUrl

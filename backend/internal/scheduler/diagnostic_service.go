@@ -33,7 +33,7 @@ import (
 // AdvancedSchedulerScoreCalculationVersion labels the shared scoring formula
 // used to build these diagnostic responses and their displayed metric
 // explanations.
-const AdvancedSchedulerScoreCalculationVersion = "v1"
+const AdvancedSchedulerScoreCalculationVersion = "v2"
 
 // AdvancedSchedulerScoreDiagnosticRequest contains the administrator's group,
 // model, and simulated affinity inputs.
@@ -75,6 +75,14 @@ type AdvancedSchedulerScoreDiagnosticRanges = policy.AdvancedSchedulerScoreDiagn
 // rank, score, and optional sampling probability.
 type AdvancedSchedulerScoreDiagnosticCandidate = policy.AdvancedSchedulerScoreDiagnosticCandidate
 
+// AdvancedSchedulerScoreDiagnosticCandidateFactor is one candidate's compact
+// factor observation, normalized value, weight, and contribution.
+type AdvancedSchedulerScoreDiagnosticCandidateFactor = policy.AdvancedSchedulerScoreDiagnosticCandidateFactor
+
+// AdvancedSchedulerScoreDiagnosticExcludedProvider names one provider removed
+// before ranking together with its exclusion reason.
+type AdvancedSchedulerScoreDiagnosticExcludedProvider = policy.AdvancedSchedulerScoreDiagnosticExcludedProvider
+
 // AdvancedSchedulerScoreDiagnosticScore explains the target provider's score,
 // rank, and effective selection mode.
 type AdvancedSchedulerScoreDiagnosticScore = policy.AdvancedSchedulerScoreDiagnosticScore
@@ -105,10 +113,10 @@ type DiagnosticProvider struct {
 	// type, and persisted provider status
 	Name, Platform, Type, Status string
 	// Priority compares lower values first; LoadFactor supplies the load
-	// percentage denominator. These observations belong to the same diagnostic
-	// record, while physical concurrency admission is evaluated elsewhere.
-	// global sort priority and observed-load percentage denominator
-	Priority, LoadFactor int
+	// percentage denominator, while MaxConcurrency records the physical slot
+	// limit used to detect tier saturation when LoadFactor exceeds Concurrency.
+	// global sort priority, load percentage denominator, and physical slot limit
+	Priority, LoadFactor, MaxConcurrency int
 	// Schedulable rejects manually disabled providers; AutoPauseOnExpired
 	// activates the ExpiresAt gate. IsOAuth and PrivacySet are checked when the
 	// group requires them, and SubscriptionPriority identifies candidates
@@ -208,6 +216,10 @@ type DiagnosticPorts struct {
 	// eligible candidate.
 	// additional platform rejection reason
 	Filter func(context.Context, *DiagnosticProvider, *DiagnosticGroup, AdvancedSchedulerScoreDiagnosticRequest, time.Time) string
+	// FeedbackModel is optional and resolves a candidate's provider-mapped
+	// scheduling model key from the group and requested model for TTFT lookup.
+	// provider-mapped model feedback key resolver
+	FeedbackModel func(context.Context, *DiagnosticProvider, *DiagnosticGroup, string) string
 	// Quota receives a per-invocation provider association and the scoring time.
 	// A missing callback supplies 0.5; the metric also uses 0.5 as its
 	// unavailable-observation sentinel.
@@ -250,6 +262,8 @@ type diagnosticPolicyOutcome struct {
 	sessionStickyState     string // session affinity display state
 	stickyEscapeReason     string // feedback-triggered escape reason
 	subscriptionPoolActive bool   // subscription-ranked pool currently active
+	standbyDeferredCount   int    // candidates deferred to standby priority tiers
+	degradedProbationCount int    // candidates isolated in degraded probation
 }
 
 // diagnosticTopKSelection holds numeric sampling weights and effective
@@ -263,6 +277,14 @@ type diagnosticTopKSelection struct {
 	weights          map[int64]float64 // provider sampling weight map
 	probabilities    map[int64]float64 // effective provider probability map
 	forcedProviderID int64             // hard-affinity selected provider ID
+}
+
+// diagnosticExclusions accumulates providers removed before ranking. The
+// response reports both per-reason counts and individual providers, and
+// recording them together through add keeps the two views consistent.
+type diagnosticExclusions struct {
+	counts    map[string]int                                     // exclusion count by reason
+	providers []AdvancedSchedulerScoreDiagnosticExcludedProvider // excluded providers in record order
 }
 
 // UsesAdvancedScheduler reports whether a nonnil diagnostic group enables
@@ -348,11 +370,24 @@ func (s *DiagnosticService) quotaHeadroom(a *ScoreProvider, now time.Time) float
 // up by persisted ID. The scorer returns factor ranges and load dispersion for
 // this supplied pool; it does not acquire capacity or validate request
 // capabilities missing from the diagnostic request.
-func (s *DiagnosticService) scoreCandidates(providers []*DiagnosticProvider, loads map[int64]*ProviderLoadInfo, stats *RuntimeStats, weights policy.ScoreWeights, input ScoreInput, now time.Time) ([]CandidateScore, float64, ScoreRanges) {
+func (s *DiagnosticService) scoreCandidates(group *DiagnosticGroup, providers []*DiagnosticProvider, loads map[int64]*ProviderLoadInfo, stats *RuntimeStats, weights policy.ScoreWeights, input ScoreInput, now time.Time) ([]CandidateScore, float64, ScoreRanges) {
 	projected := make([]*ScoreProvider, len(providers))
 	for i, a := range providers {
 		if a != nil {
-			projected[i] = &ScoreProvider{ProjectionID: a.ProjectionID, ID: a.ID, Name: a.Name, Platform: a.Platform, Priority: a.Priority, SessionWindowEnd: a.SessionWindowEnd}
+			feedbackModel := ""
+			if s.ports.FeedbackModel != nil && input.RequestedModel != "" {
+				feedbackModel = s.ports.FeedbackModel(context.Background(), a, group, input.RequestedModel)
+			}
+			projected[i] = &ScoreProvider{
+				ProjectionID:     a.ProjectionID,
+				ID:               a.ID,
+				Name:             a.Name,
+				Platform:         a.Platform,
+				Priority:         a.Priority,
+				MaxConcurrency:   a.MaxConcurrency,
+				FeedbackModel:    feedbackModel,
+				SessionWindowEnd: a.SessionWindowEnd,
+			}
 		}
 	}
 	return ScoreCandidatesWithRanges(projected, loads, stats, weights, input, now)
@@ -377,15 +412,18 @@ func (s *DiagnosticService) GetOverview(ctx context.Context, providerID int64) (
 	return response, nil
 }
 
-// GetDetail explains one advanced group using a trimmed model and nonnegative
-// simulated affinity IDs. The selected positive group must belong to the
-// target's advanced memberships; model input is limited to 512 bytes. Other
-// group tabs keep baseline summaries.
+// GetDetail explains one group's advanced scoring using a trimmed model,
+// nonnegative simulated affinity IDs, and optional unsaved draft overrides.
+// Without overrides, the selected positive group must belong to the target's
+// advanced memberships; when overrides are supplied, an existing basic group
+// membership may also be previewed as an advanced group, and model input is
+// limited to 512 bytes.
 //
 // Detail combines the full-group exclusion query with the schedulable scoring
 // query, then reports numeric rank and effective policy selection separately.
-// The IDs simulate affinity against currently eligible candidates rather than
-// reading a user's session. Read failures stop the response, and unavailable
+// Draft overrides must pass both per-field validation and merged effective
+// weight validation so overflowing sums fail explicitly instead of silently
+// reverting to global weights. Read failures stop the response, and unavailable
 // request capability inputs remain unevaluated in the policy signals.
 func (s *DiagnosticService) GetDetail(ctx context.Context, providerID int64, request AdvancedSchedulerScoreDiagnosticRequest) (*AdvancedSchedulerScoreDiagnosticResponse, error) {
 	provider, groups, err := s.loadProviderAndAdvancedGroups(ctx, providerID)
@@ -404,22 +442,55 @@ func (s *DiagnosticService) GetDetail(ctx context.Context, providerID int64, req
 	if request.StickyProviderID < 0 || request.PreviousResponseProviderID < 0 {
 		return nil, fmt.Errorf("sticky provider id must not be negative")
 	}
+	if request.Overrides != nil {
+		if err := policy.ValidateGroupOverrides(*request.Overrides); err != nil {
+			return nil, fmt.Errorf("invalid overrides: %w", err)
+		}
+	}
 
 	var selected *DiagnosticGroup
+	selectedInAdvancedList := false
 	for _, group := range groups {
 		if group.ID == request.GroupID {
 			selected = group
+			selectedInAdvancedList = true
 			break
+		}
+	}
+	if selected == nil && request.Overrides != nil {
+		// Allow administrators to preview draft advanced scheduler overrides on an
+		// existing group before its scheduler_type change has been persisted.
+		rawGroup, groupErr := s.source.GetGroup(ctx, request.GroupID)
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		if rawGroup != nil && diagnosticPlatformMatchesGroup(provider, rawGroup) {
+			selected = rawGroup
 		}
 	}
 	if selected == nil {
 		return nil, fmt.Errorf("provider is not in an advanced scheduler group")
 	}
+	detailGroup := selected
+	if request.Overrides != nil {
+		baseGroup := *selected
+		baseGroup.Advanced = true
+		baseGroup.AdvancedSchedulerOverrides = policy.GroupAdvancedSchedulerOverrides{}
+		baseEffective, _ := s.effectiveSettings(ctx, &baseGroup)
+		mergedWeights := policy.ApplyGroupWeightOverrides(baseEffective.Weights, *request.Overrides)
+		if err := policy.ValidateEffectiveWeights(mergedWeights); err != nil {
+			return nil, fmt.Errorf("invalid overrides: %w", err)
+		}
+		simulated := *selected
+		simulated.Advanced = true
+		simulated.AdvancedSchedulerOverrides = policy.CloneGroupAdvancedSchedulerOverrides(*request.Overrides)
+		detailGroup = &simulated
+	}
 
 	response := s.newResponse(provider)
 	for _, group := range groups {
 		if group.ID == selected.ID {
-			detail, buildErr := s.buildDetail(ctx, provider, selected, request)
+			detail, buildErr := s.buildDetail(ctx, provider, detailGroup, request)
 			if buildErr != nil {
 				return nil, buildErr
 			}
@@ -432,6 +503,14 @@ func (s *DiagnosticService) GetDetail(ctx context.Context, providerID int64, req
 			return nil, buildErr
 		}
 		response.Groups = append(response.Groups, summary)
+	}
+	if !selectedInAdvancedList {
+		detail, buildErr := s.buildDetail(ctx, provider, detailGroup, request)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		response.Detail = detail
+		response.Groups = append(response.Groups, summaryFromDiagnosticDetail(detail))
 	}
 	return response, nil
 }
@@ -600,6 +679,7 @@ func (s *DiagnosticService) buildGroupSummary(
 		stats = s.ports.Stats()
 	}
 	candidates, _, _ := s.scoreCandidates(
+		group,
 		filtered,
 		loadMap,
 		stats,
@@ -608,6 +688,8 @@ func (s *DiagnosticService) buildGroupSummary(
 			GroupID:             &group.ID,
 			StickyWeighted:      effective.StickyWeightedEnabled,
 			TopK:                effective.TopK,
+			PriorityMode:        effective.PriorityMode,
+			BaseWeightSum:       effective.Weights.BaseWeightSum(),
 			QuotaHeadroomFactor: s.quotaHeadroom,
 		},
 		now,
@@ -625,9 +707,9 @@ func (s *DiagnosticService) buildGroupSummary(
 
 // buildDetail ranks a group's simulated candidate pool and explains the target
 // using current settings and observations. It requires nonnil target and group
-// metadata. The full provider query accounts for exclusions, while only the
-// schedulable query can contribute score candidates; source errors stop either
-// phase.
+// metadata. The full provider query accounts for exclusions, which record each
+// excluded provider with its reason, while only the schedulable query can
+// contribute score candidates; source errors stop either phase.
 //
 // Escaped hard session affinity clears sticky eligibility for cost and RPM
 // checks before filtering. A usable hard affinity can force a provider before
@@ -657,23 +739,40 @@ func (s *DiagnosticService) buildDetail(
 		stats = s.ports.Stats()
 	}
 	eligibilityRequest := request
+	stickyFeedbackModel := ""
+	if request.StickyProviderID > 0 && request.RequestedModel != "" && s.ports.FeedbackModel != nil {
+		for i := range poolProviders {
+			if poolProviders[i].ID == request.StickyProviderID {
+				stickyFeedbackModel = s.ports.FeedbackModel(ctx, &poolProviders[i], group, request.RequestedModel)
+				break
+			}
+		}
+		if stickyFeedbackModel == "" {
+			for i := range allProviders {
+				if allProviders[i].ID == request.StickyProviderID {
+					stickyFeedbackModel = s.ports.FeedbackModel(ctx, &allProviders[i], group, request.RequestedModel)
+					break
+				}
+			}
+		}
+	}
 	// Feedback escape removes the hard-sticky admission allowance for this
 	// request. Clear the eligibility copy before platform cost and RPM checks,
 	// retaining the supplied ID for policy explanation.
 	if !effective.StickyWeightedEnabled && request.StickyProviderID > 0 {
-		if _, _, _, escaped := ShouldEscapeSticky(stats, request.StickyProviderID, effective.StickyEscape); escaped {
+		if _, _, _, escaped := ShouldEscapeStickyModelsAt(stats, request.StickyProviderID, effective.StickyEscape, now, stickyFeedbackModel, request.RequestedModel); escaped {
 			eligibilityRequest.StickyProviderID = 0
 		}
 	}
 
-	exclusions := make(map[string]int)
+	exclusions := newDiagnosticExclusions()
 	filtered := make([]*DiagnosticProvider, 0, len(poolProviders))
 	seenPoolIDs := make(map[int64]struct{}, len(poolProviders))
 	for i := range poolProviders {
 		candidate := poolProviders[i]
 		seenPoolIDs[candidate.ID] = struct{}{}
 		if reason := s.diagnosticHardFilterReason(ctx, &candidate, group, eligibilityRequest, now); reason != "" {
-			exclusions[reason]++
+			exclusions.add(&candidate, reason)
 			continue
 		}
 		filtered = append(filtered, &candidate)
@@ -690,20 +789,23 @@ func (s *DiagnosticService) buildDetail(
 			// another gate failure.
 			reason = "not_in_schedulable_pool"
 		}
-		exclusions[reason]++
+		exclusions.add(provider, reason)
 	}
 
-	policyOutcome := diagnosticHardStickyPolicyOutcome(filtered, group, request, effective, stats, effective.StickyEscape)
+	policyOutcome := diagnosticHardStickyPolicyOutcomeAt(filtered, group, request, effective, stats, effective.StickyEscape, now, stickyFeedbackModel)
 	deferredProviderIDs := map[int64]struct{}{}
 	// Usable hard affinity takes precedence over subscription deferral. Only an
 	// unforced choice narrows the ranked pool and counts ordinary candidates as
 	// deferred.
 	if policyOutcome.forcedProviderID == 0 {
+		hardFiltered := filtered
 		var subscriptionPoolActive bool
 		filtered, deferredProviderIDs, subscriptionPoolActive = diagnosticSubscriptionPriorityPool(filtered, group, effective)
 		policyOutcome.subscriptionPoolActive = subscriptionPoolActive
-		if len(deferredProviderIDs) > 0 {
-			exclusions["subscription_priority_deferred"] += len(deferredProviderIDs)
+		for _, provider := range hardFiltered {
+			if _, deferred := deferredProviderIDs[provider.ID]; deferred {
+				exclusions.add(provider, "subscription_priority_deferred")
+			}
 		}
 	}
 
@@ -719,19 +821,32 @@ func (s *DiagnosticService) buildDetail(
 		StickyPreviousProviderID: previousResponseProviderID,
 		StickyWeighted:           effective.StickyWeightedEnabled,
 		TopK:                     effective.TopK,
+		PriorityMode:             effective.PriorityMode,
+		BaseWeightSum:            effective.Weights.BaseWeightSum(),
 		QuotaHeadroomFactor:      s.quotaHeadroom,
 	}
-	candidates, _, ranges := s.scoreCandidates(filtered, loadMap, stats, effective.Weights, input, now)
+	candidates, _, ranges := s.scoreCandidates(group, filtered, loadMap, stats, effective.Weights, input, now)
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return CandidateBetter(candidates[i], candidates[j])
 	})
+	for i := range candidates {
+		switch candidates[i].PoolState {
+		case CandidatePoolStateStandbyDeferred:
+			policyOutcome.standbyDeferredCount++
+		case CandidatePoolStateDegradedProbation:
+			policyOutcome.degradedProbationCount++
+		}
+	}
 	topKCandidates := SelectTopK(candidates, effective.TopK)
-	selection := diagnosticSelectionStats(topKCandidates, policyOutcome.forcedProviderID)
+	selection := diagnosticSelectionStats(topKCandidates, effective.Weights.BaseWeightSum(), policyOutcome.forcedProviderID)
 
 	detail := &AdvancedSchedulerScoreDiagnosticDetail{
-		Group:             diagnosticGroupSummary(group),
-		Context:           diagnosticContext(request),
-		CandidatePool:     diagnosticCandidatePool(candidates, topKCandidates, ranges, exclusions, selection),
+		Group:   diagnosticGroupSummary(group),
+		Context: diagnosticContext(request),
+		CandidatePool: diagnosticCandidatePool(candidates, topKCandidates, ranges, exclusions, selection,
+			func(candidate *CandidateScore) []AdvancedSchedulerScoreDiagnosticCandidateFactor {
+				return diagnosticCandidateFactors(s.diagnosticMetrics(candidate, ranges, effective.Weights, now))
+			}),
 		EffectiveSettings: diagnosticEffectiveSettings(group, runtime, effective),
 		PolicySignals:     diagnosticPolicySignals(group, request, effective, policyOutcome),
 		Metrics:           make([]AdvancedSchedulerScoreDiagnosticMetric, 0),
@@ -759,6 +874,28 @@ func (s *DiagnosticService) buildDetail(
 	return detail, nil
 }
 
+// newDiagnosticExclusions returns an empty exclusion record whose count map and
+// provider slice are allocated, so responses encode them as empty JSON values.
+func newDiagnosticExclusions() *diagnosticExclusions {
+	return &diagnosticExclusions{
+		counts:    make(map[string]int),
+		providers: make([]AdvancedSchedulerScoreDiagnosticExcludedProvider, 0),
+	}
+}
+
+// add records one excluded provider under reason and increments that reason's
+// count. Callers record each provider once with the first reason found.
+func (e *diagnosticExclusions) add(provider *DiagnosticProvider, reason string) {
+	e.counts[reason]++
+	e.providers = append(e.providers, AdvancedSchedulerScoreDiagnosticExcludedProvider{
+		ID:       provider.ID,
+		Name:     provider.Name,
+		Platform: provider.Platform,
+		Priority: provider.Priority,
+		Reason:   reason,
+	})
+}
+
 // LoadMap returns observed loads using each provider's LoadFactor denominator,
 // omitting nil candidates. Missing service, empty input, batch errors, or a
 // nil result produce an allocated empty map so shared scoring can use
@@ -782,16 +919,19 @@ func (s *DiagnosticService) LoadMap(ctx context.Context, providers []*Diagnostic
 	return loadMap
 }
 
-// diagnosticContext trims the requested model and records the two simulated
-// affinity IDs. Baseline is true only when that model and both IDs are absent,
-// describing the context used for display.
+// diagnosticContext trims the requested model and records simulated affinity
+// IDs plus optional override presence. Baseline is true only when model text,
+// both affinity IDs, and simulated overrides are absent.
 func diagnosticContext(request AdvancedSchedulerScoreDiagnosticRequest) AdvancedSchedulerScoreDiagnosticContext {
 	return AdvancedSchedulerScoreDiagnosticContext{
 		RequestedModel:             strings.TrimSpace(request.RequestedModel),
 		StickyProviderID:           request.StickyProviderID,
 		PreviousResponseProviderID: request.PreviousResponseProviderID,
+		SimulatedOverrides:         request.Overrides != nil,
 		Baseline: strings.TrimSpace(request.RequestedModel) == "" &&
-			request.StickyProviderID == 0 && request.PreviousResponseProviderID == 0,
+			request.StickyProviderID == 0 &&
+			request.PreviousResponseProviderID == 0 &&
+			request.Overrides == nil,
 	}
 }
 
@@ -914,6 +1054,23 @@ func diagnosticHardStickyPolicyOutcome(
 	stats *RuntimeStats,
 	escapeConfig policy.StickyEscapeConfig,
 ) diagnosticPolicyOutcome {
+	return diagnosticHardStickyPolicyOutcomeAt(providers, group, request, effective, stats, escapeConfig, time.Time{}, "")
+}
+
+// diagnosticHardStickyPolicyOutcomeAt evaluates simulated hard affinity at now
+// using time-decayed error rates and model-scoped TTFT freshness. Candidate
+// model keys are probed in priority order before falling back to provider-wide
+// latency observations so mapped models match production escape behavior.
+func diagnosticHardStickyPolicyOutcomeAt(
+	providers []*DiagnosticProvider,
+	_ *DiagnosticGroup,
+	request AdvancedSchedulerScoreDiagnosticRequest,
+	effective policy.EffectiveSettings,
+	stats *RuntimeStats,
+	escapeConfig policy.StickyEscapeConfig,
+	now time.Time,
+	stickyFeedbackModel string,
+) diagnosticPolicyOutcome {
 	outcome := diagnosticPolicyOutcome{}
 	eligibleIDs := make(map[int64]struct{}, len(providers))
 	for _, provider := range providers {
@@ -952,7 +1109,7 @@ func diagnosticHardStickyPolicyOutcome(
 		outcome.sessionStickyState = "not_reached"
 		return outcome
 	}
-	if reason, _, _, escape := ShouldEscapeSticky(stats, request.StickyProviderID, escapeConfig); escape {
+	if reason, _, _, escape := ShouldEscapeStickyModelsAt(stats, request.StickyProviderID, escapeConfig, now, stickyFeedbackModel, request.RequestedModel); escape {
 		outcome.sessionStickyState = "escaped"
 		outcome.stickyEscapeReason = reason
 		return outcome
@@ -969,15 +1126,13 @@ func diagnosticHardStickyPolicyOutcome(
 // diagnosticSelectionStats computes shifted positive Top-K weights and
 // effective display probabilities by persisted provider ID. Empty Top-K
 // returns allocated maps and no forced choice. Invalid individual shifted
-// weights become one, then the accumulated sum normalizes the numeric
-// distribution.
+// weights fall back to the scale-invariant cushion, then the accumulated sum
+// normalizes the numeric distribution.
 //
 // A positive forced provider overrides that distribution to probability one,
 // even if its ID lies outside Top-K; the numeric weights and minimum remain
-// unchanged. Callers retain numeric rank separately. The accumulated sum has
-// no finite-value repair here, so valid individual weights do not establish a
-// finite total for extreme score magnitudes.
-func diagnosticSelectionStats(topK []CandidateScore, forcedProviderID int64) diagnosticTopKSelection {
+// unchanged. Callers retain numeric rank separately.
+func diagnosticSelectionStats(topK []CandidateScore, baseWeightSum float64, forcedProviderID int64) diagnosticTopKSelection {
 	selection := diagnosticTopKSelection{
 		weights:       make(map[int64]float64, len(topK)),
 		probabilities: make(map[int64]float64, len(topK)),
@@ -985,6 +1140,7 @@ func diagnosticSelectionStats(topK []CandidateScore, forcedProviderID int64) dia
 	if len(topK) == 0 {
 		return selection
 	}
+	cushion := SamplingCushion(baseWeightSum)
 	selection.minimumScore = topK[0].Score
 	for _, candidate := range topK[1:] {
 		if candidate.Score < selection.minimumScore {
@@ -995,12 +1151,11 @@ func diagnosticSelectionStats(topK []CandidateScore, forcedProviderID int64) dia
 		if candidate.Provider == nil {
 			continue
 		}
-		weight := candidate.Score - selection.minimumScore + 1
-		// An invalid shifted weight cannot support sampling. Use a positive unit
-		// weight for that candidate; this repair does not validate the accumulated
-		// total.
+		weight := candidate.Score - selection.minimumScore + cushion
+		// An invalid shifted weight cannot support sampling. Fall back to the
+		// positive sampling cushion for that candidate.
 		if math.IsNaN(weight) || math.IsInf(weight, 0) || weight <= 0 {
-			weight = 1
+			weight = cushion
 		}
 		selection.weights[candidate.Provider.ID] = weight
 		selection.weightSum += weight
@@ -1023,10 +1178,12 @@ func diagnosticSelectionStats(topK []CandidateScore, forcedProviderID int64) dia
 	return selection
 }
 
-// diagnosticCandidatePool builds ranked display candidates and aggregates
-// exclusion reason counts. TotalCandidates is ranked candidates plus counted
-// exclusions, rather than a separate database row count. The exclusions map is
-// retained in the returned response.
+// diagnosticCandidatePool builds ranked display candidates and reports
+// exclusions both as reason counts and as individual providers.
+// TotalCandidates is ranked candidates plus counted exclusions, rather than a
+// separate database row count. The exclusion count map and provider slice are
+// retained in the returned response. factorsOf supplies each displayed
+// candidate's factor breakdown so candidates share the target metric builder.
 //
 // Numeric Top-K membership comes from the supplied Top-K records and stays
 // independent of forced affinity. A forced candidate outside Top-K can
@@ -1037,19 +1194,18 @@ func diagnosticCandidatePool(
 	candidates []CandidateScore,
 	topK []CandidateScore,
 	ranges ScoreRanges,
-	exclusions map[string]int,
+	exclusions *diagnosticExclusions,
 	selection diagnosticTopKSelection,
+	factorsOf func(*CandidateScore) []AdvancedSchedulerScoreDiagnosticCandidateFactor,
 ) AdvancedSchedulerScoreDiagnosticCandidatePool {
 	pool := AdvancedSchedulerScoreDiagnosticCandidatePool{
 		EligibleCandidates:  len(candidates),
-		ExcludedCandidates:  0,
-		ExclusionReasons:    exclusions,
+		ExcludedCandidates:  len(exclusions.providers),
+		ExclusionReasons:    exclusions.counts,
 		TopK:                len(topK),
 		NormalizationRanges: diagnosticRanges(ranges),
 		Candidates:          make([]AdvancedSchedulerScoreDiagnosticCandidate, 0, len(candidates)),
-	}
-	for _, count := range exclusions {
-		pool.ExcludedCandidates += count
+		ExcludedProviders:   exclusions.providers,
 	}
 	pool.TotalCandidates = pool.EligibleCandidates + pool.ExcludedCandidates
 	if len(topK) > 0 {
@@ -1070,13 +1226,26 @@ func diagnosticCandidatePool(
 		}
 		_, inTopK := topKIDs[candidate.Provider.ID]
 		item := AdvancedSchedulerScoreDiagnosticCandidate{
-			ID:         candidate.Provider.ID,
-			Name:       candidate.Provider.Name,
-			Platform:   candidate.Provider.Platform,
-			Priority:   candidate.Provider.Priority,
-			FinalScore: candidate.Score,
-			Rank:       index + 1,
-			InTopK:     inTopK,
+			ID:               candidate.Provider.ID,
+			Name:             candidate.Provider.Name,
+			Platform:         candidate.Provider.Platform,
+			Priority:         candidate.Provider.Priority,
+			PoolState:        candidate.PoolState,
+			FinalScore:       candidate.Score,
+			Rank:             index + 1,
+			InTopK:           inTopK,
+			BaseScore:        candidate.BaseScore,
+			StickyBonus:      candidate.StickyBonus,
+			HealthMultiplier: candidate.HealthMultiplier,
+			Factors:          factorsOf(&candidates[index]),
+		}
+		if candidate.Feedback.HasFeedback {
+			decayedError := candidate.ErrorRate
+			item.DecayedErrorRate = &decayedError
+		}
+		if candidate.Feedback.HasTTFT {
+			effectiveTTFT := candidate.TTFT
+			item.EffectiveTTFTMs = &effectiveTTFT
 		}
 		if inTopK || selection.forcedProviderID == candidate.Provider.ID {
 			if weight, found := selection.weights[candidate.Provider.ID]; found {
@@ -1145,13 +1314,16 @@ func diagnosticScore(
 	if candidate == nil {
 		return nil
 	}
+	healthMultiplier := candidate.HealthMultiplier
 	score := &AdvancedSchedulerScoreDiagnosticScore{
-		BaseScore:     candidate.BaseScore,
-		StickyBonus:   candidate.StickyBonus,
-		FinalScore:    candidate.Score,
-		Rank:          rank,
-		Formula:       diagnosticFormula(candidate, effective.Weights),
-		SelectionMode: "top_k_weighted",
+		BaseScore:        candidate.BaseScore,
+		StickyBonus:      candidate.StickyBonus,
+		HealthMultiplier: &healthMultiplier,
+		FinalScore:       candidate.Score,
+		PoolState:        candidate.PoolState,
+		Rank:             rank,
+		Formula:          diagnosticFormula(candidate, effective.Weights),
+		SelectionMode:    "top_k_weighted",
 	}
 	for _, item := range topK {
 		if item.Provider == nil || item.Provider.ID != candidate.Provider.ID {
@@ -1163,6 +1335,14 @@ func diagnosticScore(
 		score.SelectionWeight = &weight
 		score.SelectionProbability = &probability
 		break
+	}
+	if !score.InTopK && selection.forcedProviderID <= 0 {
+		switch score.PoolState {
+		case CandidatePoolStateStandbyDeferred:
+			score.SelectionMode = "standby_deferred"
+		case CandidatePoolStateDegradedProbation:
+			score.SelectionMode = "degraded_probation"
+		}
 	}
 	if selection.forcedProviderID > 0 {
 		score.SelectionMode = "sticky_forced_first"
@@ -1194,7 +1374,11 @@ func diagnosticFormula(candidate *CandidateScore, weights policy.ScoreWeights) s
 		diagnosticFormulaTerm(weights.Reset, candidate.Factors.Reset),
 		diagnosticFormulaTerm(weights.QuotaHeadroom, candidate.Factors.QuotaHeadroom),
 	}
-	base := strings.Join(terms, " + ") + " = " + diagnosticFloat(candidate.BaseScore)
+	sum := strings.Join(terms, " + ")
+	base := sum + " = " + diagnosticFloat(candidate.BaseScore)
+	if candidate.HealthMultiplier > 0 && candidate.HealthMultiplier < 0.99995 {
+		base = "(" + sum + ") × 健康乘子 " + diagnosticFloat(candidate.HealthMultiplier) + " = " + diagnosticFloat(candidate.BaseScore)
+	}
 	if candidate.StickyBonus == 0 {
 		return base
 	}
@@ -1253,6 +1437,25 @@ func (s *DiagnosticService) diagnosticMetrics(
 		s.diagnosticQuotaMetric(candidate, weights, now),
 	}
 	return metrics
+}
+
+// diagnosticCandidateFactors projects detailed metrics onto the compact
+// candidate factor shape, dropping formula text, source names, and timestamps
+// that only the target explanation displays.
+func diagnosticCandidateFactors(metrics []AdvancedSchedulerScoreDiagnosticMetric) []AdvancedSchedulerScoreDiagnosticCandidateFactor {
+	factors := make([]AdvancedSchedulerScoreDiagnosticCandidateFactor, 0, len(metrics))
+	for _, metric := range metrics {
+		factors = append(factors, AdvancedSchedulerScoreDiagnosticCandidateFactor{
+			Key:                  metric.Key,
+			RawValue:             metric.RawValue,
+			NormalizedValue:      metric.NormalizedValue,
+			Weight:               metric.Weight,
+			WeightedContribution: metric.WeightedContribution,
+			Available:            metric.Available,
+			Neutral:              metric.Neutral,
+		})
+	}
+	return factors
 }
 
 // diagnosticPriorityNormalization formats the pool-relative priority formula
@@ -1330,15 +1533,20 @@ func diagnosticErrorRateMetric(candidate *CandidateScore, weights policy.ScoreWe
 		return metric
 	}
 	metric.Available = true
-	metric.RawValue = "EWMA " + diagnosticFloat(candidate.Feedback.ErrorRate) + "（" + strconv.FormatInt(candidate.Feedback.ErrorSamples, 10) + " 样本）"
-	metric.Normalization = "1 - clamp(" + diagnosticFloat(candidate.Feedback.ErrorRate) + ")"
+	if math.Abs(candidate.Feedback.ErrorRate-candidate.Feedback.RawErrorRate) > 0.00005 {
+		metric.RawValue = "衰减后 " + diagnosticFloat(candidate.Feedback.ErrorRate) + "（原始 EWMA " + diagnosticFloat(candidate.Feedback.RawErrorRate) + "，" + strconv.FormatInt(candidate.Feedback.ErrorSamples, 10) + " 样本）"
+	} else {
+		metric.RawValue = "EWMA " + diagnosticFloat(candidate.Feedback.ErrorRate) + "（" + strconv.FormatInt(candidate.Feedback.ErrorSamples, 10) + " 样本）"
+	}
+	metric.Normalization = "1 - clamp(" + diagnosticFloat(candidate.Feedback.ErrorRate) + ")；健康乘子 (1 - err)^2 = " + diagnosticFloat(candidate.HealthMultiplier)
 	metric.ObservedAt = candidate.Feedback.LastObservedAt
 	return metric
 }
 
 // diagnosticTTFTMetric explains observed latency and its pool-relative factor.
-// Missing latency is unavailable and neutral; measured equal-range latency
-// remains available while its normalized value is marked neutral.
+// Missing latency without failures is unavailable and neutral; missing latency
+// alongside failure feedback receives zero preference so failing nodes do not
+// outscore measured healthy peers.
 func diagnosticTTFTMetric(candidate *CandidateScore, ranges ScoreRanges, weights policy.ScoreWeights) AdvancedSchedulerScoreDiagnosticMetric {
 	metric := AdvancedSchedulerScoreDiagnosticMetric{
 		Key:                  "ttft",
@@ -1348,18 +1556,33 @@ func diagnosticTTFTMetric(candidate *CandidateScore, ranges ScoreRanges, weights
 		Source:               "advanced_scheduler.ttft_ewma",
 	}
 	if !candidate.Feedback.HasTTFT {
+		if hasUnobservedTTFTFailurePenalty(candidate.Feedback, candidate.ErrorRate) {
+			metric.RawValue = "未观测（存在失败样本）"
+			metric.Normalization = "无成功首字延迟且衰减错误率达阈值，按最慢惩罚 0.0000 计算"
+			return metric
+		}
 		metric.RawValue = "未观测"
 		metric.Normalization = "未观测，使用中性值 0.5000"
 		metric.Neutral = true
 		return metric
 	}
 	metric.Available = true
-	metric.RawValue = diagnosticFloat(candidate.Feedback.TTFT) + " ms（" + strconv.FormatInt(candidate.Feedback.TTFTSamples, 10) + " 样本）"
+	scopeLabel := ""
+	if candidate.Feedback.ModelScopedTTFT {
+		scopeLabel = "，模型维度"
+	}
+	metric.RawValue = diagnosticFloat(candidate.Feedback.TTFT) + " ms（" + strconv.FormatInt(candidate.Feedback.TTFTSamples, 10) + " 样本" + scopeLabel + "）"
 	if !ranges.HasTTFTSample || ranges.MaxTTFT <= ranges.MinTTFT {
-		metric.Normalization = "候选 TTFT 相同，使用中性值 0.5000"
+		metric.Normalization = "候选池活跃样本无极差，使用中性值 0.5000"
 		metric.Neutral = true
 	} else {
-		metric.Normalization = "1 - clamp((" + diagnosticFloat(candidate.Feedback.TTFT) + " - " + diagnosticFloat(ranges.MinTTFT) + ") / (" + diagnosticFloat(ranges.MaxTTFT) + " - " + diagnosticFloat(ranges.MinTTFT) + "))"
+		span := EffectiveTTFTSpan(ranges.MinTTFT, ranges.MaxTTFT)
+		baseFormula := "1 - clamp((" + diagnosticFloat(candidate.Feedback.TTFT) + " - " + diagnosticFloat(ranges.MinTTFT) + ") / " + diagnosticFloat(span) + ")"
+		if candidate.Feedback.TTFTFreshness < 0.99995 {
+			metric.Normalization = diagnosticFloat(candidate.Feedback.TTFTFreshness) + "×(" + baseFormula + ") + " + diagnosticFloat(1-candidate.Feedback.TTFTFreshness) + "×0.5000"
+		} else {
+			metric.Normalization = baseFormula
+		}
 	}
 	metric.ObservedAt = candidate.Feedback.LastTTFTAt
 	return metric
@@ -1467,6 +1690,7 @@ func diagnosticEffectiveSettings(group *DiagnosticGroup, runtime policy.RuntimeS
 		return "process_default"
 	}
 	settings := []AdvancedSchedulerScoreDiagnosticSetting{
+		{Key: "priority_mode", Value: policy.NormalizePriorityMode(effective.PriorityMode), Source: settingSource(overrides.PriorityMode != nil, runtime.PriorityModeSet)},
 		{Key: "sticky_weighted_enabled", Value: strconv.FormatBool(effective.StickyWeightedEnabled), Source: settingSource(overrides.StickyWeightedEnabled != nil, true)},
 		{Key: "subscription_priority_enabled", Value: strconv.FormatBool(effective.SubscriptionPriorityEnabled), Source: settingSource(overrides.SubscriptionPriorityEnabled != nil, true)},
 		{Key: "ewma_error_rate_alpha", Value: diagnosticFloat(effective.Feedback.ErrorRateAlpha), Source: settingSource(overrides.EWMAErrorRateAlpha != nil, runtime.EwmaErrorRateAlphaSet)},
@@ -1557,6 +1781,20 @@ func diagnosticPolicySignals(
 				Detail: detail,
 			},
 		)
+	}
+	if outcome.degradedProbationCount > 0 {
+		signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+			Key:    "health_pool_isolation",
+			State:  "isolated",
+			Detail: "当前有 " + strconv.Itoa(outcome.degradedProbationCount) + " 个候选因高错误率或连续失败进入隔离观察池，不参与正常 Top-K 抽样。",
+		})
+	}
+	if outcome.standbyDeferredCount > 0 {
+		signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
+			Key:    "priority_tier_spillover",
+			State:  "standby_deferred",
+			Detail: "主优先级梯队仍有健康余量，当前有 " + strconv.Itoa(outcome.standbyDeferredCount) + " 个低优先级候选作为热备待命。",
+		})
 	}
 	signals = append(signals, AdvancedSchedulerScoreDiagnosticPolicySignal{
 		Key:    "request_capabilities",

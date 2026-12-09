@@ -20,12 +20,14 @@ import (
 // configuration write. Update treats a nil collection as retained state and an
 // empty supplied collection as a complete clear.
 //
-// Configuration reads attach groups and both price trees through separate
-// queries, including batch queries for lists. Their assembled result is not a
-// transaction snapshot across those reads. Standalone association and
-// model-price methods use the connection pool directly; their multi-statement
-// recovery differs from aggregate saves. The application owns the pool, while
-// service callers manage validation and cache invalidation after mutations.
+// ListAll reads configurations, group associations, and both price trees inside
+// one read-only REPEATABLE READ transaction so service cache rebuilds see a
+// consistent snapshot across settings and model cards. Paginated List and
+// single-item GetByID attach child collections through separate pool queries.
+// Standalone association and model-price methods use the connection pool
+// directly; their multi-statement recovery differs from aggregate saves. The
+// application owns the pool, while service callers manage validation and cache
+// invalidation after mutations.
 
 // PricingConfigStore persists shared pricing configurations and their group and
 // price records.
@@ -89,8 +91,11 @@ func (r *PricingConfigStore) Create(ctx context.Context, pricingConfig *routing.
           long_context_pricing_enabled,
           batch_image_discount_multiplier, batch_image_hold_multiplier,
           web_search_price_per_call, search_price_per_1k,
-          audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour,
+          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
+          deepseek_ocr_price_per_1k_pages, deepseek_tts_price_per_10k_chars, deepseek_asr_price_per_hour,
+          deepseek_model_tool_billing_enabled)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 			 RETURNING id,
           created_at, updated_at`,
 			pricingConfig.Name, pricingConfig.Description, pricingConfig.Status, pricingConfig.BillingModelSource,
@@ -99,6 +104,9 @@ func (r *PricingConfigStore) Create(ctx context.Context, pricingConfig *routing.
 			pricingConfig.BatchImageDiscountMultiplier, pricingConfig.BatchImageHoldMultiplier,
 			pricingConfig.WebSearchPricePerCall, pricingConfig.SearchPricePer1k,
 			pricingConfig.AudioRealtimePricePerMin, pricingConfig.AudioTTSPricePerMillionChars, pricingConfig.AudioSTTPricePerHour,
+			pricingConfig.DeepSeekSearchPricePer1k, pricingConfig.DeepSeekFetchPricePer1k,
+			pricingConfig.DeepSeekOCRPricePer1kPages, pricingConfig.DeepSeekTTSPricePer10kChars, pricingConfig.DeepSeekASRPricePerHour,
+			pricingConfig.DeepSeekModelToolBillingEnabled,
 		).Scan(&pricingConfig.ID, &pricingConfig.CreatedAt, &pricingConfig.UpdatedAt)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -146,6 +154,9 @@ func (r *PricingConfigStore) GetByID(ctx context.Context, id int64) (*routing.Pr
           batch_image_discount_multiplier, batch_image_hold_multiplier,
           web_search_price_per_call, search_price_per_1k,
           audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour,
+          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
+          deepseek_ocr_price_per_1k_pages, deepseek_tts_price_per_10k_chars, deepseek_asr_price_per_hour,
+          deepseek_model_tool_billing_enabled,
           created_at, updated_at
 		 FROM pricing_configs WHERE id = $1`, id,
 	).Scan(&ch.ID, &ch.Name, &ch.Description, &ch.Status, &ch.BillingModelSource,
@@ -154,6 +165,9 @@ func (r *PricingConfigStore) GetByID(ctx context.Context, id int64) (*routing.Pr
 		&ch.BatchImageDiscountMultiplier, &ch.BatchImageHoldMultiplier,
 		&ch.WebSearchPricePerCall, &ch.SearchPricePer1k,
 		&ch.AudioRealtimePricePerMin, &ch.AudioTTSPricePerMillionChars, &ch.AudioSTTPricePerHour,
+		&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k,
+		&ch.DeepSeekOCRPricePer1kPages, &ch.DeepSeekTTSPricePer10kChars, &ch.DeepSeekASRPricePerHour,
+		&ch.DeepSeekModelToolBillingEnabled,
 		&ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, routing.ErrPricingConfigNotFound
@@ -202,14 +216,20 @@ func (r *PricingConfigStore) Update(ctx context.Context, pricingConfig *routing.
           long_context_pricing_enabled = $9,
           batch_image_discount_multiplier = $10, batch_image_hold_multiplier = $11,
           web_search_price_per_call = $12, search_price_per_1k = $13,
-          audio_realtime_price_per_min = $14, audio_tts_price_per_million_chars = $15, audio_stt_price_per_hour = $16, updated_at = NOW()
-			 WHERE id = $17`,
+          audio_realtime_price_per_min = $14, audio_tts_price_per_million_chars = $15, audio_stt_price_per_hour = $16,
+          deepseek_search_price_per_1k = $17, deepseek_fetch_price_per_1k = $18,
+          deepseek_ocr_price_per_1k_pages = $19, deepseek_tts_price_per_10k_chars = $20, deepseek_asr_price_per_hour = $21,
+          deepseek_model_tool_billing_enabled = $22, updated_at = NOW()
+			 WHERE id = $23`,
 			pricingConfig.Name, pricingConfig.Description, pricingConfig.Status, pricingConfig.BillingModelSource,
 			pricingConfig.PeakRateEnabled, pricingConfig.PeakStart, pricingConfig.PeakEnd, pricingConfig.PeakRateMultiplier,
 			pricingConfig.LongContextPricingEnabled,
 			pricingConfig.BatchImageDiscountMultiplier, pricingConfig.BatchImageHoldMultiplier,
 			pricingConfig.WebSearchPricePerCall, pricingConfig.SearchPricePer1k,
-			pricingConfig.AudioRealtimePricePerMin, pricingConfig.AudioTTSPricePerMillionChars, pricingConfig.AudioSTTPricePerHour, pricingConfig.ID,
+			pricingConfig.AudioRealtimePricePerMin, pricingConfig.AudioTTSPricePerMillionChars, pricingConfig.AudioSTTPricePerHour,
+			pricingConfig.DeepSeekSearchPricePer1k, pricingConfig.DeepSeekFetchPricePer1k,
+			pricingConfig.DeepSeekOCRPricePer1kPages, pricingConfig.DeepSeekTTSPricePer10kChars, pricingConfig.DeepSeekASRPricePerHour,
+			pricingConfig.DeepSeekModelToolBillingEnabled, pricingConfig.ID,
 		)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -309,6 +329,9 @@ func (r *PricingConfigStore) List(ctx context.Context, params pagination.Paginat
           c.batch_image_discount_multiplier, c.batch_image_hold_multiplier,
           c.web_search_price_per_call, c.search_price_per_1k,
           c.audio_realtime_price_per_min, c.audio_tts_price_per_million_chars, c.audio_stt_price_per_hour,
+          c.deepseek_search_price_per_1k, c.deepseek_fetch_price_per_1k,
+          c.deepseek_ocr_price_per_1k_pages, c.deepseek_tts_price_per_10k_chars, c.deepseek_asr_price_per_hour,
+          c.deepseek_model_tool_billing_enabled,
           c.created_at, c.updated_at
 		 FROM pricing_configs c WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d`,
 		whereClause, pricingConfigListOrderBy(params), argIdx, argIdx+1,
@@ -332,6 +355,9 @@ func (r *PricingConfigStore) List(ctx context.Context, params pagination.Paginat
 			&ch.BatchImageDiscountMultiplier, &ch.BatchImageHoldMultiplier,
 			&ch.WebSearchPricePerCall, &ch.SearchPricePer1k,
 			&ch.AudioRealtimePricePerMin, &ch.AudioTTSPricePerMillionChars, &ch.AudioSTTPricePerHour,
+			&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k,
+			&ch.DeepSeekOCRPricePer1kPages, &ch.DeepSeekTTSPricePer10kChars, &ch.DeepSeekASRPricePerHour,
+			&ch.DeepSeekModelToolBillingEnabled,
 			&ch.CreatedAt, &ch.UpdatedAt); err != nil {
 			return nil, nil, fmt.Errorf("scan price configuration: %w", err)
 		}
@@ -346,15 +372,15 @@ func (r *PricingConfigStore) List(ctx context.Context, params pagination.Paginat
 	// Load children for the selected page in batches, keeping one query per child
 	// level instead of repeating the same reads for each configuration.
 	if len(pricingConfigIDs) > 0 {
-		groupMap, err := r.batchLoadGroupIDs(ctx, pricingConfigIDs)
+		groupMap, err := r.batchLoadGroupIDs(ctx, r.db, pricingConfigIDs)
 		if err != nil {
 			return nil, nil, err
 		}
-		pricingMap, err := r.batchLoadModelPricing(ctx, pricingConfigIDs)
+		pricingMap, err := r.batchLoadModelPricing(ctx, r.db, pricingConfigIDs)
 		if err != nil {
 			return nil, nil, err
 		}
-		statsRulesMap, err := r.batchLoadProviderStatsPricingRules(ctx, pricingConfigIDs)
+		statsRulesMap, err := r.batchLoadProviderStatsPricingRules(ctx, r.db, pricingConfigIDs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -410,22 +436,37 @@ func pricingConfigListOrderBy(params pagination.PaginationParams) string {
 }
 
 // ListAll reads every configuration in ascending ID order with associated
-// groups and both price trees. Empty tables return a nil slice, and any
-// child-read failure discards the result used for service cache building.
+// groups and both price trees inside a single read-only REPEATABLE READ
+// transaction so service cache rebuilds cannot combine two committed versions.
+// Empty tables return a nil slice, and any child-read failure discards the
+// result used for service cache building.
 func (r *PricingConfigStore) ListAll(ctx context.Context) ([]routing.PricingConfig, error) {
-	rows, err := r.db.QueryContext(ctx,
+	// Pin configuration settings, group associations, and price cards to one MVCC
+	// snapshot so concurrent admin updates cannot mix old settings with new rates.
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{
+		Isolation: sql.LevelRepeatableRead,
+		ReadOnly:  true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("begin repeatable-read tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, name, description, status, billing_model_source,
           peak_rate_enabled, peak_start, peak_end, peak_rate_multiplier,
           long_context_pricing_enabled,
           batch_image_discount_multiplier, batch_image_hold_multiplier,
           web_search_price_per_call, search_price_per_1k,
           audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour,
+          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
+          deepseek_ocr_price_per_1k_pages, deepseek_tts_price_per_10k_chars, deepseek_asr_price_per_hour,
+          deepseek_model_tool_billing_enabled,
           created_at, updated_at FROM pricing_configs ORDER BY id`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query all price configurations: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	var pricingConfigs []routing.PricingConfig
 	var pricingConfigIDs []int64
@@ -438,34 +479,50 @@ func (r *PricingConfigStore) ListAll(ctx context.Context) ([]routing.PricingConf
 			&ch.BatchImageDiscountMultiplier, &ch.BatchImageHoldMultiplier,
 			&ch.WebSearchPricePerCall, &ch.SearchPricePer1k,
 			&ch.AudioRealtimePricePerMin, &ch.AudioTTSPricePerMillionChars, &ch.AudioSTTPricePerHour,
+			&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k,
+			&ch.DeepSeekOCRPricePer1kPages, &ch.DeepSeekTTSPricePer10kChars, &ch.DeepSeekASRPricePerHour,
+			&ch.DeepSeekModelToolBillingEnabled,
 			&ch.CreatedAt, &ch.UpdatedAt); err != nil {
+			_ = rows.Close()
 			return nil, fmt.Errorf("scan price configuration: %w", err)
 		}
 
 		pricingConfigs = append(pricingConfigs, ch)
 		pricingConfigIDs = append(pricingConfigIDs, ch.ID)
 	}
+	// Close the parent cursor before issuing child queries on the same read-only
+	// transaction connection so lib/pq never sees an active result stream.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close price configurations: %w", err)
+	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate price configurations: %w", err)
 	}
 
 	if len(pricingConfigIDs) == 0 {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("commit repeatable-read tx: %w", err)
+		}
 		return pricingConfigs, nil
 	}
 
-	groupMap, err := r.batchLoadGroupIDs(ctx, pricingConfigIDs)
+	groupMap, err := r.batchLoadGroupIDs(ctx, tx, pricingConfigIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	pricingMap, err := r.batchLoadModelPricing(ctx, pricingConfigIDs)
+	pricingMap, err := r.batchLoadModelPricing(ctx, tx, pricingConfigIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	statsRulesMap, err := r.batchLoadProviderStatsPricingRules(ctx, pricingConfigIDs)
+	statsRulesMap, err := r.batchLoadProviderStatsPricingRules(ctx, tx, pricingConfigIDs)
 	if err != nil {
 		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit repeatable-read tx: %w", err)
 	}
 
 	for i := range pricingConfigs {
@@ -477,11 +534,11 @@ func (r *PricingConfigStore) ListAll(ctx context.Context) ([]routing.PricingConf
 	return pricingConfigs, nil
 }
 
-// batchLoadGroupIDs reads associated groups for requested configurations in
-// ascending group-ID order. Configurations with no associations have no map
+// batchLoadGroupIDs reads associated groups on exec for requested configurations
+// in ascending group-ID order. Configurations with no associations have no map
 // entry; query, scan, or iteration failures discard the result map.
-func (r *PricingConfigStore) batchLoadGroupIDs(ctx context.Context, pricingConfigIDs []int64) (map[int64][]int64, error) {
-	rows, err := r.db.QueryContext(ctx,
+func (r *PricingConfigStore) batchLoadGroupIDs(ctx context.Context, exec dbExec, pricingConfigIDs []int64) (map[int64][]int64, error) {
+	rows, err := exec.QueryContext(ctx,
 		`SELECT pricing_config_id, group_id FROM pricing_config_groups
 		 WHERE pricing_config_id = ANY($1) ORDER BY pricing_config_id, group_id`,
 		pq.Array(pricingConfigIDs),

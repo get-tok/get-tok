@@ -109,11 +109,11 @@ type modelPricingRequest struct {
 	// writes reject either factor.
 	FastModeMultiplier *float64 `json:"fast_mode_multiplier" binding:"omitempty,min=0"` // legacy Fast scaling factor
 	FastMultiplier     *float64 `json:"fast_multiplier" binding:"omitempty,gt=0"`       // preferred Fast scaling factor
-	// FlexMultiplier and MaxReasoningEffortMultiplier override user token-card
-	// factors; nil retains inherited metadata. Supplied factors must be finite
-	// and positive, and the Max factor applies when the final forwarded effort
-	// is max. Provider-statistics writes reject these factors.
-	FlexMultiplier               *float64 `json:"flex_multiplier" binding:"omitempty,gt=0"`                 // configured Flex scaling factor
+	// UltrafastMultiplier and MaxReasoningEffortMultiplier override user
+	// token-card factors; nil retains inherited metadata. Supplied factors must
+	// be finite and positive, and the Max factor applies when the final forwarded
+	// effort is max. Provider-statistics writes reject these factors.
+	UltrafastMultiplier          *float64 `json:"ultrafast_multiplier" binding:"omitempty,gt=0"`            // configured Ultrafast scaling factor
 	MaxReasoningEffortMultiplier *float64 `json:"max_reasoning_effort_multiplier" binding:"omitempty,gt=0"` // final max-effort scaling factor
 	// InputPrice, OutputPrice, CacheWritePrice, CacheWrite1hPrice, and
 	// CacheReadPrice retain optional amount presence through conversion. Nil
@@ -142,9 +142,9 @@ type modelPricingRequest struct {
 	// BillingMode; user token resolution can inherit missing buckets while
 	// provider statistics uses its independent card rules.
 	Intervals []pricingIntervalRequest `json:"intervals"` // context or labeled unit tiers
-	// TimePricing supplies a user token-card schedule. Nil leaves it
-	// unspecified, and service writes remove schedules with no periods;
-	// populated schedules are rejected for provider-statistics cards.
+	// TimePricing supplies a token-card daily schedule for user and
+	// provider-statistics cards. Nil leaves it unspecified, service writes clear
+	// schedules with no periods, and non-token modes reject populated schedules.
 	TimePricing *timePricingRequest `json:"time_pricing"` // configured daily token-price schedule
 }
 
@@ -266,11 +266,11 @@ type modelPricingResponse struct {
 	// value through both fields.
 	FastModeMultiplier *float64 `json:"fast_mode_multiplier"` // legacy Fast scaling factor
 	FastMultiplier     *float64 `json:"fast_multiplier"`      // preferred Fast scaling factor
-	// FlexMultiplier and MaxReasoningEffortMultiplier report stored user token
-	// factors. Nil retains inherited metadata; the supplied Max factor scales
-	// token costs when the final forwarded effort is max. Provider statistics
-	// writes reject these factors.
-	FlexMultiplier               *float64 `json:"flex_multiplier"`                 // configured Flex scaling factor
+	// UltrafastMultiplier and MaxReasoningEffortMultiplier report stored user
+	// token factors. Nil retains inherited metadata; the supplied Max factor
+	// scales token costs when the final forwarded effort is max. Provider
+	// statistics writes reject these factors.
+	UltrafastMultiplier          *float64 `json:"ultrafast_multiplier"`            // configured Ultrafast scaling factor
 	MaxReasoningEffortMultiplier *float64 `json:"max_reasoning_effort_multiplier"` // final max-effort scaling factor
 	// InputPrice, OutputPrice, CacheWritePrice, CacheWrite1hPrice, and
 	// CacheReadPrice retain optional amount presence through conversion. Nil
@@ -298,9 +298,9 @@ type modelPricingResponse struct {
 	// BillingMode; user token resolution can inherit missing buckets while
 	// provider statistics uses its independent card rules.
 	Intervals []pricingIntervalResponse `json:"intervals"` // context or labeled unit tiers
-	// TimePricing exposes a stored user token-card schedule. Nil carries no
-	// card-level rule; service writes normalize empty period lists to nil and
-	// reject populated schedules in provider-statistics cards.
+	// TimePricing exposes a stored token-card daily schedule for user and
+	// provider-statistics cards. Nil carries no card-level rule, and service
+	// writes clear schedules with no periods before persistence.
 	TimePricing *timePricingResponse `json:"time_pricing"` // configured daily token-price schedule
 }
 
@@ -483,7 +483,7 @@ func pricingToResponse(p *routing.ModelPricingEntry) modelPricingResponse {
 		PriceMultiplier:              p.PriceMultiplier,
 		FastModeMultiplier:           p.FastModeMultiplier,
 		FastMultiplier:               firstNonNilFloat(p.FastMultiplier, p.FastModeMultiplier),
-		FlexMultiplier:               p.FlexMultiplier,
+		UltrafastMultiplier:          p.UltrafastMultiplier,
 		MaxReasoningEffortMultiplier: p.MaxReasoningEffortMultiplier,
 		InputPrice:                   p.InputPrice,
 		OutputPrice:                  p.OutputPrice,
@@ -589,7 +589,7 @@ func pricingRequestToService(reqs []modelPricingRequest) []routing.ModelPricingE
 			PriceMultiplier:              r.PriceMultiplier,
 			FastModeMultiplier:           r.FastModeMultiplier,
 			FastMultiplier:               firstNonNilFloat(r.FastMultiplier, r.FastModeMultiplier),
-			FlexMultiplier:               r.FlexMultiplier,
+			UltrafastMultiplier:          r.UltrafastMultiplier,
 			MaxReasoningEffortMultiplier: r.MaxReasoningEffortMultiplier,
 			InputPrice:                   r.InputPrice,
 			OutputPrice:                  r.OutputPrice,

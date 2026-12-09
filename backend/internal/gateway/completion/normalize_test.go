@@ -9,21 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// TestCacheOverrideProjection starts with aggregate cache writes and then
-// selects each TTL bucket. It checks the initialization return value, subsequent
-// reclassification, and retained aggregate, ordinary-input, and image-input counts.
-func TestCacheOverrideProjection(t *testing.T) {
-	value := TokenUsage{InputTokens: 2, ImageInputTokens: 8, CacheCreationInputTokens: 12}
-	require.False(t, applyCacheOverride(&value, "5m"))
-	require.Equal(t, 12, value.CacheCreation5mTokens)
-	require.True(t, applyCacheOverride(&value, "1h"))
-	require.Zero(t, value.CacheCreation5mTokens)
-	require.Equal(t, 12, value.CacheCreation1hTokens)
-	require.Equal(t, 12, value.CacheCreationInputTokens)
-	require.Equal(t, 8, value.ImageInputTokens)
-	require.Equal(t, 2, value.InputTokens)
-}
-
 // TestNormalizeResultUsesDecodedImageDimensions supplies a large input hint
 // and smaller decoded output dimensions. It checks that output evidence determines
 // the stored billing tier, dimensions, and source classification.
@@ -56,7 +41,6 @@ func TestResolveBillingServiceTier(t *testing.T) {
 		{name: "no declaration keeps request", requested: "priority", observed: "", billing: "priority"},
 		{name: "no request no declaration", requested: "", observed: "", billing: ""},
 		{name: "response never raises the tier", requested: "", observed: "priority", billing: ""},
-		{name: "flex never raised to default", requested: "flex", observed: "default", billing: "flex"},
 		{name: "default echoed for untiered request", requested: "", observed: "default", billing: ""},
 		{name: "unknown response tier ignored", requested: "priority", observed: "turbo", billing: "priority"},
 		{name: "case and whitespace normalised", requested: " Priority ", observed: "DEFAULT", billing: "default", downgraded: true},
@@ -77,7 +61,7 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 	t.Run("codex exception only covers OpenAI default", func(t *testing.T) {
 		require.True(t, CodexOAuthResponseTierIsNonAuthoritative("default"))
 		require.False(t, CodexOAuthResponseTierIsNonAuthoritative("standard"))
-		require.False(t, CodexOAuthResponseTierIsNonAuthoritative("flex"))
+		require.False(t, CodexOAuthResponseTierIsNonAuthoritative("priority"))
 	})
 
 	t.Run("openai downgrade rewrites tier", func(t *testing.T) {
@@ -114,13 +98,13 @@ func TestApplyServiceTierBillingResolutionOnlyRewritesDowngrades(t *testing.T) {
 			require.Same(t, &requested, result.ServiceTier)
 		})
 
-		t.Run("codex "+providerType+" still accepts an explicit flex downgrade", func(t *testing.T) {
-			requested := "priority"
-			result := &Result{ServiceTier: &requested, UpstreamResponseServiceTier: "flex"}
+		t.Run("codex "+providerType+" still accepts an explicit priority downgrade from ultrafast", func(t *testing.T) {
+			requested := "ultrafast"
+			result := &Result{ServiceTier: &requested, UpstreamResponseServiceTier: "priority"}
 			resolution := (&Recorder{}).normalizeResult(result, &ProviderSnapshot{OAuthLike: true}, true, nil, "local-request")
 			require.True(t, resolution.Downgraded)
-			require.Equal(t, "flex", resolution.Billing)
-			require.Equal(t, "flex", *result.ServiceTier)
+			require.Equal(t, "priority", resolution.Billing)
+			require.Equal(t, "priority", *result.ServiceTier)
 		})
 
 		t.Run("codex "+providerType+" response never promotes an untiered request", func(t *testing.T) {

@@ -12,8 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
@@ -1246,6 +1248,15 @@ func TestClassifyOpsLocalBusinessLimitErrorsExcludedFromSLA(t *testing.T) {
 			wantPhase:   "request",
 		},
 		{
+			name:        "group model effort gate",
+			errType:     "permission_error",
+			message:     `The current group does not support the requested model "gemini-4-hydrogen" without a supported reasoning effort. Supported reasoning efforts: low, medium, high, xhigh`,
+			code:        "",
+			status:      http.StatusForbidden,
+			wantErrType: "api_error",
+			wantPhase:   "request",
+		},
+		{
 			name:        "claude beta policy block",
 			errType:     "invalid_request_error",
 			message:     "beta feature interleaved-thinking-2025-05-14 is not allowed",
@@ -2357,4 +2368,305 @@ func TestOpsErrorLoggerMiddleware_HeartbeatCommittedSSEFailureNotRecovered(t *te
 	require.Equal(t, http.StatusBadGateway, persisted.StatusCode)
 	require.NotContains(t, persisted.ErrorMessage, "Recovered upstream error")
 	require.Equal(t, "Upstream service temporarily unavailable", persisted.ErrorMessage)
+}
+
+// TestOpsErrorLoggerMiddleware_Empty499HonorsIgnoreContextCanceled exercises an
+// unwritten handler canceled by the client via FailoverClientGone, which sets
+// HTTP 499 with an empty body. Ops must suppress queueing when
+// IgnoreContextCanceled is enabled and persist the 499 row when disabled.
+func TestOpsErrorLoggerMiddleware_Empty499HonorsIgnoreContextCanceled(t *testing.T) {
+	for _, ignore := range []bool{true, false} {
+		name := "ignore_disabled"
+		if ignore {
+			name = "ignore_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			setupOpsErrorLogTestQueue(t, 2)
+
+			repo := &ingressRejectOpsRepo{}
+			ops := newOpsServiceFixture(repo, &ingressRejectSettingRepo{})
+			cfg, err := ops.GetOpsAdvancedSettings(context.Background())
+			require.NoError(t, err)
+			cfg.IgnoreContextCanceled = ignore
+			_, err = ops.UpdateOpsAdvancedSettings(context.Background(), cfg)
+			require.NoError(t, err)
+			router := gin.New()
+			router.Use(opsLoggerFixture(ops))
+			router.POST("/v1/chat/completions", func(c *gin.Context) {
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				cancel()
+				c.Request = c.Request.WithContext(ctx)
+				require.True(t, FailoverClientGone(c))
+			})
+
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+
+			require.Equal(t, StatusClientClosedRequest, recorder.Code)
+			if ignore {
+				require.Zero(t, OpsErrorLogQueueLength())
+				return
+			}
+			require.Equal(t, int64(1), OpsErrorLogQueueLength())
+			job := <-opsErrorLogQueue
+			flushOpsErrorLogBatch([]opsErrorLogJob{job})
+			require.Equal(t, 1, repo.insertCalls)
+			require.Equal(t, StatusClientClosedRequest, repo.entries[0].StatusCode)
+		})
+	}
+}
+
+// TestOpsErrorLoggerMiddleware_KeepaliveOnlyCanceledAfterRetrySkipsRecoveredLog
+// commits HTTP 200 through SSE keepalive after an earlier 429 retry error, then
+// cancels the request. Heartbeat-only output must skip Recovered upstream error
+// logging, while delivered payload bytes before close retain recovery telemetry.
+func TestOpsErrorLoggerMiddleware_KeepaliveOnlyCanceledAfterRetrySkipsRecoveredLog(t *testing.T) {
+	for _, wrotePayload := range []bool{false, true} {
+		name := "heartbeat_only_canceled"
+		if wrotePayload {
+			name = "payload_delivered_then_canceled"
+		}
+		t.Run(name, func(t *testing.T) {
+			setupOpsErrorLogTestQueue(t, 2)
+
+			repo := &ingressRejectOpsRepo{}
+			ops := newOpsServiceFixture(repo, nil)
+			router := gin.New()
+			router.Use(opsLoggerFixture(ops))
+			router.Use(TextRequestTiming(), DownstreamSSEKeepalive(5*time.Millisecond, time.Second))
+			router.POST(EndpointChatCompletions, func(c *gin.Context) {
+				c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolOpenAIChatCompletions))
+				timing.StagesFromContext(c.Request.Context()).SetStream(true)
+				w, ok := c.Writer.(*sseKeepaliveWriter)
+				require.True(t, ok)
+				w.openHeaderWait(c.Request.Context())
+				require.Eventually(t, func() bool { return CommittedSSE(c) }, time.Second, time.Millisecond)
+
+				AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{
+					UpstreamStatusCode: http.StatusTooManyRequests,
+					Kind:               "failover",
+					Message:            "earlier attempt rate limited",
+				})
+				if wrotePayload {
+					_, err := c.Writer.Write([]byte("data: {\"ok\":true}\n\n"))
+					require.NoError(t, err)
+				}
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				cancel()
+				c.Request = c.Request.WithContext(ctx)
+			})
+
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, EndpointChatCompletions, nil))
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			if !wrotePayload {
+				require.Zero(t, OpsErrorLogQueueLength())
+				return
+			}
+			require.Equal(t, int64(1), OpsErrorLogQueueLength())
+			job := <-opsErrorLogQueue
+			flushOpsErrorLogBatch([]opsErrorLogJob{job})
+			require.Equal(t, 1, repo.insertCalls)
+			require.Contains(t, repo.entries[0].ErrorMessage, "Recovered upstream error 429")
+		})
+	}
+}
+
+// TestOpsErrorLoggerMiddleware_SkipSLARecordsAsBusinessLimited sends an upstream
+// 503 matching a skip_sla rule without skip_monitoring. The middleware must still
+// enqueue the diagnostic log with original upstream attribution while setting
+// IsBusinessLimited so SLA and error-rate queries exclude it.
+func TestOpsErrorLoggerMiddleware_SkipSLARecordsAsBusinessLimited(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 2)
+
+	ops := newOpsServiceFixture(nil, nil)
+	router := gin.New()
+	router.Use(opsLoggerFixture(ops))
+	router.POST("/v1/responses", func(c *gin.Context) {
+		rule := &errorpolicy.ErrorPassthroughRule{
+			ID:              1,
+			Name:            "skip-sla",
+			Enabled:         true,
+			Priority:        1,
+			ErrorCodes:      []int{http.StatusServiceUnavailable},
+			MatchMode:       errorpolicy.MatchModeAny,
+			PassthroughCode: true,
+			PassthroughBody: true,
+			SkipSLA:         true,
+		}
+		BindErrorPassthroughService(c, gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule}))
+		AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{
+			Platform:           "openai",
+			UpstreamStatusCode: http.StatusServiceUnavailable,
+			Message:            "capacity notice",
+		})
+		SetOpsUpstreamError(c, http.StatusServiceUnavailable, "capacity notice", "")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "upstream_error", "message": "capacity notice"}})
+	})
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+
+	require.Equal(t, int64(1), OpsErrorLogQueueLength())
+	job := <-opsErrorLogQueue
+	require.True(t, job.entry.IsBusinessLimited)
+	require.Equal(t, http.StatusServiceUnavailable, job.entry.StatusCode)
+	require.Equal(t, "upstream", job.entry.ErrorPhase)
+	require.Equal(t, "provider", job.entry.ErrorOwner)
+	require.Equal(t, "upstream_http", job.entry.ErrorSource)
+	require.Equal(t, "capacity notice", job.entry.ErrorMessage)
+}
+
+// TestOpsErrorLoggerMiddleware_SkipMonitoringPrecedesSkipSLA marks a request
+// with both monitoring suppression and SLA exclusion. Monitoring suppression
+// must win and leave the Ops queue empty.
+func TestOpsErrorLoggerMiddleware_SkipMonitoringPrecedesSkipSLA(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 2)
+
+	ops := newOpsServiceFixture(nil, nil)
+	router := gin.New()
+	router.Use(opsLoggerFixture(ops))
+	router.POST("/v1/responses", func(c *gin.Context) {
+		ApplyOpsErrorRuleObservation(c, &errorpolicy.ErrorPassthroughRule{
+			SkipMonitoring: true,
+			SkipSLA:        true,
+		})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "upstream_error", "message": "suppressed"}})
+	})
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+
+	require.Equal(t, int64(0), OpsErrorLogQueueLength())
+}
+
+// TestOpsErrorLoggerMiddleware_IntermediateSkipSLADoesNotExcludeFinalFailure
+// records an earlier skip_sla attempt followed by a normal final 503. The
+// queued final error must remain SLA-countable with IsBusinessLimited false.
+func TestOpsErrorLoggerMiddleware_IntermediateSkipSLADoesNotExcludeFinalFailure(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 2)
+
+	ops := newOpsServiceFixture(nil, nil)
+	router := gin.New()
+	router.Use(opsLoggerFixture(ops))
+	router.POST("/v1/responses", func(c *gin.Context) {
+		c.Set(OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{
+			{UpstreamStatusCode: http.StatusBadRequest, Message: "skip sla attempt", SkipSLA: true},
+			{UpstreamStatusCode: http.StatusServiceUnavailable, Message: "real final failure"},
+		})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "upstream_error", "message": "real final failure"}})
+	})
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+
+	require.Equal(t, int64(1), OpsErrorLogQueueLength())
+	job := <-opsErrorLogQueue
+	require.False(t, job.entry.IsBusinessLimited)
+	require.Equal(t, http.StatusServiceUnavailable, job.entry.StatusCode)
+}
+
+// TestOpsErrorLoggerMiddleware_RecoveredTelemetrySkipSLA recovers after either
+// all-skip_sla attempts or a mix of skip_sla and normal attempts. Both must be
+// recorded, while only the all-skip_sla recovery sets IsBusinessLimited.
+func TestOpsErrorLoggerMiddleware_RecoveredTelemetrySkipSLA(t *testing.T) {
+	t.Run("all_visible_attempts_skip_sla", func(t *testing.T) {
+		setupOpsErrorLogTestQueue(t, 2)
+
+		ops := newOpsServiceFixture(nil, nil)
+		router := gin.New()
+		router.Use(opsLoggerFixture(ops))
+		router.POST("/v1/responses", func(c *gin.Context) {
+			c.Set(OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{
+				{UpstreamStatusCode: http.StatusBadGateway, Message: "hidden retry", SkipMonitoring: true},
+				{UpstreamStatusCode: http.StatusTooManyRequests, Message: "skip sla retry", SkipSLA: true},
+			})
+			c.JSON(http.StatusOK, gin.H{"status": "completed"})
+		})
+
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+
+		require.Equal(t, int64(1), OpsErrorLogQueueLength())
+		job := <-opsErrorLogQueue
+		require.True(t, job.entry.IsBusinessLimited)
+		require.Contains(t, job.entry.ErrorMessage, "skip sla retry")
+	})
+
+	t.Run("mixed_normal_and_skip_sla_attempts", func(t *testing.T) {
+		setupOpsErrorLogTestQueue(t, 2)
+
+		ops := newOpsServiceFixture(nil, nil)
+		router := gin.New()
+		router.Use(opsLoggerFixture(ops))
+		router.POST("/v1/responses", func(c *gin.Context) {
+			c.Set(OpsUpstreamErrorsKey, []*opscore.OpsUpstreamErrorEvent{
+				{UpstreamStatusCode: http.StatusTooManyRequests, Message: "skip sla retry", SkipSLA: true},
+				{UpstreamStatusCode: http.StatusBadGateway, Message: "real upstream failure"},
+			})
+			c.JSON(http.StatusOK, gin.H{"status": "completed"})
+		})
+
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+
+		require.Equal(t, int64(1), OpsErrorLogQueueLength())
+		job := <-opsErrorLogQueue
+		require.False(t, job.entry.IsBusinessLimited)
+		require.Contains(t, job.entry.ErrorMessage, "real upstream failure")
+	})
+}
+
+// TestLogOpsStreamError_SkipSLAAndWebSocketTurns checks HTTP stream skip_sla
+// recording and multi-turn WebSocket isolation. Turn 1 must keep
+// IsBusinessLimited after WebSocket upstream snapshot attribution, while turn 2
+// must reset the flag and remain SLA-countable.
+func TestLogOpsStreamError_SkipSLAAndWebSocketTurns(t *testing.T) {
+	t.Run("http_stream_skip_sla", func(t *testing.T) {
+		setupOpsErrorLogTestQueue(t, 4)
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		MarkOpsSkipSLA(c)
+		MarkOpsStreamFailure(c, "upstream_error", "upstream_error", "expected stream error", http.StatusBadGateway)
+
+		ops := newOpsServiceFixture(nil, nil)
+		logOpsStreamError(c, ops, http.StatusOK, testOpsCaptureQueue, opsAccessFixture())
+
+		require.Equal(t, int64(1), OpsErrorLogQueueLength())
+		job := <-opsErrorLogQueue
+		require.True(t, job.entry.IsBusinessLimited)
+		require.Equal(t, http.StatusBadGateway, job.entry.StatusCode)
+	})
+
+	t.Run("websocket_turn_isolation", func(t *testing.T) {
+		setupOpsErrorLogTestQueue(t, 4)
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		SetOpenAIClientTransport(c, OpenAIClientTransportWS)
+
+		BeginOpsStreamTurn(c, 1)
+		SetOpsUpstreamError(c, http.StatusBadRequest, "turn 1 skip sla", "")
+		MarkOpsSkipSLA(c)
+		MarkOpsStreamFailure(c, "upstream_error", "upstream_error", "turn 1 skip sla", http.StatusBadRequest)
+
+		BeginOpsStreamTurn(c, 2)
+		SetOpsUpstreamError(c, http.StatusServiceUnavailable, "turn 2 real failure", "")
+		MarkOpsStreamFailure(c, "upstream_error", "upstream_error", "turn 2 real failure", http.StatusServiceUnavailable)
+
+		ops := newOpsServiceFixture(nil, nil)
+		logOpsStreamError(c, ops, http.StatusOK, testOpsCaptureQueue, opsAccessFixture())
+
+		require.Equal(t, int64(2), OpsErrorLogQueueLength())
+		turn1 := <-opsErrorLogQueue
+		turn2 := <-opsErrorLogQueue
+		require.Equal(t, "turn 1 skip sla", turn1.entry.ErrorMessage)
+		require.True(t, turn1.entry.IsBusinessLimited)
+		require.Equal(t, "turn 2 real failure", turn2.entry.ErrorMessage)
+		require.False(t, turn2.entry.IsBusinessLimited)
+	})
 }

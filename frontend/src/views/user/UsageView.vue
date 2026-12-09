@@ -249,7 +249,7 @@
                       v-if="isCurrentColumnVisible(col.key)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :animate-on-hover="false"
                     />
                   </button>
@@ -415,8 +415,18 @@ import TeamMemberUsageCharts from '@/components/charts/TeamMemberUsageCharts.vue
 import Icon from '@/components/icons/Icon.vue'
 import UsageExportDialog from '@/components/usage/UsageExportDialog.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
+import { isTeamMissingError } from '@/utils/apiError'
+import {
+  formatLocalDate,
+  getGranularityForRange,
+  isDateOnlyRangeValue,
+  isRollingRangePreset,
+  rangeEndpointToRFC3339,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import type {
   EndpointStat,
@@ -595,28 +605,14 @@ let statsReqSeq = 0
 let modelStatsReqSeq = 0
 let teamStatsReqSeq = 0
 
-// formatLocalDate formats browser-local calendar components for date input fields.
-const formatLocalDate = (date: Date): string =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-
-// getGranularityForRange uses hourly buckets for local-midnight endpoints at most one day
-// apart. Longer or invalid ranges select daily buckets through the final comparison result
-// used by the chart.
-const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
-  const startTime = new Date(`${start}T00:00:00`).getTime()
-  const endTime = new Date(`${end}T00:00:00`).getTime()
-  // Round partial elapsed days upward to choose hourly or daily chart
-  // buckets.
-  return Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24)) <= 1 ? 'hour' : 'day'
-}
-
 // defaultDate initializes both endpoints to the same browser-local calendar day,
 // so the initial records and charts cover today.
 const defaultDate = formatLocalDate(new Date())
-// Date state supplies the selected calendar range to filters and determines trend
-// granularity when the range changes.
+// Date state supplies the selected range to filters and tracks any active rolling window
+// so manual refreshes resample from now while paging and sorting keep stable bounds.
 const startDate = ref(defaultDate)
 const endDate = ref(defaultDate)
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 // granularity selects hourly or daily trend buckets, while distribution selectors choose
 // the displayed metric and endpoint source.
 const granularity = ref<'day' | 'hour'>(getGranularityForRange(startDate.value, endDate.value))
@@ -668,11 +664,11 @@ const filters = ref<UsageFilterState>({
   native_compaction_v2: null,
 })
 
-// pagination holds the current one-based page, persisted page size, and most recently
+// pagination holds the current one-based page, configured page size, and most recently
 // returned matching-record total.
 const pagination = reactive({
   page: 1,
-  page_size: getPersistedPageSize(),
+  page_size: normalizeTablePageSize(),
   total: 0,
 })
 // sortState holds the server sort column and direction used by displayed usage pages.
@@ -1002,10 +998,17 @@ const resetCurrentFilters = () => {
   applyFilters()
 }
 
-// refreshData reloads usage records and statistics under the current selection. It also
-// requests owner member charts and active error rows; each loader owns its visibility guard
-// and completion state.
+// refreshData resamples an active rolling preset, then reloads usage records and statistics
+// under the current selection. It also requests owner member charts and active error rows;
+// each loader owns its visibility guard and completion state.
 const refreshData = () => {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+    filters.value.start_date = refreshed.startDate
+    filters.value.end_date = refreshed.endDate
+  }
   void loadLogs()
   void loadStats()
   void loadModelStats()
@@ -1014,14 +1017,15 @@ const refreshData = () => {
   if (activeTab.value === 'errors') void loadErrors()
 }
 
-// onDateRangeChange synchronizes the displayed dates with query filters and chooses trend
-// granularity. It then applies filters, resetting record pagination before dependent usage
-// requests start using the new range.
+// onDateRangeChange synchronizes the displayed dates with query filters, tracks whether a
+// rolling preset is active, and chooses trend granularity. It then applies filters,
+// resetting record pagination before dependent usage requests start using the new range.
 const onDateRangeChange = (range: {
-  startDate: string // beginning calendar date
-  endDate: string // ending calendar date
+  startDate: string // beginning local date or timestamp
+  endDate: string // ending local date or timestamp
   preset: string | null // optional date preset identifier
 }) => {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   filters.value.start_date = range.startDate
@@ -1302,42 +1306,137 @@ const handleColumnClickOutside = (event: MouseEvent) => {
   }
 }
 
+// filterOptionsReqSeq orders overlapping option refreshes so stale responses cannot overwrite
+// newer personal and team candidate sets.
+let filterOptionsReqSeq = 0
+
+// ownerScopeKey encodes the active team and user identity for owner-only member charts.
+// Non-owner memberships and missing teams return null so callers clear or reject stale
+// member-usage responses across role, team, and account transitions.
+const ownerScopeKey = (context: TeamContext | null): string | null =>
+  context?.membership.role === 'owner' ? `${context.team.id}:${context.membership.user_id}` : null
+
+// clearOwnerMemberState invalidates in-flight member-usage queries and clears owner-only
+// member records and chart series. Callers invoke it whenever owner authority ends or
+// switches teams or accounts so stale member data disappears even when other lookups fail.
+const clearOwnerMemberState = () => {
+  teamStatsReqSeq++
+  teamChartsLoading.value = false
+  teamMembers.value = []
+  teamMemberSeries.value = []
+}
+
+// clearTeamOwnerState clears the active team context alongside owner-only member records.
+// Invoking it also advances teamStatsReqSeq so pending member-usage responses cannot backfill.
+const clearTeamOwnerState = () => {
+  teamContext.value = null
+  clearOwnerMemberState()
+}
+
+// observeTeamMembershipLoss starts a team endpoint request and clears owner state as soon as
+// that individual call reports missing membership for the active option-refresh sequence. The
+// original rejection still propagates so Promise.allSettled prioritizes unexpected 500 errors.
+const observeTeamMembershipLoss = <T,>(seq: number, request: () => Promise<T>): Promise<T> => {
+  let pending: Promise<T>
+  try {
+    pending = request()
+  } catch (error) {
+    // Convert synchronous mock or client throws into rejections so cleanup and allSettled share one path.
+    pending = Promise.reject(error)
+  }
+  return pending.catch((error) => {
+    if (isTeamMissingError(error) && seq === filterOptionsReqSeq) {
+      // Clear owner columns and member-usage state immediately instead of waiting for the sibling request.
+      clearTeamOwnerState()
+    }
+    throw error
+  })
+}
+
+// loadTeamFilterData starts team identity discovery alongside personal option loads, then
+// fetches team keys and owner membership lists concurrently after identity resolves.
+//
+// Sequence validation runs as soon as teamAPI.current settles so confirmed role demotions,
+// team switches, or user changes immediately clear prior owner charts and invalidate older
+// memberUsage requests. Each concurrent key and member request clears team and owner state
+// the instant it reports missing membership, while Promise.allSettled still prioritizes any
+// unexpected server failure across both outcomes.
+const loadTeamFilterData = async (
+  seq: number,
+): Promise<{
+  context: TeamContext | null // Active team membership context or null when absent.
+  keys: TeamAPIKey[] // Visible team API keys.
+  members: TeamMembership[] // Team membership list for owners.
+}> => {
+  let context: TeamContext
+  try {
+    context = await teamAPI.current()
+  } catch (error) {
+    // Absence of a team is expected for personal accounts; current sequences clear prior
+    // owner state immediately while unexpected errors abort option publication.
+    if (!isTeamMissingError(error)) throw error
+    if (seq === filterOptionsReqSeq) {
+      clearTeamOwnerState()
+    }
+    return { context: null, keys: [], members: [] }
+  }
+
+  // Publish confirmed identity transitions immediately for the active sequence so demotions
+  // or switches to another team or user clear old owner charts before key/member lookups settle.
+  if (seq === filterOptionsReqSeq) {
+    const previousOwnerKey = ownerScopeKey(teamContext.value)
+    const nextOwnerKey = ownerScopeKey(context)
+    if (nextOwnerKey === null || (previousOwnerKey !== null && previousOwnerKey !== nextOwnerKey)) {
+      clearOwnerMemberState()
+    }
+    teamContext.value = context
+  } else {
+    return { context: null, keys: [], members: [] }
+  }
+
+  const [keysOutcome, membersOutcome] = await Promise.allSettled([
+    observeTeamMembershipLoss(seq, () => teamAPI.keys()),
+    context.membership.role === 'owner'
+      ? observeTeamMembershipLoss(seq, () => teamAPI.members())
+      : Promise.resolve<TeamMembership[]>([]),
+  ])
+
+  // Prioritize unexpected server failures over missing-membership errors deterministically
+  // regardless of whether keys or members rejected first.
+  if (keysOutcome.status === 'rejected' && !isTeamMissingError(keysOutcome.reason)) {
+    throw keysOutcome.reason
+  }
+  if (membersOutcome.status === 'rejected' && !isTeamMissingError(membersOutcome.reason)) {
+    throw membersOutcome.reason
+  }
+  if (keysOutcome.status === 'rejected' || membersOutcome.status === 'rejected') {
+    return { context: null, keys: [], members: [] }
+  }
+
+  return { context, keys: keysOutcome.value, members: membersOutcome.value }
+}
+
 // loadFilterOptions combines personal keys and groups with available team data. Personal
-// lookups start together; team context determines whether owner membership records are also
-// requested. Missing team membership is treated as a personal-only result.
+// lookups and team identity discovery start in parallel; team keys and owner membership
+// records wait for team identity resolution, and missing team membership publishes personal
+// choices alone.
 //
 // Keys and groups are deduplicated by numeric identity, and team-key group names augment
-// personal group choices. Unexpected team failures abort publication and are logged by the
-// outer handler. After options publish, owner member usage loads through its separate
-// scope-aware loader, retaining aggregate history supplied by that endpoint.
+// personal group choices. Unexpected failures abort publication and leave previous state
+// intact. After options publish, owner member usage loads through its scope-aware loader.
 const loadFilterOptions = async () => {
+  const seq = ++filterOptionsReqSeq
   try {
-    const [personalKeys, availableGroups] = await Promise.all([
+    const [personalKeys, availableGroups, teamData] = await Promise.all([
       keysAPI.list(1, 100, { scope: 'personal' }),
       userGroupsAPI.getAvailable('personal', undefined, false),
+      loadTeamFilterData(seq),
     ])
-    let teamKeys: TeamAPIKey[] = []
-    try {
-      teamContext.value = await teamAPI.current()
-      const requests: [Promise<TeamAPIKey[]>, Promise<TeamMembership[]> | null] = [
-        teamAPI.keys(),
-        teamContext.value.membership.role === 'owner' ? teamAPI.members() : null,
-      ]
-      teamKeys = await requests[0]
-      teamMembers.value = requests[1] ? await requests[1] : []
-    } catch (error: any) {
-      // Absence of a team is expected for personal accounts, so clear team state for known
-      // membership failures and propagate other failures.
-      const noTeam =
-        error?.reason === 'TEAM_NOT_FOUND' ||
-        error?.reason === 'TEAM_MEMBERSHIP_REQUIRED' ||
-        error?.response?.status === 404
-      if (!noTeam) throw error
-      teamContext.value = null
-      teamMembers.value = []
-    }
+    if (seq !== filterOptionsReqSeq) return
+    teamContext.value = teamData.context
+    teamMembers.value = teamData.members
     const uniqueKeys = new Map<number, UsageKeyOption>()
-    for (const key of [...personalKeys.items, ...teamKeys])
+    for (const key of [...personalKeys.items, ...teamData.keys])
       uniqueKeys.set(key.id, { id: key.id, name: key.name })
     apiKeys.value = [...uniqueKeys.values()]
     const uniqueGroups = new Map<number, UsageGroupOption>()
@@ -1347,7 +1446,7 @@ const loadFilterOptions = async () => {
         name: group.display_name || group.name,
         brand: group.display_brand,
       })
-    for (const key of teamKeys) {
+    for (const key of teamData.keys) {
       if (key.group_id && key.group_name)
         uniqueGroups.set(key.group_id, { id: key.group_id, name: key.group_name })
     }
@@ -1370,20 +1469,29 @@ const loadFilterOptions = async () => {
 // member history while preserving the backend's inclusion of departed members.
 const loadTeamMemberUsage = async () => {
   if (filters.value.request_id?.trim()) return
-  if (!isTeamOwner.value) {
-    teamMemberSeries.value = []
+  const targetOwnerKey = ownerScopeKey(teamContext.value)
+  if (!targetOwnerKey) {
+    clearOwnerMemberState()
     return
   }
-  // Capture member request ownership before fetching so successful actor rows
-  // and loading cleanup remain tied to the latest requested date range.
+  // Capture member request ownership and team/user scope before fetching so successful actor
+  // rows and loading cleanup remain tied to the latest requested date range and team owner.
   const seq = ++teamStatsReqSeq
   teamChartsLoading.value = true
   try {
+    // Keep date-only endpoints as calendar dates for the team calendar contract; serialize
+    // timestamp endpoints as explicit-offset RFC3339 so browser and server timezones match.
+    const fromParam = isDateOnlyRangeValue(startDate.value)
+      ? startDate.value
+      : (rangeEndpointToRFC3339(startDate.value) ?? startDate.value)
+    const toParam = isDateOnlyRangeValue(endDate.value)
+      ? endDate.value
+      : (rangeEndpointToRFC3339(endDate.value) ?? endDate.value)
     const series = await teamAPI.memberUsage({
-      from: startDate.value,
-      to: endDate.value,
+      from: fromParam,
+      to: toParam,
     })
-    if (seq !== teamStatsReqSeq) return
+    if (seq !== teamStatsReqSeq || ownerScopeKey(teamContext.value) !== targetOwnerKey) return
     teamMemberSeries.value = series.map((member) => ({
       userID: member.actor_user_id,
       label: member.display_name,
@@ -1392,11 +1500,13 @@ const loadTeamMemberUsage = async () => {
   } catch (error) {
     // Only the newest failed member query clears the chart series so an old rejection
     // cannot erase later team history.
-    if (seq !== teamStatsReqSeq) return
+    if (seq !== teamStatsReqSeq || ownerScopeKey(teamContext.value) !== targetOwnerKey) return
     console.error('Failed to load team member usage charts:', error)
     teamMemberSeries.value = []
   } finally {
-    if (seq === teamStatsReqSeq) teamChartsLoading.value = false
+    if (seq === teamStatsReqSeq && ownerScopeKey(teamContext.value) === targetOwnerKey) {
+      teamChartsLoading.value = false
+    }
   }
 }
 

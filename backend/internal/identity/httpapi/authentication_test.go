@@ -16,8 +16,8 @@ import (
 
 // authentication_test.go checks withdrawal dispatch when a browser retains an
 // inert central cookie and later uses a legacy account. The real session
-// service and JWT middleware run against recording persistence ports, so HTTP
-// success alone cannot stand in for refresh-token revocation. Distinct legacy
+// routes, session service and JWT middleware run against recording persistence
+// ports, so HTTP success alone cannot stand in for refresh-token revocation. Distinct legacy
 // and central owners expose accidental account switching during dispatch.
 
 // authenticationRefreshProbe records the actual legacy credential withdrawal target.
@@ -101,8 +101,34 @@ func newAuthenticationWithdrawalFixture(t *testing.T) *authenticationWithdrawalF
 	auth := identity.NewAuthService(&identity.AuthDependencies{Users: users, RefreshTokens: refresh, Options: &identity.AuthOptions{JWT: identity.SessionOptions{Secret: strings.Repeat("fixture-", 8), ExpireHour: 1, Now: func() time.Time { return now }}}}, nil)
 	token, err := auth.GenerateToken(t.Context(), users.user)
 	require.NoError(t, err)
-	handler := &AuthenticationHandler{Central: central, Session: NewSessionHandler(auth, nil, nil, nil, nil, nil, SessionHTTPOptions{})}
+	handler := &AuthenticationHandler{
+		Central: central,
+		Session: NewSessionHandler(auth, nil, nil, nil, nil, nil, SessionHTTPOptions{}),
+		Pending: &PendingHandler{}, Bind: &OAuthBindHandler{},
+		LinuxDo: &LinuxDoHandler{}, OIDC: &OIDCHandler{}, Email: &EmailOAuthHandler{},
+		Google: &GoogleOneTapHandler{}, WeChat: &WeChatHandler{}, DingTalk: &DingTalkHandler{},
+	}
 	return &authenticationWithdrawalFixture{handler: handler, store: store, refresh: refresh, users: users, token: token, secret: secret, csrf: csrf}
+}
+
+// newAuthenticationWithdrawalRouter mounts the production authentication and
+// session registrars with the supplied principal resolver. Unrelated guards
+// pass through so these fixtures observe the route's actual withdrawal owner,
+// while a nil resolver leaves public logout independent of access credentials.
+func newAuthenticationWithdrawalRouter(endpoints *AuthenticationHandler, principal gin.HandlerFunc) *gin.Engine {
+	pass := func(c *gin.Context) { c.Next() }
+	if principal == nil {
+		principal = pass
+	}
+	guards := AuthRouteMiddleware{
+		JWT: principal, Audit: pass, BackendAuth: pass, BackendUser: pass, Panel: pass,
+		Limit: func(string, int, time.Duration) gin.HandlerFunc { return pass },
+	}
+	engine := gin.New()
+	v1 := engine.Group("/api/v1")
+	RegisterAuthenticationRoutes(v1, endpoints, &PasskeyHandler{}, guards, func(*gin.RouterGroup) {})
+	RegisterSessionRoutes(v1, endpoints, guards)
+	return engine
 }
 
 // TestAuthenticationLogoutWithRetainedCentralCookie checks actual refresh-token
@@ -136,8 +162,7 @@ func TestAuthenticationLogoutWithRetainedCentralCookie(t *testing.T) {
 					fixture.store.readErr = identity.ErrCentralUnavailable
 				}
 				refresh := identity.RefreshTokenPrefix + "withdrawal-fixture"
-				engine := gin.New()
-				engine.POST("/api/v1/auth/logout", fixture.handler.Logout)
+				engine := newAuthenticationWithdrawalRouter(fixture.handler, nil)
 				request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18182/api/v1/auth/logout", strings.NewReader(`{"refresh_token":"`+refresh+`"}`))
 				request.Header.Set("Content-Type", "application/json")
 				request.Header.Set("Origin", "http://127.0.0.1:18182")
@@ -186,8 +211,7 @@ func TestAuthenticationRevokeAllUsesCurrentPrincipal(t *testing.T) {
 			}
 			fixture.users.user.CentralManaged = row.name == "managed_legacy"
 			legacy := JWTAuth(fixture.handler.Session.authService, fixture.users, nil, nil, nil)
-			engine := gin.New()
-			engine.POST("/api/v1/auth/revoke-all-sessions", fixture.handler.Central.Wrap(legacy, false), fixture.handler.RevokeAllSessions)
+			engine := newAuthenticationWithdrawalRouter(fixture.handler, fixture.handler.Central.Wrap(legacy, false))
 			request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18182/api/v1/auth/revoke-all-sessions", nil)
 			request.Header.Set("Origin", "http://127.0.0.1:18182")
 			request.Header.Set("X-CSRF-Token", fixture.csrf)

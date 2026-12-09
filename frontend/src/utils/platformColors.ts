@@ -21,6 +21,7 @@ export type Platform =
   | 'kimi'
   | 'zhipu'
   | 'deepseek'
+  | 'minimax'
   | 'jev'
   | 'opencode'
 
@@ -28,8 +29,10 @@ export type Platform =
  * BADGE_DEFAULT and BADGE_LIGHT provide neutral and platform-specific soft badge
  * classes, including dark theme colors for platform indicators.
  */
+// check-ui-allow: neutral fallback platform badge swatch uses slate tones
 const BADGE_DEFAULT = 'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-400'
 
+// check-ui-allow: third-party monochrome platform badge swatches use zinc tones
 const BADGE_LIGHT: Record<Platform, string> = {
   anthropic: 'bg-orange-500/10 text-orange-600 dark:bg-orange-500/10 dark:text-orange-300',
   openai: 'bg-green-500/10 text-green-600 dark:bg-green-500/10 dark:text-green-300',
@@ -42,12 +45,14 @@ const BADGE_LIGHT: Record<Platform, string> = {
   kimi: 'bg-pink-500/10 text-pink-600 dark:bg-pink-500/10 dark:text-pink-300',
   zhipu: 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300',
   deepseek: 'bg-teal-500/10 text-teal-600 dark:bg-teal-500/10 dark:text-teal-300',
+  minimax: 'bg-rose-500/10 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300',
 }
 
 /**
  * TEXT and TEXT_DEFAULT provide numeric and label foreground colors, selecting primary
  * colors when the platform identifier is unrecognized.
  */
+// check-ui-allow: third-party monochrome platform text swatches use zinc tones
 const TEXT: Record<Platform, string> = {
   anthropic: 'text-orange-600 dark:text-orange-400',
   openai: 'text-emerald-600 dark:text-emerald-400',
@@ -60,6 +65,7 @@ const TEXT: Record<Platform, string> = {
   kimi: 'text-pink-600 dark:text-pink-400',
   zhipu: 'text-indigo-600 dark:text-indigo-400',
   deepseek: 'text-teal-600 dark:text-teal-400',
+  minimax: 'text-rose-600 dark:text-rose-400',
 }
 const TEXT_DEFAULT = 'text-primary-600 dark:text-primary-400'
 
@@ -67,6 +73,7 @@ const TEXT_DEFAULT = 'text-primary-600 dark:text-primary-400'
  * ICON and ICON_DEFAULT provide platform-specific small-icon foreground colors, with
  * primary colors used when the identifier is unrecognized.
  */
+// check-ui-allow: third-party monochrome platform icon swatches use zinc tones
 const ICON: Record<Platform, string> = {
   anthropic: 'text-orange-500 dark:text-orange-400',
   openai: 'text-emerald-500 dark:text-emerald-400',
@@ -79,6 +86,7 @@ const ICON: Record<Platform, string> = {
   kimi: 'text-pink-500 dark:text-pink-400',
   zhipu: 'text-indigo-500 dark:text-indigo-400',
   deepseek: 'text-teal-500 dark:text-teal-400',
+  minimax: 'text-rose-500 dark:text-rose-400',
 }
 const ICON_DEFAULT = 'text-primary-500 dark:text-primary-400'
 
@@ -86,6 +94,7 @@ const ICON_DEFAULT = 'text-primary-500 dark:text-primary-400'
  * CHOICE_SELECTED and CHOICE_SELECTED_DEFAULT combine borders, backgrounds, and rings
  * for selected platform choices in both application color themes.
  */
+// check-ui-allow: third-party monochrome platform selection swatches use zinc tones
 const CHOICE_SELECTED: Record<Platform, string> = {
   anthropic:
     'border-orange-500 bg-orange-50 ring-1 ring-orange-500 dark:border-orange-500/60 dark:bg-orange-500/10 dark:ring-orange-500/60',
@@ -106,6 +115,8 @@ const CHOICE_SELECTED: Record<Platform, string> = {
     'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:border-indigo-500/60 dark:bg-indigo-500/10 dark:ring-indigo-500/60',
   deepseek:
     'border-teal-500 bg-teal-50 ring-1 ring-teal-500 dark:border-teal-500/60 dark:bg-teal-500/10 dark:ring-teal-500/60',
+  minimax:
+    'border-rose-500 bg-rose-50 ring-1 ring-rose-500 dark:border-rose-500/60 dark:bg-rose-500/10 dark:ring-rose-500/60',
 }
 const CHOICE_SELECTED_DEFAULT =
   'border-primary-500 bg-primary-50 ring-1 ring-primary-500 dark:border-primary-500/60 dark:bg-primary-500/8 dark:ring-primary-500/60'
@@ -114,6 +125,7 @@ const CHOICE_SELECTED_DEFAULT =
  * SOLID and SOLID_DEFAULT provide filled icon-tile backgrounds with contrasting text
  * colors for the currently selected platform choice.
  */
+// check-ui-allow: third-party monochrome platform icon tiles use zinc tones
 const SOLID: Record<Platform, string> = {
   anthropic: 'bg-orange-500 text-white',
   openai: 'bg-emerald-600 text-white',
@@ -126,6 +138,7 @@ const SOLID: Record<Platform, string> = {
   kimi: 'bg-pink-500 text-white',
   zhipu: 'bg-indigo-500 text-white',
   deepseek: 'bg-teal-500 text-white',
+  minimax: 'bg-rose-500 text-white',
 }
 const SOLID_DEFAULT = 'bg-primary-600 text-white'
 

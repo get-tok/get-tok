@@ -102,7 +102,7 @@ onMounted(load)
    its intrinsic aspect ratio; other provider buttons retain the product theme.
    https://developers.google.com/identity/branding-guidelines */
 .central-google-button {
-  background-color: #fff;
+  background-color: #fff; /* check-ui-allow: Google's approved light button requires a white fill, independent of the application's neutral surface palette. */
   border: 1px solid #747775;
   color: #1f1f1f;
   font-family: Roboto, Arial, sans-serif;

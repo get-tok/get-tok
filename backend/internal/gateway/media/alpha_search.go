@@ -38,7 +38,13 @@ type AlphaResult struct {
 	// report and completion callbacks without cloning.
 	Headers, ResponseHeaders map[string][]string // upstream header evidence and returned response headers
 	Duration                 time.Duration       // observed attempt elapsed time
-	Calls                    int                 // observed billable search calls
+	Calls                    int                 // observed billable OpenAI alpha search calls
+	// DeepSeekSearchCalls, DeepSeekFetchCalls, and DeepSeekToolStandalone record
+	// DeepSeek Alpha Search sub-operation counts separately from OpenAI's flat
+	// per-call counter so completion applies DeepSeek's Search and Fetch rates.
+	DeepSeekSearchCalls    int  // observed billable DeepSeek Search operations
+	DeepSeekFetchCalls     int  // observed billable DeepSeek Fetch operations
+	DeepSeekToolStandalone bool // true when executed via DeepSeek Alpha Search
 }
 
 // AlphaSelection pairs the selected provider snapshot with its
@@ -207,6 +213,9 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 			ports.ObserveAlpha(AlphaEvent{Kind: "forward_canceled", Provider: selected, Outcome: outcome})
 			return nil
 		}
+		// Retain the classified failure before same-provider retry so a later
+		// selection error with zero exclusions still surfaces the upstream cause.
+		last = outcome
 		// Retryable classification and remaining provider allowance select a wait
 		// on delay and ctx.Done; when cancellation wins that select, return
 		// before the next selection.
@@ -226,7 +235,6 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 		// failure.
 		ports.SwitchAlpha(selection)
 		excluded[selected.ID] = struct{}{}
-		last = outcome
 		if switches >= maxSwitches {
 			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
 		}

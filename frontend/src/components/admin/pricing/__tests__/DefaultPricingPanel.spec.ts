@@ -88,15 +88,23 @@ describe('默认价格查询', () => {
           price_status: 'priced',
           long_context_threshold: 200000,
           long_context_threshold_inclusive: true,
+          price_sources: {
+            input: 'local_supplement',
+            output: 'rule_supplement',
+          },
           prices: [
             { key: 'input', value: 2, unit: 'USD/MTok' },
             { key: 'output', value: 8, unit: 'USD/MTok' },
             { key: 'fast_input', value: 4, unit: 'USD/MTok' },
             { key: 'fast_output', value: 16, unit: 'USD/MTok' },
+            { key: 'ultrafast_input', value: 12, unit: 'USD/MTok' },
+            { key: 'ultrafast_output', value: 48, unit: 'USD/MTok' },
             { key: 'long_input', value: 4, unit: 'USD/MTok' },
             { key: 'long_output', value: 12, unit: 'USD/MTok' },
             { key: 'long_fast_input', value: 8, unit: 'USD/MTok' },
             { key: 'long_fast_output', value: 24, unit: 'USD/MTok' },
+            { key: 'long_ultrafast_input', value: 24, unit: 'USD/MTok' },
+            { key: 'long_ultrafast_output', value: 72, unit: 'USD/MTok' },
           ],
         },
       ],
@@ -130,6 +138,16 @@ describe('默认价格查询', () => {
       .trigger('click')
     expect(dialog.text()).toContain('8 USD/MTok')
     expect(dialog.text()).toContain('24 USD/MTok')
+    // Selecting Ultrafast combines with long context to show long_ultrafast prices
+    // and resolves base bucket source attributions after stripping long_ultrafast_.
+    await tierSwitch
+      .findAll('button')
+      .find((item) => item.text() === 'admin.pricing.defaults.tiers.ultrafast')!
+      .trigger('click')
+    expect(dialog.text()).toContain('24 USD/MTok')
+    expect(dialog.text()).toContain('72 USD/MTok')
+    expect(dialog.text()).toContain('(admin.modelAttributes.sources.local_supplement)')
+    expect(dialog.text()).toContain('(admin.modelAttributes.sources.rule_supplement)')
     // Returning to the standard tier retains the selected long-context dimension.
     await tierSwitch
       .findAll('button')
@@ -316,6 +334,7 @@ it('shows all custom video dimensions without interpreting token prefixes', asyn
           { key: 'fast_custom', value: 0.3, unit: 'USD/s' },
           { key: 'long_custom', value: 0.4, unit: 'USD/s' },
         ],
+        price_sources: { fast_custom: 'custom_catalog' },
       },
     ],
   })
@@ -329,6 +348,7 @@ it('shows all custom video dimensions without interpreting token prefixes', asyn
   for (const label of ['768p', '2k', 'fast_custom', 'long_custom'])
     expect(dialog.text()).toContain(label)
   expect(dialog.text()).toContain('0 USD/s')
+  expect(dialog.text()).toContain('(admin.modelAttributes.sources.custom_catalog)')
   expect(wrapper.find('[data-testid="pricing-context-switch"]').exists()).toBe(false)
   expect(wrapper.find('[data-testid="pricing-tier-switch"]').exists()).toBe(false)
   wrapper.unmount()

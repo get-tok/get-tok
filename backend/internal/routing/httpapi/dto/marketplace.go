@@ -65,7 +65,6 @@ type ModelMarketplacePricing struct {
 	FastCacheWrite1hPricePerToken  *float64                          `json:"fast_cache_write_1h_price_per_token,omitempty"`  // Fast USD per hourly cache-write token
 	FastCacheWrite30mPricePerToken *float64                          `json:"fast_cache_write_30m_price_per_token,omitempty"` // Fast USD per thirty-minute write token
 	FastCacheWrite12hPricePerToken *float64                          `json:"fast_cache_write_12h_price_per_token,omitempty"` // Fast USD per twelve-hour write token
-	Flex                           *pricing.ServiceTierTokenQuote    `json:"flex,omitempty"`                                 // effective Flex quote
 	Ultrafast                      *pricing.ServiceTierTokenQuote    `json:"ultrafast,omitempty"`                            // effective Ultrafast quote
 	CacheReadPricePerToken         float64                           `json:"cache_read_price_per_token,omitempty"`           // USD per cache-read token
 	ImageOutputPricePerToken       float64                           `json:"image_output_price_per_token,omitempty"`         // USD per image-output token
@@ -89,6 +88,17 @@ type ModelMarketplacePricing struct {
 	ImagePrice1K *float64 `json:"image_price_1k,omitempty"` // USD per 1K output image
 	ImagePrice2K *float64 `json:"image_price_2k,omitempty"` // USD per 2K output image
 	ImagePrice4K *float64 `json:"image_price_4k,omitempty"` // USD per 4K output image
+	// RequestUnits exposes per-request and standalone-tool unit prices in card
+	// order, preserving zero values as explicitly free units.
+	RequestUnits []ModelMarketplaceRequestUnit `json:"request_units,omitempty"` // quoted per-request or operation unit rates
+}
+
+// ModelMarketplaceRequestUnit exposes one quoted per-request or standalone-tool
+// unit price with its optional tier label and canonical unit code.
+type ModelMarketplaceRequestUnit struct {
+	Label      string  `json:"label,omitempty"` // configured tier label when non-empty
+	Unit       string  `json:"unit,omitempty"`  // canonical unit code ("request", "1k_calls", "1k_pages", "10k_chars", "hour")
+	USDPerUnit float64 `json:"usd_per_unit"`    // USD per unit including group rate multiplier
 }
 
 // ModelMarketplacePricingInterval exposes quoted token amounts within one
@@ -113,7 +123,6 @@ type ModelMarketplacePricingInterval struct {
 	FastCacheWrite1hPricePerToken  *float64                       `json:"fast_cache_write_1h_price_per_token,omitempty"`  // Fast USD per hourly cache-write token
 	FastCacheWrite30mPricePerToken *float64                       `json:"fast_cache_write_30m_price_per_token,omitempty"` // Fast USD per thirty-minute write token
 	FastCacheWrite12hPricePerToken *float64                       `json:"fast_cache_write_12h_price_per_token,omitempty"` // Fast USD per twelve-hour write token
-	Flex                           *pricing.ServiceTierTokenQuote `json:"flex,omitempty"`                                 // effective Flex quote
 	Ultrafast                      *pricing.ServiceTierTokenQuote `json:"ultrafast,omitempty"`                            // effective Ultrafast quote
 	CacheReadPricePerToken         float64                        `json:"cache_read_price_per_token,omitempty"`           // USD per cache-read token
 	ImageOutputPricePerToken       float64                        `json:"image_output_price_per_token,omitempty"`         // USD per image-output token
@@ -228,8 +237,9 @@ type ModelMarketplaceGroup struct {
 	// HideMaxDiscount and HideRateMultiplier independently suppress the group's
 	// marketplace header tags. False keeps each tag eligible for display while
 	// pricing and currency metadata remain available.
-	HideMaxDiscount    bool `json:"hide_max_discount"`    // hide discount header tag
-	HideRateMultiplier bool `json:"hide_rate_multiplier"` // hide multiplier header tag
+	HideMaxDiscount    bool     `json:"hide_max_discount"`         // hide discount header tag
+	HideRateMultiplier bool     `json:"hide_rate_multiplier"`      // hide multiplier header tag
+	RuntimeMetrics     []string `json:"runtime_metrics,omitempty"` // enabled runtime metric keys
 	// OfficialPriceRatio and OfficialPriceRMBEquivalent require valid unit-price
 	// and USD-exchange settings. They carry rate-scaled conversion values for
 	// price display; unavailable, nonpositive, or nonfinite conversion results
@@ -245,6 +255,40 @@ type ModelMarketplaceGroup struct {
 	Availability *ModelMarketplaceAvailability `json:"availability,omitempty"` // optional historical probe summary
 	ModelCount   int                           `json:"model_count"`            // resolved requestable model count
 	Models       []ModelMarketplaceModel       `json:"models"`                 // requestable visible model entries
+}
+
+// ModelMarketplaceRuntimeMetricsSummary contains masked weighted averages for
+// one group-model metrics window.
+type ModelMarketplaceRuntimeMetricsSummary struct {
+	AvgTTFTMs       *float64 `json:"avg_ttft_ms,omitempty"`        // weighted TTFT average in ms
+	AvgTPS          *float64 `json:"avg_tps,omitempty"`            // weighted TPS average
+	AvgCacheHitRate *float64 `json:"avg_cache_hit_rate,omitempty"` // weighted cache hit percentage
+	AvgDurationMs   *float64 `json:"avg_duration_ms,omitempty"`    // weighted total duration in ms
+}
+
+// ModelMarketplaceRuntimeMetricsPoint contains one local-timezone bucket's
+// masked weighted averages.
+type ModelMarketplaceRuntimeMetricsPoint struct {
+	Bucket          string   `json:"bucket"`                       // formatted local bucket timestamp
+	AvgTTFTMs       *float64 `json:"avg_ttft_ms,omitempty"`        // bucket TTFT average in ms
+	AvgTPS          *float64 `json:"avg_tps,omitempty"`            // bucket TPS average
+	AvgCacheHitRate *float64 `json:"avg_cache_hit_rate,omitempty"` // bucket cache hit percentage
+	AvgDurationMs   *float64 `json:"avg_duration_ms,omitempty"`    // bucket total duration in ms
+}
+
+// ModelMarketplaceRuntimeMetrics carries on-demand runtime metric trends for
+// one visible group and model without exposing exact request counts.
+type ModelMarketplaceRuntimeMetrics struct {
+	GroupID        int64                                 `json:"group_id"`        // visible group identifier
+	Model          string                                `json:"model"`           // public marketplace model ID
+	StartTime      time.Time                             `json:"start_time"`      // applied inclusive UTC start
+	EndTime        time.Time                             `json:"end_time"`        // applied exclusive UTC end
+	Granularity    string                                `json:"granularity"`     // applied bucket precision
+	Timezone       string                                `json:"timezone"`        // applied IANA timezone
+	EnabledMetrics []string                              `json:"enabled_metrics"` // enabled metric keys for group
+	LowSample      bool                                  `json:"low_sample"`      // true when 0 < samples < 10
+	Summary        ModelMarketplaceRuntimeMetricsSummary `json:"summary"`         // period weighted averages
+	Points         []ModelMarketplaceRuntimeMetricsPoint `json:"points"`          // ordered bucket averages
 }
 
 // ModelMarketplaceGroupsFromRouting returns authorized group DTOs in the supplied
@@ -283,6 +327,7 @@ func ModelMarketplaceGroupsFromRouting(groups []routing.ModelMarketplaceGroup) [
 			RateMultiplier:             group.RateMultiplier,
 			HideMaxDiscount:            group.HideMaxDiscount,
 			HideRateMultiplier:         group.HideRateMultiplier,
+			RuntimeMetrics:             marketplaceRuntimeMetricNames(group.RuntimeMetrics),
 			OfficialPriceRatio:         group.OfficialPriceRatio,
 			OfficialPriceRMBEquivalent: group.OfficialPriceRMBEquivalent,
 			Capacity:                   modelMarketplaceCapacityFromRouting(group.Capacity),
@@ -366,7 +411,6 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 			FastCacheWrite1hPricePerToken:  interval.FastCacheWrite1hPricePerToken,
 			FastCacheWrite30mPricePerToken: interval.FastCacheWrite30mPricePerToken,
 			FastCacheWrite12hPricePerToken: interval.FastCacheWrite12hPricePerToken,
-			Flex:                           interval.Flex,
 			Ultrafast:                      interval.Ultrafast,
 			CacheReadPricePerToken:         interval.CacheReadPricePerToken,
 			ImageOutputPricePerToken:       interval.ImageOutputPricePerToken,
@@ -377,6 +421,18 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 			FastCacheReadPricePerToken:     interval.FastCacheReadPricePerToken,
 			FastImageOutputPricePerToken:   interval.FastImageOutputPricePerToken,
 		})
+	}
+
+	var requestUnits []ModelMarketplaceRequestUnit
+	if len(pricing.RequestUnits) > 0 {
+		requestUnits = make([]ModelMarketplaceRequestUnit, len(pricing.RequestUnits))
+		for i, u := range pricing.RequestUnits {
+			requestUnits[i] = ModelMarketplaceRequestUnit{
+				Label:      u.Label,
+				Unit:       u.Unit,
+				USDPerUnit: u.USDPerUnit,
+			}
+		}
 	}
 
 	return ModelMarketplacePricing{
@@ -396,7 +452,6 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		FastCacheWrite1hPricePerToken:  pricing.FastCacheWrite1hPricePerToken,
 		FastCacheWrite30mPricePerToken: pricing.FastCacheWrite30mPricePerToken,
 		FastCacheWrite12hPricePerToken: pricing.FastCacheWrite12hPricePerToken,
-		Flex:                           pricing.Flex,
 		Ultrafast:                      pricing.Ultrafast,
 		CacheReadPricePerToken:         pricing.CacheReadPricePerToken,
 		ImageOutputPricePerToken:       pricing.ImageOutputPricePerToken,
@@ -412,6 +467,7 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		ImagePrice1K:                   imagePriceValue(pricing, "1K", pricing.ImagePrice1K),
 		ImagePrice2K:                   imagePriceValue(pricing, "2K", pricing.ImagePrice2K),
 		ImagePrice4K:                   imagePriceValue(pricing, "4K", pricing.ImagePrice4K),
+		RequestUnits:                   requestUnits,
 	}
 }
 
@@ -456,4 +512,57 @@ func imagePriceValue(price pricing.ModelDisplayPricing, size string, value float
 		return nil
 	}
 	return &value
+}
+
+// ModelMarketplaceRuntimeMetricsFromRouting maps a masked routing metrics
+// result into its HTTP response DTO. Nil input returns nil; enabled metrics and
+// bucket slices stay allocated as non-nil JSON arrays.
+func ModelMarketplaceRuntimeMetricsFromRouting(result *routing.MarketplaceRuntimeMetricsResult) *ModelMarketplaceRuntimeMetrics {
+	if result == nil {
+		return nil
+	}
+	enabled := marketplaceRuntimeMetricNames(result.EnabledMetrics)
+	if enabled == nil {
+		enabled = []string{}
+	}
+	points := make([]ModelMarketplaceRuntimeMetricsPoint, 0, len(result.Points))
+	for _, point := range result.Points {
+		points = append(points, ModelMarketplaceRuntimeMetricsPoint{
+			Bucket:          point.Bucket,
+			AvgTTFTMs:       point.AvgTTFTMs,
+			AvgTPS:          point.AvgTPS,
+			AvgCacheHitRate: point.AvgCacheHitRate,
+			AvgDurationMs:   point.AvgDurationMs,
+		})
+	}
+	return &ModelMarketplaceRuntimeMetrics{
+		GroupID:        result.GroupID,
+		Model:          result.Model,
+		StartTime:      result.StartTime,
+		EndTime:        result.EndTime,
+		Granularity:    result.Granularity,
+		Timezone:       result.Timezone,
+		EnabledMetrics: enabled,
+		LowSample:      result.LowSample,
+		Summary: ModelMarketplaceRuntimeMetricsSummary{
+			AvgTTFTMs:       result.Summary.AvgTTFTMs,
+			AvgTPS:          result.Summary.AvgTPS,
+			AvgCacheHitRate: result.Summary.AvgCacheHitRate,
+			AvgDurationMs:   result.Summary.AvgDurationMs,
+		},
+		Points: points,
+	}
+}
+
+// marketplaceRuntimeMetricNames converts typed routing metric keys to strings
+// while keeping an empty slice nil so disabled groups omit runtime_metrics.
+func marketplaceRuntimeMetricNames(metrics []routing.MarketplaceRuntimeMetric) []string {
+	if len(metrics) == 0 {
+		return nil
+	}
+	out := make([]string, len(metrics))
+	for i, metric := range metrics {
+		out[i] = string(metric)
+	}
+	return out
 }

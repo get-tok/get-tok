@@ -19,7 +19,6 @@ export function normalizeUsageServiceTier(serviceTier?: string | null): string |
    */
   if (value === 'fast') return 'priority'
   if (value === 'default' || value === 'standard') return 'standard'
-  if (value === 'priority' || value === 'flex' || value === 'ultrafast') return value
   return value
 }
 
@@ -35,7 +34,7 @@ export function formatUsageServiceTier(serviceTier?: string | null): string {
 }
 
 /**
- * getUsageServiceTierLabel translates the four known display tiers using the caller's
+ * getUsageServiceTierLabel translates the three known display tiers using the caller's
  * translator. Missing input resolves to standard before translation, while unknown
  * normalized tiers are returned as readable raw text.
  */
@@ -46,7 +45,6 @@ export function getUsageServiceTierLabel(
   const tier = formatUsageServiceTier(serviceTier)
   if (tier === 'priority') return translate('usage.serviceTierPriority')
   if (tier === 'ultrafast') return translate('usage.serviceTierUltrafast')
-  if (tier === 'flex') return translate('usage.serviceTierFlex')
   if (tier === 'standard') return translate('usage.serviceTierStandard')
   return tier
 }

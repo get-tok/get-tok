@@ -129,7 +129,7 @@ func NewComposite(repo settings.Repository, cfg *config.Config) *Composite {
 			// Publish admission, forwarding, and user-agent values from this prepared
 			// snapshot before invalidating prompt compilation for later fixture requests.
 			result.Backend.Publish(s.BackendModeEnabled)
-			result.Gateway.PublishForwarding(s.MinClaudeCodeVersion, s.MaxClaudeCodeVersion, gateway.ForwardingSnapshot{TTFTMode: gateway.NormalizeTTFTMode(s.TTFTMode), FingerprintUnification: s.EnableFingerprintUnification, MetadataPassthrough: s.EnableMetadataPassthrough, CCHSigning: s.EnableCCHSigning, ClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection, ClaudeOAuthSystemPrompt: s.ClaudeOAuthSystemPrompt, ClaudeOAuthSystemPromptBlocks: s.ClaudeOAuthSystemPromptBlocks, AnthropicCacheTTL1hInjection: s.EnableAnthropicCacheTTL1hInjection, RewriteMessageCacheControl: s.RewriteMessageCacheControl, ClientDatelineNormalization: s.EnableClientDatelineNormalization})
+			result.Gateway.PublishForwarding(s.MinClaudeCodeVersion, s.MaxClaudeCodeVersion, gateway.ForwardingSnapshot{TTFTMode: gateway.NormalizeTTFTMode(s.TTFTMode), FingerprintUnification: s.EnableFingerprintUnification, MetadataPassthrough: s.EnableMetadataPassthrough, CCHSigning: s.EnableCCHSigning, ClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection, ClaudeOAuthSystemPrompt: s.ClaudeOAuthSystemPrompt, ClaudeOAuthSystemPromptBlocks: s.ClaudeOAuthSystemPromptBlocks, ClientDatelineNormalization: s.EnableClientDatelineNormalization})
 			result.Gateway.PublishClientUserAgents(s.AntigravityUserAgentVersion, s.OpenAICodexUserAgent)
 			// Reset compiled prompt replacement after gateway publication so the next
 			// fixture request recompiles against the settings just committed by this update.
@@ -162,7 +162,7 @@ func NewComposite(repo settings.Repository, cfg *config.Config) *Composite {
 		}},
 	}
 	result.Applications = steps
-	result.Runtime = composite.NewRuntime(store, result.Read, result.Prepare, grants, result.Gateway, cfg.Security.SecretEncryptionKeyConfigured, steps)
+	result.Runtime = composite.NewRuntime(store, result.Read, result.Prepare, grants, cfg.Security.SecretEncryptionKeyConfigured, steps)
 	result.Public = site.NewPublicService(site.NewInputSource(store, site.PublicInputOptions{Auth: func(raw map[string]string) site.PublicAuth {
 		value := oauth.PublicSettingsFromValues(raw)
 		enabled, selfService := team.PublicSettings(raw, cfg.Team.Enabled, cfg.Team.SelfServiceEnabled)

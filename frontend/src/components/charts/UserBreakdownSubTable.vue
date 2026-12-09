@@ -1,8 +1,11 @@
 <template>
-  <div class="bg-gray-50/50 dark:bg-dark-700/30">
-    <div v-if="!loading && items.length === 0" class="py-2 text-center text-xs text-gray-400">
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+  <div class="bg-surface-subtle">
+    <EmptyState
+      v-if="!loading && items.length === 0"
+      compact
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="py-4"
+    />
     <table v-else :aria-busy="loading" class="w-full text-xs">
       <TableSkeletonBody
         v-if="loading"
@@ -29,7 +32,7 @@
             {{ formatTokens(user.total_tokens) }}
           </td>
           <td class="py-1 text-right text-green-600 dark:text-green-400">
-            {{ balanceUnitSymbol }}{{ formatCost(user.actual_cost) }}
+            {{ prefixBalanceSymbol(formatCost(user.actual_cost)) }}
           </td>
           <td v-if="showProviderCost" class="py-1 text-right text-orange-500 dark:text-orange-400">
             {{ usdUnitSymbol }}{{ formatCost(user.provider_cost) }}
@@ -45,6 +48,7 @@
 
 <script setup lang="ts">
 import { getLocale } from '@/i18n'
+import EmptyState from '@/components/common/EmptyState.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -59,7 +63,7 @@ import { formatTokens } from '@/utils/format'
 // Translations and currency symbols label empty results and distinguish actual charges
 // from USD provider and standard costs in the detail rows.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // props carries the parent-owned user detail list and loading state; optional cost
 // columns are enabled by default for administrator dashboard usage.

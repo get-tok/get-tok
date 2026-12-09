@@ -27,11 +27,11 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 | --- | --- |
 | `Request` | 承载模型、带外 `System`、有序 `Messages`、工具声明、`Namespaces`、采样与推理配置、结构化输出和会话标识 |
 | `Message` | 取值 `system`、`developer`、`user`、`assistant`、`tool` 五种角色，保留消息内 `Parts` 原始顺序 |
-| `Part` | 按 `Kind` 精确激活一个载荷分支（`text`、`reasoning`、`tool_call`、`tool_result`、`media`、`refusal`、`opaque`），assistant 或响应 `text` 可带 `ReplayToken`，各分支可附 `CacheMark` 与 `Extra` |
+| `Part` | 按 `Kind` 精确激活一个载荷分支（`text`、`reasoning`、`tool_call`、`tool_result`、`tool_reference`、`media`、`refusal`、`opaque`），assistant 或响应 `text` 可带 `ReplayToken`，各分支可附 `CacheMark` 与 `Extra` |
 | `Response` | 承载响应标识、有序 `Parts`、归一化结束原因 `Finish`、客户端可见 `Usage` 和 `ServiceTier` |
 | `Usage` | 保存互不相交的输入桶（新鲜 `Input`、`CacheRead`、`CacheWrite` 及 TTL 分档）和包含 `Reasoning` 的 `Output`，换算口径见[客户端用量与缓存](../interfaces/protocol_capabilities.md#client_usage_cache) |
 
-`ir.Validate` 与 `ir.ValidateResponse` 校验联合分支唯一性：`tool` 消息只含 `tool_result`，`ToolResult.Content` 只含 `text` 与 `media`。`ir.Link` 按时间序将 `ToolResult.Tool` 绑定到同 `CallID` 的前序调用。
+`ir.Validate` 与 `ir.ValidateResponse` 校验联合分支唯一性：`tool` 消息只含 `tool_result`，`ToolResult.Content` 只含 `text`、`media` 与 `tool_reference`，且 `tool_reference` 禁止出现在 `ToolResult.Content` 之外。`ir.Link` 按时间序将 `ToolResult.Tool` 绑定到同 `CallID` 的前序调用。
 
 流式响应在解码后统一表示为顺序化的 `ir.Event` 序列，`ir.ValidateStream` 强制执行以下七条不变量：
 
@@ -43,7 +43,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 6. 全流恰好以一个 `response_end` 或 `error` 收尾，终态前所有已打开 `Part` 均已闭合，终态后无后续事件。
 7. 上游异常中断时，`StreamDecoder.Close(cause)` 先闭合未完结 `Part`（工具调用标 `Incomplete: true`），再发出 `error`。
 
-上游并行工具调用发生参数交错时，流解码器通过 `ir.Sequencer` 缓冲非活动槽位事件，在当前 `Part` 闭合后按槽位升序释放。缓冲响应与「上游强制流式、客户端请求非流式」统一经 `ir.Accumulator` 将规范事件流折叠为 `ir.Response` 后编码。
+上游并行工具调用发生参数交错时，流解码器通过 `ir.Sequencer` 缓冲非活动槽位事件，在当前 `Part` 闭合后按槽位升序释放。Responses 流解码优先按非空 `item_id` 关联条目槽位（兼容上游跨条目复用同一 `output_index` 或未声明 `output_item.added` 的前置空占位），并在 `response.completed` 终态快照中补齐未流式输出的条目。缓冲响应与「上游强制流式、客户端请求非流式」统一经 `ir.Accumulator` 将规范事件流折叠为 `ir.Response` 后编码。
 
 <a id="extension_mechanisms"></a>
 ## 扩展机制与防滥用规则
@@ -186,13 +186,14 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 <a id="tool_adaptation"></a>
 ## 工具身份降级与还原
 
-Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工具与客户端发现工具 `tool_search`。面对不支持全集工具的目标方言，`convert` 通过与协议解耦的双向变换完成降级与还原：
+Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工具与客户端发现工具 `tool_search`，Messages 客户端支持在 `tool_result.content` 内用 `tool_reference` 返回延迟工具引用。面对不支持对应机制的目标方言，`convert` 通过与协议解耦的双向变换完成降级与还原：
 
 | 工具机制 | 请求侧降级（`lowerTools`） | 响应侧还原（`raiseTools`） |
 | --- | --- | --- |
 | `custom` 工具 | 降为单字符串字段 `{"input": "..."}` JSON Schema 的函数工具，历史调用输入包装为对应 JSON 字符串 | `part_start` 恢复 `ToolCustom` 身份并暂存参数增量，`part_end` 解包出原始 `input` 文本后发出 |
 | `tool_search` | 降为固定 Schema 的 `tool_search` 代理函数，并将历史 `tool_search_output` 发现的声明提升入工具列表 | 将 `tool_search` 函数调用还原为 `ToolClientSearch` 调用 |
 | `namespace` | 按确定性规则扁平化为单层函数名（默认 `functions` 作用域还原裸名，超长名带哈希后缀截断至上限并做冲突检测） | 按 `ToolMap` 将扁平函数名拆分还原为原命名空间与工具名 |
+| Messages `tool_reference` | 同协议 Messages 保留块数组结构；跨协议发往非 Messages 上游时按 `ToolMap` 或目标名称规则同步改写工具名并内联为 `text` 部件（记录 `tool_lowered`），剥离孤立 `defer_loading`，且不将历史已移除工具反向注入当前轮 `tools` 声明 | 超长延迟工具名若发生截断清洗，按 `ToolMap` 将上游返回的函数调用名还原为客户端原始工具名 |
 
 `ToolMap` 支持序列化并保存降级后的工具声明切片 `LoweredTools`，可通过 `Options.Tools` 跨轮传入，满足 Responses WebSocket 首轮预热后次轮省略 `tools` 字段的续接需求。
 
@@ -227,7 +228,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 网关流控与原生重放遵循七条跨模块约束：
 
 1. 合并流式读取器在观测到首个 `Semantic == true` 输出帧或不可重试终态之前将非语义前导帧暂存于本地缓冲，使上游在首帧后紧跟可重试错误、空完成或静默拒答时仍可触发外层切号。
-2. 流式读取统一经 `NewDeferredOutputContext` 在首个实际输出帧写出时提交响应头。若保活心跳已提前提交 `200 text/event-stream`（`CommittedSSE` 为真），后续超时或上游失败改发无计时的客户端协议终态 SSE 错误帧。
+2. 流式读取统一经 `NewDeferredOutputContext` 在首个实际输出帧写出时提交响应头。若保活心跳已提前提交 `200 text/event-stream`（`CommittedSSE` 为真），后续超时、上游失败或无法恢复的流解码冲突统一改发无计时的客户端协议终态 SSE 错误帧并终止当前尝试（缓冲读取遇解码冲突同样显式返回 `502`），禁止静默跳过坏帧。
 3. Gemini 与 Antigravity 流在观测到 `finishReason` 后立即调用 `c.Complete()` 停止下游保活心跳，继续等待最多 5 秒收集稀疏 `usageMetadata` 尾帧，待上游读取结束后再调用 `Stream.Close(nil)` 发出最终 `usage` 与 `response_end`。
 4. 跨 Claude 模型切号遭遇 HTTP 400 签名拒绝，或 Grok 同号遭遇失效 `xai` 密文 400 时，分别按字节流无损剥离历史推理签名或密文并在同提供商上重试一次。
 5. Gemini 上游返回签名相关 HTTP 400 时，`ExchangeConverted` 以清空 `ReplayScheme`、不传 `Calls` 且保留 `StripEffort` 与 `PlaceholderToken` 的选项重建兼容请求同号重试一次，原 `Exchange` 保持用于封装新响应令牌与 `CallMemory`。

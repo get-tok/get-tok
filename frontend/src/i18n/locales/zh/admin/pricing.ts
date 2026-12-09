@@ -368,11 +368,18 @@ export default {
       audio_realtime_price_per_min: '实时语音（美元/分钟）',
       audio_tts_price_per_million_chars: 'TTS（美元/百万字符）',
       audio_stt_price_per_hour: 'STT（美元/小时）',
+      deepseek_search_price_per_1k: 'DeepSeek 搜索（美元/千次）',
+      deepseek_fetch_price_per_1k: 'DeepSeek 抓取（美元/千次）',
+      deepseek_ocr_price_per_1k_pages: 'DeepSeek OCR（美元/千页）',
+      deepseek_tts_price_per_10k_chars: 'DeepSeek TTS（美元/万字符）',
+      deepseek_asr_price_per_hour: 'DeepSeek ASR（美元/小时）',
+      deepseek_model_tool_billing_enabled: 'DeepSeek 模型内服务端联网工具额外按次计费',
       platforms: {
         general: '通用',
         openai: 'OpenAI / Codex',
         gemini: 'Gemini / Vertex',
         grok: 'Grok / xAI',
+        deepseek: 'DeepSeek',
       },
       hints: {
         long_context_pricing_enabled:
@@ -389,6 +396,18 @@ export default {
         audio_realtime_price_per_min: '用于 Grok Voice 实时语音，按实际语音会话时长折算。',
         audio_tts_price_per_million_chars: '用于 Grok 文本转语音，按实际输入字符数折算。',
         audio_stt_price_per_hour: '用于 Grok 语音转文本，按输入音频时长折算。',
+        deepseek_search_price_per_1k:
+          '用于独立 DeepSeek 搜索（/v1/tools/search）及 DeepSeek Codex Alpha Search 查询，按有效返回结果次数折算，默认 $0.75/千次。',
+        deepseek_fetch_price_per_1k:
+          '用于独立 DeepSeek 网页抓取（/v1/tools/fetch）及 DeepSeek Codex Alpha Search 网页打开，按有效提取内容次数折算，默认 $0.75/千次。',
+        deepseek_ocr_price_per_1k_pages:
+          '用于独立 DeepSeek 文档与图片识别（/v1/tools/ocr），按响应中的实际识别页数折算，默认 $0.225/千页。',
+        deepseek_tts_price_per_10k_chars:
+          '用于独立 DeepSeek 语音合成（/v1/tools/tts），按请求提交文本的字符数折算，默认 $0.45/万字符。',
+        deepseek_asr_price_per_hour:
+          '用于独立 DeepSeek 语音识别（/v1/tools/asr），按响应中的音频时长换算小时计费，默认 $0.116/小时。',
+        deepseek_model_tool_billing_enabled:
+          '默认关闭，因为 DeepSeek 官方已对模型 API 内置联网工具免收工具费。开启后，除模型 token 费用外，还会按下方单价对响应中的 server_tool_use 调用次数额外计费。',
       },
     },
     noGroupsSelected: '请至少关联一个分组',
@@ -417,7 +436,7 @@ export default {
       tiers: {
         standard: '标准',
         fast: 'Fast',
-        flex: 'Flex',
+        ultrafast: 'Ultrafast',
       },
       columns: {
         model: '模型',
@@ -544,7 +563,7 @@ export default {
       fastModeMultiplierPlaceholder: '例如 2',
       fastModeMultiplierRequiresPrice: '模型 {models} 配置 Fast 模式倍率时，必须至少填写一项价格',
       fastMultiplier: 'Fast / Priority 倍率',
-      flexMultiplier: 'Flex 倍率',
+      ultrafastMultiplier: 'Ultrafast 倍率',
       maxReasoningEffortMultiplier: 'Max 推理倍率',
       fable51DefaultMaxReasoningMultiplier: '默认 3',
       multiplierPlaceholder: '沿用默认',
@@ -552,7 +571,7 @@ export default {
       outputMultiplier: '输出倍率',
       cacheWriteMultiplier: '缓存写入倍率',
       cacheReadMultiplier: '缓存读取倍率',
-      tierMultiplierMustBePositive: '模型 {models} 的 Fast/Flex/Max 推理倍率必须大于 0',
+      tierMultiplierMustBePositive: '模型 {models} 的 Fast/Ultrafast/Max 推理倍率必须大于 0',
       defaultPrices: '默认价格（未命中区间时使用）',
       cacheWriteModeLabel: '缓存写入档位',
       cacheWriteModeUniform: '统一',

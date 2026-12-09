@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
+	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
 // unified_messages_prepare.go prepares native Messages requests with client
@@ -90,7 +91,7 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 		}
 	}
 	if parsed == nil && err == nil {
-		parsed, err = requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), "anthropic")
+		parsed, err = requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body), "anthropic")
 	}
 	if err != nil {
 		MarkResponseCommitted(c)
@@ -103,6 +104,20 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 	}
 	if key != nil {
 		parsed.GroupID = key.GroupID
+		// Populate SessionContext when absent so native Messages forwarding
+		// scopes rejected-signature caching and OAuth session identity to the
+		// authenticated caller API Key.
+		if parsed.SessionContext == nil {
+			parsed.SessionContext = &requeststate.SessionContext{
+				ClientIP:  clientip.GetClientIP(c),
+				UserAgent: c.GetHeader("User-Agent"),
+				APIKeyID:  key.ID,
+			}
+		} else if parsed.SessionContext.APIKeyID <= 0 {
+			sc := *parsed.SessionContext
+			sc.APIKeyID = key.ID
+			parsed.SessionContext = &sc
+		}
 	}
 	requestedModel := ErrorRequestModel(c)
 	if requestedModel == "" {

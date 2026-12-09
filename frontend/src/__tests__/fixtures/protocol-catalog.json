@@ -15,6 +15,7 @@
         "kimi",
         "zhipu",
         "deepseek",
+        "minimax",
         "opencode"
       ]
     },
@@ -33,6 +34,7 @@
         "kimi",
         "zhipu",
         "deepseek",
+        "minimax",
         "opencode"
       ]
     },
@@ -51,6 +53,7 @@
         "kimi",
         "zhipu",
         "deepseek",
+        "minimax",
         "opencode"
       ]
     },
@@ -171,7 +174,42 @@
       "name": "Alpha Search",
       "endpoint": "POST /v1/alpha/search",
       "upstream_only": false,
-      "platforms": ["openai"]
+      "platforms": ["openai", "deepseek"]
+    },
+    {
+      "id": "deepseek_search",
+      "name": "DeepSeek Search",
+      "endpoint": "POST /v1/tools/search",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_fetch",
+      "name": "DeepSeek Fetch",
+      "endpoint": "POST /v1/tools/fetch",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_ocr",
+      "name": "DeepSeek OCR",
+      "endpoint": "POST /v1/tools/ocr",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_tts",
+      "name": "DeepSeek TTS",
+      "endpoint": "POST /v1/tools/tts",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_asr",
+      "name": "DeepSeek ASR",
+      "endpoint": "POST /v1/tools/asr",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
     },
     {
       "id": "grok_web_search",
@@ -582,7 +620,17 @@
       "platform": "deepseek",
       "type": "apikey",
       "auth_mode": "",
-      "protocols": ["anthropic_messages", "openai_responses", "openai_chat_completions"]
+      "protocols": [
+        "anthropic_messages",
+        "openai_responses",
+        "openai_chat_completions",
+        "openai_alpha_search",
+        "deepseek_search",
+        "deepseek_fetch",
+        "deepseek_ocr",
+        "deepseek_tts",
+        "deepseek_asr"
+      ]
     },
     {
       "platform": "deepseek",
@@ -604,6 +652,48 @@
     },
     {
       "platform": "deepseek",
+      "type": "cosy",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "oauth",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "setup-token",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "apikey",
+      "auth_mode": "",
+      "protocols": ["anthropic_messages", "openai_responses", "openai_chat_completions"]
+    },
+    {
+      "platform": "minimax",
+      "type": "upstream",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "bedrock",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "service_account",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
       "type": "cosy",
       "auth_mode": "",
       "protocols": []
@@ -730,6 +820,11 @@
         "openai_live",
         "openai_responses_compact",
         "openai_alpha_search",
+        "deepseek_search",
+        "deepseek_fetch",
+        "deepseek_ocr",
+        "deepseek_tts",
+        "deepseek_asr",
         "grok_web_search",
         "grok_x_search"
       ],
@@ -741,6 +836,11 @@
           "gemini_generate_content",
           "qoder_chat"
         ],
+        "deepseek_asr": [],
+        "deepseek_fetch": [],
+        "deepseek_ocr": [],
+        "deepseek_search": [],
+        "deepseek_tts": [],
         "gemini_generate_content": [],
         "grok_custom_voices": [],
         "grok_stt": [],

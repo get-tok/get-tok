@@ -174,9 +174,9 @@ func (s *Gemini) ForwardConverted(
 		proxyURL = targetProvider.Record.Proxy.URL()
 	}
 
-	plan := s.geminiRequestPlan(targetProvider, mappedModel, "", false, clientStream, useUpstreamStream, false, c.GetHeader)
 	exchOpts := s.geminiConvertedExchangeOptions(c, ctx, targetProvider, mappedModel, source, originalModel)
 	exchOpts.Build = func(buildCtx context.Context) (*http.Request, string, error) {
+		plan := s.geminiRequestPlan(buildCtx, targetProvider, mappedModel, "", false, clientStream, useUpstreamStream, false, c.GetHeader)
 		return gemini.BuildRequest(buildCtx, geminiReq, plan)
 	}
 	exchOpts.RequestIDHeader = "x-request-id"
@@ -387,9 +387,10 @@ func (s *Gemini) geminiConvertedExchangeOptions(
 		return fmt.Errorf("%s", err.Error())
 	}
 	options.FinalError = func(message string) error {
-		// Compatible relays return an UpstreamFailoverError on transport exhaustion
-		// so the outer gateway loop can switch providers within its budget.
-		if !isGoogleAccount(targetProvider) {
+		// External relays, including third-party Gemini API Keys, return an
+		// UpstreamFailoverError on transport exhaustion so the outer gateway loop
+		// can switch providers within its budget.
+		if usesExternalGeminiRetry(targetProvider) {
 			return &forward.UpstreamFailoverError{
 				Platform:                targetProvider.Record.Platform,
 				StatusCode:              http.StatusBadGateway,

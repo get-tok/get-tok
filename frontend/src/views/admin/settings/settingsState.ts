@@ -66,6 +66,9 @@ export type SettingsForm = Omit<
   github_oauth_client_secret: string // GitHub client secret
   google_oauth_client_secret: string // Google client secret
   force_email_on_third_party_signup: boolean // Third-party signup email requirement
+  // advanced_scheduler_priority_mode keeps an empty string until an administrator
+  // picks a strategy, so the server continues to inherit tiered spillover.
+  advanced_scheduler_priority_mode: string
   advanced_scheduler_sticky_weighted_enabled: boolean // sticky weighted enabled scheduling switch
   advanced_scheduler_subscription_priority_enabled: boolean // subscription priority enabled scheduling switch
   // Scheduler text overrides retain an empty string to request the effective
@@ -175,6 +178,8 @@ export function createSettingsForm() {
     backend_mode_enabled: false,
     hide_ccs_import_button: false,
     payment_enabled: false,
+    payment_base_currency: 'CNY',
+    payment_exchange_rates: {},
     payment_min_amount: 1,
     payment_max_amount: 10000,
     payment_daily_limit: 50000,
@@ -339,6 +344,7 @@ export function createSettingsForm() {
     // Claude Code version check
     min_claude_code_version: '',
     max_claude_code_version: '',
+    advanced_scheduler_priority_mode: '',
     advanced_scheduler_sticky_weighted_enabled: false,
     advanced_scheduler_subscription_priority_enabled: false,
     advanced_scheduler_ewma_error_rate_alpha: '',
@@ -368,8 +374,6 @@ export function createSettingsForm() {
     enable_claude_oauth_system_prompt_injection: true,
     claude_oauth_system_prompt: '',
     claude_oauth_system_prompt_blocks: '',
-    enable_anthropic_cache_ttl_1h_injection: false,
-    rewrite_message_cache_control: false,
     enable_client_dateline_normalization: true,
     bstats_enabled: true,
     bstats_log_errors: false,
@@ -390,6 +394,10 @@ export function createSettingsForm() {
     balance_low_notify_threshold: 0,
     balance_low_notify_recharge_url: '',
     subscription_expiry_notify_enabled: true,
+    chat_cost_guard_enabled: true,
+    chat_cost_guard_max_request_cost: 0,
+    chat_cost_guard_overdraft_tolerance: 10,
+    chat_cost_guard_estimate_multiplier: 1,
     provider_quota_notify_enabled: false,
     provider_quota_notify_emails: [] as NotifyEmailEntry[],
     allow_user_view_error_requests: false,

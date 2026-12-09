@@ -1021,7 +1021,7 @@ func (o *marketplaceLoadingObservations) GetSummaryByGroupIDs(_ context.Context,
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p *marketplaceLoadingPrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
 	p.policyReads++
-	return gatewayprovider.MarketplaceTierPolicy(nil, nil)
+	return gatewayprovider.MarketplaceTierPolicy()
 }
 
 // Quote records the request and returns a priced input token amount equal to
@@ -1059,7 +1059,7 @@ func testMediaModelPricing(mode routing.BillingMode, prices map[string]*float64)
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p marketplaceQuoteFixture) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy(nil, nil)
+	return gatewayprovider.MarketplaceTierPolicy()
 }
 
 // Quote sends the selected model, group ID, factor, and optional route
@@ -1274,7 +1274,6 @@ func TestMarketplaceDisabledPublicGroups(t *testing.T) {
 // remain visible in the returned model quote.
 func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 	fastFactor := 2.0
-	flexFactor := 0.5
 	ultrafastFactor := 4.0
 	tieredCatalog := &billingpricing.CatalogModelPricing{
 		Source:              "models.dev",
@@ -1284,7 +1283,6 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 		CatalogRules: billingpricing.CatalogRules{
 			ServiceTierPrices: []billingpricing.CatalogServicePrice{
 				{Tier: "priority", Factor: &fastFactor},
-				{Tier: "flex", Factor: &flexFactor},
 				{Tier: "ultrafast", Factor: &ultrafastFactor},
 			},
 		},
@@ -1298,13 +1296,14 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 	svc := newMarketplaceFixture(nil, nil, newMarketplaceCalculator(catalogSvc, nil), nil)
 
 	cases := []struct {
-		name          string              // scenario description
-		model         string              // quoted catalog model
-		policy        string              // group OpenAI fast policy
-		targets       []modelrules.Target // resolved group route targets
-		wantFast      bool                // expected Fast display availability
-		wantFlex      bool                // expected Flex display availability
-		wantUltrafast bool                // expected Ultrafast display availability
+		name            string              // scenario description
+		model           string              // quoted catalog model
+		policy          string              // group OpenAI fast policy
+		allowedTiers    []string            // optional group allowed accelerated tiers
+		anthropicPolicy string              // group Anthropic fast policy
+		targets         []modelrules.Target // resolved group route targets
+		wantFast        bool                // expected Fast display availability
+		wantUltrafast   bool                // expected Ultrafast display availability
 	}{
 		{
 			name:  "gemini_apikey_oauth_vertex_hide_all_tiers",
@@ -1323,34 +1322,45 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 			},
 		},
 		{
-			name:  "anthropic_hosted_routes_hide_fast",
-			model: "claude-opus-4-8",
+			name:            "anthropic_hosted_routes_hide_fast",
+			model:           "claude-opus-4-8",
+			anthropicPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
 			targets: []modelrules.Target{
 				{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeBedrock, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)},
 				{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeServiceAccount, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)},
 			},
 		},
 		{
-			name:     "anthropic_setup_token_retains_transparent_fast",
-			model:    "claude-opus-4-8",
-			targets:  []modelrules.Target{{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeSetupToken, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
-			wantFast: true,
-		},
-		{
-			name:     "anthropic_oauth_retains_transparent_fast",
-			model:    "claude-opus-4-8",
-			targets:  []modelrules.Target{{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeOAuth, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
-			wantFast: true,
-		},
-		{
-			name:     "anthropic_apikey_keeps_fast_only",
+			name:     "anthropic_default_filter_hides_fast",
 			model:    "claude-opus-4-8",
 			targets:  []modelrules.Target{{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
-			wantFast: true,
+			wantFast: false,
 		},
 		{
-			name:  "mixed_anthropic_apikey_and_oauth_unions_fast",
-			model: "claude-opus-4-8",
+			name:            "anthropic_setup_token_retains_transparent_fast",
+			model:           "claude-opus-4-8",
+			anthropicPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+			targets:         []modelrules.Target{{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeSetupToken, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
+			wantFast:        true,
+		},
+		{
+			name:            "anthropic_oauth_retains_transparent_fast",
+			model:           "claude-opus-4-8",
+			anthropicPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+			targets:         []modelrules.Target{{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeOAuth, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
+			wantFast:        true,
+		},
+		{
+			name:            "anthropic_apikey_keeps_fast_only",
+			model:           "claude-opus-4-8",
+			anthropicPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+			targets:         []modelrules.Target{{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
+			wantFast:        true,
+		},
+		{
+			name:            "mixed_anthropic_apikey_and_oauth_unions_fast",
+			model:           "claude-opus-4-8",
+			anthropicPolicy: routing.GroupAnthropicFastPolicyForceFast,
 			targets: []modelrules.Target{
 				{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeOAuth, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)},
 				{Platform: capability.PlatformAnthropic, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)},
@@ -1358,17 +1368,17 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 			wantFast: true,
 		},
 		{
-			name:     "opencode_anthropic_messages_keeps_fast_only",
-			model:    "claude-opus-4-8",
-			targets:  []modelrules.Target{{Platform: capability.PlatformOpenCode, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
-			wantFast: true,
+			name:            "opencode_anthropic_messages_keeps_fast_only",
+			model:           "claude-opus-4-8",
+			anthropicPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+			targets:         []modelrules.Target{{Platform: capability.PlatformOpenCode, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolAnthropicMessages)}},
+			wantFast:        true,
 		},
 		{
 			name:          "opencode_openai_responses_keeps_all_tiers",
 			model:         "gpt-5.4",
 			targets:       []modelrules.Target{{Platform: capability.PlatformOpenCode, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
 			wantFast:      true,
-			wantFlex:      true,
 			wantUltrafast: true,
 		},
 		{
@@ -1381,7 +1391,6 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 			model:         "grok-4",
 			targets:       []modelrules.Target{{Platform: capability.PlatformGrok, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
 			wantFast:      true,
-			wantFlex:      true,
 			wantUltrafast: true,
 		},
 		{
@@ -1402,20 +1411,27 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 			wantFast: true,
 		},
 		{
-			name:          "openai_follow_request_keeps_all_tiers",
+			name:          "openai_follow_request_default_priority_only_hides_ultrafast",
 			model:         "gpt-5.4",
 			policy:        routing.GroupOpenAIFastPolicyFollowRequest,
 			targets:       []modelrules.Target{{Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
 			wantFast:      true,
-			wantFlex:      true,
+			wantUltrafast: false,
+		},
+		{
+			name:          "openai_follow_request_with_ultrafast_keeps_all_tiers",
+			model:         "gpt-5.4",
+			policy:        routing.GroupOpenAIFastPolicyFollowRequest,
+			allowedTiers:  []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast},
+			targets:       []modelrules.Target{{Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
+			wantFast:      true,
 			wantUltrafast: true,
 		},
 		{
-			name:     "openai_force_off_keeps_flex_only",
-			model:    "gpt-5.4",
-			policy:   routing.GroupOpenAIFastPolicyForceOff,
-			targets:  []modelrules.Target{{Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
-			wantFlex: true,
+			name:    "openai_force_off_hides_all_accelerated_tiers",
+			model:   "gpt-5.4",
+			policy:  routing.GroupOpenAIFastPolicyForceOff,
+			targets: []modelrules.Target{{Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
 		},
 		{
 			name:     "openai_force_priority_quotes_priority",
@@ -1435,7 +1451,13 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			group := &routing.Group{ID: 1, RateMultiplier: 1, OpenAIFastPolicy: tc.policy}
+			group := &routing.Group{
+				ID:                     1,
+				RateMultiplier:         1,
+				OpenAIFastPolicy:       tc.policy,
+				OpenAIFastAllowedTiers: tc.allowedTiers,
+				AnthropicFastPolicy:    tc.anthropicPolicy,
+			}
 			models := svc.BuildPublicModels(context.Background(), group, []routing.MarketplaceModelDef{{
 				ID:               tc.model,
 				AttributeTargets: tc.targets,
@@ -1445,7 +1467,6 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 			require.Equal(t, "priced", quote.PriceStatus)
 			require.InDelta(t, 2e-6, quote.InputPricePerToken, 1e-12)
 			require.Equal(t, tc.wantFast, quote.FastInputPricePerToken > 0)
-			require.Equal(t, tc.wantFlex, quote.Flex != nil)
 			require.Equal(t, tc.wantUltrafast, quote.Ultrafast != nil)
 		})
 	}

@@ -108,7 +108,7 @@ docker compose -f deploy/docker-compose.dev.yml up --build
 - 文字与文档：文档、提交信息和界面文案遵循 [humanizer](../../.agents/skills/humanizer/SKILL.md)。跨模块不变量同步到 Project Doc，并在关键手写入口标注唯一 `@project-doc` 锚点。
 - 前端框架与文案：使用 Vue 3、TypeScript、Pinia、Vue Router、Vue I18n 与自建组件，组件和样式见[前端 UI 规范](../architecture/frontend_ui_conventions.md)。可见文案写入 `src/i18n/locales/` 且中英文 key 一致。
 - 状态、API 与锁文件：API 类型与请求集中在 `src/api/`（ESLint 禁止 `src/views/` 与 `src/components/` 直接调用全局 `fetch`），跨页状态放入 store 或 composable，避免在 view 中重复协议。改动依赖须同步更新 `frontend/pnpm-lock.yaml`（CI 使用冻结锁文件）。
-- 支付 SDK 分包：支付页动态导入 Stripe 和 Airwallex SDK，`frontend/vite.config.ts` 通过 Rolldown `codeSplitting` 拆成独立 vendor 包（Airwallex 加载时预取远程脚本，须与同命名空间依赖同包）。调整分包后须核对生产构建依赖图，确保仅由支付流程触发加载。
+- 按需 vendor 分包：入口静态依赖会触发 `vendor-misc` 的 `modulepreload`，`frontend/vite.config.ts` 通过 Rolldown `codeSplitting` 将支付页动态导入的 Stripe、Airwallex（加载时预取远程脚本，须与同命名空间依赖同包）以及创作台和认证背景使用的 Fabric、Cropper（含 `@cropper/*`）、Lottie 拆成独立 vendor 包。调整分包后须核对生产构建 `index.html` 的 `modulepreload` 与依赖图，确保仅由对应流程触发加载。
 
 <a id="backend_file_layout"></a>
 ## 后端文件组织
@@ -250,10 +250,10 @@ make -C backend generate
 | T3 | 跨协议转换矩阵 | `internal/protocol/convert`、`protocol/testkit` | 场景乘转换路线的严格请求规则、`Loss` 语义摘要对账、字节确定性、断流收尾、用量一致与多轮重放定律 | 每次 `make test-go` |
 | T4 | 录制语料回放与普查 | `internal/protocol/{codec/*,convert}`、`protocol/testkit/testdata/corpus` | 清洗入库的真实客户端请求与上游流通过全部定律、未建模字段普查快照（`golden/census`）及密钥与体积检查 | 每次 `make test-go` |
 | T5 | 网关路由场景测试 | `internal/app`（`TestProtocolLab*`、`TestStage7*`） | 完整网关路由配 `testkit/mockupstream`，验证 `routes.txt` 全路线选路、前导帧暂存切号、保活、中途断流、错误格式、转换与原生多轮切换及结算用量 | 每次 `make test-go` |
-| T6 | 客户端实验室 | `internal/app`（`TestClientLab*`）、`tools/clientlab` | 真实 Codex CLI、Claude Code 与 `pi` 子进程连入进程内网关和脚本化或代理上游 | 路径触发 PR、每晚、手动（`make test-clientlab`） |
+| T6 | 客户端实验室 | `internal/app`（`TestClientLab*`、`client_lab*_scenario_test.go`）、`tools/clientlab` | 真实 Codex CLI、Claude Code、`pi` 与 DeepSeek Harness（`dsh`）子进程连入进程内网关，覆盖全量 `routes.txt` 路线（含 Antigravity 与 Qoder）、多轮代理工作流、推理/缓存/400 恢复与传输故障边界 | 路径触发 PR、每晚、手动（`make test-clientlab`） |
 
 - 黄金快照：通过环境变量 `TOKENROUTER_UPDATE_GOLDEN=1` 控制 `testkit.Golden` 写回（不注册自定义 `-update` 参数，避免跨包 `go test` 因未知参数失败）。
-- T6 脚本模式：`make test-clientlab` 先在 `tools/clientlab` 执行 `npm ci` 安装锁定的 CLI 版本，再以 `TOKENROUTER_CLIENTLAB=1` 运行默认 `scripted` 模式，全程确定且无外网请求。
+- T6 脚本模式：`make test-clientlab` 先在 `tools/clientlab` 执行 `npm ci` 安装锁定的 CLI 版本，再以 `TOKENROUTER_CLIENTLAB=1` 运行默认 `scripted` 模式，全程确定且无外网请求。脚本模式通过 `TOKENROUTER_CLIENTLAB_CONCURRENCY`（1 到 8，默认 `min(max(GOMAXPROCS, 2), 4)`）控制并行子进程上限；`record` 与 `live` 模式保持串行。
 - 语料录制与清洗：设置 `TOKENROUTER_CLIENTLAB_MODE=record` 把客户端原始请求写入 `.gitignore` 忽略的 `testdata/corpus/_incoming/`，再用 `cmd/corpus import` 脱敏入库并经 `verify` 检查密钥与 15 MiB 上限。
 - T6 线上金丝雀：`TOKENROUTER_CLIENTLAB_MODE=live` 经 `mockupstream` 代理真实供应商；测试强制校验 `TOKENROUTER_CLIENTLAB_CONTAINER=1`，仅允许在 `tools/clientlab/Dockerfile` 一次性非特权容器内运行。
 
@@ -338,7 +338,7 @@ make security
 | 网关 | 核对实际输出、HTTP 提交和重试窗口，协议选路、回退与流转换改动须通过 `TestProtocolLab` 与 `make test-clientlab`；对完成队列、模型快照、WS/Live、规则发布跑定向 `-race`；共享第三方全局设置的顶层测试可分开执行并保留日志 |
 | 创作台与批量图片 | 真实 PG 验证写任务表失败回滚与旧请求 ID 重放；本地夹具代替收费生成；分别验证元数据、输出保存（失败不重调上游）和资金变化，临时 Redis 故障不直接判结果丢失 |
 | 调度 | 兼容报文验证存储格式；核对实际资源数量以验证取得、故障放行、重复释放、锁过期继任和取消 |
-| 纯规则与目录 | 直接传值测试规则，并在调用方验证平台选择、失败取消和热更新；组合测试对照前端 fixture 校验完整管理员目录 JSON、25 项顺序与 TS 类型，禁改夹具掩盖差异 |
+| 纯规则与目录 | 直接传值测试规则，并在调用方验证平台选择、失败取消和热更新；组合测试对照前端 fixture 校验完整管理员目录 JSON、30 项顺序与 TS 类型，禁改夹具掩盖差异 |
 | 推广与支付 | 真实 PG 验证 Promo、返利、订单履约与退款短事务；本地夹具模拟渠道；回退新退款代码前须核实并保留 `REFUND_PREPARED` 记录，不可直接替换二进制重退 |
 | 备份与维护 | 隔离 PG、本地 S3/HTTP 夹具与临时可执行文件；恢复覆盖提交、SQL 失败回滚、输入中断和取消；系统锁覆盖同业务 ID 不同认领版本；初始化与维护命令验证退出前释放连接，Wire 可重复生成，Ent 与已发布 SQL 不变 |
 | 装配与环境 | 覆盖无标签、`integration`、`wireinject`、`embed` 和多 OS 文件选择；备份恢复需 PATH 中有 PG 18 的 `pg_dump`/`psql`；时间戳断言对比库内读回值（Ent 内存纳秒值不可直接对比 PG 微秒值） |
@@ -355,9 +355,10 @@ make security
 | --- | --- | --- |
 | Vue | `3.5.42` | 修复 `@vue/server-renderer` 属性名 XSS |
 | `source-map-js` | `1.2.2`（`frontend/pnpm-workspace.yaml` 提升） | 修复 Vue 编译器与 i18n 引入的索引偏移 DoS |
-| Vue I18n / `@intlify/message-compiler` | 同固定 `11.4.16` | 修复 [GHSA-83rm-6c8r-g728](https://github.com/advisories/GHSA-83rm-6c8r-g728) `srcdoc` 转义；Composition API + Vite runtime + 默认 JIT，不设 `__INTLIFY_JIT_COMPILATION__`；升级后验证词条、占位符、HTML 转义、语言切换与锁文件清理 |
+| Vue I18n / `@intlify/message-compiler` | 同固定 `11.4.25` | 修复 [GHSA-83rm-6c8r-g728](https://github.com/advisories/GHSA-83rm-6c8r-g728) `srcdoc` 转义、[GHSA-9qc3-h48f-7h96](https://github.com/advisories/GHSA-9qc3-h48f-7h96) 未闭合属性绕过与 [GHSA-786j-gfwp-vhm5](https://github.com/advisories/GHSA-786j-gfwp-vhm5) 未闭合标签转义；Composition API + Vite runtime + 默认 JIT，不设 `__INTLIFY_JIT_COMPILATION__`；升级后验证词条、占位符、HTML 转义、语言切换与锁文件清理 |
 | `follow-redirects` | `1.16.1`（workspace override） | 修复 [GHSA-q3jh-wrc6-jgq8](https://github.com/advisories/GHSA-q3jh-wrc6-jgq8) 与 [GHSA-8r9p-f939-6h3c](https://github.com/advisories/GHSA-8r9p-f939-6h3c) 跨域重定向敏感头剥离 |
-| DOMPurify | `3.4.17`（直接依赖与 workspace override） | 修复 [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7) 与 [GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr)；用于 Markdown、公告、支付说明和 SVG 清理，升级后验证清理与 SVG 滤镜保留 |
+| DOMPurify | `3.5.1`（直接依赖与 workspace override） | 修复 [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7)、[GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr)、[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) 与 [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)；用于 Markdown、公告、支付说明和 SVG 清理，升级后验证清理与 SVG 滤镜保留 |
+| `ws` | `8.23.0`（workspace override） | 修复 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) 自动 pong 响应队列无界增长导致的内存耗尽 DoS（由 `fabric` 可选依赖 `jsdom` 引入） |
 
 ## 提交与文档
 

@@ -175,14 +175,14 @@ func CheckBillingModeRequirements(p ModelPricingEntry) error {
 		val   *float64 // supplied optional multiplier amount
 	}{
 		{"fast_multiplier", p.FastMultiplier},
-		{"flex_multiplier", p.FlexMultiplier},
+		{"ultrafast_multiplier", p.UltrafastMultiplier},
 		{"max_reasoning_effort_multiplier", p.MaxReasoningEffortMultiplier},
 	} {
 		if c.val != nil && (math.IsNaN(*c.val) || math.IsInf(*c.val, 0) || *c.val <= 0) {
 			return infraerrors.BadRequest("INVALID_MULTIPLIER", fmt.Sprintf("%s must be finite and > 0", c.field))
 		}
 	}
-	if p.FastMultiplier != nil || p.FlexMultiplier != nil || p.MaxReasoningEffortMultiplier != nil {
+	if p.FastMultiplier != nil || p.UltrafastMultiplier != nil || p.MaxReasoningEffortMultiplier != nil {
 		mode := p.BillingMode
 		if mode == "" {
 			mode = BillingModeToken
@@ -190,7 +190,7 @@ func CheckBillingModeRequirements(p ModelPricingEntry) error {
 		if mode != BillingModeToken {
 			return infraerrors.BadRequest(
 				"TIER_MULTIPLIER_UNSUPPORTED_BILLING_MODE",
-				"fast_multiplier, flex_multiplier and max_reasoning_effort_multiplier are only supported for token billing mode",
+				"fast_multiplier, ultrafast_multiplier and max_reasoning_effort_multiplier are only supported for token billing mode",
 			)
 		}
 	}
@@ -232,10 +232,11 @@ func checkPricesNotNegative(p ModelPricingEntry) error {
 	return nil
 }
 
-// ProviderStatsPricing rejects references, user-only tier, reasoning, and populated time
-// modifiers before validating provider-cost cards. Empty time objects can be
-// normalized away by PricingEntries; callers supply separate working cards for
-// their provider statistics rules.
+// ProviderStatsPricing rejects references and user-only tier or reasoning
+// modifiers before validating provider-cost cards. Token cards may configure
+// time pricing with or without explicit prices, while empty time objects are
+// cleared by PricingEntries; callers supply separate working cards for their
+// provider statistics rules.
 func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntry) error {
 	for _, p := range pricing {
 		if p.ReferenceModel != "" {
@@ -247,7 +248,7 @@ func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntr
 				"fast_mode_multiplier is not supported for provider stats pricing",
 			)
 		}
-		if p.FastMultiplier != nil || p.FlexMultiplier != nil {
+		if p.FastMultiplier != nil || p.UltrafastMultiplier != nil {
 			return infraerrors.BadRequest(
 				"PROVIDER_STATS_TIER_MULTIPLIER_UNSUPPORTED",
 				"service tier multipliers are not supported for provider stats pricing",
@@ -257,12 +258,6 @@ func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntr
 			return infraerrors.BadRequest(
 				"PROVIDER_STATS_REASONING_MULTIPLIER_UNSUPPORTED",
 				"max_reasoning_effort_multiplier is not supported for provider stats pricing",
-			)
-		}
-		if p.TimePricing != nil && len(p.TimePricing.Periods) > 0 {
-			return infraerrors.BadRequest(
-				"PROVIDER_STATS_TIME_PRICING_UNSUPPORTED",
-				"provider stats pricing does not support time pricing",
 			)
 		}
 	}

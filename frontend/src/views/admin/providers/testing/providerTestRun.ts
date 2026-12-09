@@ -11,9 +11,9 @@ import type { ProviderTestProtocol } from './providerTestProtocols'
 
 /**
  * providerTestRun.ts collects one provider connection test into reactive state shared by the
- * single-model dialog and batch detail view. Each request starts with cleared output and a
+ * single-model dialog and batch detail view. Each request starts with cleared output and
  * copied decision questions and image previews. Timing uses the browser performance clock, while
- * content, images, and completion events arrive independently from the server.
+ * content, images, audio, and completion events arrive independently from the server.
  *
  * The first terminal event decides success or failure so a trailing completion cannot replace
  * an earlier error. Streaming decoding carries incomplete text lines between reads and handles
@@ -49,6 +49,26 @@ export interface ProviderTestImage {
 }
 
 /**
+ * ProviderTestAudio describes synthesized audio returned by a TTS provider test event.
+ */
+export interface ProviderTestAudio {
+  url: string // returned audio data or resource URL
+  mimeType?: string // optional audio MIME type
+}
+
+/**
+ * DeepSeekToolTestInput carries optional tool-specific fields for standalone DeepSeek OCR, TTS,
+ * and ASR connection tests.
+ */
+export interface DeepSeekToolTestInput {
+  purpose?: string // optional DeepSeek OCR purpose
+  voice_id?: string // optional DeepSeek TTS voice identifier
+  file_base64?: string // optional base64-encoded image, PDF, or audio bytes
+  file_name?: string // optional filename for multipart upload framing
+  mime_type?: string // optional uploaded file MIME type
+}
+
+/**
  * ProviderTestRun holds mutable output consumed by single and batch test views. The request
  * executor updates this object in place, and callers control whether an active run may be
  * reused.
@@ -60,9 +80,9 @@ export interface ProviderTestRun {
   errorMessage: string // terminal failure display message
   resolvedModel: string // model reported by upstream
   /**
-   * Latency in milliseconds to the first non-decision text or image output carrying a nonempty URL;
-   * null means no eligible output has been observed. Decision content can populate replyText
-   * while this value remains null.
+   * Latency in milliseconds to the first non-decision text, image, or audio output carrying a
+   * nonempty payload; null means no eligible output has been observed. Decision content can
+   * populate replyText while this value remains null.
    */
   firstTokenMs: number | null
   /**
@@ -71,6 +91,7 @@ export interface ProviderTestRun {
    */
   totalMs: number | null
   images: ProviderTestImage[] // received test image records
+  audios: ProviderTestAudio[] // received test audio records
   decisionResult?: SystemOneTestResult | null // decoded SystemOne result object
   /**
    * Copied request questions label returned answers even if the editable form changes during
@@ -108,6 +129,7 @@ export interface ProviderTestRequestBody {
   test_type: 'text' | 'image' | 'decision' // requested output test category
   mode?: 'default' | 'compact' | 'legacy_compact' // optional OpenAI compact mode
   protocol?: ProviderTestProtocol // optional selectable endpoint protocol
+  deepseek_tool?: DeepSeekToolTestInput // optional standalone DeepSeek tool test fields
 }
 
 /**
@@ -120,7 +142,8 @@ interface ProviderTestEvent {
   success?: boolean // server terminal success flag
   error?: string // server terminal failure message
   image_url?: string // returned image resource URL
-  mime_type?: string // optional image MIME type
+  audio_url?: string // returned audio resource or data URL
+  mime_type?: string // optional image or audio MIME type
   data?: {
     response?: SystemOneTestResult // decoded decision result object
     usage_valid?: boolean // validated token usage flag
@@ -147,6 +170,7 @@ export function createProviderTestRun(): ProviderTestRun {
     firstTokenMs: null,
     totalMs: null,
     images: [],
+    audios: [],
   })
 }
 
@@ -164,6 +188,7 @@ export function resetProviderTestRun(run: ProviderTestRun) {
   run.firstTokenMs = null
   run.totalMs = null
   run.images = []
+  run.audios = []
   run.decisionResult = null
   run.decisionQuestions = null
   run.decisionPreview = null
@@ -219,8 +244,8 @@ export async function executeProviderTest(options: {
   }
 
   /**
-   * markFirstToken records the first observed text or image latency in milliseconds. Later
-   * observations leave the existing measurement unchanged, including a valid measurement of
+   * markFirstToken records the first observed text, image, or audio latency in milliseconds.
+   * Later observations leave the existing measurement unchanged, including a valid measurement of
    * zero milliseconds.
    */
   const markFirstToken = () => {
@@ -281,6 +306,13 @@ export async function executeProviderTest(options: {
           markFirstToken()
           run.images.push({ url: event.image_url, mimeType: event.mime_type })
           addLine(t('admin.providers.imageReceived', { count: run.images.length }), 'info')
+        }
+        break
+      case 'audio':
+        if (event.audio_url) {
+          markFirstToken()
+          run.audios.push({ url: event.audio_url, mimeType: event.mime_type })
+          addLine(t('admin.providers.audioReceived', { count: run.audios.length }), 'info')
         }
         break
       case 'status':

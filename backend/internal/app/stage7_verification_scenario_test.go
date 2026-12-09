@@ -40,10 +40,10 @@ import (
 // normalization entry in testdata/golden/routes.txt must run end to end through
 // the IR conversion pipeline and stay bound to AST-verified test suites.
 //
-// TestProtocolLabStage7RouteMatrixComplete executes all 64 [route_table] entries
-// and all 13 [off_table] mechanisms against in-process gateway routers,
+// TestProtocolLabStage7RouteMatrixComplete executes all 70 [route_table] entries
+// and all 14 [off_table] mechanisms against in-process gateway routers,
 // checking target request framing, client stream grammar, and usage or
-// count_tokens accounting. TestStage7RoutesLineByLineCoverage parses all 77
+// count_tokens accounting. TestStage7RoutesLineByLineCoverage parses all 84
 // effective lines in routes.txt, verifies via Go AST inspection that every
 // referenced T3, T5, and T6 test entry point exists in its package, and locks
 // testdata/golden/stage7_routes_coverage.json.
@@ -81,11 +81,11 @@ type stage7RouteCoverageEntry struct {
 // stage7RoutesCoverageReport is the deterministic JSON manifest written to
 // testdata/golden/stage7_routes_coverage.json.
 type stage7RoutesCoverageReport struct {
-	TotalLines      int                        `json:"total_lines"`       // total effective lines in routes.txt (77)
-	RouteTableLines int                        `json:"route_table_lines"` // count of [route_table] lines (64)
-	OffTableLines   int                        `json:"off_table_lines"`   // count of [off_table] lines (13)
-	T6CoveredLines  int                        `json:"t6_covered_lines"`  // count of lines with real CLI T6 coverage (63)
-	T6ExemptLines   int                        `json:"t6_exempt_lines"`   // count of lines with documented T6 exemption (14)
+	TotalLines      int                        `json:"total_lines"`       // total effective lines in routes.txt (84)
+	RouteTableLines int                        `json:"route_table_lines"` // count of [route_table] lines (70)
+	OffTableLines   int                        `json:"off_table_lines"`   // count of [off_table] lines (14)
+	T6CoveredLines  int                        `json:"t6_covered_lines"`  // count of lines with real CLI T6 coverage (76)
+	T6ExemptLines   int                        `json:"t6_exempt_lines"`   // count of lines with documented T6 exemption (8)
 	Entries         []stage7RouteCoverageEntry `json:"entries"`           // line-ordered coverage bindings
 }
 
@@ -97,8 +97,8 @@ type stage7PlatformTypePair struct {
 }
 
 // TestProtocolLabStage7RouteMatrixComplete executes real in-process gateway
-// exchanges across all 64 [route_table] entries
-// and all 13 [off_table] mechanisms (covering every platform and provider_type
+// exchanges across all 70 [route_table] entries
+// and all 14 [off_table] mechanisms (covering every platform and provider_type
 // scope listed in testdata/golden/routes.txt). Every cell must complete with
 // valid target request framing, valid client output grammar, and exact usage
 // or count_tokens accounting.
@@ -107,10 +107,10 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 	require.NoError(t, err)
 	routeRows, offRows, err := parseConversionRoutesGolden(string(rawRoutes))
 	require.NoError(t, err)
-	require.Len(t, routeRows, 64)
-	require.Len(t, offRows, 13)
+	require.Len(t, routeRows, 70)
+	require.Len(t, offRows, 14)
 
-	t.Run("route_table_all_64_rows", func(t *testing.T) {
+	t.Run("route_table_all_70_rows", func(t *testing.T) {
 		for idx, row := range routeRows {
 			subName := fmt.Sprintf("%02d_%s_to_%s_%s_%s", idx+1, row.ClientProtocol, row.Platform, row.ProviderType, row.UpstreamProtocol)
 			t.Run(subName, func(t *testing.T) {
@@ -119,7 +119,7 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 		}
 	})
 
-	t.Run("off_table_all_13_rows_and_scopes", func(t *testing.T) {
+	t.Run("off_table_all_14_rows_and_scopes", func(t *testing.T) {
 		runStage7OffTableClientToolLoweringScopes(t, offRows)
 		runStage7OffTableCursorInputScopes(t, offRows)
 		runStage7OffTableCountTokensAndEstimationScopes(t, offRows)
@@ -128,7 +128,7 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 }
 
 // TestStage7RoutesLineByLineCoverage parses every effective line of
-// testdata/golden/routes.txt and binds all 77 lines to AST-verified T3 law
+// testdata/golden/routes.txt and binds all 84 lines to AST-verified T3 law
 // tests, T5 gateway scenario tests, and T6 scripted clientlab tests. Each
 // route-table line's T5 and T6 test lists derive directly from the exact route
 // constructors of those suites, and the verified manifest must match
@@ -141,7 +141,7 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 	routeRows, _, err := parseConversionRoutesGolden(string(rawBytes))
 	require.NoError(t, err)
 	parsedLines := parseStage7RoutesWithLineNumbers(t, string(rawBytes))
-	require.Len(t, parsedLines, 77)
+	require.Len(t, parsedLines, 84)
 
 	testPackages := map[string]map[string]bool{
 		"internal/protocol/convert":      scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "protocol", "convert"), true),
@@ -207,10 +207,10 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 		entries = append(entries, cov)
 	}
 
-	require.Equal(t, 64, routeLineCount)
-	require.Equal(t, 13, offLineCount)
-	require.Equal(t, 63, t6CoveredCount, "58 non-Antigravity/non-Qoder [route_table] rows + 5 Stage 5 [off_table] rows must have T6 coverage")
-	require.Equal(t, 14, t6ExemptCount, "3 Antigravity + 3 Qoder + 8 non-standalone-CLI [off_table] rows are exempt")
+	require.Equal(t, 70, routeLineCount)
+	require.Equal(t, 14, offLineCount)
+	require.Equal(t, 76, t6CoveredCount, "all 70 [route_table] rows + 6 Stage 5 [off_table] rows must have T6 coverage")
+	require.Equal(t, 8, t6ExemptCount, "only 8 non-standalone-CLI [off_table] rows remain exempt")
 
 	report := stage7RoutesCoverageReport{
 		TotalLines:      len(entries),
@@ -387,9 +387,9 @@ func runStage7RouteTableGatewayCell(t *testing.T, row conversionRouteEntry) {
 }
 
 // runStage7OffTableClientToolLoweringScopes exercises every HTTP and WebSocket
-// scope listed on routes.txt [off_table] lines 75 through 79. Each scope sends an apply_patch custom tool request and asserts
-// function-only lowering upstream, custom_tool_call restoration downstream, and
-// single UsageLog settlement.
+// client-tool lowering scope listed on routes.txt [off_table]. Each scope sends
+// an apply_patch custom tool request and asserts function-only lowering
+// upstream, custom_tool_call restoration downstream, and single UsageLog settlement.
 func runStage7OffTableClientToolLoweringScopes(t *testing.T, offRows []offTableConversionEntry) {
 	t.Helper()
 	respClient := stage7ClientSpecForProtocol(protocol.ProtocolOpenAIResponses)
@@ -483,8 +483,8 @@ func runStage7OffTableClientToolLoweringScopes(t *testing.T, offRows []offTableC
 }
 
 // runStage7OffTableCursorInputScopes exercises every platform and provider_type
-// scope listed on routes.txt [off_table] lines 80 through 82 by sending a
-// Cursor input-shaped /v1/chat/completions request.
+// Cursor input scope listed on routes.txt [off_table] by sending a Cursor
+// input-shaped /v1/chat/completions request.
 // Each scope asserts HTTP 200 Chat SSE output, zero target violations, and one UsageLog.
 func runStage7OffTableCursorInputScopes(t *testing.T, offRows []offTableConversionEntry) {
 	t.Helper()
@@ -542,8 +542,8 @@ func runStage7OffTableCursorInputScopes(t *testing.T, offRows []offTableConversi
 }
 
 // runStage7OffTableCountTokensAndEstimationScopes exercises every platform and
-// provider_type scope listed on routes.txt [off_table] lines 83 through 85 across
-// /v1/messages/count_tokens. Each cell verifies
+// provider_type count_tokens and local-estimation scope listed on routes.txt
+// [off_table] across /v1/messages/count_tokens. Each cell verifies
 // HTTP 200 positive input_tokens counts, carrier stripping, and zero UsageLogs.
 func runStage7OffTableCountTokensAndEstimationScopes(t *testing.T, offRows []offTableConversionEntry) {
 	t.Helper()
@@ -680,7 +680,7 @@ func runStage7OffTableCountTokensAndEstimationScopes(t *testing.T, offRows []off
 }
 
 // runStage7OffTableLegacyResponsesIngressScopes exercises every HTTP and
-// WebSocket scope on routes.txt [off_table] lines 86 and 87 by sending
+// WebSocket legacy-messages ingress scope on routes.txt [off_table] by sending
 // Responses payloads carrying legacy Chat-shaped messages arrays. Each scope verifies normalized upstream execution,
 // valid Responses client events, and single UsageLog settlement.
 func runStage7OffTableLegacyResponsesIngressScopes(t *testing.T, offRows []offTableConversionEntry) {
@@ -884,6 +884,9 @@ func stage7ProviderSpecForRouteRow(row conversionRouteEntry) labProviderKindSpec
 		case capability.PlatformDeepseek:
 			model = "deepseek-reasoner"
 			val.DialectRules = []string{"passback"}
+		case capability.PlatformMinimax:
+			model = "MiniMax-M3.1-Flash"
+			val.DialectRules = []string{"passback"}
 		}
 	case protocol.ProtocolOpenAIResponses:
 		switch row.Platform {
@@ -895,6 +898,9 @@ func stage7ProviderSpecForRouteRow(row conversionRouteEntry) labProviderKindSpec
 			val.DialectRules = []string{"function-only"}
 		case capability.PlatformDeepseek:
 			model = "deepseek-chat"
+			val.DialectRules = []string{"function-only"}
+		case capability.PlatformMinimax:
+			model = "MiniMax-M3.1-Flash"
 			val.DialectRules = []string{"function-only"}
 		case capability.PlatformOpenCode:
 			model = "gpt-5.4"
@@ -911,6 +917,8 @@ func stage7ProviderSpecForRouteRow(row conversionRouteEntry) labProviderKindSpec
 			model = "glm-5"
 		case capability.PlatformDeepseek:
 			model = "deepseek-chat"
+		case capability.PlatformMinimax:
+			model = "MiniMax-M3.1-Flash"
 		case capability.PlatformOpenCode:
 			model = "gpt-5.4"
 		}
@@ -1122,29 +1130,6 @@ func buildStage7CoverageForLine(
 
 		t5 := t5RouteIndex[routeKey]
 		require.NotEmpty(tb, t5, "routes.txt line %d (%s) missing from T5 route index", pl.LineNumber, routeKey)
-
-		switch platform {
-		case capability.PlatformAntigravity:
-			return stage7RouteCoverageEntry{
-				LineNumber:     pl.LineNumber,
-				Section:        pl.Section,
-				RouteSpec:      pl.RawLine,
-				T3Tests:        t3,
-				T5Tests:        t5,
-				T6Status:       stage7T6Exempt,
-				T6ExemptReason: "Section 6.5 Step 4 and Section 6.8 Step 2 exempt Antigravity OAuth v1internal from CLI T6; verified via T3, T4, and T5.",
-			}
-		case capability.PlatformQoder:
-			return stage7RouteCoverageEntry{
-				LineNumber:     pl.LineNumber,
-				Section:        pl.Section,
-				RouteSpec:      pl.RawLine,
-				T3Tests:        t3,
-				T5Tests:        t5,
-				T6Status:       stage7T6Exempt,
-				T6ExemptReason: "Section 6.7 Step 4 and Section 6.8 Step 2 exempt Qoder COSY desktop sessions from CLI T6; verified via T3, T4, and T5.",
-			}
-		}
 
 		t6 := t6RouteIndex[routeKey]
 		require.NotEmpty(tb, t6, "routes.txt line %d (%s) missing from scripted T6 route index", pl.LineNumber, routeKey)

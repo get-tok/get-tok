@@ -76,7 +76,8 @@ export type UsageRankingSortBy = 'total_tokens' | 'requests' | 'actual_cost'
  * SchedulingThresholdPlatformType enumerates platforms governed by the
  * percentage-based scheduling threshold settings.
  */
-export type SchedulingThresholdPlatformType = 'openai' | 'anthropic' | 'grok' | 'kimi' | 'zhipu'
+export type SchedulingThresholdPlatformType =
+  'openai' | 'anthropic' | 'grok' | 'kimi' | 'zhipu' | 'minimax'
 
 /**
  * ProviderSchedulingThresholdsMap assigns each supported platform a whole
@@ -228,30 +229,6 @@ export interface ResponsesWSParameters {
  */
 export type ResponsesWSOverrides = {
   [K in keyof ResponsesWSParameters]?: ResponsesWSParameters[K] | null
-}
-
-/**
- * OpenAIFastPolicyRule matches service tier and provider scope to a pass,
- * filter, block or forced-tier action. Model and user restrictions can narrow a
- * rule, with separate fallback action and error text fields.
- */
-export interface OpenAIFastPolicyRule {
-  service_tier: 'all' | 'priority' | 'flex' | 'ultrafast' // Recorded service tier.
-  action: 'pass' | 'filter' | 'block' | 'force_priority' | 'force_ultrafast' // Selected outcome action.
-  scope: 'all' | 'oauth' | 'apikey' | 'bedrock' // Requested access scope.
-  user_ids?: number[] // Recorded user ids.
-  error_message?: string // Recorded error message.
-  model_whitelist?: string[] // Recorded model whitelist.
-  fallback_action?: 'pass' | 'filter' | 'block' | 'force_priority' | 'force_ultrafast' // Recorded fallback action.
-  fallback_error_message?: string // Fallback error message.
-}
-
-/**
- * OpenAIFastPolicySettings retains the ordered service-tier policy rules
- * configured by administrators.
- */
-export interface OpenAIFastPolicySettings {
-  rules: OpenAIFastPolicyRule[] // Configured matching rules.
 }
 
 /**
@@ -468,8 +445,6 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   enable_claude_oauth_system_prompt_injection: boolean // Enable claude OAuth system prompt injection.
   claude_oauth_system_prompt: string // Claude OAuth system prompt.
   claude_oauth_system_prompt_blocks: string // Claude OAuth system prompt blocks.
-  enable_anthropic_cache_ttl_1h_injection: boolean // Enable anthropic cache ttl 1h injection.
-  rewrite_message_cache_control: boolean // Rewrite message cache control.
   enable_client_dateline_normalization: boolean // Enable client dateline normalization.
   antigravity_user_agent_version: string // Antigravity user agent version.
   openai_codex_user_agent: string // Openai codex user agent.
@@ -493,6 +468,8 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   risk_control_enabled: boolean // Risk control enabled.
   cyber_session_block_enabled: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds: number // Cyber session block ttl seconds.
+  payment_base_currency: string // Payment pricing base currency.
+  payment_exchange_rates: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount: number // Payment min amount.
   payment_max_amount: number // Payment max amount.
   payment_daily_limit: number // Payment daily limit.
@@ -521,6 +498,7 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   payment_visible_method_alipay_enabled?: boolean // Payment visible method alipay enabled.
   payment_visible_method_wxpay_enabled?: boolean // Payment visible method wxpay enabled.
   openai_provider_quota_auto_pause?: OpenAIQuotaAutoPauseSettings // Openai provider quota auto pause.
+  advanced_scheduler_priority_mode?: string // Advanced scheduler priority pool strategy; empty inherits tiered_spillover.
   advanced_scheduler_sticky_weighted_enabled?: boolean // Advanced scheduler sticky weighted enabled.
   advanced_scheduler_subscription_priority_enabled?: boolean // Advanced scheduler subscription priority enabled.
   advanced_scheduler_ewma_error_rate_alpha?: string // Advanced scheduler ewma error rate alpha.
@@ -560,9 +538,12 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   balance_low_notify_threshold: number // Balance low notify threshold.
   balance_low_notify_recharge_url: string // Balance low notify recharge URL.
   subscription_expiry_notify_enabled: boolean // Subscription expiry notify enabled.
+  chat_cost_guard_enabled: boolean // Enables pre-flight chat cost checks and holds.
+  chat_cost_guard_max_request_cost: number // Global single-request estimated cost cap, 0 disables.
+  chat_cost_guard_overdraft_tolerance: number // Allowed overdraft buffer for positive accounts.
+  chat_cost_guard_estimate_multiplier: number // Safety multiplier applied to estimated request cost.
   provider_quota_notify_enabled: boolean // Provider quota notify enabled.
   provider_quota_notify_emails: NotifyEmailEntry[] // Provider quota notify emails.
-  openai_fast_policy_settings?: OpenAIFastPolicySettings // OpenAI Fast and Flex policy.
   allow_user_view_error_requests: boolean // Allow user view error requests.
 }
 
@@ -761,8 +742,6 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   enable_claude_oauth_system_prompt_injection?: boolean // Enable claude OAuth system prompt injection.
   claude_oauth_system_prompt?: string // Claude OAuth system prompt.
   claude_oauth_system_prompt_blocks?: string // Claude OAuth system prompt blocks.
-  enable_anthropic_cache_ttl_1h_injection?: boolean // Enable anthropic cache ttl 1h injection.
-  rewrite_message_cache_control?: boolean // Rewrite message cache control.
   enable_client_dateline_normalization?: boolean // Enable client dateline normalization.
   antigravity_user_agent_version?: string // Antigravity user agent version.
   openai_codex_user_agent?: string // Openai codex user agent.
@@ -784,6 +763,8 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   risk_control_enabled?: boolean // Risk control enabled.
   cyber_session_block_enabled?: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds?: number // Cyber session block ttl seconds.
+  payment_base_currency?: string // Payment pricing base currency.
+  payment_exchange_rates?: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount?: number // Payment min amount.
   payment_max_amount?: number // Payment max amount.
   payment_daily_limit?: number // Payment daily limit.
@@ -812,6 +793,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   payment_visible_method_alipay_enabled?: boolean // Payment visible method alipay enabled.
   payment_visible_method_wxpay_enabled?: boolean // Payment visible method wxpay enabled.
   openai_provider_quota_auto_pause?: OpenAIQuotaAutoPauseSettings // Openai provider quota auto pause.
+  advanced_scheduler_priority_mode?: string // Advanced scheduler priority pool strategy; empty inherits tiered_spillover.
   advanced_scheduler_sticky_weighted_enabled?: boolean // Advanced scheduler sticky weighted enabled.
   advanced_scheduler_subscription_priority_enabled?: boolean // Advanced scheduler subscription priority enabled.
   advanced_scheduler_ewma_error_rate_alpha?: string // Advanced scheduler ewma error rate alpha.
@@ -836,9 +818,12 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   balance_low_notify_threshold?: number // Balance low notify threshold.
   balance_low_notify_recharge_url?: string // Balance low notify recharge URL.
   subscription_expiry_notify_enabled?: boolean // Subscription expiry notify enabled.
+  chat_cost_guard_enabled?: boolean // Enables pre-flight chat cost checks and holds.
+  chat_cost_guard_max_request_cost?: number // Global single-request estimated cost cap, 0 disables.
+  chat_cost_guard_overdraft_tolerance?: number // Allowed overdraft buffer for positive accounts.
+  chat_cost_guard_estimate_multiplier?: number // Safety multiplier applied to estimated request cost.
   provider_quota_notify_enabled?: boolean // Provider quota notify enabled.
   provider_quota_notify_emails?: NotifyEmailEntry[] // Provider quota notify emails.
-  openai_fast_policy_settings?: OpenAIFastPolicySettings // OpenAI Fast and Flex policy.
   allow_user_view_error_requests?: boolean // Allow user view error requests.
 }
 
@@ -1026,28 +1011,6 @@ export interface RectifierSettings {
   thinking_budget_enabled: boolean // Thinking budget enabled.
   apikey_signature_enabled: boolean // Apikey signature enabled.
   apikey_signature_patterns: string[] // Apikey signature patterns.
-}
-
-/**
- * BetaPolicyRule matches a beta token and provider scope to a pass, filter or
- * block action.
- */
-export interface BetaPolicyRule {
-  beta_token: string // Recorded beta token.
-  action: 'pass' | 'filter' | 'block' // Selected outcome action.
-  scope: 'all' | 'oauth' | 'apikey' | 'bedrock' // Requested access scope.
-  error_message?: string // Recorded error message.
-  model_whitelist?: string[] // Recorded model whitelist.
-  fallback_action?: 'pass' | 'filter' | 'block' // Recorded fallback action.
-  fallback_error_message?: string // Fallback error message.
-}
-
-/**
- * BetaPolicySettings retains the ordered beta-header policy rules configured by
- * administrators.
- */
-export interface BetaPolicySettings {
-  rules: BetaPolicyRule[] // Configured matching rules.
 }
 
 /**

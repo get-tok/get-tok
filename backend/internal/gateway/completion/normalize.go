@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // normalize.go reconciles requested and observed service tiers and normalizes
@@ -64,12 +63,10 @@ func ResolveBillingServiceTier(requested, observed string) ServiceTierBillingRes
 }
 
 // ServiceTierCostRank reports the normalized tier's relative billing category.
-// Flex ranks below standard aliases, then Priority and Ultrafast rank higher.
+// Standard aliases rank lowest, then Priority and Ultrafast rank higher.
 // Unknown names return the standard rank with known=false for caller selection rules.
 func ServiceTierCostRank(tier string) (rank int, known bool) {
 	switch normalizeBillingServiceTier(tier) {
-	case "flex":
-		return 0, true
 	case "", "default", "standard", "auto", "scale":
 		return 1, true
 	case "priority", "fast":
@@ -79,19 +76,6 @@ func ServiceTierCostRank(tier string) (rank int, known bool) {
 	default:
 		return 1, false
 	}
-}
-
-// applyCacheOverride reclassifies cache-write detail on a nonnil usage value.
-// The exact target "1h" selects that bucket; other targets select five minutes.
-// Aggregate counts stay unchanged, and initializing missing detail alone returns false.
-func applyCacheOverride(usage *TokenUsage, target string) bool {
-	projected := protocol.TokenUsage{CacheCreationInputTokens: usage.CacheCreationInputTokens, CacheCreation5mTokens: usage.CacheCreation5mTokens, CacheCreation1hTokens: usage.CacheCreation1hTokens}
-	// Protocol usage owns aggregate-versus-detail handling; copy back only TTL detail
-	// so this billing adjustment leaves input, output, and aggregate observations intact.
-	changed := protocol.ApplyCacheTTLOverride(&projected, target)
-	usage.CacheCreation5mTokens = projected.CacheCreation5mTokens
-	usage.CacheCreation1hTokens = projected.CacheCreation1hTokens
-	return changed
 }
 
 // normalizeResult prepares captured image dimensions and the charge tier before
@@ -155,7 +139,7 @@ func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, 
 // all other observations use the generic known-downward-tier selection rule.
 func ResolveOpenAIServiceTierBilling(oauthLike bool, requested, observed string) ServiceTierBillingResolution {
 	// OAuth default echoes do not establish a cheaper served tier; retain outbound
-	// evidence while still allowing explicit flex or standard observations below.
+	// evidence while still allowing explicit standard or priority downgrades below.
 	if oauthLike && CodexOAuthResponseTierIsNonAuthoritative(observed) {
 		return ServiceTierBillingResolution{Requested: normalizeBillingServiceTier(requested), Observed: normalizeBillingServiceTier(observed), Billing: normalizeBillingServiceTier(requested)}
 	}

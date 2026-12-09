@@ -271,8 +271,8 @@ type Snapshot struct {
 	TTFTMode string // global upstream latency selection
 	// EnableFingerprintUnification, EnableClaudeOAuthSystemPromptInjection, and
 	// EnableClientDatelineNormalization use true after missing or empty stored values
-	// in the gateway reader. EnableMetadataPassthrough, EnableAnthropicCacheTTL1hInjection,
-	// RewriteMessageCacheControl, and OpenAIAllowClaudeCodeCodexPlugin default false there.
+	// in the gateway reader. EnableMetadataPassthrough and
+	// OpenAIAllowClaudeCodeCodexPlugin default false there.
 	EnableFingerprintUnification bool // OAuth fingerprint header normalization switch
 	EnableMetadataPassthrough    bool // client metadata forwarding switch
 	// EnableCCHSigning retains a deprecated setting in administrator readback.
@@ -284,10 +284,8 @@ type Snapshot struct {
 	ClaudeOAuthSystemPrompt string // source Claude OAuth extension prompt
 	// ClaudeOAuthSystemPromptBlocks retains configured system-block JSON for the
 	// Claude OAuth mimic path. Empty text lets its execution reader select built-in blocks.
-	ClaudeOAuthSystemPromptBlocks      string // configured Claude OAuth system-block JSON
-	EnableAnthropicCacheTTL1hInjection bool   // Anthropic one-hour cache TTL switch
-	EnableClientDatelineNormalization  bool   // Anthropic dateline normalization switch
-	RewriteMessageCacheControl         bool   // message cache-control rewriting switch
+	ClaudeOAuthSystemPromptBlocks     string // configured Claude OAuth system-block JSON
+	EnableClientDatelineNormalization bool   // Anthropic dateline normalization switch
 	// AntigravityUserAgentVersion is normalized by the platform version reader.
 	// Empty overrides allow that consumer to use its deployment/default version choice.
 	AntigravityUserAgentVersion string // configured Antigravity user-agent version
@@ -304,9 +302,10 @@ type Snapshot struct {
 	PaymentVisibleMethodAlipayEnabled bool   // Alipay purchase-method visibility switch
 	PaymentVisibleMethodWxpayEnabled  bool   // WeChat Pay purchase-method visibility switch
 
-	// AdvancedScheduler fields keep configured numeric text and switches beside
+	// AdvancedScheduler fields keep configured numeric text, strategy text, and switches beside
 	// the AdvancedSchedulerEffective values filled by the scheduler reader. Empty
 	// overrides can inherit process defaults while their displayed raw strings stay empty.
+	AdvancedSchedulerPriorityMode                string // configured priority pool strategy
 	AdvancedSchedulerStickyWeightedEnabled       bool   // sticky result weighting switch
 	AdvancedSchedulerSubscriptionPriorityEnabled bool   // subscription priority preference switch
 	AdvancedSchedulerEWMAErrorRateAlpha          string // configured error-rate smoothing coefficient
@@ -356,6 +355,14 @@ type Snapshot struct {
 	BalanceLowNotifyRechargeURL string  // source low-balance recharge destination
 
 	SubscriptionExpiryNotifyEnabled bool // subscription expiry mail notification switch
+
+	// ChatCostGuardEnabled, ChatCostGuardMaxRequestCost,
+	// ChatCostGuardOverdraftTolerance, and ChatCostGuardEstimateMultiplier configure
+	// global chat request cost estimation and concurrent in-flight holds.
+	ChatCostGuardEnabled            bool    // enables chat cost precheck and holds
+	ChatCostGuardMaxRequestCost     float64 // global single-request cap, 0 disables
+	ChatCostGuardOverdraftTolerance float64 // allowed overdraft buffer for positive accounts
+	ChatCostGuardEstimateMultiplier float64 // safety multiplier applied to base estimate
 
 	ProviderQuotaNotifyEnabled bool            // provider quota mail notification switch
 	ProviderQuotaNotifyEmails  []contact.Entry // provider quota mail recipient records

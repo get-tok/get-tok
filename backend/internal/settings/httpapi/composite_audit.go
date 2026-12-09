@@ -612,12 +612,6 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.ClaudeOAuthSystemPromptBlocks != after.ClaudeOAuthSystemPromptBlocks {
 		changed = append(changed, "claude_oauth_system_prompt_blocks")
 	}
-	if before.EnableAnthropicCacheTTL1hInjection != after.EnableAnthropicCacheTTL1hInjection {
-		changed = append(changed, "enable_anthropic_cache_ttl_1h_injection")
-	}
-	if before.RewriteMessageCacheControl != after.RewriteMessageCacheControl {
-		changed = append(changed, "rewrite_message_cache_control")
-	}
 	if before.EnableClientDatelineNormalization != after.EnableClientDatelineNormalization {
 		changed = append(changed, "enable_client_dateline_normalization")
 	}
@@ -644,6 +638,9 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	}
 	if before.PaymentVisibleMethodWxpayEnabled != after.PaymentVisibleMethodWxpayEnabled {
 		changed = append(changed, "payment_visible_method_wxpay_enabled")
+	}
+	if before.AdvancedSchedulerPriorityMode != after.AdvancedSchedulerPriorityMode {
+		changed = append(changed, "advanced_scheduler_priority_mode")
 	}
 	if before.AdvancedSchedulerStickyWeightedEnabled != after.AdvancedSchedulerStickyWeightedEnabled {
 		changed = append(changed, "advanced_scheduler_sticky_weighted_enabled")
@@ -715,6 +712,18 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	}
 	if before.SubscriptionExpiryNotifyEnabled != after.SubscriptionExpiryNotifyEnabled {
 		changed = append(changed, "subscription_expiry_notify_enabled")
+	}
+	if before.ChatCostGuardEnabled != after.ChatCostGuardEnabled {
+		changed = append(changed, "chat_cost_guard_enabled")
+	}
+	if before.ChatCostGuardMaxRequestCost != after.ChatCostGuardMaxRequestCost {
+		changed = append(changed, "chat_cost_guard_max_request_cost")
+	}
+	if before.ChatCostGuardOverdraftTolerance != after.ChatCostGuardOverdraftTolerance {
+		changed = append(changed, "chat_cost_guard_overdraft_tolerance")
+	}
+	if before.ChatCostGuardEstimateMultiplier != after.ChatCostGuardEstimateMultiplier {
+		changed = append(changed, "chat_cost_guard_estimate_multiplier")
 	}
 	if before.ProviderQuotaNotifyEnabled != after.ProviderQuotaNotifyEnabled {
 		changed = append(changed, "provider_quota_notify_enabled")

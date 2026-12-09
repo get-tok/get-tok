@@ -773,6 +773,11 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 		if shouldSkipOpsErrorLog(c.Request.Context(), ops, parsed.Message, string(body), requestPath) {
 			return
 		}
+		// Empty-body 499 responses carry no cancellation text in message or body, so
+		// honor IgnoreContextCanceled directly on StatusClientClosedRequest.
+		if status == StatusClientClosedRequest && ops.OpsAdvancedSettingsSnapshot().IgnoreContextCanceled {
+			return
+		}
 
 		normalizedType := opscore.NormalizeErrorType(parsed.ErrorType, parsed.Code, parsed.Message)
 		phase, isBusinessLimited, errorOwner, errorSource := classifyOpsErrorLog(c, normalizedType, parsed.Message, parsed.Code, status)
@@ -786,7 +791,9 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 			clientStatus := wireStatus
 			entry.ClientStatusCode = &clientStatus
 		}
-		entry.IsBusinessLimited = isBusinessLimited
+		// Preserve normal phase, owner, and upstream diagnostics while excluding
+		// matched skip_sla rules from SLA and error-rate counts.
+		entry.IsBusinessLimited = isBusinessLimited || shouldSkipFinalOpsSLA(c)
 		entry.ErrorMessage = parsed.Message
 		entry.ErrorBody = opscore.SanitizeOpsSSEDataForPersistence(body)
 		entry.ErrorSource = errorSource
@@ -907,14 +914,22 @@ func buildBaseOpsErrorLogInput(c *gin.Context, access OpsObservationAccess, forc
 }
 
 // logOpsRecoveredUpstream queues visible upstream attempt diagnostics when the
-// final HTTP status succeeded (<400) after failover or retry recovery.
+// final HTTP status succeeded (<400) after failover or retry recovery. A
+// keepalive-committed 200 stream canceled before any real response bytes were
+// delivered returns early without logging a false recovery.
 func logOpsRecoveredUpstream(c *gin.Context, ops *opscore.OpsService, finalStatus int, queue OpsErrorLogQueue, access OpsObservationAccess) {
 	if c == nil || ops == nil || finalStatus >= 400 {
+		return
+	}
+	// A keepalive-committed HTTP 200 stream canceled before any real response
+	// bytes were delivered did not recover from earlier upstream attempts.
+	if c.Request != nil && c.Request.Context().Err() != nil && HeartbeatAdjustedWrittenSize(c) <= 0 {
 		return
 	}
 
 	probe := &opscore.OpsInsertErrorLogInput{}
 	applyOpsUpstreamFieldsFromContext(c, probe)
+	allVisibleSkipSLA := false
 	if len(probe.UpstreamErrors) > 0 {
 		visibleEvents := make([]*opscore.OpsUpstreamErrorEvent, 0, len(probe.UpstreamErrors))
 		for _, event := range probe.UpstreamErrors {
@@ -924,6 +939,13 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *opscore.OpsService, finalStatu
 		}
 		if len(visibleEvents) == 0 {
 			return
+		}
+		allVisibleSkipSLA = true
+		for _, event := range visibleEvents {
+			if !event.SkipSLA {
+				allVisibleSkipSLA = false
+				break
+			}
 		}
 		applyOpsUpstreamErrorEvents(probe, visibleEvents)
 	}
@@ -942,6 +964,12 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *opscore.OpsService, finalStatu
 	entry.UpstreamErrorMessage = probe.UpstreamErrorMessage
 	entry.UpstreamErrorDetail = probe.UpstreamErrorDetail
 	entry.UpstreamErrors = probe.UpstreamErrors
+	// Exclude recovered provider observations from SLA and upstream error rates
+	// when every remaining visible attempt matched a skip_sla rule, while still
+	// retaining the diagnostic row for troubleshooting.
+	if allVisibleSkipSLA {
+		entry.IsBusinessLimited = true
+	}
 
 	lastStatus := 0
 	if entry.UpstreamStatusCode != nil {
@@ -1010,8 +1038,9 @@ func logOpsStreamError(c *gin.Context, ops *opscore.OpsService, wireStatus int, 
 	}
 }
 
-// logOpsStreamErrorValue evaluates monitoring skip rules, classifies severity
-// and SLA status, applies any WebSocket turn snapshot, and enqueues streamErr.
+// logOpsStreamErrorValue evaluates monitoring and SLA skip rules, classifies
+// severity and SLA status, applies any WebSocket turn snapshot, and enqueues
+// streamErr.
 func logOpsStreamErrorValue(c *gin.Context, ops *opscore.OpsService, wireStatus int, streamErr OpsStreamError, queue OpsErrorLogQueue, access OpsObservationAccess) {
 	if streamErr.SkipMonitoring || (streamErr.Turn == 0 && shouldSkipFinalOpsFailure(c)) {
 		return
@@ -1061,6 +1090,12 @@ func logOpsStreamErrorValue(c *gin.Context, ops *opscore.OpsService, wireStatus 
 		applyOpsStreamErrorSnapshot(entry, streamErr)
 	} else {
 		entry.UpstreamStatusCode = opsStreamUpstreamHTTPStatus(c)
+	}
+	// Apply skip_sla after WebSocket snapshot attribution because
+	// applyOpsStreamErrorSnapshot resets IsBusinessLimited to false for upstream
+	// turn failures.
+	if streamErr.SkipSLA || (streamErr.Turn == 0 && shouldSkipFinalOpsSLA(c)) {
+		entry.IsBusinessLimited = true
 	}
 	queue.Enqueue(ops, entry)
 }

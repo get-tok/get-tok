@@ -534,6 +534,11 @@ func shouldBypassEmbeddedFrontend(request *http.Request) bool {
 		trimmed == "/responses" ||
 		strings.HasPrefix(trimmed, "/responses/") ||
 		trimmed == "/alpha/search" ||
+		trimmed == "/tools/search" ||
+		trimmed == "/tools/fetch" ||
+		trimmed == "/tools/ocr" ||
+		trimmed == "/tools/tts" ||
+		trimmed == "/tools/asr" ||
 		strings.HasPrefix(trimmed, "/images/") ||
 		strings.HasPrefix(trimmed, "/videos/")
 }

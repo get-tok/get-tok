@@ -41,7 +41,6 @@ const {
   backfillPreAggregation,
   getStreamTimeoutSettings,
   getRectifierSettings,
-  getBetaPolicySettings,
   getOllamaCloudUsageSettings,
   updateOllamaCloudUsageSettings,
   getGroups,
@@ -96,7 +95,6 @@ const {
   backfillPreAggregation: vi.fn(),
   getStreamTimeoutSettings: vi.fn(),
   getRectifierSettings: vi.fn(),
-  getBetaPolicySettings: vi.fn(),
   getOllamaCloudUsageSettings: vi.fn().mockResolvedValue({
     enabled: false,
     interval_minutes: 60,
@@ -151,7 +149,6 @@ vi.mock('@/api', () => ({
       backfillPreAggregation,
       getStreamTimeoutSettings,
       getRectifierSettings,
-      getBetaPolicySettings,
     },
     providers: {
       getOllamaCloudUsageSettings,
@@ -372,11 +369,6 @@ vi.mock('vue-i18n', async () => {
     'admin.settings.scheduling.quotaHeadroomWeight': '额度余量',
     'admin.settings.scheduling.previousResponseWeight': '上一响应粘性',
     'admin.settings.scheduling.sessionStickyWeight': '会话粘性',
-    'admin.settings.openaiFastPolicy.summaryTargetModels': '目标模型',
-    'admin.settings.openaiFastPolicy.summaryAllModels': '全部模型',
-    'admin.settings.openaiFastPolicy.summaryOtherModels': '其他模型',
-    'admin.settings.openaiFastPolicy.summaryAction.filter': '过滤',
-    'admin.settings.openaiFastPolicy.summaryAction.pass': '透传',
     'admin.settings.site.uploadImage': '上传图片',
     'admin.settings.site.remove': '移除',
     'admin.settings.platformQuota.platform': '平台',
@@ -710,14 +702,14 @@ const baseSettingsResponse = {
   enable_claude_oauth_system_prompt_injection: true,
   claude_oauth_system_prompt: '',
   claude_oauth_system_prompt_blocks: '',
-  enable_anthropic_cache_ttl_1h_injection: false,
-  rewrite_message_cache_control: false,
   enable_client_dateline_normalization: true,
   antigravity_user_agent_version: '',
   openai_codex_user_agent: '',
   payment_enabled: true,
   creative_enabled: true,
   creative_model_settings: [],
+  payment_base_currency: 'CNY',
+  payment_exchange_rates: {},
   payment_min_amount: 1,
   payment_max_amount: 10000,
   payment_daily_limit: 50000,
@@ -743,6 +735,7 @@ const baseSettingsResponse = {
   payment_visible_method_wxpay_source: 'invalid-source',
   payment_visible_method_alipay_enabled: true,
   payment_visible_method_wxpay_enabled: true,
+  advanced_scheduler_priority_mode: '',
   advanced_scheduler_sticky_weighted_enabled: false,
   advanced_scheduler_subscription_priority_enabled: false,
   advanced_scheduler_ewma_error_rate_alpha: '',
@@ -910,7 +903,6 @@ describe('admin SettingsView payment visible method controls', () => {
     updateRateLimit429CooldownSettings.mockReset()
     getStreamTimeoutSettings.mockReset()
     getRectifierSettings.mockReset()
-    getBetaPolicySettings.mockReset()
     getOllamaCloudUsageSettings.mockReset()
     updateOllamaCloudUsageSettings.mockReset()
     getGroups.mockReset()
@@ -979,9 +971,6 @@ describe('admin SettingsView payment visible method controls', () => {
       thinking_budget_enabled: true,
       apikey_signature_enabled: false,
       apikey_signature_patterns: [],
-    })
-    getBetaPolicySettings.mockResolvedValue({
-      rules: [],
     })
     getOllamaCloudUsageSettings.mockResolvedValue({
       enabled: false,
@@ -1885,91 +1874,6 @@ describe('admin SettingsView payment visible method controls', () => {
     )
   })
 
-  // Anthropic one-hour cache TTL injection loads as enabled from the server. A
-  // form submission retains that enabled value in the outgoing gateway settings
-  // payload.
-  it('submits Anthropic cache TTL injection gateway setting', async () => {
-    getSettings.mockResolvedValueOnce({
-      ...baseSettingsResponse,
-      enable_anthropic_cache_ttl_1h_injection: true,
-    })
-
-    const wrapper = mountView()
-
-    await flushPromises()
-    await wrapper.find('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(updateSettings).toHaveBeenCalledTimes(1)
-    expect(updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        enable_anthropic_cache_ttl_1h_injection: true,
-      }),
-    )
-  })
-
-  // Message cache-control rewriting loads as enabled in the persisted settings
-  // response. Submitting the loaded form includes that switch in the bulk
-  // gateway settings payload.
-  it('submits message cache_control rewrite gateway setting', async () => {
-    getSettings.mockResolvedValueOnce({
-      ...baseSettingsResponse,
-      rewrite_message_cache_control: true,
-    })
-
-    const wrapper = mountView()
-
-    await flushPromises()
-    await wrapper.find('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(updateSettings).toHaveBeenCalledTimes(1)
-    expect(updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        rewrite_message_cache_control: true,
-      }),
-    )
-  })
-
-  // An OpenAI Fast policy rule restricts its scope to configured user
-  // identifiers. Saving the loaded rule keeps both identifiers in the outgoing
-  // policy settings payload.
-  it('preserves OpenAI Fast policy user IDs when saving', async () => {
-    getSettings.mockResolvedValueOnce({
-      ...baseSettingsResponse,
-      openai_fast_policy_settings: {
-        rules: [
-          {
-            service_tier: 'priority',
-            action: 'pass',
-            scope: 'all',
-            user_ids: [42, 43],
-            model_whitelist: [],
-            fallback_action: 'pass',
-          },
-        ],
-      },
-    })
-
-    const wrapper = mountView()
-
-    await flushPromises()
-    await wrapper.find('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        openai_fast_policy_settings: {
-          rules: [
-            expect.objectContaining({
-              user_ids: [42, 43],
-            }),
-          ],
-        },
-      }),
-    )
-  })
-
   // Claude OAuth prompt settings load with surrounding whitespace and injection
   // disabled. Saving trims prompt text and JSON text while retaining the
   // disabled injection switch.
@@ -2131,42 +2035,16 @@ describe('admin SettingsView payment visible method controls', () => {
     expect(updateWebSearchEmulationConfig).not.toHaveBeenCalled()
   })
 
-  // An OpenAI policy initially has a model allowlist and different actions for
-  // other models. Clearing the allowlist updates the summary to the all-model
-  // action.
-  it('summarizes target and other-model actions, then switches to all models', async () => {
-    getSettings.mockResolvedValueOnce({
-      ...baseSettingsResponse,
-      openai_fast_policy_settings: {
-        rules: [
-          {
-            service_tier: 'all',
-            action: 'filter',
-            scope: 'all',
-            model_whitelist: ['gpt-5.6-sol'],
-            fallback_action: 'pass',
-          },
-        ],
-      },
-    })
+  // Global OpenAI Fast and Anthropic Beta policy cards were moved into group
+  // settings. Opening the Gateway tab must not render either removed card.
+  it('omits removed global Beta Policy and OpenAI Fast Policy cards', async () => {
     const wrapper = mountView()
 
     await flushPromises()
     await openGatewayTab(wrapper)
 
-    const summary = wrapper.get('[data-testid="openai-fast-policy-summary-0"]')
-    expect(summary.text()).toContain('目标模型')
-    expect(summary.text()).toContain('过滤')
-    expect(summary.text()).toContain('其他模型')
-    expect(summary.text()).toContain('透传')
-
-    await wrapper
-      .get('[role="group"][aria-labelledby="openai-fast-policy-models-label-0"] input[type="text"]')
-      .setValue('')
-    expect(summary.text()).toContain('全部模型')
-    expect(summary.text()).toContain('过滤')
-    expect(summary.text()).not.toContain('其他模型')
-    expect(summary.text()).not.toContain('透传')
+    expect(wrapper.find('[data-testid="gateway-card-beta-policy"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gateway-card-openai-fast-policy"]').exists()).toBe(false)
   })
 
   // A payment provider response contains null for its supported payment types.
@@ -2568,12 +2446,19 @@ describe('admin SettingsView payment visible method controls', () => {
     expect(advancedCard.text()).toContain('EWMA')
     expect(generalCard.text()).toContain('强制粘性切换')
     expect(advancedCard.text()).not.toContain('强制粘性切换')
+    // An empty stored strategy displays the inherited tiered spillover default.
+    expect(
+      advancedCard
+        .getComponent('[data-testid="advanced-scheduler-priority-mode"]')
+        .props('modelValue'),
+    ).toBe('tiered_spillover')
 
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
 
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
+        advanced_scheduler_priority_mode: '',
         advanced_scheduler_sticky_weighted_enabled: false,
         advanced_scheduler_subscription_priority_enabled: false,
         advanced_scheduler_ewma_error_rate_alpha: '',
@@ -2588,6 +2473,31 @@ describe('admin SettingsView payment visible method controls', () => {
     await openGatewaySection(wrapper, 'openai')
     expect(wrapper.get('[data-testid="settings-openai-quota-auto-pause-5h"]').isVisible()).toBe(
       true,
+    )
+  })
+
+  // The global priority strategy loads a stored weighted value and lets the
+  // administrator switch it back to tiered spillover. The bulk request carries
+  // the explicit selection so groups without an override inherit it.
+  it('loads and saves the global advanced scheduler priority mode', async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      advanced_scheduler_priority_mode: 'weighted',
+    })
+    const wrapper = mountView()
+
+    await flushPromises()
+    await openGatewayTab(wrapper)
+
+    const prioritySelect = wrapper.getComponent('[data-testid="advanced-scheduler-priority-mode"]')
+    expect(prioritySelect.props('modelValue')).toBe('weighted')
+
+    await prioritySelect.vm.$emit('update:modelValue', 'tiered_spillover')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ advanced_scheduler_priority_mode: 'tiered_spillover' }),
     )
   })
 
@@ -2790,7 +2700,6 @@ describe('admin SettingsView security tab controls', () => {
     updateRateLimit429CooldownSettings.mockReset()
     getStreamTimeoutSettings.mockReset()
     getRectifierSettings.mockReset()
-    getBetaPolicySettings.mockReset()
     getGroups.mockReset()
     listProxies.mockReset()
     getProviders.mockReset()
@@ -2860,9 +2769,6 @@ describe('admin SettingsView security tab controls', () => {
       thinking_budget_enabled: true,
       apikey_signature_enabled: false,
       apikey_signature_patterns: [],
-    })
-    getBetaPolicySettings.mockResolvedValue({
-      rules: [],
     })
     getGroups.mockResolvedValue([])
     listProxies.mockResolvedValue({
@@ -3276,5 +3182,66 @@ describe('admin SettingsView security tab controls', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  // An enabled Infini USD provider without a USD rate surfaces a quick-add prompt and blocks
+  // incomplete zero-rate saves. Entering a positive rate clears the warning, submits normalized
+  // multi-currency fields, and switching base currency clears old-base rates so stale figures
+  // cannot be reinterpreted in the new base unit.
+  it('warns on missing provider FX rates, validates positive rates, and clears rates on base switch', async () => {
+    getProviders.mockResolvedValueOnce({
+      data: [
+        {
+          id: 41,
+          provider_key: 'infini',
+          name: 'Infini Sandbox',
+          config: { currency: 'USD' },
+          supported_types: ['infini'],
+          enabled: true,
+          payment_mode: 'popup',
+          refund_enabled: false,
+          allow_user_refund: false,
+          limits: '',
+          sort_order: 1,
+        },
+      ],
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="payment-missing-fx-alert"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="quick-add-fx-USD"]').trigger('click')
+    await flushPromises()
+
+    // Saving before entering a positive rate rejects submission without calling updateSettings.
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateSettings).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="payment-fx-input-USD"]').setValue('7.25')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-missing-fx-alert"]').exists()).toBe(false)
+
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment_base_currency: 'CNY',
+        payment_exchange_rates: { USD: 7.25 },
+        payment_subscription_usd_to_cny_rate: 7.25,
+      }),
+    )
+
+    // Switching base currency to EUR clears CNY-denominated rates instead of keeping USD: 7.25 EUR.
+    updateSettings.mockClear()
+    const baseSelect = wrapper.getComponent('[data-testid="payment-base-currency"]')
+    await baseSelect.vm.$emit('update:modelValue', 'EUR')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-fx-row-USD"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="payment-missing-fx-alert"]').exists()).toBe(true)
   })
 })

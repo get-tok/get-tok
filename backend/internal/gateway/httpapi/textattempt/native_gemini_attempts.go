@@ -80,6 +80,7 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 		return textflow.Selection{}, err
 	}
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
 	change := b.signatureState.Select(b.provider.Record.ID, b.sessionKey != "", b.body)
 	// Clean retained native signatures before another provider receives the
@@ -93,18 +94,19 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 		}
 		b.body = protocolgemini.CleanNativeThoughtSignatures(b.body, protocolgemini.DummyThoughtSignature)
 	}
-	return gatewaycapture.CaptureTextSelection(b.provider), nil
+	return gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), nil
 }
 
 // FirstSelectionFailure presents unsupported group models using a Google
-// permission error. Other failures use Gemini availability diagnosis; non-model
-// failures retain selection details in their message and may record routing
-// capacity limitation before Google error output.
+// permission error. Other failures use group-scoped availability diagnosis
+// respecting any forced platform; non-model failures retain selection details
+// in their message and may record routing capacity limitation before Google
+// error output.
 func (b *nativeGeminiAttemptBridge) FirstSelectionFailure(err error, _ bool) {
 	if handleGeminiGroupModelUnsupportedError(b.c, err) {
 		return
 	}
-	cls := classifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, capability.PlatformGemini)
+	cls := classifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, b.platform)
 	if !cls.ModelNotFound {
 		gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 	}
@@ -189,11 +191,13 @@ func (b *nativeGeminiAttemptBridge) Acquire() bool {
 			providerWaitCounted = false
 		}
 		gatewayhttp.MarkOpsProviderSlotAcquired(b.c)
-		// Sticky persistence failure leaves the acquired slot available
-		// to this attempt; keep the warning while returning ownership
-		// with its cancellation-safe release.
-		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
-			b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		// Sticky persistence failure leaves the acquired slot available to
+		// this attempt, while preserved escaped bindings skip overwriting
+		// the stored session affinity until upstream forwarding succeeds.
+		if b.selection == nil || !b.selection.PreserveStickyBinding {
+			if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+				b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+			}
 		}
 	}
 	// Wrap active provider ownership for cancellation as well as forwarding
@@ -226,9 +230,9 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 		requestCtx = requeststate.WithProviderSwitchCount(requestCtx, state.SwitchCount)
 	}
 	// Token counting is handled by the platform executor; each generation
-	// attempt checks pricing again.
+	// attempt checks pricing and cost-guard admission again.
 	if b.action == "generateContent" || b.action == "streamGenerateContent" {
-		err := gatewayhttp.CheckTextModelPricing(
+		billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(
 			requestCtx, b.binding().pricing, b.apiKey, b.provider,
 			b.reqModel, b.modelName, nil, protocol.ProtocolGeminiGenerateContent,
 		)
@@ -241,6 +245,22 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 				gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
 			}
 			return textflow.Outcome{Err: err, Stop: true}
+		}
+		if b.binding().costGuard != nil && resolved != nil {
+			sub, _ := gatewayhttp.SubscriptionFromContext(b.c)
+			if err = gatewayhttp.CheckChatCostGuard(requestCtx, b.binding().costGuard, gatewayhttp.ErrorRequestID(b.c), b.apiKey, sub, resolved, billingModel, b.body); err != nil {
+				if admission.IsChatCostRejected(err) {
+					status, _, msg, _ := gatewayhttp.BillingErrorDetails(err)
+					if status < http.StatusInternalServerError {
+						gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+					}
+					gatewayhttp.WriteGoogleError(b.c, status, msg)
+				} else {
+					b.reqLog.Error("gemini.cost_guard_check_failed", zap.Error(err))
+					gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to evaluate request cost guard")
+				}
+				return textflow.Outcome{Err: err, Stop: true}
+			}
 		}
 	}
 	// Capture after admission and pricing so queue heartbeats cannot become real
@@ -263,7 +283,7 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 	} else {
 		b.result, err = b.binding().forwardGeminiNative(requestCtx, b.c, b.provider, b.modelName, b.action, b.stream, b.body)
 	}
-	b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
+	b.reportAttemptSchedule(err)
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = out.OutputChanged
@@ -274,10 +294,16 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 }
 
 // OtherFailure logs the native platform error after forwarding has supplied
-// client presentation. It uses the current provider identity and retained
-// request logger; the shared loop selects this path for an ordinary forwarding
-// failure.
+// client presentation. Client disconnections retain committed headers or select
+// 499 via FailoverClientGone and log at info level instead of emitting an error
+// log.
 func (b *nativeGeminiAttemptBridge) OtherFailure(err error) {
+	// Record client disconnects at info level and select 499 when unwritten so
+	// access logs do not emit status 0 or error-level forward failures.
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
+		b.reqLog.Info("gemini.client_disconnected", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		return
+	}
 	// The platform forwarder owns the client error response.
 	b.reqLog.Error("gemini.forward_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 }
@@ -386,9 +412,17 @@ func (b *nativeGeminiAttemptBridge) Intercept() bool { return false }
 // exclusions.
 func (b *nativeGeminiAttemptBridge) Abandon(int64) {}
 
-// Success adds no native-specific effects beyond the shared loop completion
-// path.
-func (b *nativeGeminiAttemptBridge) Success() {}
+// Success rebinds health-escaped sticky affinity after successful native
+// Gemini forwarding. Unflagged selections, anonymous requests, and nil
+// execution state return without cache writes, and store errors are logged.
+func (b *nativeGeminiAttemptBridge) Success() {
+	if b.sessionKey != "" && b.selection != nil && b.selection.StickyRebindOnSuccess &&
+		b.provider != nil && b.apiKey != nil && b.c != nil && b.c.Request != nil {
+		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+			b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		}
+	}
+}
 
 // Exhausted extracts typed upstream evidence when present and delegates final
 // Google presentation. Missing or unrecognized causes pass nil to the bound
