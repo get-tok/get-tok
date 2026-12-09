@@ -26,6 +26,12 @@ export const defaultBillingSettings = (): BillingSettings => ({
   audio_realtime_price_per_min: null,
   audio_tts_price_per_million_chars: null,
   audio_stt_price_per_hour: null,
+  deepseek_search_price_per_1k: null,
+  deepseek_fetch_price_per_1k: null,
+  deepseek_ocr_price_per_1k_pages: null,
+  deepseek_tts_price_per_10k_chars: null,
+  deepseek_asr_price_per_hour: null,
+  deepseek_model_tool_billing_enabled: false,
 })
 
 // billingSettingsToAPI copies shared billing settings and normalizes optional service prices.
@@ -61,6 +67,31 @@ export function billingSettingsToAPI(value: BillingSettings): BillingSettings {
     value.audio_stt_price_per_hour === null || (value.audio_stt_price_per_hour as unknown) === ''
       ? null
       : Number(value.audio_stt_price_per_hour)
+  result.deepseek_search_price_per_1k =
+    value.deepseek_search_price_per_1k === null ||
+    (value.deepseek_search_price_per_1k as unknown) === ''
+      ? null
+      : Number(value.deepseek_search_price_per_1k)
+  result.deepseek_fetch_price_per_1k =
+    value.deepseek_fetch_price_per_1k === null ||
+    (value.deepseek_fetch_price_per_1k as unknown) === ''
+      ? null
+      : Number(value.deepseek_fetch_price_per_1k)
+  result.deepseek_ocr_price_per_1k_pages =
+    value.deepseek_ocr_price_per_1k_pages === null ||
+    (value.deepseek_ocr_price_per_1k_pages as unknown) === ''
+      ? null
+      : Number(value.deepseek_ocr_price_per_1k_pages)
+  result.deepseek_tts_price_per_10k_chars =
+    value.deepseek_tts_price_per_10k_chars === null ||
+    (value.deepseek_tts_price_per_10k_chars as unknown) === ''
+      ? null
+      : Number(value.deepseek_tts_price_per_10k_chars)
+  result.deepseek_asr_price_per_hour =
+    value.deepseek_asr_price_per_hour === null ||
+    (value.deepseek_asr_price_per_hour as unknown) === ''
+      ? null
+      : Number(value.deepseek_asr_price_per_hour)
   return result
 }
 
@@ -105,6 +136,31 @@ export function validateBillingSettings(value: BillingSettings): string | null {
   if (
     s.audio_stt_price_per_hour !== null &&
     (!Number.isFinite(s.audio_stt_price_per_hour) || s.audio_stt_price_per_hour < 0)
+  )
+    return 'invalidNumber'
+  if (
+    s.deepseek_search_price_per_1k !== null &&
+    (!Number.isFinite(s.deepseek_search_price_per_1k) || s.deepseek_search_price_per_1k < 0)
+  )
+    return 'invalidNumber'
+  if (
+    s.deepseek_fetch_price_per_1k !== null &&
+    (!Number.isFinite(s.deepseek_fetch_price_per_1k) || s.deepseek_fetch_price_per_1k < 0)
+  )
+    return 'invalidNumber'
+  if (
+    s.deepseek_ocr_price_per_1k_pages !== null &&
+    (!Number.isFinite(s.deepseek_ocr_price_per_1k_pages) || s.deepseek_ocr_price_per_1k_pages < 0)
+  )
+    return 'invalidNumber'
+  if (
+    s.deepseek_tts_price_per_10k_chars !== null &&
+    (!Number.isFinite(s.deepseek_tts_price_per_10k_chars) || s.deepseek_tts_price_per_10k_chars < 0)
+  )
+    return 'invalidNumber'
+  if (
+    s.deepseek_asr_price_per_hour !== null &&
+    (!Number.isFinite(s.deepseek_asr_price_per_hour) || s.deepseek_asr_price_per_hour < 0)
   )
     return 'invalidNumber'
   if (s.batch_image_hold_multiplier < s.batch_image_discount_multiplier) return 'invalidHold'

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -45,7 +46,7 @@ import (
 // until terminal and marks the lease broken. Performance captures useful upstream
 // content independently of diagnostic event-label counts. Model and tier are
 // observed before client rewriting.
-func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input ClientPayload, turn int, o StreamOptions, hooks *StreamHooks) (result *ForwardResult, retErr error) {
+func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input ClientPayload, turn int, o StreamOptions, hooks *StreamHooks) (result *forward.OpenAIResult, retErr error) {
 	payload, payloadBytes, originalModel, routingModel := input.PayloadRaw, input.PayloadBytes, input.OriginalModel, input.RoutingModel
 	imageBillingModel, imageSizeTier, imageInputSize := input.ImageBillingModel, input.ImageSizeTier, input.ImageInputSize
 	requestedReasoningEffort := input.RequestedReasoningEffort
@@ -124,12 +125,13 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	firstEventType := ""
 	lastEventType := ""
 	clientDisconnected := false
+	hadIdleGap := turn > 1 || lease.Reused()
 	// Build both successful and invalid-result observations from the same turn
 	// state so stopping GIF delivery cannot discard already reported token usage.
-	resultWithUsage := func(terminalEvent string) *ForwardResult {
+	resultWithUsage := func(terminalEvent string) *forward.OpenAIResult {
 		imageCount := imageCounter.Count()
 		performance.FinishAt(time.Now())
-		result := &ForwardResult{
+		result := &forward.OpenAIResult{
 			RequestID:                   responseID,
 			Usage:                       usage,
 			Model:                       originalModel,
@@ -148,8 +150,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 			ProtocolConversion:          telemetry.ProtocolConversionFromContext(ctx),
 		}
 		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
-			result.WSReplayInput = replayInput
-			result.WSReplayInputExists = true
+			result.SetWSReplayInput(replayInput, true)
 		}
 		if imageCount > 0 {
 			result.ImageCount = imageCount
@@ -164,14 +165,18 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	for {
 		upstreamMessage, readErr := lease.ReadEvent(ctx, o.ReadTimeout)
 		// A failed upstream reader leaves connection health uncertain, so mark the
-		// lease broken before returning its output-aware retry stage for session
-		// cleanup.
+		// lease broken and allow retry only when no upstream event or client close was
+		// observed and the close cause confirms upstream never began executing the turn.
 		if readErr != nil {
 			lease.MarkBroken()
-			return nil, WrapIngressTurnError(
-				"read_upstream",
+			preExecutionRead := !wroteDownstream &&
+				!clientDisconnected &&
+				eventCount == 0 &&
+				p.IsPreExecutionReadClose(readErr, hadIdleGap)
+			return nil, WrapIngressUpstreamReadError(
 				fmt.Errorf("read upstream websocket event: %w", readErr),
 				wroteDownstream,
+				preExecutionRead,
 			)
 		}
 		// Repair compatible terminal envelopes before event observation and
@@ -196,7 +201,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 		}
 		// Update usage before saving risk evidence, so marked policy handling sees
 		// current counts even when a pre-output failure returns no terminal
-		// ForwardResult.
+		// OpenAIResult.
 		// @project-doc docs/domains/content_moderation.md#upstream_cyber_policy
 		if p.ShouldParseUsage(eventType) {
 			p.ParseUsage(upstreamMessage, &usage)

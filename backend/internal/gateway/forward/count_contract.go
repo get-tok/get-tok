@@ -29,14 +29,13 @@ type CountPorts interface {
 	IsCountClaudeCode(context.Context, string) bool
 	// NormalizeOAuth applies the supplied system-cache and metadata
 	// normalization choices to count input. Its returned bytes are reparsed
-	// before cache and tool policy; byte-slice ownership remains with the
-	// platform implementation.
+	// before tool policy; byte-slice ownership remains with the platform
+	// implementation.
 	NormalizeOAuth([]byte, NormalizeOptions) []byte
-	// RewriteCache applies configured cache-control rules to the normalized
-	// count request. Counting consumes the returned body before tool
-	// processing, using the same platform policy reader as ordinary Messages
-	// forwarding.
-	RewriteCache(context.Context, []byte) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement, and TTL rewriting for the resolved
+	// counting model so token counts match ordinary Messages preparation.
+	CachePolicy(context.Context, []byte, string) []byte
 	// RewriteTools returns a renamed-tool body and whether a mapping was
 	// produced. Counting retains a true result or uses ToolsLast for false; it
 	// does not bind response-restoration state for the count response.
@@ -77,11 +76,15 @@ type CountPorts interface {
 	// after reading the body and permits a single rebuilt request on that
 	// provider.
 	RectifyCount(context.Context, []byte, string) bool
+	// FilterThinking applies model-specific initial thinking cleanup and strips
+	// historical blocks previously rejected for this provider, API Key, and
+	// model. Unmatched or ineligible requests return the supplied slice unchanged.
+	FilterThinking([]byte, string) []byte
 	// FilterCountRetry removes incompatible thinking evidence from the logical
-	// count body for the selected model. Callers rebuild and sign that returned
-	// representation, rather than filtering the already serialized first wire
-	// body.
-	FilterCountRetry([]byte, string) []byte
+	// count body starting at any message index named in the upstream 400 body. It
+	// returns the repaired payload and an optional commit callback invoked after
+	// the retry response succeeds; unchanged payloads return a nil callback.
+	FilterCountRetry([]byte, []byte, string) ([]byte, func())
 	// CountError writes a structured count-protocol error using the chosen
 	// status and message.
 	CountError(int, string, string)

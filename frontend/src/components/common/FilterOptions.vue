@@ -434,21 +434,21 @@ function moveFocus(event: KeyboardEvent) {
 /*
   Option rows share the heading row inset, and the 16px check mark sits in the same
   column as the heading icon, so option text starts where the field name starts.
-  Brand tint marks only the checked row; hover stays neutral so it cannot be mistaken
-  for a selection.
+  Selected rows use brand text and the checked box without a resting fill, keeping
+  hover neutral across both selected and unselected rows.
 */
 .filter-option {
   @apply flex h-8 w-full items-center gap-2.5 rounded-compact px-2.5 text-left text-sm;
   @apply text-gray-700 dark:text-dark-200;
   @apply transition-colors duration-fast;
-  @apply hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-800 dark:hover:text-dark-50;
+  @apply hover:bg-surface-hover hover:text-gray-900 dark:hover:text-dark-50;
   @apply outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/50;
   @apply disabled:cursor-not-allowed disabled:opacity-40;
 }
 
 .filter-option-selected {
-  @apply bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500;
-  @apply hover:bg-primary-100 hover:text-primary-700 dark:hover:bg-primary-500/8 dark:hover:text-primary-500;
+  @apply font-medium text-primary-700 dark:text-primary-500;
+  @apply hover:bg-surface-hover hover:text-primary-700 dark:hover:text-primary-500;
 }
 
 /* The marker column matches the check mark size, so labels align across rows. */
@@ -470,7 +470,7 @@ function moveFocus(event: KeyboardEvent) {
 
 .filter-options-more {
   @apply inline-flex h-8 items-center gap-1 rounded-compact px-2.5 text-sm;
-  @apply text-gray-500 hover:text-primary-600 dark:text-dark-400 dark:hover:text-primary-500;
+  @apply text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white;
   @apply transition-colors duration-fast;
   @apply outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/50;
 }

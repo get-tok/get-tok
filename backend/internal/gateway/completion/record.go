@@ -51,8 +51,8 @@ type preliminaryFunding struct {
 // and pricing dependencies and own result mutation for normalization.
 //
 // Nil options are created locally; supplied options have PricingAt replaced by
-// the recorder's current clock. Cache switching and TTL overrides precede pricing,
-// then captured funding policy selects subscription or balance factors. Configured
+// the recorder's current clock. Cache switching precedes pricing, then captured
+// funding policy selects subscription or balance factors. Configured
 // model source chooses one price identity while row metadata retains the request
 // and outbound models. Funds are applied before analysis writes; settlement errors
 // return after an unsettled zero-ActualCost row is attempted, and log errors are
@@ -75,14 +75,6 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 			result.Usage.InputTokens, provider.ID)
 		result.Usage.CacheReadInputTokens += result.Usage.InputTokens
 		result.Usage.InputTokens = 0
-	}
-
-	// The selected override redistributes cache-write TTL detail before cost lookup;
-	// its logged marker reflects positive classified detail rather than the helper's change flag.
-	cacheTTLOverridden := false
-	if overrideTarget := s.cacheOverrideTarget(ctx, input); overrideTarget != "" {
-		applyCacheOverride(&result.Usage, overrideTarget)
-		cacheTTLOverridden = (result.Usage.CacheCreation5mTokens + result.Usage.CacheCreation1hTokens) > 0
 	}
 
 	funding := s.resolvePreliminaryFunding(ctx, apiKey, subscription, user.ID)
@@ -124,29 +116,27 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 
 	providerRateMultiplier := provider.RateMultiplier
 	usageLog := s.BuildRecordUsageLog(ctx, input, result, apiKey, user, provider, subscription,
-		requestedModel, multiplier, imageMultiplier, providerRateMultiplier, billingType, cacheTTLOverridden, cost, opts)
+		requestedModel, multiplier, imageMultiplier, providerRateMultiplier, billingType, cost, opts)
 
 	// Provider statistics use their own rule ordering and Qoder requested-alias
 	// preference; user pricing already selected its separate configured billing identity.
-	if apiKey.GroupID != nil {
-		s.applyProviderStatsCost(ctx, usageLog,
-			provider.ID, *apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
-			// Native input excludes both cache buckets, so statistics receive those buckets
-			// separately, including cache-write lifetimes for distinct provider statistics
-			// rates; OpenAI recording constructs the analogous disjoint ordinary input.
-			UsageTokens{
-				InputTokens:            result.Usage.InputTokens,
-				OutputTokens:           result.Usage.OutputTokens,
-				CacheCreationTokens:    result.Usage.CacheCreationInputTokens,
-				CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
-				CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
-				CacheCreation5mTokens:  result.Usage.CacheCreation5mTokens,
-				CacheCreation1hTokens:  result.Usage.CacheCreation1hTokens,
-				CacheReadTokens:        result.Usage.CacheReadInputTokens,
-				ImageOutputTokens:      result.Usage.ImageOutputTokens,
-			}, opts.PricingAt,
-		)
-	}
+	s.applyProviderStatsForRecord(ctx, usageLog, result,
+		provider.ID, apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
+		// Native input excludes both cache buckets, so statistics receive those buckets
+		// separately, including cache-write lifetimes for distinct provider statistics
+		// rates; OpenAI recording constructs the analogous disjoint ordinary input.
+		UsageTokens{
+			InputTokens:            result.Usage.InputTokens,
+			OutputTokens:           result.Usage.OutputTokens,
+			CacheCreationTokens:    result.Usage.CacheCreationInputTokens,
+			CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
+			CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
+			CacheCreation5mTokens:  result.Usage.CacheCreation5mTokens,
+			CacheCreation1hTokens:  result.Usage.CacheCreation1hTokens,
+			CacheReadTokens:        result.Usage.CacheReadInputTokens,
+			ImageOutputTokens:      result.Usage.ImageOutputTokens,
+		}, opts.PricingAt,
+	)
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(
 		apiKey, cost, funding.subscriptionMultiplier, funding.balanceMultiplier, rateNow,
@@ -202,7 +192,6 @@ func (s *Recorder) BuildRecordUsageLog(
 	imageMultiplier float64,
 	providerRateMultiplier float64,
 	billingType int8,
-	cacheTTLOverridden bool,
 	cost *CostBreakdown,
 	opts *PricingOptions,
 ) *UsageLog {
@@ -255,7 +244,6 @@ func (s *Recorder) BuildRecordUsageLog(
 		ImageOutputSize:    OptionalTrimmedStringPtr(result.ImageOutputSize),
 		ImageSizeSource:    OptionalTrimmedStringPtr(result.ImageSizeSource),
 		ImageSizeBreakdown: result.ImageSizeBreakdown,
-		CacheTTLOverridden: cacheTTLOverridden,
 		PricingConfigID:    OptionalInt64Ptr(input.PricingConfigID),
 		ModelMappingChain:  OptionalTrimmedStringPtr(input.ModelMappingChain),
 		UserAgent:          OptionalTrimmedStringPtr(input.UserAgent),
@@ -272,7 +260,7 @@ func (s *Recorder) BuildRecordUsageLog(
 		CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
 		CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
 	}, cost, defaultCompletionCacheWriteFamily(provider, false))
-	if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
+	if (result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken))) || result.DeepSeekToolStandalone {
 		usageLog.RateMultiplier = imageMultiplier
 	}
 	if cost != nil {
@@ -488,6 +476,8 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 		usageLog.RateMultiplier = videoMultiplier
 	} else if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = imageMultiplier
+	} else if result.DeepSeekToolStandalone {
+		usageLog.RateMultiplier = baseMultiplier
 	} else {
 		usageLog.RateMultiplier = multiplier
 	}
@@ -541,11 +531,10 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 
 	// Provider statistics use their own rule ordering and Qoder requested-alias
 	// preference; user pricing already selected its separate configured billing identity.
-	if apiKey.GroupID != nil {
-		s.applyProviderStatsCost(ctx, usageLog,
-			provider.ID, *apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
-			tokens, rateNow)
-	}
+	s.applyProviderStatsForRecord(ctx, usageLog, result,
+		provider.ID, apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
+		tokens, rateNow,
+	)
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(
 		apiKey, cost, funding.subscriptionMultiplier, funding.balanceMultiplier, rateNow,
@@ -672,4 +661,74 @@ func applyCacheWriteSettlement(
 		usageLog.CacheCreation12hTokens = new(*settled.Billed12h)
 	}
 	usageLog.CacheWriteAnomaly = usage.CloneCacheWriteAnomaly(settled.Anomaly)
+}
+
+// applyProviderStatsForRecord attaches ProviderStatsCost across Anthropic and
+// OpenAI completions. Standalone DeepSeek tool and Alpha Search responses
+// record explicit zero when no billable tool units occurred, consult custom
+// provider rules only for dedicated deepseek-* tool logical models, and
+// otherwise use catalog DeepSeek operation base costs so chat-model 0-token
+// cards cannot shadow Alpha Search expenses.
+func (s *Recorder) applyProviderStatsForRecord(
+	ctx context.Context,
+	usageLog *UsageLog,
+	result *Result,
+	providerID int64,
+	groupID *int64,
+	upstreamModel, requestedModel, mappedModel string,
+	tokens UsageTokens,
+	at time.Time,
+) {
+	if result != nil && result.DeepSeekToolStandalone {
+		if !hasBillableDeepSeekToolUnits(result) {
+			zero := 0.0
+			usageLog.ProviderStatsCost = &zero
+			return
+		}
+		if groupID != nil && isDeepSeekStandaloneToolModel(upstreamModel, requestedModel) {
+			s.applyProviderStatsCost(ctx, usageLog, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, at)
+		}
+		if usageLog.ProviderStatsCost == nil && s.billingService != nil {
+			usageLog.ProviderStatsCost = s.billingService.DefaultDeepSeekToolBaseCost(billing.DeepSeekToolUsage{
+				SearchCalls: result.DeepSeekSearchCalls,
+				FetchCalls:  result.DeepSeekFetchCalls,
+				OCRPages:    result.DeepSeekOCRPages,
+				TTSChars:    result.DeepSeekTTSChars,
+				ASRHours:    result.DeepSeekASRHours,
+			})
+		}
+		return
+	}
+	if groupID != nil {
+		s.applyProviderStatsCost(ctx, usageLog, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, at)
+	}
+}
+
+// hasBillableDeepSeekToolUnits reports whether a standalone DeepSeek tool or
+// Alpha Search result measured at least one positive billable unit.
+func hasBillableDeepSeekToolUnits(result *Result) bool {
+	if result == nil {
+		return false
+	}
+	return result.DeepSeekSearchCalls > 0 ||
+		result.DeepSeekFetchCalls > 0 ||
+		result.DeepSeekOCRPages > 0 ||
+		result.DeepSeekTTSChars > 0 ||
+		result.DeepSeekASRHours > 0
+}
+
+// isDeepSeekStandaloneToolModel reports whether the outbound or requested model
+// identifies one of the five standalone DeepSeek tool logical models. A blank
+// outbound model falls back to requestedModel, while chat models return false.
+func isDeepSeekStandaloneToolModel(upstreamModel, requestedModel string) bool {
+	model := strings.ToLower(strings.TrimSpace(upstreamModel))
+	if model == "" {
+		model = strings.ToLower(strings.TrimSpace(requestedModel))
+	}
+	switch model {
+	case "deepseek-search", "deepseek-fetch", "deepseek-ocr", "deepseek-tts", "deepseek-asr":
+		return true
+	default:
+		return false
+	}
 }

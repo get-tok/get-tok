@@ -21,13 +21,10 @@
 
       <EmptyState
         v-if="!loading && rules.length === 0"
+        icon-name="shield"
         :title="t('admin.errorPassthrough.noRules')"
         :description="t('admin.errorPassthrough.createFirstRule')"
-      >
-        <template #icon>
-          <Icon name="shield" class="empty-state-icon h-10 w-10" />
-        </template>
-      </EmptyState>
+      />
 
       <div
         v-else
@@ -37,7 +34,7 @@
           :aria-busy="loading"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 bg-gray-50 dark:bg-dark-700">
+          <thead class="sticky top-0 bg-surface">
             <tr>
               <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
                 {{ t('admin.errorPassthrough.columns.priority') }}
@@ -63,18 +60,11 @@
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-800"
-          >
-            <tr
-              v-for="rule in rules"
-              :key="rule.id"
-              class="hover:bg-gray-50 dark:hover:bg-dark-700"
-            >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+            <tr v-for="rule in rules" :key="rule.id" class="hover:bg-surface-hover">
               <td class="whitespace-nowrap px-3 py-2">
                 <span
-                  class="inline-flex h-5 w-5 items-center justify-center rounded-compact bg-gray-100 text-xs font-medium text-gray-700 dark:bg-dark-600 dark:text-gray-300"
+                  class="inline-flex h-5 w-5 items-center justify-center rounded-compact bg-surface-strong text-xs font-medium text-gray-700 dark:text-gray-300"
                 >
                   {{ rule.priority }}
                 </span>
@@ -126,7 +116,7 @@
                   <span
                     v-for="platform in rule.platforms.slice(0, 2)"
                     :key="platform"
-                    class="badge badge-primary text-xs"
+                    class="badge badge-gray text-xs"
                   >
                     {{ platform }}
                   </span>
@@ -178,6 +168,17 @@
                       {{ t('admin.errorPassthrough.skipMonitoring') }}
                     </span>
                   </div>
+                  <div v-else-if="rule.skip_sla" class="flex items-center gap-1">
+                    <Icon
+                      name="checkCircle"
+                      size="xs"
+                      class="text-blue-500"
+                      :animate-on-hover="false"
+                    />
+                    <span class="text-gray-600 dark:text-gray-400">
+                      {{ t('admin.errorPassthrough.skipSLA') }}
+                    </span>
+                  </div>
                 </div>
               </td>
               <td class="px-3 py-2">
@@ -193,7 +194,7 @@
                 <div class="flex items-center gap-1">
                   <button
                     @click="handleEdit(rule)"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('common.edit')"
                   >
                     <Icon name="edit" size="sm" />
@@ -311,7 +312,7 @@
                   type="radio"
                   :value="option.value"
                   v-model="form.match_mode"
-                  class="mt-0.5 h-3.5 w-3.5 border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="mt-0.5 h-3.5 w-3.5 border-gray-300"
                 />
                 <div class="flex-1">
                   <span class="text-xs font-medium text-gray-700 dark:text-gray-300">{{
@@ -337,7 +338,7 @@
                   type="checkbox"
                   :value="platform.value"
                   v-model="form.platforms"
-                  class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="h-3.5 w-3.5 rounded-compact border-gray-300"
                 />
                 <span class="text-xs text-gray-700 dark:text-gray-300">{{ platform.label }}</span>
               </label>
@@ -360,7 +361,7 @@
                 <input
                   type="checkbox"
                   v-model="form.passthrough_code"
-                  class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="h-3.5 w-3.5 rounded-compact border-gray-300"
                 />
                 <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
                   {{ t('admin.errorPassthrough.form.passthroughCode') }}
@@ -385,7 +386,7 @@
                 <input
                   type="checkbox"
                   v-model="form.passthrough_body"
-                  class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="h-3.5 w-3.5 rounded-compact border-gray-300"
                 />
                 <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
                   {{ t('admin.errorPassthrough.form.passthroughBody') }}
@@ -407,18 +408,35 @@
         </div>
 
         <!-- Skip Monitoring -->
-        <div class="flex items-center gap-1.5">
+        <label class="flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
-            v-model="form.skip_monitoring"
+            :checked="form.skip_monitoring"
+            @change="onSkipMonitoringChange(($event.target as HTMLInputElement).checked)"
             class="h-3.5 w-3.5 rounded-compact border-gray-300 text-yellow-600 focus:ring-yellow-500"
           />
           <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.errorPassthrough.form.skipMonitoring') }}
           </span>
-        </div>
+        </label>
         <p class="input-hint text-xs -mt-3">
           {{ t('admin.errorPassthrough.form.skipMonitoringHint') }}
+        </p>
+
+        <!-- Skip SLA Only -->
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            :checked="form.skip_sla"
+            @change="onSkipSLAChange(($event.target as HTMLInputElement).checked)"
+            class="h-3.5 w-3.5 rounded-compact border-gray-300"
+          />
+          <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+            {{ t('admin.errorPassthrough.form.skipSLA') }}
+          </span>
+        </label>
+        <p class="input-hint text-xs -mt-3">
+          {{ t('admin.errorPassthrough.form.skipSLAHint') }}
         </p>
 
         <!-- Enabled -->
@@ -426,7 +444,7 @@
           <input
             type="checkbox"
             v-model="form.enabled"
-            class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+            class="h-3.5 w-3.5 rounded-compact border-gray-300"
           />
           <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.errorPassthrough.form.enabled') }}
@@ -568,8 +586,38 @@ const form = reactive({
    * error records; access, usage, audit, and security records retain their usual handling.
    */
   skip_monitoring: false,
+  /**
+   * A matching error remains recorded in Ops error logs for troubleshooting while being
+   * excluded from SLA and error-rate counts. Superseded when skip_monitoring is enabled.
+   */
+  skip_sla: false,
   description: null as string | null, // optional rule explanatory text
 })
+
+/**
+ * onSkipMonitoringChange updates form.skip_monitoring from the checkbox state. When checked is
+ * true, it clears form.skip_sla so monitoring suppression and SLA-only exclusion stay mutually
+ * exclusive in the editor; unchecking leaves form.skip_sla untouched.
+ */
+const onSkipMonitoringChange = (checked: boolean) => {
+  form.skip_monitoring = checked
+  if (checked) {
+    form.skip_sla = false
+  }
+}
+
+/**
+ * onSkipSLAChange updates form.skip_sla from the checkbox state. When checked is true, it clears
+ * form.skip_monitoring so an operator can switch an existing rule from full monitoring
+ * suppression to SLA-only exclusion in a single click; unchecking leaves form.skip_monitoring
+ * untouched.
+ */
+const onSkipSLAChange = (checked: boolean) => {
+  form.skip_sla = checked
+  if (checked) {
+    form.skip_monitoring = false
+  }
+}
 
 /**
  * Match-mode and platform options provide the supported condition combination and concrete
@@ -631,6 +679,7 @@ const resetForm = () => {
   form.passthrough_body = true
   form.custom_message = null
   form.skip_monitoring = false
+  form.skip_sla = false
   form.description = null
   errorCodesInput.value = ''
   keywordsInput.value = ''
@@ -663,6 +712,7 @@ const handleEdit = (rule: ErrorPassthroughRule) => {
   form.passthrough_body = rule.passthrough_body
   form.custom_message = rule.custom_message
   form.skip_monitoring = rule.skip_monitoring
+  form.skip_sla = rule.skip_monitoring ? false : Boolean(rule.skip_sla)
   form.description = rule.description
   errorCodesInput.value = rule.error_codes.join(', ')
   keywordsInput.value = rule.keywords.join('\n')
@@ -737,6 +787,7 @@ const handleSubmit = async () => {
       passthrough_body: form.passthrough_body,
       custom_message: form.passthrough_body ? null : form.custom_message,
       skip_monitoring: form.skip_monitoring,
+      skip_sla: form.skip_sla,
       description: form.description?.trim() || null,
     }
 

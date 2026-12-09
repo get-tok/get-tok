@@ -19626,6 +19626,7 @@ type ErrorPassthroughRuleMutation struct {
 	passthrough_body  *bool
 	custom_message    *string
 	skip_monitoring   *bool
+	skip_sla          *bool
 	description       *string
 	clearedFields     map[string]struct{}
 	done              bool
@@ -20389,6 +20390,42 @@ func (m *ErrorPassthroughRuleMutation) ResetSkipMonitoring() {
 	m.skip_monitoring = nil
 }
 
+// SetSkipSLA sets the "skip_sla" field.
+func (m *ErrorPassthroughRuleMutation) SetSkipSLA(b bool) {
+	m.skip_sla = &b
+}
+
+// SkipSLA returns the value of the "skip_sla" field in the mutation.
+func (m *ErrorPassthroughRuleMutation) SkipSLA() (r bool, exists bool) {
+	v := m.skip_sla
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSkipSLA returns the old "skip_sla" field's value of the ErrorPassthroughRule entity.
+// If the ErrorPassthroughRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ErrorPassthroughRuleMutation) OldSkipSLA(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSkipSLA is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSkipSLA requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSkipSLA: %w", err)
+	}
+	return oldValue.SkipSLA, nil
+}
+
+// ResetSkipSLA resets all changes to the "skip_sla" field.
+func (m *ErrorPassthroughRuleMutation) ResetSkipSLA() {
+	m.skip_sla = nil
+}
+
 // SetDescription sets the "description" field.
 func (m *ErrorPassthroughRuleMutation) SetDescription(s string) {
 	m.description = &s
@@ -20472,7 +20509,7 @@ func (m *ErrorPassthroughRuleMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ErrorPassthroughRuleMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 16)
 	if m.created_at != nil {
 		fields = append(fields, errorpassthroughrule.FieldCreatedAt)
 	}
@@ -20515,6 +20552,9 @@ func (m *ErrorPassthroughRuleMutation) Fields() []string {
 	if m.skip_monitoring != nil {
 		fields = append(fields, errorpassthroughrule.FieldSkipMonitoring)
 	}
+	if m.skip_sla != nil {
+		fields = append(fields, errorpassthroughrule.FieldSkipSLA)
+	}
 	if m.description != nil {
 		fields = append(fields, errorpassthroughrule.FieldDescription)
 	}
@@ -20554,6 +20594,8 @@ func (m *ErrorPassthroughRuleMutation) Field(name string) (ent.Value, bool) {
 		return m.CustomMessage()
 	case errorpassthroughrule.FieldSkipMonitoring:
 		return m.SkipMonitoring()
+	case errorpassthroughrule.FieldSkipSLA:
+		return m.SkipSLA()
 	case errorpassthroughrule.FieldDescription:
 		return m.Description()
 	}
@@ -20593,6 +20635,8 @@ func (m *ErrorPassthroughRuleMutation) OldField(ctx context.Context, name string
 		return m.OldCustomMessage(ctx)
 	case errorpassthroughrule.FieldSkipMonitoring:
 		return m.OldSkipMonitoring(ctx)
+	case errorpassthroughrule.FieldSkipSLA:
+		return m.OldSkipSLA(ctx)
 	case errorpassthroughrule.FieldDescription:
 		return m.OldDescription(ctx)
 	}
@@ -20701,6 +20745,13 @@ func (m *ErrorPassthroughRuleMutation) SetField(name string, value ent.Value) er
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSkipMonitoring(v)
+		return nil
+	case errorpassthroughrule.FieldSkipSLA:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSkipSLA(v)
 		return nil
 	case errorpassthroughrule.FieldDescription:
 		v, ok := value.(string)
@@ -20866,6 +20917,9 @@ func (m *ErrorPassthroughRuleMutation) ResetField(name string) error {
 	case errorpassthroughrule.FieldSkipMonitoring:
 		m.ResetSkipMonitoring()
 		return nil
+	case errorpassthroughrule.FieldSkipSLA:
+		m.ResetSkipSLA()
+		return nil
 	case errorpassthroughrule.FieldDescription:
 		m.ResetDescription()
 		return nil
@@ -20966,6 +21020,14 @@ type GroupMutation struct {
 	responses_image_policy                  *string
 	allow_live                              *bool
 	openai_fast_policy                      *string
+	openai_fast_allowed_tiers               *[]string
+	appendopenai_fast_allowed_tiers         []string
+	openai_fast_disallowed_action           *string
+	anthropic_fast_policy                   *string
+	anthropic_context_1m_policy             *string
+	anthropic_cache_breakpoint_policy       *string
+	anthropic_cache_breakpoint_mode         *string
+	anthropic_cache_ttl_policy              *string
 	force_openai_fast                       *bool
 	require_oauth_only                      *bool
 	require_privacy_set                     *bool
@@ -22483,6 +22545,273 @@ func (m *GroupMutation) ResetOpenaiFastPolicy() {
 	m.openai_fast_policy = nil
 }
 
+// SetOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field.
+func (m *GroupMutation) SetOpenaiFastAllowedTiers(s []string) {
+	m.openai_fast_allowed_tiers = &s
+	m.appendopenai_fast_allowed_tiers = nil
+}
+
+// OpenaiFastAllowedTiers returns the value of the "openai_fast_allowed_tiers" field in the mutation.
+func (m *GroupMutation) OpenaiFastAllowedTiers() (r []string, exists bool) {
+	v := m.openai_fast_allowed_tiers
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiFastAllowedTiers returns the old "openai_fast_allowed_tiers" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldOpenaiFastAllowedTiers(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiFastAllowedTiers is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiFastAllowedTiers requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiFastAllowedTiers: %w", err)
+	}
+	return oldValue.OpenaiFastAllowedTiers, nil
+}
+
+// AppendOpenaiFastAllowedTiers adds s to the "openai_fast_allowed_tiers" field.
+func (m *GroupMutation) AppendOpenaiFastAllowedTiers(s []string) {
+	m.appendopenai_fast_allowed_tiers = append(m.appendopenai_fast_allowed_tiers, s...)
+}
+
+// AppendedOpenaiFastAllowedTiers returns the list of values that were appended to the "openai_fast_allowed_tiers" field in this mutation.
+func (m *GroupMutation) AppendedOpenaiFastAllowedTiers() ([]string, bool) {
+	if len(m.appendopenai_fast_allowed_tiers) == 0 {
+		return nil, false
+	}
+	return m.appendopenai_fast_allowed_tiers, true
+}
+
+// ResetOpenaiFastAllowedTiers resets all changes to the "openai_fast_allowed_tiers" field.
+func (m *GroupMutation) ResetOpenaiFastAllowedTiers() {
+	m.openai_fast_allowed_tiers = nil
+	m.appendopenai_fast_allowed_tiers = nil
+}
+
+// SetOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field.
+func (m *GroupMutation) SetOpenaiFastDisallowedAction(s string) {
+	m.openai_fast_disallowed_action = &s
+}
+
+// OpenaiFastDisallowedAction returns the value of the "openai_fast_disallowed_action" field in the mutation.
+func (m *GroupMutation) OpenaiFastDisallowedAction() (r string, exists bool) {
+	v := m.openai_fast_disallowed_action
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiFastDisallowedAction returns the old "openai_fast_disallowed_action" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldOpenaiFastDisallowedAction(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiFastDisallowedAction is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiFastDisallowedAction requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiFastDisallowedAction: %w", err)
+	}
+	return oldValue.OpenaiFastDisallowedAction, nil
+}
+
+// ResetOpenaiFastDisallowedAction resets all changes to the "openai_fast_disallowed_action" field.
+func (m *GroupMutation) ResetOpenaiFastDisallowedAction() {
+	m.openai_fast_disallowed_action = nil
+}
+
+// SetAnthropicFastPolicy sets the "anthropic_fast_policy" field.
+func (m *GroupMutation) SetAnthropicFastPolicy(s string) {
+	m.anthropic_fast_policy = &s
+}
+
+// AnthropicFastPolicy returns the value of the "anthropic_fast_policy" field in the mutation.
+func (m *GroupMutation) AnthropicFastPolicy() (r string, exists bool) {
+	v := m.anthropic_fast_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicFastPolicy returns the old "anthropic_fast_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicFastPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicFastPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicFastPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicFastPolicy: %w", err)
+	}
+	return oldValue.AnthropicFastPolicy, nil
+}
+
+// ResetAnthropicFastPolicy resets all changes to the "anthropic_fast_policy" field.
+func (m *GroupMutation) ResetAnthropicFastPolicy() {
+	m.anthropic_fast_policy = nil
+}
+
+// SetAnthropicContext1mPolicy sets the "anthropic_context_1m_policy" field.
+func (m *GroupMutation) SetAnthropicContext1mPolicy(s string) {
+	m.anthropic_context_1m_policy = &s
+}
+
+// AnthropicContext1mPolicy returns the value of the "anthropic_context_1m_policy" field in the mutation.
+func (m *GroupMutation) AnthropicContext1mPolicy() (r string, exists bool) {
+	v := m.anthropic_context_1m_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicContext1mPolicy returns the old "anthropic_context_1m_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicContext1mPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicContext1mPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicContext1mPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicContext1mPolicy: %w", err)
+	}
+	return oldValue.AnthropicContext1mPolicy, nil
+}
+
+// ResetAnthropicContext1mPolicy resets all changes to the "anthropic_context_1m_policy" field.
+func (m *GroupMutation) ResetAnthropicContext1mPolicy() {
+	m.anthropic_context_1m_policy = nil
+}
+
+// SetAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field.
+func (m *GroupMutation) SetAnthropicCacheBreakpointPolicy(s string) {
+	m.anthropic_cache_breakpoint_policy = &s
+}
+
+// AnthropicCacheBreakpointPolicy returns the value of the "anthropic_cache_breakpoint_policy" field in the mutation.
+func (m *GroupMutation) AnthropicCacheBreakpointPolicy() (r string, exists bool) {
+	v := m.anthropic_cache_breakpoint_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicCacheBreakpointPolicy returns the old "anthropic_cache_breakpoint_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicCacheBreakpointPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicCacheBreakpointPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicCacheBreakpointPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicCacheBreakpointPolicy: %w", err)
+	}
+	return oldValue.AnthropicCacheBreakpointPolicy, nil
+}
+
+// ResetAnthropicCacheBreakpointPolicy resets all changes to the "anthropic_cache_breakpoint_policy" field.
+func (m *GroupMutation) ResetAnthropicCacheBreakpointPolicy() {
+	m.anthropic_cache_breakpoint_policy = nil
+}
+
+// SetAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field.
+func (m *GroupMutation) SetAnthropicCacheBreakpointMode(s string) {
+	m.anthropic_cache_breakpoint_mode = &s
+}
+
+// AnthropicCacheBreakpointMode returns the value of the "anthropic_cache_breakpoint_mode" field in the mutation.
+func (m *GroupMutation) AnthropicCacheBreakpointMode() (r string, exists bool) {
+	v := m.anthropic_cache_breakpoint_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicCacheBreakpointMode returns the old "anthropic_cache_breakpoint_mode" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicCacheBreakpointMode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicCacheBreakpointMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicCacheBreakpointMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicCacheBreakpointMode: %w", err)
+	}
+	return oldValue.AnthropicCacheBreakpointMode, nil
+}
+
+// ResetAnthropicCacheBreakpointMode resets all changes to the "anthropic_cache_breakpoint_mode" field.
+func (m *GroupMutation) ResetAnthropicCacheBreakpointMode() {
+	m.anthropic_cache_breakpoint_mode = nil
+}
+
+// SetAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field.
+func (m *GroupMutation) SetAnthropicCacheTTLPolicy(s string) {
+	m.anthropic_cache_ttl_policy = &s
+}
+
+// AnthropicCacheTTLPolicy returns the value of the "anthropic_cache_ttl_policy" field in the mutation.
+func (m *GroupMutation) AnthropicCacheTTLPolicy() (r string, exists bool) {
+	v := m.anthropic_cache_ttl_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicCacheTTLPolicy returns the old "anthropic_cache_ttl_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicCacheTTLPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicCacheTTLPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicCacheTTLPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicCacheTTLPolicy: %w", err)
+	}
+	return oldValue.AnthropicCacheTTLPolicy, nil
+}
+
+// ResetAnthropicCacheTTLPolicy resets all changes to the "anthropic_cache_ttl_policy" field.
+func (m *GroupMutation) ResetAnthropicCacheTTLPolicy() {
+	m.anthropic_cache_ttl_policy = nil
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (m *GroupMutation) SetForceOpenaiFast(b bool) {
 	m.force_openai_fast = &b
@@ -23272,7 +23601,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 42)
+	fields := make([]string, 0, 49)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -23365,6 +23694,27 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.openai_fast_policy != nil {
 		fields = append(fields, group.FieldOpenaiFastPolicy)
+	}
+	if m.openai_fast_allowed_tiers != nil {
+		fields = append(fields, group.FieldOpenaiFastAllowedTiers)
+	}
+	if m.openai_fast_disallowed_action != nil {
+		fields = append(fields, group.FieldOpenaiFastDisallowedAction)
+	}
+	if m.anthropic_fast_policy != nil {
+		fields = append(fields, group.FieldAnthropicFastPolicy)
+	}
+	if m.anthropic_context_1m_policy != nil {
+		fields = append(fields, group.FieldAnthropicContext1mPolicy)
+	}
+	if m.anthropic_cache_breakpoint_policy != nil {
+		fields = append(fields, group.FieldAnthropicCacheBreakpointPolicy)
+	}
+	if m.anthropic_cache_breakpoint_mode != nil {
+		fields = append(fields, group.FieldAnthropicCacheBreakpointMode)
+	}
+	if m.anthropic_cache_ttl_policy != nil {
+		fields = append(fields, group.FieldAnthropicCacheTTLPolicy)
 	}
 	if m.force_openai_fast != nil {
 		fields = append(fields, group.FieldForceOpenaiFast)
@@ -23469,6 +23819,20 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.AllowLive()
 	case group.FieldOpenaiFastPolicy:
 		return m.OpenaiFastPolicy()
+	case group.FieldOpenaiFastAllowedTiers:
+		return m.OpenaiFastAllowedTiers()
+	case group.FieldOpenaiFastDisallowedAction:
+		return m.OpenaiFastDisallowedAction()
+	case group.FieldAnthropicFastPolicy:
+		return m.AnthropicFastPolicy()
+	case group.FieldAnthropicContext1mPolicy:
+		return m.AnthropicContext1mPolicy()
+	case group.FieldAnthropicCacheBreakpointPolicy:
+		return m.AnthropicCacheBreakpointPolicy()
+	case group.FieldAnthropicCacheBreakpointMode:
+		return m.AnthropicCacheBreakpointMode()
+	case group.FieldAnthropicCacheTTLPolicy:
+		return m.AnthropicCacheTTLPolicy()
 	case group.FieldForceOpenaiFast:
 		return m.ForceOpenaiFast()
 	case group.FieldRequireOauthOnly:
@@ -23562,6 +23926,20 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldAllowLive(ctx)
 	case group.FieldOpenaiFastPolicy:
 		return m.OldOpenaiFastPolicy(ctx)
+	case group.FieldOpenaiFastAllowedTiers:
+		return m.OldOpenaiFastAllowedTiers(ctx)
+	case group.FieldOpenaiFastDisallowedAction:
+		return m.OldOpenaiFastDisallowedAction(ctx)
+	case group.FieldAnthropicFastPolicy:
+		return m.OldAnthropicFastPolicy(ctx)
+	case group.FieldAnthropicContext1mPolicy:
+		return m.OldAnthropicContext1mPolicy(ctx)
+	case group.FieldAnthropicCacheBreakpointPolicy:
+		return m.OldAnthropicCacheBreakpointPolicy(ctx)
+	case group.FieldAnthropicCacheBreakpointMode:
+		return m.OldAnthropicCacheBreakpointMode(ctx)
+	case group.FieldAnthropicCacheTTLPolicy:
+		return m.OldAnthropicCacheTTLPolicy(ctx)
 	case group.FieldForceOpenaiFast:
 		return m.OldForceOpenaiFast(ctx)
 	case group.FieldRequireOauthOnly:
@@ -23809,6 +24187,55 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetOpenaiFastPolicy(v)
+		return nil
+	case group.FieldOpenaiFastAllowedTiers:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiFastAllowedTiers(v)
+		return nil
+	case group.FieldOpenaiFastDisallowedAction:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiFastDisallowedAction(v)
+		return nil
+	case group.FieldAnthropicFastPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicFastPolicy(v)
+		return nil
+	case group.FieldAnthropicContext1mPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicContext1mPolicy(v)
+		return nil
+	case group.FieldAnthropicCacheBreakpointPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicCacheBreakpointPolicy(v)
+		return nil
+	case group.FieldAnthropicCacheBreakpointMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicCacheBreakpointMode(v)
+		return nil
+	case group.FieldAnthropicCacheTTLPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicCacheTTLPolicy(v)
 		return nil
 	case group.FieldForceOpenaiFast:
 		v, ok := value.(bool)
@@ -24160,6 +24587,27 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldOpenaiFastPolicy:
 		m.ResetOpenaiFastPolicy()
+		return nil
+	case group.FieldOpenaiFastAllowedTiers:
+		m.ResetOpenaiFastAllowedTiers()
+		return nil
+	case group.FieldOpenaiFastDisallowedAction:
+		m.ResetOpenaiFastDisallowedAction()
+		return nil
+	case group.FieldAnthropicFastPolicy:
+		m.ResetAnthropicFastPolicy()
+		return nil
+	case group.FieldAnthropicContext1mPolicy:
+		m.ResetAnthropicContext1mPolicy()
+		return nil
+	case group.FieldAnthropicCacheBreakpointPolicy:
+		m.ResetAnthropicCacheBreakpointPolicy()
+		return nil
+	case group.FieldAnthropicCacheBreakpointMode:
+		m.ResetAnthropicCacheBreakpointMode()
+		return nil
+	case group.FieldAnthropicCacheTTLPolicy:
+		m.ResetAnthropicCacheTTLPolicy()
 		return nil
 	case group.FieldForceOpenaiFast:
 		m.ResetForceOpenaiFast()

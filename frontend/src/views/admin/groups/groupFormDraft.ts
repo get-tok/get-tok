@@ -2,6 +2,11 @@ import type {
   AdminGroup,
   CreateGroupRequest,
   GroupAdvancedSchedulerOverrides,
+  GroupAnthropicCacheBreakpointMode,
+  GroupAnthropicCacheBreakpointPolicy,
+  GroupAnthropicCacheTTLPolicy,
+  GroupAnthropicContext1MPolicy,
+  GroupAnthropicFastPolicy,
   GroupAvailabilityProbeConfig,
   GroupSchedulerType,
   UpdateGroupRequest,
@@ -13,7 +18,13 @@ import {
   buildModelsListConfig,
   type ModelsListState,
 } from '@/components/admin/group/groupsModelsList'
-import { normalizeGroupOpenAIFastPolicy } from '@/components/admin/group/groupsOpenAIFast'
+import {
+  defaultGroupOpenAIFastAllowedTiers,
+  normalizeGroupOpenAIFastAllowedTiers,
+  normalizeGroupOpenAIFastDisallowedAction,
+  normalizeGroupOpenAIFastPolicy,
+  reconcileGroupOpenAIFastAllowedTiers,
+} from '@/components/admin/group/groupsOpenAIFast'
 import {
   normalizeReasoningEffortForPlatform,
   normalizeReasoningEffortOverLimit,
@@ -84,6 +95,76 @@ export function resetAvailabilityProbeFormState(
   form.availability_probe_user_agent = config?.user_agent ?? ''
 }
 
+// normalizeGroupAnthropicFastPolicy canonicalizes a group's Anthropic Fast Mode policy,
+// falling back to filter when input is missing or unrecognized.
+export function normalizeGroupAnthropicFastPolicy(
+  policy?: string | null,
+): GroupAnthropicFastPolicy {
+  const normalized = (policy ?? '').trim().toLowerCase()
+  if (
+    normalized === 'follow_request' ||
+    normalized === 'force_fast' ||
+    normalized === 'filter' ||
+    normalized === 'block'
+  ) {
+    return normalized
+  }
+  return 'filter'
+}
+
+// normalizeGroupAnthropicContext1MPolicy canonicalizes a group's Anthropic 1M context policy,
+// falling back to pass when input is missing or unrecognized.
+export function normalizeGroupAnthropicContext1MPolicy(
+  policy?: string | null,
+): GroupAnthropicContext1MPolicy {
+  const normalized = (policy ?? '').trim().toLowerCase()
+  if (normalized === 'pass' || normalized === 'filter' || normalized === 'block') {
+    return normalized
+  }
+  return 'pass'
+}
+
+// normalizeGroupAnthropicCacheBreakpointPolicy canonicalizes a group's Anthropic cache
+// breakpoint policy, falling back to passthrough when input is missing or unrecognized.
+export function normalizeGroupAnthropicCacheBreakpointPolicy(
+  policy?: string | null,
+): GroupAnthropicCacheBreakpointPolicy {
+  const normalized = (policy ?? '').trim().toLowerCase()
+  if (
+    normalized === 'passthrough' ||
+    normalized === 'converted_only' ||
+    normalized === 'inject_if_missing' ||
+    normalized === 'rewrite'
+  ) {
+    return normalized
+  }
+  return 'passthrough'
+}
+
+// normalizeGroupAnthropicCacheBreakpointMode canonicalizes a group's Anthropic cache
+// breakpoint placement mode, falling back to explicit when input is missing or unrecognized.
+export function normalizeGroupAnthropicCacheBreakpointMode(
+  mode?: string | null,
+): GroupAnthropicCacheBreakpointMode {
+  const normalized = (mode ?? '').trim().toLowerCase()
+  if (normalized === 'explicit' || normalized === 'top_level') {
+    return normalized
+  }
+  return 'explicit'
+}
+
+// normalizeGroupAnthropicCacheTTLPolicy canonicalizes a group's Anthropic cache TTL
+// override policy, falling back to follow_request when input is missing or unrecognized.
+export function normalizeGroupAnthropicCacheTTLPolicy(
+  policy?: string | null,
+): GroupAnthropicCacheTTLPolicy {
+  const normalized = (policy ?? '').trim().toLowerCase()
+  if (normalized === 'follow_request' || normalized === '5m' || normalized === '1h') {
+    return normalized
+  }
+  return 'follow_request'
+}
+
 // createGroupFormDraft returns a fresh plain draft object initialized with
 // creation defaults and no platform or legacy default-group fields.
 export function createGroupFormDraft(): GroupFormDraft {
@@ -110,6 +191,13 @@ export function createGroupFormDraft(): GroupFormDraft {
     unavailable_fallback_group_id: null,
     allow_live: false,
     openai_fast_policy: 'follow_request',
+    openai_fast_allowed_tiers: defaultGroupOpenAIFastAllowedTiers(),
+    openai_fast_disallowed_action: 'downgrade',
+    anthropic_fast_policy: 'filter',
+    anthropic_context_1m_policy: 'pass',
+    anthropic_cache_breakpoint_policy: 'passthrough',
+    anthropic_cache_breakpoint_mode: 'explicit',
+    anthropic_cache_ttl_policy: 'follow_request',
     default_mapped_model: '',
     require_oauth_only: false,
     require_privacy_set: false,
@@ -186,8 +274,29 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   form.protocol_fallbacks = sanitizeGroupProtocolFallbacks(group.protocol_fallbacks)
   form.responses_image_policy = group.responses_image_policy ?? 'inherit'
   form.allow_live = group.allowed_protocols?.includes('openai_live') ?? false
-  form.openai_fast_policy = normalizeGroupOpenAIFastPolicy(
+  const fastPolicy = normalizeGroupOpenAIFastPolicy(
     group.openai_fast_policy ?? (group.force_openai_fast ? 'force_priority' : 'follow_request'),
+  )
+  form.openai_fast_policy = fastPolicy
+  form.openai_fast_allowed_tiers = reconcileGroupOpenAIFastAllowedTiers(
+    fastPolicy,
+    normalizeGroupOpenAIFastAllowedTiers(group.openai_fast_allowed_tiers),
+  )
+  form.openai_fast_disallowed_action = normalizeGroupOpenAIFastDisallowedAction(
+    group.openai_fast_disallowed_action,
+  )
+  form.anthropic_fast_policy = normalizeGroupAnthropicFastPolicy(group.anthropic_fast_policy)
+  form.anthropic_context_1m_policy = normalizeGroupAnthropicContext1MPolicy(
+    group.anthropic_context_1m_policy,
+  )
+  form.anthropic_cache_breakpoint_policy = normalizeGroupAnthropicCacheBreakpointPolicy(
+    group.anthropic_cache_breakpoint_policy,
+  )
+  form.anthropic_cache_breakpoint_mode = normalizeGroupAnthropicCacheBreakpointMode(
+    group.anthropic_cache_breakpoint_mode,
+  )
+  form.anthropic_cache_ttl_policy = normalizeGroupAnthropicCacheTTLPolicy(
+    group.anthropic_cache_ttl_policy,
   )
   form.default_mapped_model = group.default_mapped_model ?? ''
   form.require_oauth_only = group.require_oauth_only ?? false
@@ -401,6 +510,7 @@ export function buildCreateGroupRequest(
   t: GroupTranslationFn,
 ): CreateGroupRequest {
   const availabilityProbeConfig = buildAvailabilityProbeConfig(form, catalog, t)
+  const fastPolicy = normalizeGroupOpenAIFastPolicy(form.openai_fast_policy)
   const requestData = {
     ...form,
     status: undefined,
@@ -415,7 +525,27 @@ export function buildCreateGroupRequest(
     model_routing: serializeRoutingRulesToApi(routingRules),
     models_list_config: buildModelsListConfig(modelsListState),
     availability_probe_config: availabilityProbeConfig,
-    openai_fast_policy: normalizeGroupOpenAIFastPolicy(form.openai_fast_policy),
+    openai_fast_policy: fastPolicy,
+    openai_fast_allowed_tiers: reconcileGroupOpenAIFastAllowedTiers(
+      fastPolicy,
+      normalizeGroupOpenAIFastAllowedTiers(form.openai_fast_allowed_tiers),
+    ),
+    openai_fast_disallowed_action: normalizeGroupOpenAIFastDisallowedAction(
+      form.openai_fast_disallowed_action,
+    ),
+    anthropic_fast_policy: normalizeGroupAnthropicFastPolicy(form.anthropic_fast_policy),
+    anthropic_context_1m_policy: normalizeGroupAnthropicContext1MPolicy(
+      form.anthropic_context_1m_policy,
+    ),
+    anthropic_cache_breakpoint_policy: normalizeGroupAnthropicCacheBreakpointPolicy(
+      form.anthropic_cache_breakpoint_policy,
+    ),
+    anthropic_cache_breakpoint_mode: normalizeGroupAnthropicCacheBreakpointMode(
+      form.anthropic_cache_breakpoint_mode,
+    ),
+    anthropic_cache_ttl_policy: normalizeGroupAnthropicCacheTTLPolicy(
+      form.anthropic_cache_ttl_policy,
+    ),
     max_reasoning_effort_over_limit: normalizeReasoningEffortOverLimit(
       form.max_reasoning_effort_over_limit,
     ),
@@ -436,6 +566,7 @@ export function buildUpdateGroupRequest(
   t: GroupTranslationFn,
 ): UpdateGroupRequest {
   const availabilityProbeConfig = buildAvailabilityProbeConfig(form, catalog, t)
+  const fastPolicy = normalizeGroupOpenAIFastPolicy(form.openai_fast_policy)
   const payload = {
     ...form,
     allow_image_generation: undefined,
@@ -456,7 +587,27 @@ export function buildUpdateGroupRequest(
     model_routing: serializeRoutingRulesToApi(routingRules),
     models_list_config: buildModelsListConfig(modelsListState),
     availability_probe_config: availabilityProbeConfig,
-    openai_fast_policy: normalizeGroupOpenAIFastPolicy(form.openai_fast_policy),
+    openai_fast_policy: fastPolicy,
+    openai_fast_allowed_tiers: reconcileGroupOpenAIFastAllowedTiers(
+      fastPolicy,
+      normalizeGroupOpenAIFastAllowedTiers(form.openai_fast_allowed_tiers),
+    ),
+    openai_fast_disallowed_action: normalizeGroupOpenAIFastDisallowedAction(
+      form.openai_fast_disallowed_action,
+    ),
+    anthropic_fast_policy: normalizeGroupAnthropicFastPolicy(form.anthropic_fast_policy),
+    anthropic_context_1m_policy: normalizeGroupAnthropicContext1MPolicy(
+      form.anthropic_context_1m_policy,
+    ),
+    anthropic_cache_breakpoint_policy: normalizeGroupAnthropicCacheBreakpointPolicy(
+      form.anthropic_cache_breakpoint_policy,
+    ),
+    anthropic_cache_breakpoint_mode: normalizeGroupAnthropicCacheBreakpointMode(
+      form.anthropic_cache_breakpoint_mode,
+    ),
+    anthropic_cache_ttl_policy: normalizeGroupAnthropicCacheTTLPolicy(
+      form.anthropic_cache_ttl_policy,
+    ),
     max_reasoning_effort_over_limit: normalizeReasoningEffortOverLimit(
       form.max_reasoning_effort_over_limit,
     ),

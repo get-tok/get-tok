@@ -27,6 +27,26 @@ import (
 // publication. This keeps later request processing tied to accepted input rather
 // than an unaccepted repair proposal.
 
+// countPolicyBlockedClassifier lets count adapters recognize local policy
+// rejections returned by BuildCount without coupling forward to platform types.
+type countPolicyBlockedClassifier interface {
+	// CountPolicyBlocked returns the client error message and true when err
+	// represents a local beta policy rejection that should return HTTP 400.
+	CountPolicyBlocked(error) (string, bool)
+}
+
+// writeCountBuildError reports a local policy rejection as HTTP 400 or falls
+// back to HTTP 500 when count request construction fails for another reason.
+func writeCountBuildError(p CountPorts, err error) {
+	if classifier, ok := p.(countPolicyBlockedClassifier); ok {
+		if msg, blocked := classifier.CountPolicyBlocked(err); blocked {
+			p.CountError(400, "invalid_request_error", msg)
+			return
+		}
+	}
+	p.CountError(500, "api_error", "Failed to build request")
+}
+
 // CountTokens prepares a count request, writes its protocol result, or returns
 // a retry/error signal. Nil parsed input writes 400 and returns an error; handled
 // unsupported-platform or endpoint outcomes write 404 and return nil. A successful
@@ -123,9 +143,6 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 			return err
 		}
 
-		if err := replaceBody(p.RewriteCache(ctx, body)); err != nil {
-			return err
-		}
 		if next, found := p.RewriteTools(body); found {
 			if err := replaceBody(next); err != nil {
 				return err
@@ -133,6 +150,33 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 		} else if err := replaceBody(p.ToolsLast(body)); err != nil {
 			return err
 		}
+	}
+
+	if preparer, ok := p.(nativeMessagesReplayPreparer); ok {
+		// Unpack trc1:anthropic continuity envelopes before FilterThinking and
+		// retry hashing so count_tokens shares raw signature digests with /v1/messages.
+		rewritten, prepErr := preparer.PrepareNativeReplay(ctx, body, reqModel)
+		if prepErr != nil {
+			p.CountError(500, "api_error", "Failed to build request")
+			return prepErr
+		}
+		if !bytes.Equal(rewritten, body) {
+			if err := replaceBody(rewritten); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Pre-filter unsigned or previously rejected session signatures before the
+	// first count dispatch so remembered bad blocks do not trigger per-turn 400s.
+	if err := replaceBody(p.FilterThinking(body, reqModel)); err != nil {
+		return err
+	}
+
+	// Align counting payloads with group prompt-cache breakpoints and TTLs so
+	// count_tokens reflects the actual outbound Messages request shape.
+	if err := replaceBody(p.CachePolicy(ctx, body, reqModel)); err != nil {
+		return err
 	}
 
 	err := p.Credential(ctx)
@@ -143,7 +187,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 
 	wireBody, err := p.BuildCount(ctx, body, reqModel, shouldMimicClaudeCode, false)
 	if err != nil {
-		p.CountError(500, "api_error", "Failed to build request")
+		writeCountBuildError(p, err)
 		return err
 	}
 	// Keep the serialized first request separate from logical input. A repair
@@ -177,26 +221,34 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 		// Repair is optional after the original response has been captured.
 		// A repair build or transport error retains that earlier metadata and
 		// body so final policy still has the original upstream failure to classify.
-		filteredBody := p.FilterCountRetry(body, reqModel)
-		retryWireBody, buildErr := p.BuildCount(ctx, filteredBody, reqModel, shouldMimicClaudeCode, false)
-		if buildErr == nil {
-			retryResp, retryErr := p.SendCount(ctx, false)
-			if retryErr == nil {
-				if retryResp.StatusCode < 400 {
-					// A successful retry status selects its rebuilt wire input for later
-					// publication. The following body read must also succeed before parsed
-					// state is updated from this candidate.
-					acceptedWireBody = retryWireBody
-				}
-				resp = retryResp
-				respBody, err = p.ReadCount()
-				if err != nil {
-					// The retry reader owns size-limit output too; add generic output
-					// only for another read failure before returning the error.
-					if !p.IsTooLarge(err) {
-						p.CountError(502, "upstream_error", "Failed to read response")
+		filteredBody, commitRetry := p.FilterCountRetry(body, respBody, reqModel)
+		if !bytes.Equal(filteredBody, body) {
+			retryWireBody, buildErr := p.BuildCount(ctx, filteredBody, reqModel, shouldMimicClaudeCode, false)
+			if buildErr == nil {
+				retryResp, retryErr := p.SendCount(ctx, false)
+				if retryErr == nil {
+					retryAccepted := retryResp.StatusCode < 400
+					if retryAccepted {
+						// A successful retry status selects its rebuilt wire input for later
+						// publication. The following body read must also succeed before parsed
+						// state is updated from this candidate.
+						acceptedWireBody = retryWireBody
 					}
-					return err
+					resp = retryResp
+					respBody, err = p.ReadCount()
+					if err != nil {
+						// The retry reader owns size-limit output too; add generic output
+						// only for another read failure before returning the error.
+						if !p.IsTooLarge(err) {
+							p.CountError(502, "upstream_error", "Failed to read response")
+						}
+						return err
+					}
+					if retryAccepted && commitRetry != nil {
+						// Persist rejected signature digests after reading an accepted count
+						// retry so the companion /v1/messages call skips Attempt 1 rejection.
+						commitRetry()
+					}
 				}
 			}
 		}
@@ -291,7 +343,7 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 
 	_, err = p.BuildCount(ctx, body, mappedModel, false, true)
 	if err != nil {
-		p.CountError(500, "api_error", "Failed to build request")
+		writeCountBuildError(p, err)
 		return err
 	}
 

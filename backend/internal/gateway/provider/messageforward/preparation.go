@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -84,6 +85,9 @@ type Dependencies struct {
 	// GroupPolicies is optional; PrepareBedrockCompatibility uses it when a
 	// group ID accompanies the selected provider.
 	GroupPolicies BedrockGroupPolicies // Bedrock group policy reader
+	// RejectedSignatures is optional; NewRuntime allocates a default bounded
+	// process-local cache when callers omit a shared instance.
+	RejectedSignatures *session.AnthropicRejectedSignatures // session rejected-signature store
 }
 
 // BedrockGroupPolicies reads group policy for optional Bedrock compatibility
@@ -127,14 +131,25 @@ type Runtime struct {
 	// options stores startup choices; NewRuntime clones its allowlist slice
 	// before any request builder can read that configuration.
 	options Options // startup forwarding option values
+	// rejectedSignatures remembers provider/key thinking digests stripped by
+	// successful HTTP 400 signature retries so subsequent turns pre-filter them.
+	rejectedSignatures *session.AnthropicRejectedSignatures // active rejected-signature cache
 }
 
 // NewRuntime retains the supplied dependencies and startup options for Messages
-// forwarding. It clones URLValidation.AllowedHosts; other referenced services,
-// callbacks, and option values retain their supplied ownership.
+// forwarding. It clones URLValidation.AllowedHosts and initializes a default
+// bounded rejected-signature cache when Dependencies.RejectedSignatures is nil.
 func NewRuntime(dependencies Dependencies, options Options) *Runtime {
 	options.URLValidation.AllowedHosts = slices.Clone(options.URLValidation.AllowedHosts)
-	return &Runtime{dependencies: dependencies, options: options}
+	rejected := dependencies.RejectedSignatures
+	if rejected == nil {
+		rejected = session.NewAnthropicRejectedSignatures(0, 0, nil)
+	}
+	return &Runtime{
+		dependencies:       dependencies,
+		options:            options,
+		rejectedSignatures: rejected,
+	}
 }
 
 // checkBeta stores a successful beta evaluation for this attempt and returns a
@@ -146,7 +161,7 @@ func NewRuntime(dependencies Dependencies, options Options) *Runtime {
 // result from an unqueried policy, so a filtered-empty decision is retained
 // instead of rereading dynamic settings during the same preparation path.
 func (r *Runtime) checkBeta(ctx context.Context, state *AttemptState, target *gatewayadapter.ExecutionProvider, header, model string) error {
-	result := r.evaluateBeta(ctx, target, header, model)
+	result := r.evaluateBeta(ctx, header, false)
 	if result.BlockErr != nil {
 		return result.BlockErr
 	}
@@ -162,33 +177,26 @@ func (r *Runtime) checkBeta(ctx context.Context, state *AttemptState, target *ga
 }
 
 // betaFilters returns the saved removal set after checkBeta has evaluated the
-// attempt. Otherwise it evaluates settings with an empty incoming header and
-// returns that result without updating state.
-func (r *Runtime) betaFilters(ctx context.Context, state *AttemptState, target *gatewayadapter.ExecutionProvider, model string) map[string]struct{} {
+// attempt. Otherwise it evaluates group policy with an empty incoming header
+// and returns that result without updating state.
+func (r *Runtime) betaFilters(ctx context.Context, state *AttemptState) map[string]struct{} {
 	if state.BetaEvaluated {
 		return state.BetaFilters
 	}
 	// When preparation has no saved evaluation, query with an empty
 	// incoming header because this callback supplies the removal set
 	// independently of header assembly.
-	return r.evaluateBeta(ctx, target, "", model).FilterSet
+	return r.evaluateBeta(ctx, "", false).FilterSet
 }
 
-// evaluateBeta reads current settings and evaluates header policy for the
-// selected provider and model. Missing settings or a failed read produce an
-// empty policy result for request preparation.
-func (r *Runtime) evaluateBeta(ctx context.Context, target *gatewayadapter.ExecutionProvider, header, model string) anthropic.BetaPolicyResult {
-	if r.dependencies.Settings == nil {
-		return anthropic.BetaPolicyResult{}
-	}
-	settings, err := r.dependencies.Settings.GetBetaPolicySettings(ctx)
-	// Unavailable dynamic settings leave the beta result empty so
-	// preparation can use the upstream builder defaults after a failed
-	// settings read.
-	if err != nil || settings == nil {
-		return anthropic.BetaPolicyResult{}
-	}
-	return anthropic.EvaluateBetaPolicy(gatewayadapter.AnthropicBetaPolicy(settings), header, target.View().IsOAuth(), target.View().IsBedrock(), model)
+// evaluateBeta reads the admitted group's Anthropic policy from ctx and
+// evaluates inbound beta headers and optional body fast-speed signaling.
+func (r *Runtime) evaluateBeta(ctx context.Context, header string, fastBodyRequested bool) anthropic.BetaPolicyResult {
+	settings := gatewayadapter.GroupAnthropicSettings(ctx)
+	return anthropic.EvaluateGroupBetaPolicy(anthropic.GroupBetaPolicy{
+		FastPolicy:      settings.FastPolicy,
+		Context1MPolicy: settings.Context1MPolicy,
+	}, header, fastBodyRequested)
 }
 
 // validateBaseURL returns a normalized upstream URL allowed by the startup

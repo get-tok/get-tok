@@ -35,12 +35,11 @@ export function buildGatewaySettingsPayload(
     | 'enable_claude_oauth_system_prompt_injection'
     | 'claude_oauth_system_prompt'
     | 'claude_oauth_system_prompt_blocks'
-    | 'enable_anthropic_cache_ttl_1h_injection'
-    | 'rewrite_message_cache_control'
     | 'enable_client_dateline_normalization'
     | 'antigravity_user_agent_version'
     | 'openai_codex_user_agent'
     | 'openai_allow_claude_code_codex_plugin'
+    | 'advanced_scheduler_priority_mode'
     | 'advanced_scheduler_sticky_weighted_enabled'
     | 'advanced_scheduler_subscription_priority_enabled'
     | 'advanced_scheduler_ewma_error_rate_alpha'
@@ -60,6 +59,10 @@ export function buildGatewaySettingsPayload(
     | 'advanced_scheduler_weight_session_sticky'
     | 'openai_provider_quota_auto_pause'
     | 'allow_user_view_error_requests'
+    | 'chat_cost_guard_enabled'
+    | 'chat_cost_guard_max_request_cost'
+    | 'chat_cost_guard_overdraft_tolerance'
+    | 'chat_cost_guard_estimate_multiplier'
   >,
   actions: Pick<
     ReturnType<typeof useGatewaySettings>,
@@ -84,13 +87,12 @@ export function buildGatewaySettingsPayload(
   | 'enable_claude_oauth_system_prompt_injection'
   | 'claude_oauth_system_prompt'
   | 'claude_oauth_system_prompt_blocks'
-  | 'enable_anthropic_cache_ttl_1h_injection'
-  | 'rewrite_message_cache_control'
   | 'enable_client_dateline_normalization'
   | 'antigravity_user_agent_version'
   | 'openai_codex_user_agent'
   | 'openai_allow_claude_code_codex_plugin'
   | 'user_prompt_replacement_config'
+  | 'advanced_scheduler_priority_mode'
   | 'advanced_scheduler_sticky_weighted_enabled'
   | 'advanced_scheduler_subscription_priority_enabled'
   | 'advanced_scheduler_ewma_error_rate_alpha'
@@ -110,6 +112,10 @@ export function buildGatewaySettingsPayload(
   | 'advanced_scheduler_weight_session_sticky'
   | 'openai_provider_quota_auto_pause'
   | 'allow_user_view_error_requests'
+  | 'chat_cost_guard_enabled'
+  | 'chat_cost_guard_max_request_cost'
+  | 'chat_cost_guard_overdraft_tolerance'
+  | 'chat_cost_guard_estimate_multiplier'
 > {
   const { normalizeUserPromptReplacementConfigForSave } = actions
   return {
@@ -136,13 +142,12 @@ export function buildGatewaySettingsPayload(
     enable_claude_oauth_system_prompt_injection: form.enable_claude_oauth_system_prompt_injection,
     claude_oauth_system_prompt: form.claude_oauth_system_prompt?.trim() || '',
     claude_oauth_system_prompt_blocks: form.claude_oauth_system_prompt_blocks?.trim() || '',
-    enable_anthropic_cache_ttl_1h_injection: form.enable_anthropic_cache_ttl_1h_injection,
-    rewrite_message_cache_control: form.rewrite_message_cache_control,
     enable_client_dateline_normalization: form.enable_client_dateline_normalization,
     antigravity_user_agent_version: form.antigravity_user_agent_version?.trim() || '',
     openai_codex_user_agent: form.openai_codex_user_agent?.trim() || '',
     openai_allow_claude_code_codex_plugin: form.openai_allow_claude_code_codex_plugin,
     user_prompt_replacement_config: normalizeUserPromptReplacementConfigForSave(),
+    advanced_scheduler_priority_mode: form.advanced_scheduler_priority_mode.trim(),
     advanced_scheduler_sticky_weighted_enabled: form.advanced_scheduler_sticky_weighted_enabled,
     advanced_scheduler_subscription_priority_enabled:
       form.advanced_scheduler_subscription_priority_enabled,
@@ -168,5 +173,9 @@ export function buildGatewaySettingsPayload(
       default_threshold_7d: form.openai_provider_quota_auto_pause.default_threshold_7d,
     },
     allow_user_view_error_requests: form.allow_user_view_error_requests,
+    chat_cost_guard_enabled: form.chat_cost_guard_enabled,
+    chat_cost_guard_max_request_cost: Number(form.chat_cost_guard_max_request_cost) || 0,
+    chat_cost_guard_overdraft_tolerance: Number(form.chat_cost_guard_overdraft_tolerance) || 0,
+    chat_cost_guard_estimate_multiplier: Number(form.chat_cost_guard_estimate_multiplier),
   }
 }

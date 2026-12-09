@@ -9,6 +9,23 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
+// mutableUnversionedPriceSource implements ConfigPrices and GetEffectiveBillingSettings
+// without implementing groupPricingSnapshotSource so tests verify per-call delegation.
+type mutableUnversionedPriceSource struct {
+	card     *ModelPricingEntry      // current configured price card
+	settings pricing.BillingSettings // current group billing settings
+}
+
+// GetEffectiveConfigModelPricing returns the currently configured card pointer.
+func (s *mutableUnversionedPriceSource) GetEffectiveConfigModelPricing(context.Context, int64, string) *ModelPricingEntry {
+	return s.card
+}
+
+// GetEffectiveBillingSettings returns the currently configured group billing settings.
+func (s *mutableUnversionedPriceSource) GetEffectiveBillingSettings(context.Context, int64) pricing.BillingSettings {
+	return s.settings
+}
+
 // TestPublicQuotePreservesExactImagePrices quotes explicit catalog image
 // prices, including zero, with a user multiplier. It checks quote, unit
 // price, and calculated charge agreement, and keeps an unknown image
@@ -150,11 +167,10 @@ func TestConfiguredVideoQuoteKeepsMissingDimensionsUnavailable(t *testing.T) {
 
 // TestPublicQuoteRestrictsDisallowedServiceTiers quotes catalog and card-backed
 // token models under nil and selective route service-tier filters. Disallowed
-// Fast, Flex, and Ultrafast quotes are omitted while standard prices, calendar
+// Fast and Ultrafast quotes are omitted while standard prices, calendar
 // adjustments, and settlement resolutions remain intact.
 func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 	fastFactor := 2.0
-	flexFactor := 0.5
 	ultrafastFactor := 4.0
 	calendarFactor := 1.25
 	catalog := defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
@@ -167,7 +183,6 @@ func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 				ServiceTierPrices: []pricing.CatalogServicePrice{
 					{Tier: "", After: "2020-01-01", Zone: "UTC", Factor: &calendarFactor},
 					{Tier: "priority", Factor: &fastFactor},
-					{Tier: "flex", Factor: &flexFactor},
 					{Tier: "ultrafast", Factor: &ultrafastFactor},
 				},
 			},
@@ -180,8 +195,6 @@ func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 	unrestricted := resolver.PublicQuote(context.Background(), PublicQuoteInput{PricingInput: input, RateMultiplier: 1})
 	require.InDelta(t, 2.5e-6, unrestricted.InputPricePerToken, 1e-12)
 	require.InDelta(t, 5e-6, unrestricted.FastInputPricePerToken, 1e-12)
-	require.NotNil(t, unrestricted.Flex)
-	require.InDelta(t, 1.25e-6, unrestricted.Flex.Input, 1e-12)
 	require.NotNil(t, unrestricted.Ultrafast)
 	require.InDelta(t, 10e-6, unrestricted.Ultrafast.Input, 1e-12)
 
@@ -193,33 +206,31 @@ func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 	require.InDelta(t, 2.5e-6, none.InputPricePerToken, 1e-12)
 	require.Zero(t, none.FastInputPricePerToken)
 	require.Zero(t, none.FastOutputPricePerToken)
-	require.Nil(t, none.Flex)
 	require.Nil(t, none.Ultrafast)
 
-	flexOnly := resolver.PublicQuote(context.Background(), PublicQuoteInput{
+	ultrafastOnly := resolver.PublicQuote(context.Background(), PublicQuoteInput{
 		PricingInput:   input,
 		RateMultiplier: 1,
-		ServiceTiers:   &pricing.ServiceTierSupport{Flex: true},
+		ServiceTiers:   &pricing.ServiceTierSupport{Ultrafast: true},
 	})
-	require.Zero(t, flexOnly.FastInputPricePerToken)
-	require.NotNil(t, flexOnly.Flex)
-	require.InDelta(t, 1.25e-6, flexOnly.Flex.Input, 1e-12)
-	require.Nil(t, flexOnly.Ultrafast)
+	require.Zero(t, ultrafastOnly.FastInputPricePerToken)
+	require.NotNil(t, ultrafastOnly.Ultrafast)
+	require.InDelta(t, 10e-6, ultrafastOnly.Ultrafast.Input, 1e-12)
 
-	// Card-configured Fast and Flex multipliers on interval cards must also be
-	// cleared on a restricted copy without mutating the stored card.
+	// Card-configured Fast and Ultrafast multipliers on interval cards must also
+	// be cleared on a restricted copy without mutating the stored card.
 	groupID := int64(7)
 	stdIn := 3e-6
 	stdOut := 9e-6
 	boundary := 100000
 	cardFast := 3.0
-	cardFlex := 0.4
+	cardUltrafast := 5.0
 	card := &ModelPricingEntry{
-		BillingMode:    pricing.BillingModeToken,
-		InputPrice:     &stdIn,
-		OutputPrice:    &stdOut,
-		FastMultiplier: &cardFast,
-		FlexMultiplier: &cardFlex,
+		BillingMode:         pricing.BillingModeToken,
+		InputPrice:          &stdIn,
+		OutputPrice:         &stdOut,
+		FastMultiplier:      &cardFast,
+		UltrafastMultiplier: &cardUltrafast,
 		Intervals: []pricing.PricingInterval{
 			{MinTokens: 0, MaxTokens: &boundary, InputPrice: &stdIn, OutputPrice: &stdOut},
 			{MinTokens: boundary, InputPrice: &stdIn, OutputPrice: &stdOut},
@@ -235,7 +246,53 @@ func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 	require.Empty(t, restrictedCard.ContextIntervals)
 	require.InDelta(t, stdIn, restrictedCard.InputPricePerToken, 1e-12)
 	require.Zero(t, restrictedCard.FastInputPricePerToken)
-	require.Nil(t, restrictedCard.Flex)
+	require.Nil(t, restrictedCard.Ultrafast)
 	require.NotNil(t, card.FastMultiplier)
-	require.NotNil(t, card.FlexMultiplier)
+	require.NotNil(t, card.UltrafastMultiplier)
+}
+
+// TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall mutates an
+// unversioned price source between two GroupPublicQuoter calls, disabling
+// built-in long-context pricing while raising the base input rate. It verifies
+// the second quote observes updated BillingSettings rather than frozen settings.
+func TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall(t *testing.T) {
+	groupID := int64(9)
+	catalog := defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
+		"claude-sonnet-test": {
+			InputCostPerToken:               3e-6,
+			OutputCostPerToken:              15e-6,
+			LongContextInputTokenThreshold:  200000,
+			LongContextInputCostMultiplier:  2,
+			LongContextOutputCostMultiplier: 2,
+		},
+	}}
+	source := &mutableUnversionedPriceSource{
+		settings: pricing.BillingSettings{LongContextPricingEnabled: true},
+	}
+	resolver := NewPriceResolver(source, NewCalculator(catalog, CalculatorOptions{}), nil, nil)
+	quoter := resolver.GroupPublicQuoter(context.Background(), groupID)
+
+	first := quoter(context.Background(), PublicQuoteInput{
+		PricingInput:   PricingInput{Model: "claude-sonnet-test", GroupID: &groupID},
+		RateMultiplier: 1,
+	})
+	require.Len(t, first.ContextIntervals, 2)
+	require.InDelta(t, 3e-6, first.ContextIntervals[0].InputPricePerToken, 1e-12)
+	require.InDelta(t, 6e-6, first.ContextIntervals[1].InputPricePerToken, 1e-12)
+
+	v2In := 5e-6
+	v2Out := 15e-6
+	source.settings = pricing.BillingSettings{LongContextPricingEnabled: false}
+	source.card = &ModelPricingEntry{
+		BillingMode: pricing.BillingModeToken,
+		InputPrice:  &v2In,
+		OutputPrice: &v2Out,
+	}
+
+	second := quoter(context.Background(), PublicQuoteInput{
+		PricingInput:   PricingInput{Model: "claude-sonnet-test", GroupID: &groupID},
+		RateMultiplier: 1,
+	})
+	require.Empty(t, second.ContextIntervals)
+	require.InDelta(t, v2In, second.InputPricePerToken, 1e-12)
 }

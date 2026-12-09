@@ -120,7 +120,7 @@ github.com/stretchr/testify/suite`},
 internal/audit internal/server/adminapi internal/server/httpx`, Tests: `ent ent/runtime internal/identity/postgres internal/infra/crypto internal/testutil/postgrescontainer migrations`},
 		"internal/requestlog": {Production: `internal/usage internal/requestlog/... internal/infra/telemetry/... internal/identity/httpapi/authctx internal/server/httpx`, Tests: `internal/testutil/postgrescontainer migrations`},
 		"internal/modelcatalog": {Production: `internal/provider/modelrules internal/pkg/locale internal/modelcatalog internal/modelcatalog/provider internal/billing/pricing
-internal/egress internal/infra/httpclient/... internal/infra/telemetry/...`, Tests: `internal/billing internal/billing/provider
+internal/egress internal/infra/httpclient/... internal/infra/telemetry/...`, Tests: `internal/billing
 internal/gateway/media internal/gateway/provider/modelidentity internal/routing/capability
 internal/upstream/grok internal/upstream/openai`},
 		"ent": {Production: `internal/pkg/locale ent/... internal/provider internal/apikey internal/billing internal/egress internal/identity
@@ -138,7 +138,7 @@ internal/routing/httpapi/dto internal/routing/modelmap internal/scheduler intern
 internal/server/httpx internal/settings internal/upstream internal/upstream/anthropic
 internal/upstream/anthropic/oauth internal/upstream/antigravity internal/upstream/bedrock
 internal/upstream/deepseek internal/upstream/gemini internal/upstream/gemini/codeassist
-internal/upstream/grok internal/upstream/jev internal/upstream/kimi internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
+internal/upstream/grok internal/upstream/jev internal/upstream/kimi internal/upstream/minimax internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
 internal/upstream/qoder internal/upstream/usagecontract internal/upstream/usageprovider
 internal/upstream/usageview internal/upstream/vertex internal/upstream/zhipu internal/usage`, Tests: `internal/modelcatalog/testkit internal/config internal/gateway internal/gateway/forward internal/gateway/media
 internal/gateway/provider/modelidentity internal/gateway/requeststate internal/gateway/session
@@ -159,7 +159,7 @@ internal/server/httpx`, Tests: "internal/identity internal/infra/postgres/..."},
 internal/billing internal/gateway/httpapi internal/infra/postgres/... internal/infra/redis/... internal/infra/telemetry/...
 internal/pkg/ internal/protocol internal/protocol/wirejson internal/routing internal/routing/capability
 internal/routing/modelmap internal/server/httpx internal/upstream internal/upstream/gemini
-internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/billing/pricing internal/billing/provider internal/billing/testkit internal/config internal/gateway/completion
+internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/billing/pricing internal/billing/testkit internal/config internal/gateway/completion
 internal/gateway/modeltrace internal/gateway/provider/modelidentity internal/testutil/assertion
 internal/testutil/postgrescontainer internal/testutil/rediscontainer`},
 		"internal/billing": {Production: `internal/server/adminapi internal/modelcatalog internal/modelcatalog/provider ent/... internal/billing/... internal/egress internal/gateway/provider
@@ -176,7 +176,7 @@ internal/server/clientip/policy internal/server/httpconfig`, Tests: ""},
 internal/creative/... internal/identity/httpapi/authctx internal/infra/postgres/... internal/infra/redis/... internal/infra/telemetry/... internal/pkg/
 internal/protocol internal/protocol/gemini internal/routing internal/routing/capability internal/routing/modelmap
 internal/scheduler internal/server/httpx internal/settings internal/upstream
-internal/upstream/gemini internal/upstream/grok internal/upstream/openai internal/usage`, Tests: `internal/modelcatalog/testkit internal/apikey internal/billing/provider internal/billing/testkit internal/config
+internal/upstream/gemini internal/upstream/grok internal/upstream/openai internal/usage`, Tests: `internal/modelcatalog/testkit internal/apikey internal/billing/testkit internal/config
 internal/gateway/completion internal/gateway/media internal/gateway/provider/modelidentity
 internal/identity internal/infra/telemetry/... internal/moderation internal/routing/capability
 internal/testutil/assertion`},
@@ -195,10 +195,10 @@ internal/protocol/wirejson internal/routing internal/routing/accessview internal
 internal/routing/modelmap internal/scheduler internal/scheduler/policy internal/scheduler/rediscache
 internal/search internal/search/contract internal/server/clientip internal/server/httpx
 internal/settings internal/upstream internal/upstream/anthropic internal/upstream/antigravity
-internal/upstream/bedrock internal/upstream/gemini internal/upstream/gemini/codeassist
+internal/upstream/bedrock internal/upstream/deepseek internal/upstream/gemini internal/upstream/gemini/codeassist
 internal/upstream/grok internal/upstream/jev internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
 internal/upstream/openai/liveattestation internal/upstream/openai/ws/... internal/upstream/qoder
-internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/billing/provider internal/config internal/moderation/provider internal/protocol/testkit internal/routing/testkit
+internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/config internal/moderation/provider internal/protocol/testkit internal/routing/testkit
 internal/scheduler/rediscache/codec internal/search/provider internal/server/middleware
 internal/settings/testkit internal/team internal/testutil/assertion internal/testutil/rediscontainer
 internal/upstream/grok/testkit internal/modelcatalog/provider`},
@@ -234,7 +234,7 @@ internal/identity/httpapi/dto internal/pkg/ internal/promotion/... internal/serv
 internal/settings`, Tests: ""},
 		"internal/protocol": {Production: "internal/protocol/...", Tests: "internal/testutil/assertion"},
 		"internal/routing": {Production: `internal/provider/modelrules internal/identity/httpapi/authctx internal/server/adminapi internal/modelcatalog ent/... internal/provider internal/apikey/httpapi/dto internal/billing internal/billing/pricing
-internal/billing/provider internal/idempotency internal/idempotency/httpapi
+internal/idempotency internal/idempotency/httpapi
 internal/infra/postgres/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/openai internal/routing/... internal/scheduler/policy internal/server/httpx
 internal/settings`, Tests: `internal/modelcatalog/testkit internal/provider/provider internal/apikey internal/billing/testkit internal/gateway/media
@@ -393,7 +393,8 @@ internal/protocol/google internal/protocol/ir internal/protocol/openai internal/
 internal/protocol/wirejson internal/upstream internal/upstream/antigravity/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/bedrock": {Production: `internal/provider/modelrules internal/modelcatalog internal/infra/telemetry/... internal/protocol internal/protocol/anthropic internal/upstream
 internal/upstream/bedrock/...`, Tests: ""},
-		"internal/upstream/deepseek": {Production: `internal/upstream/deepseek/... internal/upstream/internal/usageclient
+		"internal/upstream/deepseek": {Production: `internal/infra/httpclient/... internal/protocol internal/protocol/wirejson internal/upstream
+internal/upstream/deepseek/... internal/upstream/internal/usageclient
 internal/upstream/usagecontract internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/gemini": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
 internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini
@@ -403,6 +404,8 @@ internal/protocol/convert internal/protocol/grok internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson
 internal/upstream internal/upstream/grok/... internal/upstream/usageview`, Tests: "internal/provider/modelrules internal/modelcatalog/testkit"},
 		"internal/upstream/kimi": {Production: `internal/upstream/internal/usageclient internal/upstream/kimi/... internal/upstream/usagecontract
+internal/upstream/usageview`, Tests: ""},
+		"internal/upstream/minimax": {Production: `internal/upstream/internal/usageclient internal/upstream/minimax/... internal/upstream/usagecontract
 internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/ollama": {Production: "internal/provider/modelrules internal/modelcatalog internal/protocol/openai internal/upstream/ollama/... internal/upstream/usageview", Tests: ""},
 		"internal/upstream/openai": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...
@@ -535,22 +538,19 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/usage/postgres", Imports: "internal/testutil/rediscontainer", Files: "main_integration_test.go"},
 		{Scope: "internal/usage/rediscache", Imports: "internal/testutil/rediscontainer", Files: "dashboard_integration_test.go"},
 		{Scope: "internal/testutil/rediscontainer", Imports: "github.com/testcontainers/testcontainers-go github.com/testcontainers/testcontainers-go/wait", Files: "run.go"},
-		{Scope: "migrations", Imports: "internal/infra/postgres github.com/lib/pq github.com/testcontainers/testcontainers-go/modules/postgres", Files: "platform_independent_groups_integration_test.go platform_independent_pricing_integration_test.go provider_names_integration_test.go product_brand_integration_test.go antigravity_retirement_integration_test.go user_localization_integration_test.go responses_ws_integration_test.go request_lookup_integration_test.go provider_balance_alert_integration_test.go usage_performance_integration_test.go custom_video_resolution_integration_test.go system_model_usage_integration_test.go"},
+		{Scope: "migrations", Imports: "internal/infra/postgres github.com/lib/pq github.com/testcontainers/testcontainers-go/modules/postgres", Files: "platform_independent_groups_integration_test.go platform_independent_pricing_integration_test.go provider_names_integration_test.go product_brand_integration_test.go antigravity_retirement_integration_test.go user_localization_integration_test.go responses_ws_integration_test.go request_lookup_integration_test.go provider_balance_alert_integration_test.go usage_performance_integration_test.go custom_video_resolution_integration_test.go system_model_usage_integration_test.go payment_currency_exchange_rates_integration_test.go"},
 		{Scope: "internal/usage/postgres", Imports: "internal/ops/postgres", Files: "platform_snapshot_scenario_integration_test.go"},
 		{Scope: "internal/provider", Imports: "internal/provider/provider", Files: "admin_edit_external_test.go helpers_external_test.go shadow_external_test.go"},
 		{Scope: "internal/apikey", Imports: "internal/apikey/postgres", Files: "admin_external_test.go"},
 		{Scope: "internal/apikey/postgres", Imports: "internal/billing/postgres internal/usage/postgres/query", Files: "key_store.go"},
 		{Scope: "internal/backup", Imports: "internal/backup/provider internal/infra/postgres", Files: "backup_external_test.go"},
 		{Scope: "internal/batchimage", Imports: "internal/batchimage/provider", Files: "cleanup_test.go helpers_test.go job_lifecycle_scenario_test.go processor_test.go public_catalog_test.go public_test.go settlement_test.go"},
-		{Scope: "internal/batchimage", Imports: "internal/billing/provider", Files: "helpers_test.go"},
 		{Scope: "internal/billing", Imports: "internal/billing/postgres", Files: "redeem_admin_external_test.go subscription_service_test.go"},
-		{Scope: "internal/billing", Imports: "internal/billing/provider", Files: "price_resolver_test.go"},
 		{Scope: "internal/billing", Imports: "internal/modelcatalog/provider", Files: "calculator_external_test.go helpers_external_test.go price_resolver_test.go"},
 		{Scope: "internal/billing", Imports: "internal/gateway/provider/modelidentity", Files: "calculator_external_test.go helpers_external_test.go"},
 		{Scope: "internal/billing/postgres", Imports: "internal/batchimage/postgres", Files: "settlement_test.go"},
 		{Scope: "internal/creative", Imports: "internal/creative/provider", Files: "helpers_external_test.go public_catalog_external_test.go"},
 		{Scope: "internal/creative", Imports: "internal/gateway/provider/modelidentity", Files: "helpers_external_test.go"},
-		{Scope: "internal/creative", Imports: "internal/billing/provider", Files: "helpers_external_test.go"},
 		{Scope: "internal/gateway/clientmeta", Imports: "net/http/httptest", Files: "claude_validator_test.go"},
 		{Scope: "internal/gateway/clientmeta", Imports: "net/http os", Files: "claude_validator_test.go"},
 		{Scope: "internal/gateway/completion", Imports: "internal/gateway/provider", Files: "pricing_external_test.go record_external_test.go"},
@@ -590,7 +590,7 @@ internal/provider/rediscache internal/provider/transfer internal/provider/usagev
 		"internal/batchimage": `internal/batchimage/httpapi internal/batchimage/postgres internal/batchimage/provider
 internal/batchimage/rediscache`,
 		"internal/billing": `internal/billing/httpapi internal/billing/postgres internal/billing/pricing
-internal/billing/provider internal/billing/rediscache internal/billing/testkit`,
+internal/billing/rediscache internal/billing/testkit`,
 		"internal/creative": `internal/creative/httpapi internal/creative/postgres internal/creative/provider
 internal/creative/rediscache`,
 		"internal/gateway/media": "internal/gateway/media/provider",

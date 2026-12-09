@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -274,7 +275,7 @@ func TestWSTurnPricing(t *testing.T) {
 	for _, model := range []string{"priced-review", "codex-auto-review", "priced-review"} {
 		plan := routing.Plan(routing.PlanInput{GroupID: testkit.GroupID(), RequestedModel: model, GroupMapping: routing.GroupMappingResult{MappedModel: model}})
 		ctx := requeststate.WithRoutePlan(context.Background(), plan)
-		_, err := target.ResolveRouting(ctx, model, false)
+		_, err := target.ResolveRouting(ctx, model, false, nil)
 		if model == "codex-auto-review" {
 			require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 			require.Equal(t, admission.ModelPricingUnavailableMessage, gatewayws.EntryLocalRoutingErrorReason(model, err))
@@ -285,7 +286,7 @@ func TestWSTurnPricing(t *testing.T) {
 	}
 	otherGroup := int64(101)
 	target.root.key.GroupID = &otherGroup
-	_, err := target.ResolveRouting(context.Background(), "priced-review", false)
+	_, err := target.ResolveRouting(context.Background(), "priced-review", false, nil)
 	require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 }
 
@@ -303,7 +304,7 @@ func TestPrepareCompletionKeepsTurnIdentity(t *testing.T) {
 	}
 	for _, id := range []string{"first-turn", "second-turn"} {
 		ctx := telemetry.WithChildRequest(root, telemetry.RequestRecord{RequestID: id, State: "running", StartedAt: time.Now()})
-		result := &gatewayws.ForwardResult{RequestID: "response-" + id, Model: "model", OpenAIWSMode: true}
+		result := &forward.OpenAIResult{RequestID: "response-" + id, Model: "model", OpenAIWSMode: true}
 		input := target.PrepareCompletion(ctx, result, gatewayws.TurnCapture{Turn: 1, StartedAt: time.Now()}, "model", routing.GroupMappingResult{}, nil, false)
 		require.Equal(t, id, input.RequestID)
 		require.Equal(t, "response-"+id, input.BillingKey)

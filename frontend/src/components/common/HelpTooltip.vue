@@ -69,21 +69,26 @@ const emit = defineEmits<{
 const generatedId = useId()
 const panelId = computed(() => props.tooltipId ?? (props.interactive ? generatedId : undefined))
 
-// panelObserver follows interactive panel dimensions after mounting and is
-// disconnected before the component releases its DOM references.
+// panelObserver follows tooltip panel dimensions after mounting, while mounted
+// and globalListenersAttached scope document and viewport listeners to visible
+// panels and guarantee teardown before unmount.
 let panelObserver: ResizeObserver | undefined
+let mounted = false
+let globalListenersAttached = false
 // internalShow stores local visibility requests, requestedShow prefers the open prop,
 // and clickPinned keeps pointer exits from dismissing a clicked panel.
 const internalShow = ref(false)
 const requestedShow = computed(() => props.open ?? internalShow.value)
 const clickPinned = ref(false)
-// resolvedPlacement, tooltipStyle, and caretLeft hold measured panel geometry;
-// triggerRef and tooltipRef identify the two owned interaction and measurement
-// regions.
+// resolvedPlacement, tooltipStyle, contentMaxHeight, and caretLeft hold measured panel
+// geometry; triggerRef, tooltipRef, and contentRef identify the owned interaction,
+// positioning, and scrollable measurement regions.
 const resolvedPlacement = ref<'top' | 'bottom'>(props.placement)
 const triggerRef = useTemplateRef<HTMLElement>('trigger')
 const tooltipRef = useTemplateRef<HTMLElement>('tooltip')
+const contentRef = useTemplateRef<HTMLElement>('content')
 const tooltipStyle = ref({ top: '0px', left: '0px' })
+const contentMaxHeight = ref<string | undefined>(undefined)
 const caretLeft = ref('50%')
 // ancestorBlocked delegates anchor visibility tracking to useFloatingMotion; show
 // suppresses requested visibility while that ancestor state prevents interaction.
@@ -95,11 +100,46 @@ const ancestorBlocked = useFloatingMotion(
 )
 const show = computed(() => requestedShow.value && !ancestorBlocked.value)
 
-// Measure after a visible render so teleported panel dimensions reflect its current
-// content before viewport clamping determines the anchor position.
-watch(show, (visible) => {
-  if (visible) nextTick(updatePosition)
-})
+// attachGlobalListeners subscribes to outside dismissal, Escape, and viewport
+// movement only while a mounted tooltip panel is visible.
+function attachGlobalListeners() {
+  if (!mounted || globalListenersAttached) return
+  globalListenersAttached = true
+  document.addEventListener('click', onDocumentInteraction, true)
+  document.addEventListener('pointerdown', onDocumentInteraction, true)
+  document.addEventListener('touchstart', onDocumentInteraction, { capture: true, passive: true })
+  document.addEventListener('keydown', onDocumentKeydown)
+  window.addEventListener('resize', onViewportChange)
+  window.addEventListener('scroll', onViewportChange, true)
+}
+
+// detachGlobalListeners removes outside dismissal, Escape, and viewport listeners
+// immediately when the tooltip closes or unmounts.
+function detachGlobalListeners() {
+  if (!globalListenersAttached) return
+  globalListenersAttached = false
+  document.removeEventListener('click', onDocumentInteraction, true)
+  document.removeEventListener('pointerdown', onDocumentInteraction, true)
+  document.removeEventListener('touchstart', onDocumentInteraction, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
+}
+
+// Synchronize global listeners with visibility immediately and measure after the
+// visible render so teleported panel dimensions reflect current content.
+watch(
+  show,
+  (visible) => {
+    if (visible) {
+      attachGlobalListeners()
+      nextTick(updatePosition)
+    } else {
+      detachGlobalListeners()
+    }
+  },
+  { flush: 'sync' },
+)
 
 // hoverEnabled reports whether the configured trigger mode accepts pointer hover.
 function hoverEnabled() {
@@ -153,11 +193,11 @@ function onLeave(event?: MouseEvent) {
   closeTooltip()
 }
 
-// onTooltipLeave closes a hover-only panel after leaving its owned trigger and panel.
-// Movement back to the trigger is retained, while combined and click modes follow
-// their separate dismissal paths.
+// onTooltipLeave closes an unpinned hover-enabled panel after leaving its owned
+// trigger and panel. Movement back to the trigger stays open, while click-pinned,
+// click-only, and manual panels keep their explicit dismissal paths.
 function onTooltipLeave(event: MouseEvent) {
-  if (props.trigger !== 'hover') return
+  if (!hoverEnabled() || clickPinned.value) return
   if (isInside(triggerRef.value, event.relatedTarget)) return
   closeTooltip()
 }
@@ -250,8 +290,8 @@ function onViewportChange() {
 
 // updatePosition combines trigger geometry, panel dimensions, and viewport space into
 // anchored coordinates. It prefers the requested vertical side, flips when the
-// opposite side fits, and clamps a panel that fits neither side against viewport
-// padding.
+// opposite side fits, and caps the scroll region height on the roomier side when
+// neither side fits the full panel so the popover never covers its trigger.
 //
 // Horizontal positioning starts at the trigger center and uses half the measured panel
 // width to keep its edges inside the viewport. The caret offset then follows the
@@ -265,74 +305,72 @@ function updatePosition() {
   const tooltipWidth = tooltipRect?.width ?? 0
   const tooltipHeight = tooltipRect?.height ?? 0
   const centeredLeft = rect.left + rect.width / 2
-  // Reserve a viewport inset around the measured tooltip panel.
+  // Reserve a viewport inset around the measured tooltip panel and an 8px gap off the trigger.
   const viewportPadding = 12
+  const gap = 8
   const halfTooltipWidth = tooltipWidth / 2
   const minLeft = halfTooltipWidth + viewportPadding
   const maxLeft = Math.max(minLeft, window.innerWidth - halfTooltipWidth - viewportPadding)
   const left = tooltipWidth > 0 ? Math.min(maxLeft, Math.max(minLeft, centeredLeft)) : centeredLeft
+  const spaceAbove = Math.max(0, rect.top - gap - viewportPadding)
+  const spaceBelow = Math.max(0, window.innerHeight - viewportPadding - (rect.bottom + gap))
+  // Compare against unclamped scrollHeight so a previously applied max-height cap
+  // cannot trick the next scroll or resize pass into thinking the full panel now fits.
+  const naturalHeight = Math.max(tooltipHeight, contentRef.value?.scrollHeight ?? 0)
   let placement = props.placement
-  let tooltipTop = rect.bottom + 8
-  // Measured height allows side selection to consider both available spaces; before
-  // measurement, the requested side supplies an initial anchor coordinate.
-  if (tooltipHeight > 0) {
-    const topPosition = rect.top - 8 - tooltipHeight
-    const bottomPosition = rect.bottom + 8
-    const fitsAbove = topPosition >= viewportPadding
-    const fitsBelow = bottomPosition + tooltipHeight <= window.innerHeight - viewportPadding
+  let panelMaxHeight: number | null = null
+  // Measured height allows side selection to consider both available spaces; when
+  // neither side fits, anchor to the roomier side and cap the inner scroll area.
+  if (naturalHeight > 0) {
+    const fitsAbove = naturalHeight <= spaceAbove
+    const fitsBelow = naturalHeight <= spaceBelow
 
     if (placement === 'bottom' && !fitsBelow && fitsAbove) {
       placement = 'top'
-      tooltipTop = topPosition
     } else if (placement === 'top' && !fitsAbove && fitsBelow) {
       placement = 'bottom'
-      tooltipTop = bottomPosition
     } else if (!fitsAbove && !fitsBelow) {
-      tooltipTop = Math.max(viewportPadding, window.innerHeight - tooltipHeight - viewportPadding)
-    } else if (placement === 'top') {
-      tooltipTop = topPosition
+      if (placement === 'top' && spaceBelow > spaceAbove) {
+        placement = 'bottom'
+      } else if (placement === 'bottom' && spaceAbove > spaceBelow) {
+        placement = 'top'
+      }
+      panelMaxHeight = placement === 'top' ? spaceAbove : spaceBelow
     }
-  } else if (placement === 'top') {
-    tooltipTop = rect.top - 8
   }
   resolvedPlacement.value = placement
+  contentMaxHeight.value = panelMaxHeight !== null ? `${Math.floor(panelMaxHeight)}px` : undefined
 
   // After horizontal clamping shifts the panel, offset the caret back toward the
   // trigger center and keep it inside the panel edges.
   caretLeft.value = `${Math.max(8, Math.min(tooltipWidth - 8, centeredLeft - left + halfTooltipWidth))}px`
   tooltipStyle.value = {
-    top: `${placement === 'top' ? tooltipTop + tooltipHeight + 8 : tooltipTop}px`,
+    top: `${placement === 'top' ? rect.top : rect.bottom + gap}px`,
     left: `${left}px`,
   }
 }
 
-// Interactive content can resize independently of scrolling; observe its dimensions
-// when supported, then pair document dismissal and viewport listeners with component
-// cleanup.
+// Tooltip content can resize while visible, such as when dynamic copy hints or
+// interactive controls change its dimensions; observe panel size when supported,
+// and attach global listeners only if the tooltip mounts open.
 onMounted(() => {
-  if (props.interactive && typeof ResizeObserver !== 'undefined' && tooltipRef.value) {
+  mounted = true
+  if (typeof ResizeObserver !== 'undefined' && tooltipRef.value) {
     panelObserver = new ResizeObserver(onViewportChange)
     panelObserver.observe(tooltipRef.value)
   }
-  document.addEventListener('click', onDocumentInteraction, true)
-  document.addEventListener('pointerdown', onDocumentInteraction, true)
-  document.addEventListener('touchstart', onDocumentInteraction, { capture: true, passive: true })
-  document.addEventListener('keydown', onDocumentKeydown)
-  window.addEventListener('resize', onViewportChange)
-  window.addEventListener('scroll', onViewportChange, true)
-  if (show.value) nextTick(updatePosition)
+  if (show.value) {
+    attachGlobalListeners()
+    nextTick(updatePosition)
+  }
 })
 
-// Disconnect the dimension observer before releasing document and viewport listeners
-// so detached panels stop scheduling placement through either subscription path.
+// Mark the instance unmounted and disconnect the dimension observer before releasing
+// active document and viewport listeners so detached panels stop scheduling placement.
 onBeforeUnmount(() => {
+  mounted = false
   panelObserver?.disconnect()
-  document.removeEventListener('click', onDocumentInteraction, true)
-  document.removeEventListener('pointerdown', onDocumentInteraction, true)
-  document.removeEventListener('touchstart', onDocumentInteraction, true)
-  document.removeEventListener('keydown', onDocumentKeydown)
-  window.removeEventListener('resize', onViewportChange)
-  window.removeEventListener('scroll', onViewportChange, true)
+  detachGlobalListeners()
 })
 </script>
 
@@ -349,11 +387,11 @@ onBeforeUnmount(() => {
     @focusout="onInteractiveFocusout"
   >
     <!-- Tooltip trigger -->
-    <slot name="trigger" :open="show" :panel-id="panelId">
+    <slot name="trigger" :open="show" :panel-id="panelId" :close="closeTooltip">
       <Icon
         name="infoCircle"
         size="sm"
-        class="h-4 w-4 cursor-help text-gray-400 transition-colors hover:text-primary-600 dark:text-gray-500 dark:hover:text-primary-400"
+        class="h-4 w-4 cursor-help text-gray-400 transition-colors hover:text-gray-700 dark:text-gray-500 dark:hover:text-dark-200"
       />
     </slot>
 
@@ -374,8 +412,10 @@ onBeforeUnmount(() => {
           @keydown="onPanelKeydown"
           @focusout="onInteractiveFocusout"
           :class="[
-            'fixed z-help-tooltip max-w-[calc(100vw-1.5rem)] -translate-x-1/2 tooltip-panel rounded-control shadow-xl',
-            resolvedPlacement === 'top' ? '-translate-y-full' : 'translate-y-0',
+            'fixed z-help-tooltip max-w-[calc(100vw-1.5rem)] -translate-x-1/2 tooltip-panel rounded-control shadow-xl before:absolute before:inset-x-0 before:h-2 before:content-[\'\']',
+            resolvedPlacement === 'top'
+              ? '-translate-y-full before:top-full'
+              : 'translate-y-0 before:bottom-full',
             props.widthClass,
           ]"
           :style="{
@@ -389,7 +429,9 @@ onBeforeUnmount(() => {
             the scrolling surface.
           -->
           <div
+            ref="content"
             class="relative max-h-[calc(100vh-1.5rem)] overflow-y-auto p-3 text-xs leading-relaxed"
+            :style="contentMaxHeight ? { maxHeight: contentMaxHeight } : undefined"
           >
             <button
               v-if="clickEnabled() && closable"

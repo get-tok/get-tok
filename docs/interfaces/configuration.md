@@ -184,7 +184,7 @@ Keycloak 的 human client 必须输出本接入所需的 `sub`、`sid`、`auth_t
   2. 自定义补充文件次之。
   3. 内嵌官方补充兜底，填补有明确来源的缺失模型价格、媒体单价、生图文本输出价和明确商业规则。媒体尺寸表等复合字段整块择源，不跨来源合并。
 - 校验与容错：补充文件须为 JSON 对象，顶层 `null`、非对象条目或非法价格字段会拒绝整次更新并保留已发布目录。自定义文件不存在时跳过该层；修改和删除在下一次周期检查或手动更新生效（含远程 304 或远程地址为空）。首次启动遇到损坏文件时仍发布带内嵌补充的离线目录并记录错误。
-- `_billing_defaults`：保留节点，支持 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`。自定义按字段叠加到内嵌默认价上，管理员价格配置优先（`0` 表示免费），该节点不出现在模型、价格候选和属性列表中。
+- `_billing_defaults`：保留节点，支持 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`。自定义按字段叠加到内嵌默认价上，管理员价格配置优先（`0` 表示免费），该节点不出现在模型、价格候选和属性列表中。
 - 字段兼容：本地 JSON 使用 `provider` 并兼容读取 `litellm_provider`（并存时以 `provider` 为准，含空值与 `null`）；报价来源由 `source` 和 `price_sources` 区分。
 - 模型属性档案：`rules` JSONB 同时用于展示、客户端导出和请求参数处理，支持可选路线匹配条件，完整解析顺序见[模型属性配置](model_catalog_and_marketplace.md#model_attributes)。
 
@@ -288,7 +288,7 @@ setup 使用与主服务一致的配置文件查找规则（含 `CONFIG_FILE` �
 
 ### 综合设置保存与部分更新
 
-- 原子保存：`PUT /api/v1/admin/settings` 先进入实例内更新保护，再校验整理系统设置、认证默认值、Fast 策略和支付设置并执行单次原子批量写入。提交前失败不发布任何状态或通知。
+- 原子保存：`PUT /api/v1/admin/settings` 先进入实例内更新保护，再校验整理系统设置、认证默认值和支付设置并执行单次原子批量写入。提交前失败不发布任何状态或通知。
 - 提交后应用失败：若必要运行时应用失败，返回 `SETTINGS_APPLY_FAILED` 且 metadata 标明 `persisted=true` 与失败模块，不假回滚也不自动重写重试。
 - 专用入口与通知：专用设置按"校验 -> 批量原子写入 -> 刷新缓存 -> 调用 `Store.NotifyUpdated`"执行。单实例内同步通知订阅者，注销函数幂等（阻止未领取回调，已领取可完成一次）。
 - 版本与公开读取：版本字段按应用版本赋值且 JSON 可省略；运营内容维护持久化 `revision`，事务内冲突返回 409（综合设置读取保存原始快照供各模块校验）。公开 API、HTML 注入和 CSP 一次批量查询，OAuth secret 不进入前端。
@@ -372,6 +372,7 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 
 1. 领域分组配置：分组的 `scheduler_type` 明确选 `basic` 或 `advanced`；另可配稀疏对象 `advanced_scheduler_overrides`（仅在 `scheduler_type=advanced` 生效）。
 2. 数据库全局运行时参数（"网关设置 - 通用设置"）：由 `scheduler.SettingsRuntime` 以 5 秒 TTL 和 singleflight 读取，返回独立 map，批量读取失败降级逐键读取。数值留空继承进程默认值；无 `advanced_scheduler_enabled` 全局开关，缺参不改变分组模式。包含以下键：
+   - `advanced_scheduler_priority_mode`：优先级策略默认值，可选 `tiered_spillover` 或 `weighted`，留空继承 `tiered_spillover`，其它值保存时返回 `400`。
    - `advanced_scheduler_sticky_weighted_enabled`、`advanced_scheduler_subscription_priority_enabled`、`advanced_scheduler_lb_top_k`。
    - `advanced_scheduler_weight_*`、`advanced_scheduler_ewma_*_alpha`、`advanced_scheduler_sticky_escape_*`（含开关和阈值，支持热更新）。
 3. 进程配置默认值（`scheduling.advanced`）：含 `lb_top_k`、`score_weights`、`ewma_error_rate_alpha`、`ewma_ttft_alpha` 和粘性逃逸阈值。要求 `0 < alpha <= 1`，TTFT 阈值为正数，错误率阈值在 `0` 到 `1` 之间（`0` 表示任何正错误率均触发逃逸）。
@@ -387,6 +388,10 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 "网关设置 -> OpenAI -> 长连接与连接池"支持在线调整连接数、超时、消息大小和会话记录期限。数据库 `responses_ws` 保存覆盖对象，未覆盖字段回退进程配置 `gateway.openai.responses_ws`，来源和热更新时机见 [Responses 长连接与在线参数](openai_upstream.md#responses_ws_runtime)。
 
 客户端 WS 准入由分组协议统一控制，连接池自身的预热与逐轮恢复继续按在线参数执行。
+
+### 对话费用保护参数
+
+"网关设置 -> 通用 -> 对话费用保护"通过 `settings` 表提供四个全局运行时键：`chat_cost_guard_enabled`、`chat_cost_guard_max_request_cost`、`chat_cost_guard_overdraft_tolerance` 与 `chat_cost_guard_estimate_multiplier`。由 `billing.CostGuardSettingsRuntime` 以 60 秒 TTL、5 秒错误缓存 TTL 和 singleflight 读取，保存成功后按代次发布到进程缓存；无需数据库迁移，更新省略保留原值。默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
 
 ### 平台相关设置
 

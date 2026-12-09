@@ -78,6 +78,25 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	// additional tool models with Key rules so session hashing sees the same
 	// accepted first request.
 	firstMessage = p.Prompt(ctx, firstMessage)
+	// Normalize Codex standalone missing-call-ID outputs before model rewriting
+	// and continuation coverage inspection so valid client sessions are not
+	// treated as unlinked tool history.
+	if normalizedFirst, normRes := requeststate.NormalizeCodexBootstrapsForClient(firstMessage, in.Codex); normRes.Changed() {
+		firstMessage = normalizedFirst
+		if normRes.AutomationChanged {
+			reqLog.Info("openai.codex_automation_bootstrap_normalized", EntryString("normalization", "call_output_to_user_message"))
+		}
+		if normRes.DelegationChanged {
+			reqLog.Info("openai.codex_delegation_bootstrap_normalized", EntryString("normalization", "call_output_to_user_message"))
+		}
+		if normRes.StandaloneChanged {
+			reqLog.Info("openai.codex_standalone_output_normalized",
+				EntryInt("rewritten_count", normRes.RewrittenCount),
+				EntryInt("dropped_count", normRes.DroppedCount),
+				EntryString("item_labels", strings.Join(normRes.ItemLabels, ",")),
+			)
+		}
+	}
 	firstMessage, err = modeltrace.RewriteAPIKeyAdditionalModels(firstMessage, apiKey.ModelMapping)
 	if err != nil {
 		p.Close(1008, "invalid websocket tool model")
@@ -584,7 +603,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					turnCtx = p.ImageContext(turnCtx)
 				}
 				turnCapability := turnImageIntent && requestPlatform == "openai"
-				routingModel, resolveErr := selection.Target.ResolveRouting(turnCtx, redirectedModel, turnCapability)
+				routingModel, resolveErr := selection.Target.ResolveRouting(turnCtx, redirectedModel, turnCapability, mappedPayload)
 				if resolveErr != nil {
 					return "", p.CloseError(1008, EntryLocalRoutingErrorReason(redirectedModel, resolveErr), EntryLocalRoutingCause(resolveErr))
 				}
@@ -724,6 +743,13 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				requestCtx := attemptRecords.finish(contextForAttempt(), capture, provider.ID, provider.Platform, turnErr != nil && requestRetry)
 				if turnErr == nil || !requestRetry {
 					releaseKey()
+					// Release this turn's cost hold on any non-retry exit that does not
+					// hand ownership over to asynchronous completion submission below.
+					defer func() {
+						if handle, ok := requeststate.CostHoldHandleFromContext(requestCtx); ok {
+							handle.Release(requestCtx)
+						}
+					}()
 				}
 				turnClientModel := strings.TrimSpace(capture.OriginalModel)
 				if turnClientModel == "" {

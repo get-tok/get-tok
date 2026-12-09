@@ -24,6 +24,7 @@ vi.mock('@/composables/useBalanceDisplay', () => ({
     usdUnitSymbol: '$',
     formatBalanceAmount: (value: number | null | undefined) => `$${(value ?? 0).toFixed(6)}`,
     formatUsdAmount: (value: number | null | undefined) => `$${(value ?? 0).toFixed(6)}`,
+    prefixBalanceSymbol: (amountText: string) => `$${amountText}`,
   }),
 }))
 
@@ -53,7 +54,6 @@ const messages: Record<string, string> = {
   'usage.serviceTier': 'Service tier',
   'usage.serviceTierPriority': 'Fast',
   'usage.serviceTierUltrafast': 'Ultrafast',
-  'usage.serviceTierFlex': 'Flex',
   'usage.serviceTierStandard': 'Standard',
   'usage.rate': 'Rate',
   'usage.providerMultiplier': 'Provider rate',

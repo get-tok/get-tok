@@ -195,12 +195,11 @@ export default {
     fastModePolicyLabel: 'Fast 模式策略',
     fastModePolicy: {
       followRequest: '跟随请求',
-      followRequestHint: '按客户端的请求选择档位，仍受分组和系统策略约束。',
+      followRequestHint: '按客户端的请求选择档位，仍受分组策略约束。',
       forceOn: '强制开启 Fast',
-      forceOnHint: '为支持 Fast 的 OpenAI 或 Claude 请求开启 Fast，仍受系统策略约束。',
+      forceOnHint: '为支持 Fast 的 OpenAI 或 Claude 请求开启 Fast，仍受分组策略约束。',
       forceUltrafast: '强制开启 Ultrafast',
-      forceUltrafastHint:
-        '为有 Ultrafast 定价的 OpenAI 模型请求该档位，仍受系统策略和分组关闭设置约束。',
+      forceUltrafastHint: '为有 Ultrafast 定价的 OpenAI 模型请求该档位，仍受分组策略约束。',
       forceOff: '强制关闭 Fast',
       forceOffHint: '关闭 OpenAI 的 Fast 和 Ultrafast，以及 Claude 的 Fast。',
     },
@@ -235,7 +234,8 @@ export default {
     fallbackWhenGroupUnavailable: '不可用时自动降级',
     fallbackWhenGroupUnavailableHint: '当前分组不可用时，尝试转到管理员配置的回退分组。',
     forceClaude1hCache: '强制 Claude 使用 1h 缓存',
-    forceClaude1hCacheHint: '开启后，此密钥发起的 Claude 请求会将已有临时缓存的生命周期改写为 1h。',
+    forceClaude1hCacheHint:
+      '开启后，当分组缓存 TTL 策略为「跟随请求」时，此密钥发起的 Claude 请求会将已有临时缓存的生命周期改写为 1h；分组显式设置的 5m 或 1h 覆写优先生效。',
     statusLabel: '状态',
     statusHint: '停用后，客户端无法再使用此密钥发起请求。',
     selectStatus: '选择状态',
@@ -558,7 +558,6 @@ export default {
     serviceTier: '服务档位',
     serviceTierPriority: 'Fast',
     serviceTierUltrafast: 'Ultrafast',
-    serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',
     rate: '倍率',
     original: '原始',

@@ -43,7 +43,7 @@
                       v-if="visibleFilters.has(filter.key)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />
@@ -63,7 +63,7 @@
                       v-if="visibleFilters.has(`attr_${attr.id}`)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />
@@ -225,7 +225,7 @@
                         'dropdown-item justify-between',
                         isForcedVisibleColumn(col.key)
                           ? 'cursor-not-allowed text-gray-400 hover:bg-transparent dark:text-gray-500 dark:hover:bg-transparent'
-                          : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700',
+                          : 'text-gray-700 hover:bg-surface-hover dark:text-gray-300',
                       ]"
                       :title="
                         isForcedVisibleColumn(col.key) ? t('admin.users.columnAlwaysVisible') : ''
@@ -239,7 +239,7 @@
                         :class="
                           isForcedVisibleColumn(col.key)
                             ? 'text-gray-400 dark:text-gray-500'
-                            : 'text-primary-500'
+                            : 'text-primary-700 dark:text-primary-500'
                         "
                         :stroke-width="2"
                         :animate-on-hover="false"
@@ -397,7 +397,7 @@
                   class="dropdown left-0 top-full z-50 mt-1.5 min-w-[160px] overflow-hidden text-xs"
                 >
                   <div
-                    class="border-b border-gray-100 px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-400 dark:border-dark-600 dark:text-dark-400"
+                    class="mb-1 border-b border-gray-100 px-2.5 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-400 dark:border-dark-600 dark:text-dark-400"
                   >
                     {{ t('admin.users.clickToReplace') }}
                   </div>
@@ -405,7 +405,7 @@
                     data-icon-trigger
                     v-for="g in getUserGroups(row).exclusive"
                     :key="g.id"
-                    class="dropdown-item-sm hover:bg-primary-50 hover:text-primary-600 dark:text-dark-200 dark:hover:bg-primary-900/30 dark:hover:text-primary-400"
+                    class="dropdown-item-sm hover:bg-surface-hover hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
                     @click.stop="openGroupReplace(row, g)"
                   >
                     <Icon name="swap" size="xs" class="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
@@ -465,7 +465,7 @@
             </div>
             <span
               v-else
-              class="inline-flex items-center gap-1.5 rounded-compact bg-gray-50 px-2 py-1 text-xs text-gray-400 dark:bg-dark-700/50 dark:text-dark-500"
+              class="inline-flex items-center gap-1.5 rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-400 dark:text-dark-500"
             >
               <Icon name="ban" size="xs" class="h-3.5 w-3.5" />
               <span>{{ t('admin.users.noSubscription') }}</span>
@@ -475,10 +475,7 @@
           <template #cell-balance="{ value, row }">
             <div class="flex items-center gap-2">
               <div class="group relative">
-                <button
-                  class="font-medium text-gray-900 underline decoration-dashed decoration-gray-300 underline-offset-4 transition-colors hover:text-primary-600 dark:text-white dark:decoration-dark-500 dark:hover:text-primary-400"
-                  @click="handleBalanceHistory(row)"
-                >
+                <button class="font-medium text-link" @click="handleBalanceHistory(row)">
                   {{ formatBalanceAmount(value) }}
                 </button>
 
@@ -516,7 +513,7 @@
               <div class="usage-sort-trigger relative">
                 <button
                   type="button"
-                  class="flex items-center gap-1 rounded-compact px-1 py-0.5 transition-colors hover:bg-gray-200 dark:hover:bg-dark-700"
+                  class="flex items-center gap-1 rounded-compact px-1 py-0.5 transition-colors hover:bg-surface-hover"
                   :class="
                     usageSort && usageSort.key === usageKey
                       ? 'text-primary-600 dark:text-primary-400'
@@ -554,10 +551,10 @@
                       v-for="metric in ['today', 'total'] as const"
                       :key="metric"
                       type="button"
-                      class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-gray-100 dark:hover:bg-dark-700"
+                      class="flex w-full items-center justify-between gap-3 rounded-compact px-2.5 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-surface-hover"
                       :class="
                         isUsageSortActive(usageKey, metric)
-                          ? 'font-medium text-primary-600 dark:text-primary-400'
+                          ? 'font-medium text-primary-700 dark:text-primary-500'
                           : 'text-gray-700 dark:text-gray-300'
                       "
                       :data-test="`usage-sort-${usageKey}-${metric}`"
@@ -576,7 +573,7 @@
                       />
                     </button>
                     <div
-                      class="mt-1 border-t border-gray-100 px-3 py-1 text-xs normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500"
+                      class="mt-1 border-t border-gray-100 px-2.5 py-1 text-xs normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500"
                     >
                       {{ t('admin.users.sortCurrentPageOnly') }}
                     </div>
@@ -660,7 +657,7 @@
             <div class="flex items-center gap-1">
               <button
                 @click="handleEdit(row)"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
                 <Icon name="edit" size="sm" />
                 <span class="text-xs">{{ t('common.edit') }}</span>
@@ -685,10 +682,9 @@
 
               <button
                 @click="openActionMenu(row, $event)"
-                class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
-                  'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white':
-                    activeMenuId === row.id,
+                  'bg-surface-hover text-gray-900 dark:text-white': activeMenuId === row.id,
                 }"
               >
                 <Icon name="more" size="sm" />
@@ -729,82 +725,80 @@
           class="action-menu action-menu-content w-48 overflow-hidden"
           :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
         >
-          <div class="py-1">
-            <template v-for="user in users" :key="user.id">
-              <template v-if="user.id === activeMenuId">
-                <button
-                  @click="
-                    handleViewApiKeys(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="key" size="sm" class="text-gray-400" :stroke-width="2" />
-                  {{ t('admin.users.apiKeys') }}
-                </button>
+          <template v-for="user in users" :key="user.id">
+            <template v-if="user.id === activeMenuId">
+              <button
+                @click="
+                  handleViewApiKeys(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="key" size="sm" class="text-gray-400" :stroke-width="2" />
+                {{ t('admin.users.apiKeys') }}
+              </button>
 
-                <button
-                  @click="
-                    handleAllowedGroups(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="users" size="sm" class="text-gray-400" :stroke-width="2" />
-                  {{ t('admin.users.groups') }}
-                </button>
+              <button
+                @click="
+                  handleAllowedGroups(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="users" size="sm" class="text-gray-400" :stroke-width="2" />
+                {{ t('admin.users.groups') }}
+              </button>
 
-                <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
-                <button
-                  @click="
-                    handleDeposit(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
-                  {{ t('admin.users.deposit') }}
-                </button>
+              <button
+                @click="
+                  handleDeposit(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
+                {{ t('admin.users.deposit') }}
+              </button>
 
-                <button
-                  @click="
-                    handleWithdraw(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
-                  {{ t('admin.users.withdraw') }}
-                </button>
+              <button
+                @click="
+                  handleWithdraw(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
+                {{ t('admin.users.withdraw') }}
+              </button>
 
-                <button
-                  @click="
-                    handleBalanceHistory(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <BalanceIcon size="sm" class="text-gray-400" />
-                  {{ t('admin.users.balanceHistory') }}
-                </button>
+              <button
+                @click="
+                  handleBalanceHistory(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <BalanceIcon size="sm" class="text-gray-400" />
+                {{ t('admin.users.balanceHistory') }}
+              </button>
 
-                <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
-                <button
-                  v-if="user.role !== 'admin'"
-                  @click="
-                    handleDelete(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
-                >
-                  <Icon name="trash" size="sm" :stroke-width="2" />
-                  {{ t('common.delete') }}
-                </button>
-              </template>
+              <button
+                v-if="user.role !== 'admin'"
+                @click="
+                  handleDelete(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              >
+                <Icon name="trash" size="sm" :stroke-width="2" />
+                {{ t('common.delete') }}
+              </button>
             </template>
-          </div>
+          </template>
         </div>
       </MotionTransition>
     </Teleport>
@@ -876,7 +870,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { usePersistedTableColumns } from '@/composables/usePersistedTableColumns'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useTableSelection } from '@/composables/useTableSelection'
@@ -1538,7 +1532,7 @@ const attributeDefinitions = ref<UserAttributeDefinition[]>([])
 const userAttributeValues = ref<Record<number, Record<number, string>>>({})
 const pagination = reactive({
   page: 1, // requested page number
-  page_size: getPersistedPageSize(), // requested row count
+  page_size: normalizeTablePageSize(), // requested row count
   total: 0, // matching row count
   pages: 0, // matching page count
 })

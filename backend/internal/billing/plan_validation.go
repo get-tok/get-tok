@@ -1,7 +1,11 @@
 package billing
 
 import (
+	"fmt"
+	"math"
 	"strings"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -11,9 +15,9 @@ import (
 // Plan creation checks required sale terms, while patches validate
 // only the fields they request. Nullable quota and comparison-price
 // patches can therefore clear a value or write zero without making
-// omitted fields fail creation-style requirements. Numeric checks here
-// use their stated comparisons and do not perform a separate finite-value
-// validation for programmatically supplied floats.
+// omitted fields fail creation-style requirements. Price checks enforce
+// finiteness and PlanPriceCeiling, while quota and group-rate checks
+// apply their stated comparisons directly.
 //
 // Group normalization first determines the selected positive identities
 // and their supplied order, then keeps rates that apply to that
@@ -22,6 +26,14 @@ import (
 // Duration conversion uses fixed seven- and thirty-day units; currency
 // normalization keeps an empty unspecified value for callers to
 // interpret in their own checkout or display context.
+
+// Plan price bounds limit stored subscription amounts to values that remain
+// exact in float64 at three-decimal currency scale and fit DECIMAL(22,4).
+const (
+	// PlanPriceCeiling is the exclusive upper bound for plan prices and optional
+	// comparison prices validated before storage or checkout.
+	PlanPriceCeiling = 1e12
+)
 
 // ComputeValidityDays converts exact week/weeks and month/months
 // unit names to seven- and thirty-day durations. Other unit text
@@ -74,16 +86,60 @@ func NormalizePlanCurrency(raw string) (string, error) {
 	// Check the three-letter ASCII format while retaining an empty
 	// unspecified currency above; callers do not obtain registry membership
 	// validation from this text normalization.
-	valid := len(currency) == 3
-	for _, r := range currency {
-		if r < 'A' || r > 'Z' {
-			valid = false
-		}
-	}
-	if !valid {
+	if valid := len(currency) == 3; !valid {
 		return "", apperror.BadRequest("PLAN_CURRENCY_INVALID", "currency must be a 3-letter ISO currency code")
 	}
+	for _, r := range currency {
+		if r < 'A' || r > 'Z' {
+			return "", apperror.BadRequest("PLAN_CURRENCY_INVALID", "currency must be a 3-letter ISO currency code")
+		}
+	}
 	return currency, nil
+}
+
+// PlanCurrencyMaxFractionDigits returns the maximum fractional digits accepted
+// for subscription plan prices in normalized currency. Zero- and three-decimal
+// ISO presets use their respective scales, empty unspecified currencies permit
+// up to three decimals for inherited base currencies, and other explicit codes
+// use two decimals.
+func PlanCurrencyMaxFractionDigits(currency string) int {
+	normalized := strings.ToUpper(strings.TrimSpace(currency))
+	if normalized == "" {
+		return 3
+	}
+	switch normalized {
+	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
+		return 0
+	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
+		return 3
+	default:
+		return 2
+	}
+}
+
+// ValidatePlanCurrencyAmounts checks that price and any positive originalPrice
+// are finite, below PlanPriceCeiling, and fit within the accepted fractional
+// precision of currency. Zero-decimal currencies such as JPY reject fractional
+// amounts before storage or checkout can silently round them.
+func ValidatePlanCurrencyAmounts(currency string, price float64, originalPrice *float64) error {
+	digits := PlanCurrencyMaxFractionDigits(currency)
+	if math.IsNaN(price) || math.IsInf(price, 0) || price <= 0 || price >= PlanPriceCeiling || !fitsDecimalScale(price, digits) {
+		return apperror.BadRequest("PLAN_PRICE_INVALID", fmt.Sprintf("price must be positive, less than 1000000000000, and allow at most %d decimal places", digits))
+	}
+	if originalPrice != nil {
+		if math.IsNaN(*originalPrice) || math.IsInf(*originalPrice, 0) || *originalPrice < 0 || *originalPrice >= PlanPriceCeiling || (*originalPrice > 0 && !fitsDecimalScale(*originalPrice, digits)) {
+			return apperror.BadRequest("PLAN_ORIGINAL_PRICE_INVALID", fmt.Sprintf("original price must be non-negative, less than 1000000000000, and allow at most %d decimal places", digits))
+		}
+	}
+	return nil
+}
+
+// fitsDecimalScale reports whether finite value v has no nonzero digits beyond
+// maxFractionDigits places after decimal scaling.
+func fitsDecimalScale(v float64, maxFractionDigits int) bool {
+	// Multiply by 10^maxFractionDigits in decimal arithmetic before checking truncation.
+	scaled := decimal.NewFromFloat(v).Mul(decimal.New(1, int32(maxFractionDigits)))
+	return scaled.Equal(scaled.Truncate(0))
 }
 
 // NormalizePlanGroupIDs returns a new ordered slice of distinct
@@ -147,15 +203,14 @@ func NormalizePlanGroupRateMultipliers(groupIDs []int64, rates map[int64]float64
 
 // ValidatePlanRequired checks name, price, validity count, unit,
 // and optional comparison price in that order, returning the first
-// structured error. Empty text and nonpositive required values fail;
-// comparison price may be nil or zero. Unit names and float finiteness
-// are not independently validated by these comparisons.
+// structured error. Empty text, nonfinite or out-of-range prices, and
+// nonpositive required values fail; comparison price may be nil or zero.
 func ValidatePlanRequired(name string, price float64, validityDays int, validityUnit string, originalPrice *float64) error {
 	if strings.TrimSpace(name) == "" {
 		return apperror.BadRequest("PLAN_NAME_REQUIRED", "plan name is required")
 	}
-	if price <= 0 {
-		return apperror.BadRequest("PLAN_PRICE_INVALID", "price must be > 0")
+	if math.IsNaN(price) || math.IsInf(price, 0) || price <= 0 || price >= PlanPriceCeiling {
+		return apperror.BadRequest("PLAN_PRICE_INVALID", "price must be positive and less than 1000000000000")
 	}
 	if validityDays <= 0 {
 		return apperror.BadRequest("PLAN_VALIDITY_REQUIRED", "validity days must be > 0")
@@ -163,23 +218,23 @@ func ValidatePlanRequired(name string, price float64, validityDays int, validity
 	if strings.TrimSpace(validityUnit) == "" {
 		return apperror.BadRequest("PLAN_VALIDITY_UNIT_REQUIRED", "validity unit is required")
 	}
-	if originalPrice != nil && *originalPrice < 0 {
-		return apperror.BadRequest("PLAN_ORIGINAL_PRICE_INVALID", "original price must be >= 0")
+	if originalPrice != nil && (math.IsNaN(*originalPrice) || math.IsInf(*originalPrice, 0) || *originalPrice < 0 || *originalPrice >= PlanPriceCeiling) {
+		return apperror.BadRequest("PLAN_ORIGINAL_PRICE_INVALID", "original price must be non-negative and less than 1000000000000")
 	}
 	return nil
 }
 
 // ValidatePlanPatch checks supplied ordinary pointers and a present
 // numeric comparison-price patch, then delegates quota-patch checks.
-// Omitted fields and explicit nullable clears are accepted. Group and
-// currency changes and localization use their owning service or adapter
-// rules; this helper performs no separate float-finiteness check.
+// Omitted fields and explicit nullable clears are accepted; supplied
+// prices must be finite and below PlanPriceCeiling. Group and currency
+// changes and localization use their owning service or adapter rules.
 func ValidatePlanPatch(req UpdatePlanRequest) error {
 	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
 		return apperror.BadRequest("PLAN_NAME_REQUIRED", "plan name is required")
 	}
-	if req.Price != nil && *req.Price <= 0 {
-		return apperror.BadRequest("PLAN_PRICE_INVALID", "price must be > 0")
+	if req.Price != nil && (math.IsNaN(*req.Price) || math.IsInf(*req.Price, 0) || *req.Price <= 0 || *req.Price >= PlanPriceCeiling) {
+		return apperror.BadRequest("PLAN_PRICE_INVALID", "price must be positive and less than 1000000000000")
 	}
 	if req.ValidityDays != nil && *req.ValidityDays <= 0 {
 		return apperror.BadRequest("PLAN_VALIDITY_REQUIRED", "validity days must be > 0")
@@ -187,8 +242,8 @@ func ValidatePlanPatch(req UpdatePlanRequest) error {
 	if req.ValidityUnit != nil && strings.TrimSpace(*req.ValidityUnit) == "" {
 		return apperror.BadRequest("PLAN_VALIDITY_UNIT_REQUIRED", "validity unit is required")
 	}
-	if req.OriginalPrice.Present && req.OriginalPrice.Value != nil && *req.OriginalPrice.Value < 0 {
-		return apperror.BadRequest("PLAN_ORIGINAL_PRICE_INVALID", "original price must be >= 0")
+	if req.OriginalPrice.Present && req.OriginalPrice.Value != nil && (math.IsNaN(*req.OriginalPrice.Value) || math.IsInf(*req.OriginalPrice.Value, 0) || *req.OriginalPrice.Value < 0 || *req.OriginalPrice.Value >= PlanPriceCeiling) {
+		return apperror.BadRequest("PLAN_ORIGINAL_PRICE_INVALID", "original price must be non-negative and less than 1000000000000")
 	}
 	return ValidatePlanQuotaPatch(req)
 }

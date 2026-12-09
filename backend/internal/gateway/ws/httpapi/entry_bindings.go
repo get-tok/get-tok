@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ import (
 type Bindings struct {
 	BindSticky   func(context.Context, *int64, string, int64) error // optional session provider binder
 	Pricing      *admission.ModelPricing                            // selected model price admission
+	CostGuard    *admission.ChatCostGuard                           // optional per-turn cost guard and hold
 	Common       openaiattempt.Bindings                             // shared attempt support services
 	Dependencies gatewayhttp.OpenAIDependencies                     // entry service availability checks
 	Prompt       gatewayhttp.MessagesPrompt                         // user prompt replacement dependency
@@ -692,7 +694,7 @@ func (p *openAIWSEntryAdapter) CompletionObserver() func(int64, string, error) {
 // image-aware submission service. A nil result supplies zero images; nonnil
 // results supply ImageCount, while the service owns its background or overflow
 // execution policy.
-func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *gatewayws.ForwardResult, task func(context.Context)) {
+func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *forwardcore.OpenAIResult, task func(context.Context)) {
 	images := 0
 	if result != nil {
 		images = result.ImageCount
@@ -747,12 +749,9 @@ func (t *openAIWSEntryTarget) EnforceClient(ctx context.Context, first []byte) e
 	return t.root.bindings.Common.Forward.EnforceOpenAIClientPolicyForRequest(ctx, t.root.c, t.provider, first, router)
 }
 
-// ResolveRouting rechecks the selected provider's model capability and then
-// verifies pricing for WS ingress. The responses flag chooses the applicable
-// endpoint capability. Routing errors return immediately; missing price
-// admission marks local policy denial and returns its error before the turn
-// can be forwarded.
-func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, responses bool) (string, error) {
+// ResolveRouting rechecks the selected provider's model capability, verifies
+// pricing, and enforces per-turn chat cost guard admission for WS ingress.
+func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, responses bool, payload []byte) (string, error) {
 	capability := provider.OpenAIEndpointCapabilityTextGeneration
 	if responses {
 		capability = provider.OpenAIEndpointCapabilityResponses
@@ -761,10 +760,18 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 	if err != nil {
 		return "", err
 	}
-	err = gatewayhttp.CheckTextModelPricing(ctx, t.root.bindings.Pricing, t.root.key, t.provider, model, mapped, nil, protocol.ProtocolResponsesWebSocket)
+	billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(ctx, t.root.bindings.Pricing, t.root.key, t.provider, model, mapped, nil, protocol.ProtocolResponsesWebSocket)
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		return "", err
+	}
+	if t.root.bindings.CostGuard != nil && resolved != nil {
+		if err = gatewayhttp.CheckChatCostGuard(ctx, t.root.bindings.CostGuard, telemetry.RequestIDValue(ctx), t.root.key, t.root.subscription, resolved, billingModel, payload); err != nil {
+			if status, _, _, _ := gatewayhttp.BillingErrorDetails(err); status < http.StatusInternalServerError {
+				gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			}
+			return "", err
+		}
 	}
 	return mapped, nil
 }
@@ -805,9 +812,8 @@ func (t *openAIWSEntryTarget) UpdateUsage(ctx context.Context, headers map[strin
 // completion snapshot with client endpoint, upstream endpoint, client session
 // and network metadata; result must be nonnil because mapping reads its
 // UpstreamModel.
-func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gatewayws.ForwardResult, capture gatewayws.TurnCapture, model string, mapping routing.GroupMappingResult, body []byte, cyber bool) *completion.Input {
+func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *forwardcore.OpenAIResult, capture gatewayws.TurnCapture, model string, mapping routing.GroupMappingResult, body []byte, cyber bool) *completion.Input {
 	p := t.root
-	legacy := gatewayprovider.ForwardResultFromWS(result)
 	// Restore this child request's identity and record before CaptureOpenAI reads
 	// them; the shared Gin context still carries the connection-level request ID.
 	captureContext := gatewayhttp.PropagateAPIKeyModelRedirectTrace(gatewayhttp.CompletionContext(p.c), ctx)
@@ -816,8 +822,8 @@ func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gat
 	}
 	captureContext = telemetry.CopyRequestCapture(captureContext, ctx)
 	return gatewayprovider.CaptureOpenAI(captureContext, &gatewayprovider.OpenAICapture{
-		Result: legacy, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
-		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: openaiattempt.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, legacy), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
+		Result: result, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
+		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: openaiattempt.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
 		RequestPayloadHash: billing.HashUsageRequestPayload(body), RequestBody: append([]byte(nil), body...), PricingAt: capture.StartedAt, APIKeyService: p.bindings.Common.Support.Quota,
 		ClientSessionID: gatewayhttp.ExtractClientSessionID(p.c), PricingUsageFields: mapping.ToUsageFields(model, result.UpstreamModel), CyberBlocked: cyber,
 	})
@@ -833,9 +839,8 @@ func (t *openAIWSEntryTarget) BeginPreemption(ctx context.Context, first []byte)
 
 // Run invokes the bound WS relay with this selected provider and resolved
 // token. Client must be the value-form WSClientFrames adapter; an unsupported
-// transport returns an error. Hooks is required, and optional AfterTurn
-// converts each HTTP forward result back into the gateway capture while
-// retaining request, model and replay metadata.
+// transport returns an error. Hooks is required, and its optional AfterTurn
+// callback is forwarded directly without copying turn results.
 func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSocket, first []byte, hooks *gatewayws.EntryHooks) error {
 	frames, ok := client.(gatewayhttp.WSClientFrames)
 	if !ok {
@@ -855,11 +860,7 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		BeforeTurn:                  hooks.BeforeTurn,
 		BeforeRequest:               hooks.BeforeRequest,
 		OnUpstreamError:             hooks.OnUpstreamError,
-	}
-	if hooks.AfterTurn != nil {
-		old.AfterTurn = func(c gatewayws.OpenAITurnCapture) {
-			hooks.AfterTurn(gatewayws.TurnCapture{Turn: c.Turn, StartedAt: c.StartedAt, RequestBody: c.RequestBody, OriginalModel: c.OriginalModel, PreviousResponseID: c.PreviousResponseID, Result: gatewayprovider.ProjectWSResult(c.Result), Err: c.Err, PayloadSource: c.PayloadSource})
-		}
+		AfterTurn:                   hooks.AfterTurn,
 	}
 	return t.root.bindings.Relay(ctx, t.root.c, frames.Conn, t.provider, t.token, first, old)
 }

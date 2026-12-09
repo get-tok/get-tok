@@ -6,7 +6,7 @@
     <Collapse :open="statusLine !== null" unmount-on-hide>
       <div
         v-if="statusLine"
-        class="flex h-8 items-center gap-2 border-b border-primary-900/8 px-4 text-xs dark:border-dark-600"
+        class="flex h-8 items-center gap-2 border-b border-black/6 px-4 text-xs dark:border-dark-600"
         :class="STATUS_TONE_CLASSES[statusLine.tone]"
         role="status"
         aria-live="polite"
@@ -38,7 +38,7 @@
       ref="textareaRef"
       v-model="prompt"
       rows="2"
-      class="composer-textarea block w-full resize-none bg-transparent px-4 pb-1.5 pt-3.5 text-sm leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 dark:text-dark-50 dark:placeholder:text-dark-400"
+      class="composer-textarea block w-full resize-none bg-transparent px-4 pb-1.5 pt-3.5 text-sm leading-relaxed text-ink outline-none placeholder:text-ink-muted"
       :class="studio.busy.value && 'opacity-60'"
       :placeholder="t('creative.panel.promptPlaceholder')"
       @keydown="onKeydown"
@@ -72,13 +72,14 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'model'" class="chip-popover" :style="popoverStyle">
-            <div class="max-h-menu overflow-y-auto p-1.5">
-              <p
+            <div class="max-h-menu overflow-y-auto">
+              <div
                 v-if="showModelsEmptyHint"
-                class="px-2.5 py-2 text-xs text-gray-500 dark:text-dark-400"
+                class="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-sm text-gray-500 dark:text-dark-400"
               >
-                {{ modelsEmptyHintText }}
-              </p>
+                <Icon name="inbox" size="lg" class="text-gray-300 dark:text-dark-600" />
+                <span>{{ modelsEmptyHintText }}</span>
+              </div>
               <button
                 v-for="option in studio.models.value"
                 :key="creativeOptionKey(option)"
@@ -132,7 +133,7 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'params'" class="chip-popover" :style="popoverStyle">
-            <div class="max-h-[min(70vh,32rem)] space-y-4 overflow-y-auto p-3">
+            <div class="max-h-[min(70vh,32rem)] space-y-4 overflow-y-auto p-1.5">
               <div
                 v-if="!studio.selectedOption.value"
                 class="text-xs text-gray-500 dark:text-dark-400"
@@ -276,39 +277,37 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'operation'" class="chip-popover" :style="popoverStyle">
-            <div class="p-1.5">
-              <p
-                v-if="!studio.operationOptions.value.length"
-                class="px-2.5 py-2 text-xs text-gray-500 dark:text-dark-400"
-              >
-                {{ t('creative.composer.selectModelFirst') }}
-              </p>
-              <button
-                v-for="op in studio.operationOptions.value"
-                :key="op"
-                type="button"
-                class="composer-option"
-                :class="studio.operation.value === op && 'composer-option-active'"
-                @click="selectOperation(op)"
-              >
-                <Icon :name="OPERATION_ICONS[op]" size="sm" class="flex-shrink-0" />
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium">{{
-                    t(`creative.operations.${op}`, op)
-                  }}</span>
-                  <span class="block text-xs font-normal text-gray-400 dark:text-dark-400">{{
-                    t(`creative.operationsDesc.${op}`)
-                  }}</span>
-                </span>
-                <Icon
-                  v-if="studio.operation.value === op"
-                  name="check"
-                  size="sm"
-                  class="flex-shrink-0"
-                  :animate-on-hover="false"
-                />
-              </button>
-            </div>
+            <p
+              v-if="!studio.operationOptions.value.length"
+              class="px-2.5 py-2 text-xs text-gray-500 dark:text-dark-400"
+            >
+              {{ t('creative.composer.selectModelFirst') }}
+            </p>
+            <button
+              v-for="op in studio.operationOptions.value"
+              :key="op"
+              type="button"
+              class="composer-option"
+              :class="studio.operation.value === op && 'composer-option-active'"
+              @click="selectOperation(op)"
+            >
+              <Icon :name="OPERATION_ICONS[op]" size="sm" class="flex-shrink-0" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium">{{
+                  t(`creative.operations.${op}`, op)
+                }}</span>
+                <span class="block text-xs font-normal text-gray-400 dark:text-dark-400">{{
+                  t(`creative.operationsDesc.${op}`)
+                }}</span>
+              </span>
+              <Icon
+                v-if="studio.operation.value === op"
+                name="check"
+                size="sm"
+                class="flex-shrink-0"
+                :animate-on-hover="false"
+              />
+            </button>
           </div>
         </MotionTransition>
       </span>
@@ -950,29 +949,29 @@ defineExpose({ sendButtonRef, fillPrompt })
 
 .composer-chip {
   @apply inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-control px-2.5 text-xs font-medium text-gray-600 transition-colors;
-  @apply hover:bg-gray-100 hover:text-gray-900;
-  @apply dark:text-dark-100 dark:hover:bg-dark-800 dark:hover:text-white;
+  @apply hover:bg-surface-hover hover:text-gray-900;
+  @apply dark:text-dark-100 dark:hover:text-white;
 }
 
 .composer-chip-active {
-  @apply bg-primary-500/8 text-primary-700 hover:bg-primary-500/15 hover:text-primary-700;
-  @apply dark:text-primary-500 dark:hover:bg-primary-500/15 dark:hover:text-primary-500;
+  @apply bg-surface-hover text-ink hover:bg-surface-strong hover:text-ink;
+  @apply dark:bg-surface-strong dark:text-white dark:hover:bg-surface-strong dark:hover:text-white;
 }
 
 /* These initial dimensions are replaced by layoutPopover when opened. Position remains relative to the chip wrapper while the computed bounds keep content inside the composer. */
 .chip-popover {
-  @apply absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-3.5rem))] overflow-hidden rounded-surface border border-primary-900/10 bg-white shadow-lg;
-  @apply dark:border-dark-600 dark:bg-dark-900;
+  @apply absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-3.5rem))] overflow-hidden rounded-control border border-black/8 bg-surface p-1.5 shadow-lg;
+  @apply dark:border-dark-600;
 }
 
 .composer-option {
-  @apply flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-gray-800 transition-colors duration-fast;
-  @apply hover:bg-primary-100 hover:text-primary-700;
-  @apply dark:text-dark-100 dark:hover:bg-dark-800 dark:hover:text-primary-500;
+  @apply flex w-full items-center gap-2.5 rounded-compact px-2.5 py-2 text-left text-ink-ui transition-colors duration-fast;
+  @apply hover:bg-surface-hover hover:text-ink;
 }
 
 .composer-option-active {
-  @apply bg-primary-500/8 text-primary-700 dark:text-primary-500;
+  @apply font-medium text-primary-700 hover:bg-surface-hover hover:text-primary-700;
+  @apply dark:text-primary-500 dark:hover:text-primary-500;
 }
 
 .param-label {
@@ -986,8 +985,8 @@ defineExpose({ sendButtonRef, fillPrompt })
 }
 
 .param-chip-active {
-  @apply border-primary-500 bg-primary-500/8 text-primary-700 hover:border-primary-500 hover:text-primary-700;
-  @apply dark:border-primary-500 dark:bg-primary-500/15 dark:text-primary-500 dark:hover:border-primary-500 dark:hover:text-primary-500;
+  @apply border-black/30 bg-surface font-medium text-ink hover:border-black/30 hover:text-ink;
+  @apply dark:border-dark-400 dark:text-white dark:hover:border-dark-400 dark:hover:text-white;
 }
 
 /* ratioPreviewStyle supplies bounded inline dimensions so each chip can show its aspect ratio while retaining this shared border treatment. */
@@ -1012,7 +1011,7 @@ defineExpose({ sendButtonRef, fillPrompt })
 
 .composer-send {
   @apply inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary-600 text-white transition-colors hover:bg-primary-700;
-  @apply disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-400;
-  @apply dark:disabled:bg-dark-700 dark:disabled:text-dark-500;
+  @apply disabled:cursor-not-allowed disabled:bg-surface-strong disabled:text-gray-400;
+  @apply dark:disabled:text-dark-500;
 }
 </style>

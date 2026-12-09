@@ -9,7 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -34,15 +33,20 @@ import (
 // marketplacePrices adapts billing quotes and model modalities for marketplace
 // presentation.
 type marketplacePrices struct {
-	settings   *gateway.RuntimeSettings // global gateway tier settings
-	resolver   *billing.PriceResolver   // group model quotes
-	calculator *billing.Calculator      // catalog model modalities
+	resolver   *billing.PriceResolver // group model quotes
+	calculator *billing.Calculator    // catalog model modalities
 }
 
 // marketplaceStats narrows public dashboard counts for the marketplace
 // homepage.
 type marketplaceStats struct {
 	source *usage.DashboardService // public dashboard totals
+}
+
+// marketplaceRuntimeMetrics adapts cached usage group-model performance reads
+// for on-demand marketplace metric endpoints.
+type marketplaceRuntimeMetrics struct {
+	source *usage.DashboardService // cached usage metrics reader
 }
 
 // marketplaceGroupAccess narrows current user storage to marketplace group
@@ -70,12 +74,51 @@ func (a marketplaceGroupAccess) GroupAccess(ctx context.Context, userID int64) (
 }
 
 // provideMarketplace binds groups, settings, requestable models, and
-// price/capacity presentation. cfg, catalogue, and attributes are required by
-// construction; the marketplace retains the supplied timezone and current
-// model-attribute resolver for later queries.
-func provideMarketplace(groups *routingpostgres.GroupStore, store *settings.Store, catalogue *routing.RequestableCatalogue, prices *billing.PriceResolver, calculator *billing.Calculator, capacity *routing.CapacityService, availability routing.GroupAvailabilityProbeRepository, cfg *config.Config, attributes *routing.ModelAttributeService, gatewaySettings *gateway.RuntimeSettings) *routing.Marketplace {
-	options := routing.MarketplaceOptions{Attributes: attributes.ResolveMarketplaceGroups, Timezone: cfg.Timezone, Now: time.Now, Warn: slog.Warn}
-	return routing.NewMarketplace(groups, store, catalogue, catalogue.Resolver, marketplacePrices{resolver: prices, calculator: calculator, settings: gatewaySettings}, capacity, availability, options)
+// price/capacity/runtime-metric presentation. cfg, catalogue, and attributes
+// are required by construction; the marketplace retains the supplied timezone,
+// runtime-metrics reader, and current model-attribute resolver for later queries.
+func provideMarketplace(groups *routingpostgres.GroupStore, store *settings.Store, catalogue *routing.RequestableCatalogue, prices *billing.PriceResolver, calculator *billing.Calculator, capacity *routing.CapacityService, availability routing.GroupAvailabilityProbeRepository, cfg *config.Config, attributes *routing.ModelAttributeService, dashboard *usage.DashboardService) *routing.Marketplace {
+	options := routing.MarketplaceOptions{Attributes: attributes.ResolveMarketplaceGroups, Timezone: cfg.Timezone, Now: time.Now, Warn: slog.Warn, RuntimeMetrics: marketplaceRuntimeMetrics{source: dashboard}}
+	return routing.NewMarketplace(groups, store, catalogue, catalogue.Resolver, marketplacePrices{resolver: prices, calculator: calculator}, capacity, availability, options)
+}
+
+// GetGroupModelMetrics loads shared-cached runtime metrics for one group and
+// candidate model set and maps them into routing snapshot values.
+func (m marketplaceRuntimeMetrics) GetGroupModelMetrics(ctx context.Context, query routing.MarketplaceRuntimeMetricsQuery) (*routing.MarketplaceRuntimeMetricsSnapshot, error) {
+	if m.source == nil {
+		return nil, nil
+	}
+	res, _, err := m.source.GetGroupModelMetricsCached(ctx, usage.GroupModelMetricsQuery{
+		GroupID:     query.GroupID,
+		Models:      query.Models,
+		StartTime:   query.StartTime,
+		EndTime:     query.EndTime,
+		Granularity: query.Granularity,
+		Timezone:    query.Timezone,
+	})
+	if err != nil || res == nil {
+		return nil, err
+	}
+	points := make([]routing.MarketplaceRuntimeMetricsPoint, 0, len(res.Points))
+	for _, point := range res.Points {
+		points = append(points, routing.MarketplaceRuntimeMetricsPoint{
+			Bucket:          point.Bucket,
+			AvgTTFTMs:       point.AvgTTFTMs,
+			AvgTPS:          point.AvgTPS,
+			AvgCacheHitRate: point.AvgCacheHitRate,
+			AvgDurationMs:   point.AvgDurationMs,
+		})
+	}
+	return &routing.MarketplaceRuntimeMetricsSnapshot{
+		Summary: routing.MarketplaceRuntimeMetricsSummary{
+			SampleCount:     res.Summary.SampleCount,
+			AvgTTFTMs:       res.Summary.AvgTTFTMs,
+			AvgTPS:          res.Summary.AvgTPS,
+			AvgCacheHitRate: res.Summary.AvgCacheHitRate,
+			AvgDurationMs:   res.Summary.AvgDurationMs,
+		},
+		Points: points,
+	}, nil
 }
 
 // PublicStats returns dashboard token and user counts for public marketplace
@@ -88,23 +131,9 @@ func (s marketplaceStats) PublicStats(ctx context.Context) (routingdto.ModelMark
 	return routingdto.ModelMarketplaceStats{TodayTokens: value.TodayTokens, TotalTokens: value.TotalTokens, TotalUsers: value.TotalUsers}, nil
 }
 
-// ServiceTierPolicy captures globally applicable gateway rules once for the
-// current marketplace listing. A storage failure uses the gateway's default
-// pass decision so other model and price information remains available.
-func (p marketplacePrices) ServiceTierPolicy(ctx context.Context) routing.MarketplaceTierPolicy {
-	settings, err := p.settings.GetOpenAIFastPolicySettings(ctx)
-	if err != nil {
-		// The request executor passes tiers when it cannot read global policy. Keep
-		// the listing available under the same fallback and record the failed read.
-		slog.WarnContext(ctx, "failed to read marketplace service-tier policy", "error", err)
-	}
-	beta, err := p.settings.GetBetaPolicySettings(ctx)
-	if err != nil {
-		// Messages execution applies no dynamic beta restrictions after a storage
-		// error. Keep that fallback independent of the OpenAI settings read above.
-		slog.WarnContext(ctx, "failed to read marketplace beta policy", "error", err)
-	}
-	return gatewayprovider.MarketplaceTierPolicy(settings, gatewayprovider.AnthropicBetaPolicy(beta))
+// ServiceTierPolicy returns the route tier evaluator for marketplace listings.
+func (p marketplacePrices) ServiceTierPolicy(_ context.Context) routing.MarketplaceTierPolicy {
+	return gatewayprovider.MarketplaceTierPolicy()
 }
 
 // Quote delegates the requested group/model, display multiplier, and optional
@@ -115,10 +144,48 @@ func (p marketplacePrices) Quote(ctx context.Context, request routing.Marketplac
 	}, RateMultiplier: request.RateMultiplier, ServiceTiers: request.ServiceTiers})
 }
 
+// GroupQuoter captures one group's effective billing settings and returns a
+// model-quoting closure. Versioned snapshots reuse settings across unchanged
+// revisions and refresh atomically when a new pricing snapshot publishes.
+func (p marketplacePrices) GroupQuoter(ctx context.Context, groupID int64) func(context.Context, routing.MarketplaceQuoteRequest) pricing.ModelDisplayPricing {
+	quoteModel, _ := p.GroupQuoteSession(ctx, groupID)
+	return quoteModel
+}
+
+// GroupQuoteSession captures one group's effective billing settings once and
+// returns model and standalone DeepSeek tool quoting closures. Both closures
+// read from the same atomic pricing snapshot so listings never split revisions.
+func (p marketplacePrices) GroupQuoteSession(
+	ctx context.Context,
+	groupID int64,
+) (
+	func(context.Context, routing.MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
+	func(context.Context, string, float64) pricing.ModelDisplayPricing,
+) {
+	session := p.resolver.NewGroupPublicQuoteSession(ctx, groupID)
+	quoteModel := func(callCtx context.Context, request routing.MarketplaceQuoteRequest) pricing.ModelDisplayPricing {
+		return session.QuoteModel(callCtx, billing.PublicQuoteInput{
+			PricingInput: billing.PricingInput{
+				Model:   request.Model,
+				GroupID: &request.GroupID,
+			},
+			RateMultiplier: request.RateMultiplier,
+			ServiceTiers:   request.ServiceTiers,
+		})
+	}
+	return quoteModel, session.QuoteDeepSeekTool
+}
+
 // GetModelModalities delegates input and output modality reads to the shared
 // calculator.
 func (p marketplacePrices) GetModelModalities(model string) ([]string, []string) {
 	return p.calculator.GetModelModalities(model)
+}
+
+// QuoteDeepSeekTool delegates standalone DeepSeek tool operation quoting to the
+// shared billing price resolver.
+func (p marketplacePrices) QuoteDeepSeekTool(ctx context.Context, groupID int64, tool string, rateMultiplier float64) pricing.ModelDisplayPricing {
+	return p.resolver.PublicDeepSeekToolQuote(ctx, groupID, tool, rateMultiplier)
 }
 
 // provideMarketplaceHTTP combines the marketplace with public statistics and

@@ -18,6 +18,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
+// auth_cache_impl_external_test.go verifies authentication snapshots through
+// public conversion and application contracts. Version gates, independent
+// policy collections, and team ownership survive serialization, while native
+// paid-period admissions remain private to the accepted request and never
+// become reusable authorization through a cached credential.
+
 // teamContextErrorRepository supplies a selected team-context failure to
 // authentication hydration tests.
 type teamContextErrorRepository struct {
@@ -107,11 +113,31 @@ func TestAPIKeyAuthSnapshotGroupForceOpenAIFastRoundtrip(t *testing.T) {
 }
 
 // TestAuthSnapshotGroupOpenAIFastPolicy serializes groups configured for Ultra
-// Fast or forced-off acceleration. It checks current cache reconstruction
-// retains each saved group policy string in the returned Key view.
+// Fast, forced-off, and allowed-tier restrictions including an explicit empty
+// list. It checks current cache reconstruction retains each saved group policy,
+// allowed-tier slice shape, and disallowed action without sharing slice storage.
 func TestAuthSnapshotGroupOpenAIFastPolicy(t *testing.T) {
-	for _, policy := range []string{"force_ultrafast", "force_off"} {
-		key := &apikey.APIKey{ID: 1, UserID: 2, Status: billing.StatusActive, User: &identity.User{ID: 2, Status: billing.StatusActive}, Group: &routing.Group{ID: 3, Status: billing.StatusActive, Hydrated: true, OpenAIFastPolicy: policy}}
+	for _, tc := range []struct {
+		policy           string
+		allowedTiers     []string
+		disallowedAction string
+	}{
+		{policy: "force_ultrafast", allowedTiers: []string{"priority", "ultrafast"}, disallowedAction: "block"},
+		{policy: "force_off", allowedTiers: []string{"priority"}, disallowedAction: "downgrade"},
+		{policy: "follow_request", allowedTiers: []string{}, disallowedAction: "filter"},
+	} {
+		key := &apikey.APIKey{
+			ID: 1, UserID: 2, Status: billing.StatusActive,
+			User: &identity.User{ID: 2, Status: billing.StatusActive},
+			Group: &routing.Group{
+				ID:                         3,
+				Status:                     billing.StatusActive,
+				Hydrated:                   true,
+				OpenAIFastPolicy:           tc.policy,
+				OpenAIFastAllowedTiers:     tc.allowedTiers,
+				OpenAIFastDisallowedAction: tc.disallowedAction,
+			},
+		}
 		svc := newAPIKeyTestService(apiKeyTestDependencies{})
 		payload, err := json.Marshal(&apikey.APIKeyAuthCacheEntry{Snapshot: svc.KeySnapshotFromAPIKey(context.Background(), key)})
 		require.NoError(t, err)
@@ -120,7 +146,14 @@ func TestAuthSnapshotGroupOpenAIFastPolicy(t *testing.T) {
 		result, used, err := svc.KeyApplyAuthCacheEntry("sk-test", &entry)
 		require.NoError(t, err)
 		require.True(t, used)
-		require.Equal(t, policy, result.Group.OpenAIFastPolicy)
+		require.Equal(t, tc.policy, result.Group.OpenAIFastPolicy)
+		require.NotNil(t, result.Group.OpenAIFastAllowedTiers)
+		require.Equal(t, tc.allowedTiers, result.Group.OpenAIFastAllowedTiers)
+		require.Equal(t, tc.disallowedAction, result.Group.OpenAIFastDisallowedAction)
+		if len(result.Group.OpenAIFastAllowedTiers) > 0 {
+			result.Group.OpenAIFastAllowedTiers[0] = "mutated"
+			require.Equal(t, tc.allowedTiers, entry.Snapshot.Group.OpenAIFastAllowedTiers)
+		}
 	}
 }
 
@@ -479,6 +512,34 @@ func TestAPIKeyAuthSnapshotRoundTripPreservesBillingMode(t *testing.T) {
 	require.Equal(t, apikey.APIKeyBillingModeSubscription, restored.BillingMode)
 	require.NotNil(t, restored.PreferredSubscriptionID)
 	require.Equal(t, preferredID, *restored.PreferredSubscriptionID)
+}
+
+// TestAPIKeyNativeUsageStaysRequestScoped copies an accepted native request and
+// serializes its credential configuration. Request copies retain independent
+// attribution, while cache reconstruction requires a new primary-database
+// admission instead of reviving the prior accepted operation.
+func TestAPIKeyNativeUsageStaysRequestScoped(t *testing.T) {
+	key := &apikey.APIKey{
+		ID: 1, UserID: 7, Key: "native-admission-snapshot", Status: apikey.StatusAPIKeyActive,
+		User:        &identity.User{ID: 7, Status: billing.StatusActive, Role: identity.RoleUser},
+		NativeUsage: &billing.NativeUsageAttribution{AdmissionID: "accepted-operation", CycleID: "original-cycle", GrantID: 101},
+	}
+	requestCopy := apikey.CopyAPIKey(key)
+	require.Equal(t, key.NativeUsage, requestCopy.NativeUsage)
+	require.NotSame(t, key.NativeUsage, requestCopy.NativeUsage)
+	requestCopy.NativeUsage.AdmissionID = "independent-operation"
+	require.Equal(t, "accepted-operation", key.NativeUsage.AdmissionID)
+
+	svc := newAPIKeyTestService(apiKeyTestDependencies{})
+	payload, err := json.Marshal(&apikey.APIKeyAuthCacheEntry{Snapshot: svc.KeySnapshotFromAPIKey(context.Background(), key)})
+	require.NoError(t, err)
+	var cached apikey.APIKeyAuthCacheEntry
+	require.NoError(t, json.Unmarshal(payload, &cached))
+	restored, used, err := svc.KeyApplyAuthCacheEntry(key.Key, &cached)
+	require.NoError(t, err)
+	require.True(t, used)
+	require.NotNil(t, restored)
+	require.Nil(t, restored.NativeUsage)
 }
 
 // TestAPIKeyAuthSnapshotRoundTripPreservesForceClaude1hCache serializes keys

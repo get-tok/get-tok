@@ -230,6 +230,50 @@ func (Group) Fields() []ent.Field {
 		field.String("openai_fast_policy").
 			Default("follow_request").
 			Comment("Group acceleration policy: follow_request/force_priority/force_ultrafast/force_off"),
+		// openai_fast_allowed_tiers and openai_fast_disallowed_action restrict
+		// priority and ultrafast tiers on OpenAI routes without affecting
+		// standard tiers. Stored defaults allow only priority and downgrade
+		// disallowed ultrafast requests to priority.
+		// Permitted accelerated tier set.
+		field.JSON("openai_fast_allowed_tiers", []string{}).
+			Default([]string{"priority"}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("Allowed OpenAI accelerated tiers: priority, ultrafast"),
+		// Disallowed accelerated tier action.
+		field.String("openai_fast_disallowed_action").
+			MaxLen(20).
+			Default("downgrade").
+			Comment("Action for disallowed OpenAI accelerated tiers: block/downgrade/filter"),
+		// anthropic_fast_policy, anthropic_context_1m_policy, and the Anthropic
+		// cache fields control group-level Anthropic feature and prompt-cache
+		// handling on Messages routes. Stored defaults filter Fast Mode, pass
+		// through 1M Context headers and client cache breakpoints, use explicit
+		// block breakpoints when enabled, and follow request cache TTLs.
+		// Group Anthropic Fast Mode policy.
+		field.String("anthropic_fast_policy").
+			MaxLen(20).
+			Default("filter").
+			Comment("Group Anthropic Fast Mode policy: follow_request/force_fast/filter/block"),
+		// Group Anthropic 1M Context policy.
+		field.String("anthropic_context_1m_policy").
+			MaxLen(20).
+			Default("pass").
+			Comment("Group Anthropic 1M Context beta policy: pass/filter/block"),
+		// Group Anthropic prompt cache breakpoint policy.
+		field.String("anthropic_cache_breakpoint_policy").
+			MaxLen(24).
+			Default("passthrough").
+			Comment("Group Anthropic cache breakpoint policy: passthrough/converted_only/inject_if_missing/rewrite"),
+		// Group Anthropic prompt cache breakpoint injection mode.
+		field.String("anthropic_cache_breakpoint_mode").
+			MaxLen(16).
+			Default("explicit").
+			Comment("Group Anthropic cache breakpoint mode: explicit/top_level"),
+		// Group Anthropic prompt cache TTL override policy.
+		field.String("anthropic_cache_ttl_policy").
+			MaxLen(20).
+			Default("follow_request").
+			Comment("Group Anthropic cache TTL policy: follow_request/5m/1h"),
 		// Legacy Fast forcing flag.
 		field.Bool("force_openai_fast").
 			Default(false).

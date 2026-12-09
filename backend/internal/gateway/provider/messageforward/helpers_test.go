@@ -9,11 +9,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // privateHTTPBoundary provides recording HTTP output for internal runtime
@@ -30,6 +28,8 @@ type privateHTTPBoundary struct {
 	// methods; callers keep its recorder usable through synchronous
 	// assertions.
 	Writer *privateOutputSink // recording output sink pointer
+	// observed: recorded Observe calls. setErrors: recorded SetError calls.
+	observed, setErrors int
 }
 
 // privateOutputSink records response bytes and its fixture write-state
@@ -146,13 +146,11 @@ func (b *privateHTTPBoundary) ServiceTier() string { return "" }
 // fixture state.
 func (b *privateHTTPBoundary) MarkPassthrough() {}
 
-// Observe accepts diagnostic notices that these internal output fixtures do not
-// record.
-func (b *privateHTTPBoundary) Observe(forwardcore.Notice) {}
+// Observe counts diagnostic notices delivered to this internal output fixture.
+func (b *privateHTTPBoundary) Observe(forwardcore.Notice) { b.observed++ }
 
-// SetError accepts diagnostic details that these internal output fixtures do
-// not record.
-func (b *privateHTTPBoundary) SetError(int, string, string) {}
+// SetError counts diagnostic error writes delivered to this internal output fixture.
+func (b *privateHTTPBoundary) SetError(int, string, string) { b.setErrors++ }
 
 // MatchRule returns nil for every internal fixture rule lookup. Runtime error
 // handling therefore exercises its default presentation choices unless an
@@ -225,13 +223,10 @@ func (s betaSettingsFixture) GetValue(_ context.Context, key string) (string, er
 	return "", settings.ErrSettingNotFound
 }
 
-// newBetaRuntime constructs gateway settings with the mutable fixture map and
-// Anthropic beta defaults. Tests retain the map and invalidate the appropriate
-// reader after modifying values between policy assertions.
+// newBetaRuntime constructs gateway settings with the mutable fixture map.
+// Tests retain the map and invalidate readers after modifying values.
 func newBetaRuntime(values map[string]string) *gateway.RuntimeSettings {
-	return gateway.NewRuntimeSettings(betaSettingsFixture{values: values}, settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(anthropic.DefaultBetaPolicySettings())
-	})
+	return gateway.NewRuntimeSettings(betaSettingsFixture{values: values}, settings.ErrSettingNotFound)
 }
 
 // GetMultiple returns a fresh map containing configured values for requested

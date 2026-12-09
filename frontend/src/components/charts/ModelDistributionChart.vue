@@ -109,23 +109,16 @@
           <template v-for="model in displayModelStats" :key="model.model">
             <tr
               data-icon-trigger
-              class="group/breakdown border-t border-gray-100 transition-colors dark:border-dark-600"
-              :class="
-                enableBreakdown ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40' : ''
-              "
+              class="border-t border-gray-100 transition-colors dark:border-dark-600"
+              :class="enableBreakdown ? 'cursor-pointer hover:bg-surface-hover' : ''"
               @click="enableBreakdown && toggleBreakdown('model', model.model)"
             >
               <!--
-                  Expandable model names respond to row hover, and the arrow inherits
-                  their text color.
+                  Keep expandable model names neutral on row hover so the row hover surface
+                  provides the visual cue without brand-color clutter.
                 -->
               <td
                 class="max-w-[100px] truncate py-1.5 font-medium text-gray-900 dark:text-white"
-                :class="
-                  enableBreakdown
-                    ? 'group-hover/breakdown:text-primary-600 dark:group-hover/breakdown:text-primary-500'
-                    : ''
-                "
                 :title="model.model"
               >
                 <span class="inline-flex items-center gap-1">
@@ -147,7 +140,7 @@
                 {{ formatTokens(model.total_tokens) }}
               </td>
               <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                {{ balanceUnitSymbol }}{{ formatCost(model.actual_cost) }}
+                {{ prefixBalanceSymbol(formatCost(model.actual_cost)) }}
               </td>
               <td
                 v-if="showProviderCost"
@@ -177,19 +170,21 @@
         </tbody>
       </table>
     </DistributionChartLayout>
-    <div
+    <EmptyState
       v-else-if="activeView === 'model_distribution'"
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+      compact
+      icon-name="chart"
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="h-48 py-0"
+    />
 
-    <div
+    <EmptyState
       v-else-if="rankingError && !rankingLoading"
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.failedToLoad') }}
-    </div>
+      compact
+      icon-name="exclamationTriangle"
+      :title="t('admin.dashboard.failedToLoad')"
+      class="h-48 py-0"
+    />
     <!-- Use the same desktop top alignment for the distribution and ranking views. -->
     <DistributionChartLayout
       v-else-if="rankingLoading || (rankingDisplayItems.length > 0 && rankingChartData)"
@@ -217,11 +212,7 @@
             v-for="(item, index) in rankingDisplayItems"
             :key="item.isOther ? 'others' : `${item.user_id}-${index}`"
             class="border-t border-gray-100 transition-colors dark:border-dark-600"
-            :class="
-              item.isOther
-                ? 'bg-gray-50/70 dark:bg-dark-700/20'
-                : 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40'
-            "
+            :class="item.isOther ? 'bg-surface-subtle' : 'cursor-pointer hover:bg-surface-hover'"
             @click="item.isOther ? undefined : emit('ranking-click', item)"
           >
             <td class="py-1.5">
@@ -244,18 +235,19 @@
               {{ formatTokens(item.tokens) }}
             </td>
             <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-              {{ balanceUnitSymbol }}{{ formatCost(item.actual_cost) }}
+              {{ prefixBalanceSymbol(formatCost(item.actual_cost)) }}
             </td>
           </tr>
         </tbody>
       </table>
     </DistributionChartLayout>
-    <div
+    <EmptyState
       v-else
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+      compact
+      icon-name="chart"
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="h-48 py-0"
+    />
   </div>
 </template>
 
@@ -269,6 +261,7 @@ import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Doughnut } from 'vue-chartjs'
 import DistributionChartLayout from './DistributionChartLayout.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import UserBreakdownSubTable from './UserBreakdownSubTable.vue'
@@ -298,7 +291,7 @@ onBeforeUnmount(hideExternalTooltip)
 // Translations and currency symbols supply the chart headings, table values, and tooltip
 // labels for the active application settings.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // DistributionMetric selects the usage quantity used for chart ordering.
 // tokens uses total_tokens, while actual_cost uses the recorded actual charge.
@@ -600,7 +593,7 @@ const doughnutOptions = computed(() => ({
           const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
           const formattedValue =
             props.metric === 'actual_cost'
-              ? `${balanceUnitSymbol.value}${formatCost(value)}`
+              ? prefixBalanceSymbol(formatCost(value))
               : formatTokens(value)
           return `${context.label}: ${formattedValue} (${percentage}%)`
         },
@@ -628,7 +621,7 @@ const rankingDoughnutOptions = computed(() => ({
           // Show one decimal place and treat a zero total as zero share so empty
           // spending stays displayable.
           const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
-          return `${context.label}: ${balanceUnitSymbol.value}${formatCost(value)} (${percentage}%)`
+          return `${context.label}: ${prefixBalanceSymbol(formatCost(value))} (${percentage}%)`
         },
       },
     },

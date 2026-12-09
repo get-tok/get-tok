@@ -68,8 +68,7 @@ backend/
 │   │   ├── httpapi/                                     HTTP 路由、鉴权接入与输入输出适配
 │   │   │   └── dto/                                     HTTP 展示值、请求值及脱敏映射
 │   │   ├── postgres/                                    PostgreSQL 持久化及事务适配
-│   │   ├── pricing/                                     价卡、模型价格解析、时间倍率和纯费用计算
-│   │   ├── provider/                                    计费回退告警与时区适配
+│   │   ├── pricing/                                     价卡、模型价格解析、时区加载、时间倍率和纯费用计算
 │   │   ├── rediscache/                                  Redis 缓存、计数或会话适配
 │   │   └── testkit/                                     该模块测试所需的替身与夹具
 │   ├── bstats/                                          安装统计设置、持久实例标识和官方上报调度
@@ -128,7 +127,7 @@ backend/
 │   │   ├── testkit/                                     该模块测试所需的替身与夹具
 │   │   ├── systemone/                                    SystemOne 决策请求的提供商尝试与完成判断
 │   │   ├── text/                                        文本提供商循环、计数和输入 token 预检
-│   │   ├── tierpolicy/                                  Fast/Flex 服务档位准入、设置与价格规则
+│   │   ├── tierpolicy/                                  Fast/Ultrafast 服务档位准入与分组/Key 策略解析
 │   │   ├── tokenestimate/                               本地 token 数估算
 │   │   └── ws/                                          Responses WS 会话、恢复与在线参数
 │   │       └── httpapi/                                 WS 升级、逐轮执行与 HTTP 转换
@@ -292,6 +291,7 @@ backend/
 │   │   │   └── usageclient/                             供应商用量查询的共享 HTTP 客户端
 │   │   ├── jev/                                          Jev SystemOne 单次上游请求
 │   │   ├── kimi/                                        Kimi 模型、用量及错误识别
+│   │   ├── minimax/                                     MiniMax 模型及 M Plan 用量查询
 │   │   ├── ollama/                                      Ollama Cloud 会话用量与兼容请求
 │   │   ├── opencode/                                    OpenCode 认证、会话头和 Go 用量查询
 │   │   ├── openai/                                      OpenAI/Codex 认证、请求、媒体与连接资源
@@ -347,7 +347,7 @@ backend/
 
 业务根包定义用例、状态和所需的接口。`httpapi` 处理请求与响应；`postgres`、`rediscache` 实现持久化和运行状态；`provider` 适配供应商或其他模块提供的能力。模块只创建实际需要的适配包，测试替身放在 `testkit`。
 
-`provider` 的具体用途随模块而异：提供商 provider 负责授权、凭据、健康及导入协作；modelcatalog provider 加载统一模型目录，billing provider 处理计费回退告警和时区；payment provider 对接支付机构；backup provider 执行归档与存储；usage provider 管理受根目录约束的本地导出文件；gateway provider 组合路由、选号、传输与平台调用。业务规则仍写在所属模块的核心包里。
+`provider` 的具体用途随模块而异：提供商 provider 负责授权、凭据、健康及导入协作；modelcatalog provider 加载统一模型目录；payment provider 对接支付机构；backup provider 执行归档与存储；usage provider 管理受根目录约束的本地导出文件；gateway provider 组合路由、选号、传输与平台调用。业务规则仍写在所属模块的核心包里。
 
 `app` 注入生产实例、各模块需要的配置和跨模块接口实现，并登记资源启停。模块通过接口接收能力，依赖方向始终指向 app 之外。跨模块的资金事务由各存储共用同一个连接完成；数据库访问集中在存储子包里，HTTP 层通过用例访问数据。`billing/pricing`、`routing/capability`、`scheduler/policy` 等纯规则子包可以被多个模块直接引用，规则只写一份。
 

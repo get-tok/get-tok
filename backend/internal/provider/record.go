@@ -67,12 +67,13 @@ const (
 	PlatformKimi        = capability.PlatformKimi
 	PlatformZhipu       = capability.PlatformZhipu
 	PlatformDeepseek    = capability.PlatformDeepseek
+	PlatformMinimax     = capability.PlatformMinimax
 	PlatformOpenCode    = capability.PlatformOpenCode
 	PlatformJev         = capability.PlatformJev
 
-	// Kimi, Zhipu, and DeepSeek access modes select the provider's endpoint
-	// defaults and usage policy. Coding mode remains a supplier classification
-	// even through a custom relay.
+	// Kimi, Zhipu, DeepSeek, and MiniMax access modes select the provider's
+	// endpoint defaults and usage policy. Coding mode remains a supplier
+	// classification even through a custom relay.
 	ProviderModePayG   = "payg"   // usage-based payment access mode
 	ProviderModeCoding = "coding" // subscription coding-plan access mode
 
@@ -343,6 +344,15 @@ func (r *Record) EffectiveLoadFactor() int {
 	return 1
 }
 
+// IsConfiguredSchedulable reports whether the provider's persisted active
+// status and scheduling switch permit serving requests. It ignores transient
+// runtime windows such as expiration, overload, rate limits, temporary pauses,
+// and quota exhaustion, so callers can separate configured group capability
+// from current execution availability.
+func (r *Record) IsConfiguredSchedulable() bool {
+	return r != nil && r.IsActive() && r.Schedulable
+}
+
 // IsSchedulable combines persisted availability, expiration policy, temporary
 // windows, and applicable quota checks for this record. The receiver is nonnil,
 // and its configured clock supplies the time used for expiration and
@@ -356,7 +366,7 @@ func (r *Record) EffectiveLoadFactor() int {
 // check. Reaching a window's end permits the subsequent checks to decide
 // availability.
 func (r *Record) IsSchedulable() bool {
-	if !r.IsActive() || !r.Schedulable {
+	if !r.IsConfiguredSchedulable() {
 		return false
 	}
 	now := r.now()
@@ -448,16 +458,16 @@ func (r *Record) IsGrokOAuth() bool {
 	return r.IsGrok() && r.Type == ProviderTypeOAuth
 }
 
-// IsOpenAICompatible identifies OpenAI, Grok, Kimi, Zhipu, and DeepSeek, and
-// OpenCode gateway families. Nil records return false; the platform
+// IsOpenAICompatible identifies OpenAI, Grok, Kimi, Zhipu, DeepSeek, MiniMax,
+// and OpenCode gateway families. Nil records return false; the platform
 // classification leaves provider-type and endpoint eligibility to the
 // route-specific checks.
 func (r *Record) IsOpenAICompatible() bool {
 	return r != nil && IsOpenAICompatible(r.Platform)
 }
 
-// IsOpenAICompatible classifies OpenAI, Grok, Kimi, Zhipu, and DeepSeek, and
-// OpenCode as the platforms whose text requests use the OpenAI-compatible
+// IsOpenAICompatible classifies OpenAI, Grok, Kimi, Zhipu, DeepSeek, MiniMax,
+// and OpenCode as the platforms whose text requests use the OpenAI-compatible
 // gateway family.
 func IsOpenAICompatible(platform string) bool {
 	return platform == PlatformOpenAI || platform == PlatformGrok || platform == PlatformOpenCode || platformRuleRegistry[platform].text != nil
@@ -870,9 +880,9 @@ func (r *Record) GetGrokRefreshToken() string {
 }
 
 // GetOpenAIApiKey reads api_key for an OpenAI API Key record. Other
-// platform/type combinations return empty; OpenAI-compatible Kimi, Zhipu, and
-// DeepSeek forwarding uses the separate GetOpenAIProtocolAPIKey accessor for
-// its platform classification.
+// platform/type combinations return empty; OpenAI-compatible Kimi, Zhipu,
+// DeepSeek, and MiniMax forwarding uses the separate GetOpenAIProtocolAPIKey
+// accessor for its platform classification.
 func (r *Record) GetOpenAIApiKey() string {
 	if !r.IsOpenAIApiKey() {
 		return ""
@@ -880,10 +890,10 @@ func (r *Record) GetOpenAIApiKey() string {
 	return r.GetCredential("api_key")
 }
 
-// GetOpenAIProtocolAPIKey returns an API Key for OpenAI, Kimi, Zhipu, and
-// DeepSeek, or OpenCode forwarding. Nil records and compatible records using
-// another authentication type return empty; OpenAI delegates to its
-// platform-specific API Key accessor.
+// GetOpenAIProtocolAPIKey returns an API Key for OpenAI, Kimi, Zhipu,
+// DeepSeek, MiniMax, or OpenCode forwarding. Nil records and compatible
+// records using another authentication type return empty; OpenAI delegates to
+// its platform-specific API Key accessor.
 func (r *Record) GetOpenAIProtocolAPIKey() string {
 	if r == nil {
 		return ""

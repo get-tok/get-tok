@@ -93,8 +93,8 @@
 
 Fast 与服务档位结算：
 
-- 分组通过 `openai_fast_policy` 配置跟随请求、强制 Fast、强制 Ultra Fast 或关闭加速；全局、分组与 Key 级完整优先级及旧布尔字段兼容见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。
-- OpenAI 计费档位从低到高为 Flex、Standard、Fast、Ultrafast。上游明确报告更低档位时按该档位结算；Codex OAuth 返回的 `default` 可能仅为回显，沿用转发档位。
+- 分组通过 `openai_fast_policy` 配置跟随请求、强制 Fast、强制 Ultra Fast 或关闭加速；分组与 Key 级完整优先级及旧布尔字段兼容见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。
+- OpenAI 计费档位从低到高为 Standard、Fast、Ultrafast。上游明确报告更低档位时按该档位结算；Codex OAuth 返回的 `default` 可能仅为回显，沿用转发档位。
 
 推理档位上限与映射：
 
@@ -155,7 +155,7 @@ Fast 与服务档位结算：
 `reference_model` 与单价继承：
 
 - 价格条目的 `reference_model` 指向同一配置快照内的具体目标模型，目标的单价、计费模式、区间、分时、缓存和服务层级倍率一并生效。来源支持末尾通配符，目标必须具体且不能命中任何映射来源；映射条目不可叠加覆盖，目标缺价时保持缺价。结算和媒体目录查价使用目标查价型号，Usage Log 保留请求模型链；提供商成本规则独立计算且拒绝 `reference_model`。
-- 手填单价（含 0）覆盖基础价。未填区间桶、区间倍率及未命中区间的请求回退价卡默认价，再回退内置价；仅设 Fast/Flex、Max 或分时倍率的条目继承内置价格桶、来源和模式，不会给缺价模型赋予免费基础价；无基础价的纯倍率区间返回 `ErrModelPricingUnavailable`。
+- 手填单价（含 0）覆盖基础价。未填区间桶、区间倍率及未命中区间的请求回退价卡默认价，再回退内置价；仅设 Fast/Ultrafast、Max 或分时倍率的条目继承内置价格桶、来源和模式，不会给缺价模型赋予免费基础价；无基础价的纯倍率区间返回 `ErrModelPricingUnavailable`。
 - 提供商 `rate_multiplier` 只影响提供商成本统计和额度累计，不影响用户扣款；Qoder 沿用同一价格回退规则。`PricingAt` 为零时价格配置分时关闭（目录分时独立算时刻；网关在结算开始时读取配置级设置，认证快照不含分组价格字段）。
 - 资金分配分别携带订阅倍率（首订阅 `ActualCost / TotalCost`）和余额倍率；仅 token 模式对两者及套餐倍率叠加高峰因子，图片、视频和按次模式高峰因子固定为 1，订阅超额按余额倍率结算。
 
@@ -181,7 +181,7 @@ Kimi、Zhipu、DeepSeek 等 Anthropic 兼容提供商实际并非 Claude 模型�
 ### 提供商成本
 
 - 提供商成本基数取 `provider_stats_cost`（非 `nil` 时，0 表示成本为零），为 `nil` 时回退 `total_cost`；提供商统计与 `quota_used` 统一按 `基数 × 提供商 rate_multiplier` 计算，用户资金和 Key 配额始终使用 `ActualCost`。
-- 提供商统计优先匹配独立提供商成本规则（自定义统计价直接作最终基数，不乘服务层级倍率），未命中时回退网关默认模型价（按 Usage Log 最终服务层级与长上下文倍率计算），缺价走日志层 `nil` 回退。
+- 提供商统计优先匹配独立提供商成本规则（自定义统计价直接作最终基数，不乘服务层级与推理档位倍率；token 模式支持按 `time_pricing` 叠加分时倍率），仅配置 `time_pricing` 且未填单价时按 `upstream_model` 继承目录默认成本并替换目录内置分时，未命中或目录缺价时回退网关默认模型价或走日志层 `nil` 回退。
 - 共享价卡与提供商成本价卡共用模型命名空间（单表内同名模型仅一条跨平台规则），提供商成本规则按分组、提供商条件和排序独立保存。旧价卡迁移冲突见[部署与数据库迁移](../operations/deployment_and_migrations.md)，分组白名单见[分组模型与功能策略](gateway_policy_controls.md#group_routing_policy)。
 
 ### 计费维度
@@ -197,12 +197,12 @@ Kimi、Zhipu、DeepSeek 等 Anthropic 兼容提供商实际并非 Claude 模型�
 
 ### 分时价格
 
-分组和价格配置的 token 模式定价支持 `time_pricing`（普通请求按结算时刻，OpenAI WebSocket 按 turn 开始时刻，配置损坏或无法加载时按 `1x`）：
+分组、价格配置与提供商成本规则的 token 模式定价支持 `time_pricing`（普通请求按结算时刻，OpenAI WebSocket 按 turn 开始时刻，系统调用按记录创建时间，配置损坏或无法加载时按 `1x`）：
 
 - 使用 IANA 时区和每日左闭右开区间（`HH:mm` 或 `HH:mm:ss`），区间不可重叠；结束时间 `00:00` 表示当天 24:00，跨午夜须拆成两段。
 - 倍率为有限数，最小 `0.01`，最多两位小数。
-- 仅作用于 token 输入、图片输入、输出和缓存桶；按次、图片、视频不受影响，也不复制到提供商统计规则。
-- 仅设倍率的分组条目未配分时时继承价格配置，设置后整体替换（时段外为 1x），任一时刻仅一层分时倍率生效；分组高峰倍率另外叠加。
+- 仅作用于 token 输入、图片输入、输出和缓存桶；按次、图片、视频不受影响。
+- 仅设倍率的分组条目未配分时时继承价格配置，设置后整体替换（时段外为 1x），任一时刻仅一层分时倍率生效；分组高峰倍率另外叠加。提供商成本规则仅配 `time_pricing` 且未填单价时，按 `upstream_model` 继承目录默认成本（保留服务层级、长上下文与 Max 推理倍率，替换目录内置分时）；禁用目录回退或目录缺价时返回 `nil` 并继续尝试后续规则。
 
 ### Max 推理倍率
 
@@ -233,6 +233,24 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 - 搜索：按 `search_price_per_1k` 与调用次数计费，附加在 token 费用上；独立 `/web_search` 与 `/x_search` 纯工具请求可单独结算。
 - 语音：Realtime、TTS、STT 分别按每分钟、每百万字符、每小时计价。Realtime 握手和纯文本会话不收费，任一方向出现非空音频后按连接会话时长结算。
 
+<a id="deepseek_tools_pricing"></a>
+### DeepSeek 独立工具、Alpha Search 与模型内服务端工具
+
+价格配置提供五项可空单价与一项开关：`deepseek_search_price_per_1k`（目录默认 `$0.75/1K`）、`deepseek_fetch_price_per_1k`（默认 `$0.75/1K`）、`deepseek_ocr_price_per_1k_pages`（默认 `$0.225/千页`）、`deepseek_tts_price_per_10k_chars`（默认 `$0.45/万字符`）、`deepseek_asr_price_per_hour`（默认 `$0.116/小时`，`null` 继承目录默认，`0` 表示免费）以及 `deepseek_model_tool_billing_enabled`（默认 `false`）。
+
+| 入口或场景 | 计费计数口径 | 费用与倍率规则 |
+| --- | --- | --- |
+| 独立 Search（`POST /v1/tools/search`、`/tools/search`） | 仅 HTTP 200 且响应 `results` 非空时计 1 次 Search，空结果计 0 次 | 按 `deepseek_search_price_per_1k` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-search` |
+| 独立 Fetch（`POST /v1/tools/fetch`、`/tools/fetch`） | 仅 HTTP 200 且响应 `content` 非空时计 1 次 Fetch，空内容计 0 次 | 按 `deepseek_fetch_price_per_1k` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-fetch` |
+| 独立 OCR（`POST /v1/tools/ocr`、`/tools/ocr`） | `multipart/form-data` 上传图片或 PDF，仅 HTTP 200 时按响应正整数 `page_count` 计页数，忽略响应内参考性 `usage` token 字段 | 按 `page_count / 1000 × deepseek_ocr_price_per_1k_pages` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-ocr` |
+| 独立 TTS（`POST /v1/tools/tts`、`/tools/tts`） | JSON 提交 `text` 与 `voice_id`，仅 HTTP 200 且返回非空 `audio/wav` 字节时按请求 `text` 的 Unicode 字符数计数 | 按 `chars / 10000 × deepseek_tts_price_per_10k_chars` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-tts` |
+| 独立 ASR（`POST /v1/tools/asr`、`/tools/asr`） | `multipart/form-data` 上传音频，仅 HTTP 200 时按响应正数 `duration_ms` 换算音频小时（`duration_ms / 3_600_000`） | 按 `hours × deepseek_asr_price_per_hour` 与非高峰基础倍率以 `per_request` 模式结算；逻辑模型记为 `deepseek-asr` |
+| DeepSeek Codex Alpha Search（`POST /v1/alpha/search` 等） | 优先取响应 `usage.server_tool_use`（`tool_search + tool_image_search` 计 Search，`tool_fetch` 计 Fetch）；缺省时按请求 `commands.search_query` / `open` / `find` 结合非空响应计数 | 按 DeepSeek Search/Fetch 单价与非高峰基础倍率结算，不走 OpenAI `web_search_price_per_call` |
+| DeepSeek 模型 API 内置联网工具（Responses / Chat / Messages） | 从响应 `usage.server_tool_use` 提取 `tool_search + tool_image_search` 与 `tool_fetch` | `deepseek_model_tool_billing_enabled=false` 时不叠加工具费（仅按 token 计费）；开启后按同一 DeepSeek 单价与非高峰基础倍率附加在模型 token 费用上 |
+
+- 错误与故障转移边界：五个独立工具与 DeepSeek Alpha Search 对非 200 响应及 HTTP 200 内的错误载荷、空音频或非法计费字段（由网关转为 `502`）均不扣费。客户端参数与媒体格式错误（`400/413/415/422`）原样透传且不故障转移；`403/404` 在独立 Fetch 与 Alpha Search 上视为目标站点拒绝并原样透传，在 Search、OCR、TTS、ASR 上按上游异常切换提供商（`404` 跳过模型级冷却）；`402` 触发 DeepSeek 余额冷却并切换提供商；`429` 允许故障转移但不触发模型级全局冷却，避免工具 QPS 或单域名限流影响同 Key 的模型推理。
+- 复合 Key 与提供商成本边界：`/v1/tools/{search,fetch,ocr,tts,asr}` 及无 `/v1` 前缀别名均不含 `model` 字段，复合 Key 入口直接拒绝；无自定义提供商统计规则时，独立调用的 `provider_stats_cost` 回退至目录 `_billing_defaults` 中对应操作的基准成本。
+
 <a id="missing_model_pricing"></a>
 ### 缺价处理
 
@@ -243,7 +261,33 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 - 拒绝行为：未开始响应时 HTTP 返回 400（OpenAI 错误码 `model_pricing_unavailable`，Gemini 返回 Google 400 `INVALID_ARGUMENT`），已流式则追加错误事件；WebSocket 按本地策略关闭并提示管理员配置价格或映射。
 - 中断与释放：预检拒绝带 `ErrModelPricingRejected` 标记，文本尝试循环收到后立即结束并释放并发槽，不触发上游失败反馈、重试或结算。
 - 内部模型：`codex-auto-review` 等目录未收录模型须手动配价（可设 0 免费）或映射到已定价模型；出现在支持列表仅代表可转发。
-- 媒体、操作与未知模型：图片模型走媒体计价（文本请求声明图片工具仍查文本价）；其他媒体、操作价（缺默认价报 `operation pricing unavailable`；发布包仅补充已核实的 OpenAI Web Search、xAI TTS、REST STT，混合搜索与通用 Realtime 无默认价）及放行后改价导致的结算缺价保留缺价零成本记录。所有平台未知型号均按缺价处理，不借用同系列、默认型号或模型链其他型号价格。
+- 媒体、操作与未知模型：图片模型走媒体计价（文本请求声明图片工具仍查文本价）；其他媒体、操作价（缺默认价报 `operation pricing unavailable`；发布包仅补充已核实的 OpenAI Web Search、DeepSeek 独立工具（Search、Fetch、OCR、TTS、ASR）、xAI TTS、REST STT，混合搜索与通用 Realtime 无默认价）及放行后改价导致的结算缺价保留缺价零成本记录。所有平台未知型号均按缺价处理，不借用同系列、默认型号或模型链其他型号价格。
+
+<a id="chat_cost_guard"></a>
+### 对话费用保护与并发软预占
+
+对话费用保护在调用上游前估算请求费用并建立短周期 Redis 软预占，用于控制高并发请求或单次超大请求导致的余额深度透支。
+
+| 运行时参数（`settings` 表） | 默认值 | 约束与作用 |
+| --- | --- | --- |
+| `chat_cost_guard_enabled` | `true` | 全局开关；关闭后跳过单次上限校验与并发软预占 |
+| `chat_cost_guard_max_request_cost` | `0` | 单次请求预估费用上限；`0` 表示不限制 |
+| `chat_cost_guard_overdraft_tolerance` | `10` | 余额并发预占允许的小额透支容忍度（须 `>= 0`） |
+| `chat_cost_guard_estimate_multiplier` | `1.0` | 费用估算倍率系数，范围 `[0.1, 5.0]` |
+
+执行范围与估算规则：
+
+1. 检查时机：紧随[缺价处理](#missing_model_pricing)之后执行，覆盖统一文本入口（`/v1/responses`、`/v1/chat/completions`、`/v1/messages`）、Gemini `generateContent` / `streamGenerateContent` 与 Responses WebSocket 每轮；换号重试按新定价重估并覆盖同一 `request_id` 的预占条目。
+2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（每段折算 1000 input token），正文按 `ASCII/4 + 非ASCII/2` 折算；若模型具备正缓存读价格则按 70% 缓存读 + 30% 新输入折算；输出 token 取声明上限与 `1024` 的较小值；调用共享 `pricing.CalculateCost` 并乘以分组倍率与 `chat_cost_guard_estimate_multiplier`。
+
+并发软预占、降级与释放顺序：
+
+- Redis Hash 桶：`billing:cost_hold:{bucket}` 按付款用户（`u:{payerID}`）与订阅（`s:{subID}`）分桶保存 `request_id -> amount:expireUnixMs`，固定 5 分钟安全 TTL。原子 Lua 脚本先清理过期项并扣除同 `request_id` 旧占额，再判断是否超过可用额度。
+- 模式分配：`balance` 仅预占余额（上限 `balance + chat_cost_guard_overdraft_tolerance`）；`subscription` 锁定指定订阅（上限为订阅剩余周期额度）；`auto` 先部分预占订阅剩余额度，差额溢出到余额，若余额预占失败则回滚已占用的订阅额度。
+- GetTok 原生付费周期：已通过主数据库准入且 grant、周期、`subscription_only_v1` 策略及传输 fence 相符的请求保留全局单次费用上限，使用既有持久准入控制并发敞口。它不再按完整预估费用重复预占剩余额度，允许已准入的最后一笔正余额请求按购买上限完成；超出周期余额的部分仍由运营方承担，禁止转扣钱包。普通订阅继续使用上述 Redis 软预占。原生准入与恢复边界见[原生订阅运维](../operations/native_gettok_subscriptions.md)。
+- 释放与缓存同步：未交接后台结算的请求在 HTTP 退出或 WS turn 结束时释放预占；已提交完成队列的任务通过 `CostHoldHandle.Handoff()` 转移释放权，后台完成 worker 在同步扣减余额缓存（2 秒超时，失败回退失效缓存）后再释放 Redis 预占，避免新请求读到未扣减的旧余额。
+- Redis 故障降级：预占读写失败时按节流日志告警，并退化为基于当前余额或订阅快照的无状态检查，不因 Redis 抖动阻断正常请求。
+- 拒绝语义：单次估算超过 `chat_cost_guard_max_request_cost` 返回 `400`（`request_cost_limit_exceeded`）；已有在途预占耗尽额度返回 `429`（`rate_limit_exceeded`）；无在途预占但余额或订阅不足返回 `403`。所有费用保护拒绝均立即终止故障转移，不记提供商失败样本，也不触发结算。
 
 <a id="usage_settlement"></a>
 ## 用量结算
@@ -279,7 +323,7 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 - 覆盖范围与关联：分组探针、手动/定时提供商测试和主动调用模型的额度探测均按上游尝试落录，`request_source` 区分 `user`、`group_probe`、`provider_test`、`scheduled_test` 和 `quota_probe`（`request_type` 保留同步/流式传输分类），多协议尝试或重试经 `system_usage.parent_request_id` 关联。
 - 模型字段：`model`/`requested_model` 记入口模型，`upstream_model` 记上游模型，分组映射模型存系统元数据并参与缺价回退；普通请求保留去重映射链，托管图片承载模型与图片工具模型分开记录。
 - 归属与计价：系统记录无付款用户、行为用户、团队和 API Key（数据库与 HTTP 为空，Go 为零值），手动操作人仅存系统元数据且不计入用户统计，用户实扣、余额与订阅分配均为零。
-- 成本计算：`usage.SystemRecorder` 用共享定价服务计算基础金额和提供商成本（有分组取分组配置，否则取目录），区分完整/部分/缺失用量，缺价或缺少计价数量标为未知（明确 0 为免费）；金额按本地规则计算，非供应商账单回执。
+- 成本计算：`usage.SystemRecorder` 用共享定价服务计算基础金额和提供商成本（有分组取分组配置，否则取目录），区分完整/部分/缺失用量，缺价或缺少计价数量标为未知（明确 0 为免费）；独立 DeepSeek 工具测试按分组或目录操作单价以 `per_request` 模式结算，非 2xx 失败保持未知；金额按本地规则计算，非供应商账单回执。
 - 原子去重账本：`billing_system_usage_entries` 按上游尝试 ID 保存成本证据和指纹，在同一 SQL 事务内完成账本认领、提供商限额累计、调度 outbox 与使用记录写入。任一步失败全回滚；同证据重放不重复累计且不恢复已清理日志，同 ID 不同证据报冲突。不触碰用户资金、订阅和 Key 配额；日志清理保留该账本，备份归入用量记录组。
 
 ## 记录与对账

@@ -143,13 +143,16 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### Fast 与 Ultra Fast 策略
 
-分组通过 `openai_fast_policy` 配置 `follow_request`、`force_priority`、`force_ultrafast` 或 `force_off`（兼容旧布尔字段 `force_openai_fast`：新字段优先，省略两者保留现值）。HTTP、Chat、Messages、passthrough 和 WS 共享同一判定顺序：
+分组通过 `openai_fast_policy` 配置 `follow_request`、`force_priority`、`force_ultrafast` 或 `force_off`（兼容旧布尔字段 `force_openai_fast`：新字段优先，省略两者保留现值），并通过 `openai_fast_allowed_tiers`（允许的加速档位集合，元素为 `priority` / `ultrafast`，创建省略或 `null` 时默认仅允许 `priority`、`force_ultrafast` 策略默认同时允许 `priority` 与 `ultrafast`，空数组 `[]` 表示两者全禁；不影响普通档位）与 `openai_fast_disallowed_action`（命中禁用加速档时的处理方式：`downgrade` 默认、`block` 或 `filter`）控制组内可用的加速档位。OpenAI 请求不接受 `service_tier: "flex"`，客户端提交该值时直接返回 400 参数校验错误。
+
+组合约束：`force_priority` 要求 `openai_fast_allowed_tiers` 包含 `priority`，`force_ultrafast` 要求包含 `ultrafast`，冲突配置在管理端写入时返回 400；`force_off` 时两项档位控制不生效。HTTP、Chat、Messages、passthrough 和 WS 共享同一判定顺序：
 
 1. 分组 `force_priority` 或 `force_ultrafast` 先选定待检查的档位，其他分组策略沿用请求档位。仅 OpenAI 提供商应用分组加速设置。
-2. 对已有档位执行系统规则，按付款用户、认证方式和上游型号匹配。过滤、阻断或强制动作立即生效。系统放行后，分组 `force_off` 移除加速档位并结束判定。
-3. 其余情况再应用 Key 策略。Key 的 `force_on` 保留分组强制的 Ultrafast，`force_ultrafast` 需要 OpenAI 上游和声明 Ultrafast 的模型价格。Key 新引入的档位再次接受系统规则检查。
+2. 分组 `force_off` 移除加速档位并结束判定。
+3. 检查当前加速档（`priority` / `ultrafast`）是否在 `openai_fast_allowed_tiers` 中。未允许时按 `openai_fast_disallowed_action` 执行：`block` 直接返回 403 / WS `policy_violation` 并结束；`filter` 移除 `service_tier` 回退普通模式并结束；`downgrade` 在当前为 `ultrafast` 且分组允许 `priority` 时改写为 `priority`，否则移除 `service_tier` 并结束。
+4. 其余情况再应用 Key 策略。Key 的 `force_on` 保留分组强制的 Ultrafast，`force_ultrafast` 需要 OpenAI 上游和声明 Ultrafast 的模型价格。Key 新引入的档位随后接受分组允许档位检查。
 
-公开分组接口不暴露该管理字段。认证快照缓存与失效见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
+公开分组接口不暴露这些管理字段。模型广场复用同一判定，自动隐藏分组禁用的加速档报价。认证快照缓存与失效见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
 
 ### 推理档位上限
 
@@ -180,14 +183,14 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - 准入与传输：客户端能否使用 WS 由分组 `allowed_protocols` 决定，上游走 WS v2 还是 HTTP 桥接由提供商 `upstream_protocols` 与分组转换规则决定（无全局 WS 开关）。公开 HTTP Responses 固定走 HTTP/SSE。分组撤销 WS 许可后，已有连接在下一轮准入时以 `1008` 关闭，已放行轮次正常完成。
 - 连接模式：提供商 `extra.responses_ws_connection_mode` 可选 `pooled`（默认，优先复用）或 `per_session`（每会话新建）。超大首帧走 HTTP 转换前同样校验上游 HTTP 能力与分组许可。
 - 在线调参：管理员在「网关设置 → OpenAI → 长连接与连接池」修改 `responses_ws` 覆盖（字段省略保持现值、`null` 清除该项、整对象 `null` 恢复默认值），优先级为「管理端覆盖 > YAML > 代码默认」。运行时保存不可变快照并每 5 秒后台刷新（代次防覆盖）；持久化成功但运行时应用失败返回 `SETTINGS_APPLY_FAILED`（`persisted=true`）。
-- 连接池生命周期：扩容按需执行，缩容仅回收空闲连接（忙连接等会话结束回收）；关闭握手在锁外执行。每次租约检查 60 分钟寿命上限，普通请求重拨，强制续接返回指定连接不可用。最小/最大空闲数均可为 0（上限为 0 时归还连接优先给等待者，无等待者则关闭）。
+- 连接池生命周期：扩容按需执行，缩容仅回收空闲连接（忙连接等会话结束回收），关闭握手在锁外执行。底层连接持续读取对端控制帧并即时标记对端关闭。尚未执行过轮次的预热连接额外受 20 秒空闲上限约束（低于上游首帧超时窗口），每次租约同时检查 60 分钟总寿命上限，普通请求重拨，强制续接返回指定连接不可用。最小与最大空闲数均可为 0，上限为 0 时归还连接优先给等待者，无等待者则关闭。未产出下游事件前的连接池重试强制新建连接，仅在明确排空或首帧超时关闭码（`1000`、`1001`、`1012`、`1013` 或首帧超时 `1008`）以及空闲复用连接断连时重放，新拨连接未知异常直接报错以避免重复执行轮次。
 - 参数生效时机：连接数与消息大小上限作用于新连接；超时、恢复与排队截止时间按每轮进入时的快照固定；会话 TTL 仅影响新写入与续期；正在生成的轮次不受中途调参影响。
 
 <a id="responses_ws_warmup"></a>
 ### WebSocket 预热与续接
 
 - 续接匹配：Codex WS v2 首轮发送 `generate=false` 预热帧，后续携带其 `previous_response_id`。严格续接比较忽略 `client_metadata` 和 `stream_options`，将 `generate=false` 与后续省略视为等价，且 `generate=true`、model、instructions、tools、reasoning 和 store 须保持一致。
-- 跨传输归属校验：HTTP 与三类 WS 路径（连接池、HTTP 桥接、专用直通）写出响应前均按分组登记已认证用户与 API Key 归属，真实上游响应同步登记提供商亲和（本地 `generate=false` 预热仅登记用户归属与连接内重放，不绑定上游提供商亲和）。HTTP 请求、WS 首帧以及携带非当前连接所产 `previous_response_id` 的 WS 后续轮次统一拒绝 `msg_*` 消息标识和跨用户或未知响应 ID（HTTP 返回 `400`，WS 以 `1008` 关闭），同分组同用户可在 HTTP 与 WS 之间双向续接。
+- 跨传输归属校验：HTTP（流式首刷与非流式写体前）与三类 WS 路径（连接池、HTTP 桥接、专用直通）写出响应前均按分组登记已认证用户与 API Key 归属，真实上游响应同步登记提供商亲和（本地 `generate=false` 预热仅登记用户归属与连接内重放，不绑定上游提供商亲和）。共享存储写入与下游请求取消信号脱钩并受独立存储超时约束，避免客户端收到 `response.id` 后立即断开导致续接归属丢失。HTTP 请求、WS 首帧以及携带非当前连接所产 `previous_response_id` 的 WS 后续轮次统一拒绝 `msg_*` 消息标识和跨用户或未知响应 ID（HTTP 返回 `400`，WS 以 `1008` 关闭），同分组同用户可在 HTTP 与 WS 之间双向续接。
 - HTTP 桥接本地预热：OpenAI 与 Grok 的 HTTP 桥接在本地完成 `generate=false`（返回同 ID 的 `response.created` + `response.completed`，空输出、零用量），把输入与工具声明及映射存入当前连接重放历史，下一轮续接时再调上游 HTTP。预热仍做身份、协议和资金准入，完成后立即释放并发槽，不触发计费、健康反馈和额度刷新。
 
 ### 路由提示、beta 头与回合状态
@@ -214,6 +217,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - 同协议与跨协议工具降级：仅支持普通函数的 Responses 上游经 `AdaptResponsesTools` 与 `NewResponsesToolStream` 轻量改写客户端工具条目，跨协议路线共用 `ToolMap` 还原（见[工具适配](../architecture/protocol_conversion.md#tool_adaptation)）。
 - 命名空间与会话继承：默认 `functions` 保留裸名，显式 namespace 生成确定性平铺名；WS 桥跨预热与省略 `tools` 轮继承 `ToolMap`（空值清空），OAuth 中转可开启 `extra.openai_responses_flatten_namespaces=true`。
 - 工具 ID 与 Schema：API Key Responses 删除前缀不匹配的输入项 ID，`protocol/convert` 在 `fc_` 与 `ctc_`、`tsc_` 间双向转换，进入转发前统一将显式 `parameters.type: null` 修正为 `object`。
+- Codex 无 `call_id` 工具输出归一化：HTTP `/v1/responses`（含 `/v1/responses/compact`）与 Responses WS 帧入口在校验前将已知的 Codex 引导/委派 `function_call_output`（含 `call_id` 缺失、空白或 `null`）原位改写为 `user` 消息；已识别为官方 Codex 客户端时，对其余无 `call_id` 的独立 `function_call_output`（有正文则转 `user` 消息，空正文且存在其他输入项时移除，绝不将 `input` 裁空）同步归一化，非 Codex 客户端仍按严格 HTTP 400 拒绝。
 - 原生重放解封：原生 HTTP/WS Responses 与 `/v1/responses/input_tokens` 出站前经 `PrepareNativeReplay` 解封同提供商 `trc1:openai` 密文或清理异源及跨账号信封，会话失效密文摘要按内部签发方原文计算哈希。
 - Responses 降级到 Chat：从 `reasoning.encrypted_content` 内的 `trc1:plain` 信封恢复历史 `reasoning_content`；工具结果图片按 `call_id` 抽出，在 `tool` 与紧邻 `user` 消息写入归属标记并以确定性键序编码。
 - Messages 走 Chat 上游：活动工具调用收到 `tool_calls` 分片时实时写出 `input_json_delta`，交错并行槽位由 `ir.Sequencer` 缓冲并在当前块闭合后按序释放，上游 `reasoning_content` 封装为 `trc1:plain`；空参数归一为 `{}`，`disable_parallel_tool_use=true` 映射为 `parallel_tool_calls=false`。
@@ -239,7 +243,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 
 - CAS 状态保护：提供商健康更新携带凭据快照与 CAS，令牌刷新后旧请求无法封禁提供商。
 - 分类与 HTML 403 例外：401/403、429、endpoint 不支持、内容策略、网络错误与 5xx 分别处理。代理或 CDN 返回的 HTML 403 允许 failover，但不累增连续 403 计数、不临时停调或禁用提供商；结构化 JSON/纯文本 403 走正常提供商策略。
-- 池模式重试与确定性 400：API Key passthrough 池模式将命中 `pool_mode_retry_status_codes`（默认 401/403/429，空列表关闭）的错误先做未提交前同提供商重试，用完预算再换号。原生 Responses 的确定性 400 在未命中重试/改写规则时直接透传脱敏后的 `message` 与 `type`/`code`/`param`。
+- 池模式重试与确定性 400：API Key passthrough 池模式将命中 `pool_mode_retry_status_codes` 的错误先做未提交前同提供商重试，用完预算再换号（默认状态码与空数组语义见[重试与降级](../domains/gateway_policy_controls.md#重试与降级)）。原生 Responses 的确定性 400 在未命中重试/改写规则时直接透传脱敏后的 `message` 与 `type`/`code`/`param`。
 - 端点错用与加密密文恢复：图片模型在 Codex 文本端点收到 plan-gated 400 时只换号、不写模型冷却（专用 Images 端点同类拒绝与 `404 model_not_found` 照常冷却）。Responses 遇 `invalid_encrypted_content` 时在同提供商内最多清理绑定密文并重试 1 次，保留未加密 compaction。
 - 瞬时失败累计：按提供商+模型组合累计（第 1 次仅计数、第 2 次短冷却、第 3 次及以上长冷却），任意成功立即清零；TTL 仅回收长期不活跃条目，不作为短时间重置条件。
 - 流内错误与静默拒绝：

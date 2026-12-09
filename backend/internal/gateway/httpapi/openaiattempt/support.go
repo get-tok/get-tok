@@ -220,7 +220,14 @@ func (h *Support) AcquireOpenAIProviderSlot(
 	// completion-release choice to the common slot adapter while other
 	// attempts use cancellation cleanup.
 	if selection != nil && selection.Provider != nil {
-		projected = &gatewayhttp.SelectedProviderSlot{CompleteBeforeRelease: reqStream && selection.Provider.Record.Platform == capability.PlatformQoder, ProviderID: selection.Provider.Record.ID, Acquired: selection.Acquired, ReleaseFunc: selection.ReleaseFunc, WaitPlan: selection.WaitPlan}
+		projected = &gatewayhttp.SelectedProviderSlot{
+			CompleteBeforeRelease: reqStream && selection.Provider.Record.Platform == capability.PlatformQoder,
+			ProviderID:            selection.Provider.Record.ID,
+			Acquired:              selection.Acquired,
+			PreserveStickyBinding: selection.PreserveStickyBinding,
+			ReleaseFunc:           selection.ReleaseFunc,
+			WaitPlan:              selection.WaitPlan,
+		}
 	}
 	release, ok := gatewayhttp.AcquireSelectedProviderSlot(c, groupID, sessionHash, projected, reqStream, streamStarted, reqLog, writeError, h.Concurrency, h.Sticky, gatewayhttp.ProviderSlotHooks{Acquired: gatewayhttp.MarkOpsProviderSlotAcquired, CapacityLimited: gatewayhttp.MarkOpsRoutingCapacityLimited})
 	if !ok {
@@ -260,16 +267,25 @@ func GetContextInt64(c *gin.Context, key string) (int64, bool) {
 
 // HandleFailoverExhausted writes terminal OpenAI recovery output under
 // configured error rules. Rules are optional. The shared writer updates
-// upstream observations or skip-monitoring state through synchronous hooks,
-// using the supplied stream marker and projected failure.
+// upstream observations and matched-rule monitoring or SLA state through
+// synchronous hooks, using the supplied stream marker and projected failure.
 func (h *Support) HandleFailoverExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, streamStarted bool) {
 	var rules gatewayhttp.ErrorRuleMatcher
 	if h.Rules != nil {
 		rules = h.Rules
 	}
-	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(c, gatewayhttp.ProjectOpenAIFailoverError(failoverErr), streamStarted, rules, gatewayhttp.FailoverErrorHooks{Upstream: func(c *gin.Context, status int, message string) {
-		gatewayhttp.SetOpsUpstreamError(c, status, message, "")
-	}, SkipMonitoring: gatewayhttp.MarkOpsSkipMonitoring})
+	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(
+		c,
+		gatewayhttp.ProjectOpenAIFailoverError(failoverErr),
+		streamStarted,
+		rules,
+		gatewayhttp.FailoverErrorHooks{
+			Upstream: func(c *gin.Context, status int, message string) {
+				gatewayhttp.SetOpsUpstreamError(c, status, message, "")
+			},
+			ApplyRuleObservation: gatewayhttp.ApplyOpsErrorRuleObservation,
+		},
+	)
 }
 
 // HandleFailoverExhaustedSimple maps an upstream status to safe terminal OpenAI

@@ -21,7 +21,32 @@ Status: proposed maintenance policy; the upstream sync candidate requires native
 5. Keep a short change inventory: fork-only paths, existing upstream files changed by product, invariants, owners and verification commands. Prefer small forward-only PRs for isolation work. Use rerere locally only as a reviewed resolution cache, not automatic authorization. Periodically measure the number of hand-maintained shared files and repeated conflict hunks; remove obsolete patches when upstream supports the behavior.
 6. Treat upstream additions in auth-adjacent routes, plugin host calls, payments, usage, caching and API/MCP credentials as semantic review targets even when Git applies them cleanly.
 
-## Current sync checkpoint (2026-11-29)
+## Current sync checkpoint (2026-12-09)
+
+- Merge base and previous upstream anchor: `9e84a29657efa8f75500dc45b6e71010db089b8d`.
+- Product main: `9d27e3899ab5715b09a574471c552dc73558edd1` (199 product commits since the merge base).
+- Upstream main: `c9e4397a3932aee4faf1870326407a781f46a033` (67 upstream commits since the merge base).
+- Complete Git trees contain 466 changed product paths and 1,525 changed upstream paths. There are 77 divergent same-path overlaps; the actual three-way merge stopped at 21 paths. The sync preserves both commit histories.
+- Keep upstream currency conversion and precision, model marketplace metrics and pricing, group-owned provider policies, cost admission, usage reader consolidation, and frontend dependency fixes. Preserve GetTok central Identity, native client and paid-cycle custody, shared-billing outbox, payment evidence, branding, and deployment configuration.
+
+### Conflict and semantic reconciliation ledger
+
+| Boundary | Resolution and preservation evidence |
+| --- | --- |
+| Authentication assembly and routes | Retain upstream's separate authentication and WeChat payment providers. Keep central and native routes mounted. Only logout and account-wide revocation dispatch through the aggregate because their owner depends on central state. Route tests exercise the production registrars. Regenerate Wire from these providers. |
+| Current-user reads | Retain upstream's consolidated SQL query and project `central_managed` through its scan and entity conversion. A PostgreSQL regression changes the stored flag and checks both direct user reads and profile loading. |
+| Personal usage and API keys | Retain upstream's mandatory unified readers and diagnostics. Carry personal/team filters through their full query objects. Retain the narrow optional personal-dashboard capability with an explicit unavailable error. Native attribution stays request-scoped and excluded from cached credential snapshots. |
+| Native paid admission | Keep upstream's global request-cost ceiling and ordinary Redis affordability holds. Already-admitted native paid work uses its durable exposure only after matching the admission, policy, selected grant, paid cycle, and dispatch fence. It must not receive a second full-estimate hold that defeats the final-positive-allowance policy. |
+| Checkout | Use upstream's converted provider amount and currency when generating the payment subject; retain the GetTok product label. |
+| Frontend | Retain upstream marketplace/pricing/tool behavior, DOMPurify and WebSocket dependency updates, and group-owned policy UI. Preserve GetTok account-restore ownership, central sign-in, native-client panel, branding and browser acceptance. Remove the obsolete global OpenAI policy locale test alongside upstream's removed global policy. |
+| Generated source | Regenerate Ent and Wire with `make -C backend generate`; the temporary conflict resolution is not the generated acceptance artifact. |
+| Documentation and inventory | Keep both upstream upgrade notes and GetTok plugin caller-scope notes. Advance the fork inventory only after reviewing the actual delta against the pinned upstream ancestor. |
+
+The exact product history has 365 SQL files; the exact upstream history has 369. The merged history has 378: all nine product-only files and all thirteen new upstream files remain under their published names with identical bytes. The PostgreSQL history scenario reconstructs both pinned trees by full filename, checks pre-existing migration records including checksums and timestamps, and applies the merged suffix twice. Product-native grants and payment receipts are retained across that upgrade. Numeric prefixes overlap intentionally; filenames remain the migration identities.
+
+Qualification uses the repository's native generators, backend/frontend checks, both PostgreSQL upgrade histories, shared Identity browser workflow, and joined native subscription workflow. Check results belong to an exact candidate SHA; this checkpoint records the reconciliation, not a claim that pending checks have passed. Record workflow links and independent review in the sync PR, then verify the resulting main commit.
+
+## Previous sync checkpoint (2026-11-29)
 
 - Merge base: `4ced45bb1854eb3296015fb4b092b64a8c263b46`.
 - Product main: `e1a791f55c7450ca2b439188a5be906bcd80fc83` (PR #1, shared Identity).

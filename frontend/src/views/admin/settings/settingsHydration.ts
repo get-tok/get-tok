@@ -10,10 +10,10 @@ import {
   defaultLoginAgreementDocuments,
   normalizeUserPromptReplacementConfig,
 } from './settingsDefaults'
+import { normalizePaymentCurrency, resolveEffectiveExchangeRates } from '@/utils/payment/currency'
 import type { useGeneralSettings } from './useGeneralSettings'
 import type { useSecuritySettings } from './useSecuritySettings'
 import type { useUsersSettings } from './useUsersSettings'
-import type { useGatewaySettings } from './useGatewaySettings'
 import type { useEmailSettings } from './useEmailSettings'
 import type { SettingsForm } from './settingsState'
 import type { SystemSettings } from '@/api/admin/settings.types'
@@ -28,10 +28,7 @@ import type { SystemSettings } from '@/api/admin/settings.types'
  *
  * Initial loads and save responses share collection normalization and secret-input
  * clearing so SMTP, Turnstile, Tencent captcha, Aliyun captcha, and OAuth secrets
- * never linger in reactive state after persistence. Fast policy rules retain a
- * separate loaded flag and editable collection so an omitted policy field leaves
- * its previous state available and prevents uninitialized rules from being
- * serialized by the payload builder.
+ * never linger in reactive state after persistence.
  */
 
 /** SettingsHydrationControllers selects the domain actions needed by the bulk settings response conversion. */
@@ -52,11 +49,6 @@ export interface SettingsHydrationControllers {
   >
   /** users holds authentication-source defaults rebuilt from each successful bulk response before snapshots are accepted. */
   users: Pick<ReturnType<typeof useUsersSettings>, 'authSourceDefaults'>
-  /** gateway holds Fast policy rules and its loaded flag used to decide whether serialization includes that field. */
-  gateway: Pick<
-    ReturnType<typeof useGatewaySettings>,
-    'openaiFastPolicyForm' | 'openaiFastPolicyLoaded'
-  >
   /** email tracks whether the SMTP password was manually edited before a response clears that input. */
   email: Pick<ReturnType<typeof useEmailSettings>, 'smtpPasswordManuallyEdited'>
 }
@@ -82,7 +74,6 @@ export function createSettingsHydration(
     normalizeForwardedClientIpHeaders,
   } = controllers.security
   const { authSourceDefaults } = controllers.users
-  const { openaiFastPolicyForm, openaiFastPolicyLoaded } = controllers.gateway
   const { smtpPasswordManuallyEdited } = controllers.email
 
   /**
@@ -111,9 +102,8 @@ export function createSettingsHydration(
 
   /**
    * applySharedResponseState normalizes authentication-source defaults, quota
-   * thresholds, whitelist tags, forwarded-IP headers, page-size inputs, WeChat
-   * capabilities, and optional OpenAI Fast policy rules across loaded and saved
-   * bulk settings responses.
+   * thresholds, whitelist tags, forwarded-IP headers, page-size inputs, and
+   * WeChat capabilities across loaded and saved bulk settings responses.
    */
   function applySharedResponseState(response: SystemSettings) {
     Object.assign(authSourceDefaults, buildAuthSourceDefaultsState(response))
@@ -121,6 +111,12 @@ export function createSettingsHydration(
       default_threshold_5h: response.openai_provider_quota_auto_pause?.default_threshold_5h ?? 0,
       default_threshold_7d: response.openai_provider_quota_auto_pause?.default_threshold_7d ?? 0,
     }
+    form.payment_base_currency = normalizePaymentCurrency(response.payment_base_currency)
+    form.payment_exchange_rates = resolveEffectiveExchangeRates({
+      baseCurrency: form.payment_base_currency,
+      exchangeRates: response.payment_exchange_rates,
+      subscriptionUsdToCnyRate: response.payment_subscription_usd_to_cny_rate,
+    })
     if (Array.isArray(response.default_subscriptions)) {
       form.default_subscriptions = normalizeDefaultSubscriptionSettings(
         response.default_subscriptions,
@@ -163,20 +159,6 @@ export function createSettingsHydration(
     )
     form.wechat_connect_scopes = defaultWeChatConnectScopesForMode(form.wechat_connect_mode)
 
-    // An omitted policy field leaves its loaded flag untouched. This prevents
-    // the payload builder from replacing unknown server rules with an empty draft.
-    if (
-      response.openai_fast_policy_settings &&
-      Array.isArray(response.openai_fast_policy_settings.rules)
-    ) {
-      openaiFastPolicyForm.rules = response.openai_fast_policy_settings.rules.map((rule) => ({
-        ...rule,
-        user_ids: rule.user_ids ? [...rule.user_ids] : [],
-        model_whitelist: rule.model_whitelist ? [...rule.model_whitelist] : [],
-      }))
-      openaiFastPolicyLoaded.value = true
-    }
-
     return wechatCapabilities
   }
 
@@ -193,7 +175,6 @@ export function createSettingsHydration(
     // Null and omitted server values keep the draft defaults, allowing older
     // responses to populate known fields while leaving unconfigured controls usable.
     for (const [key, value] of Object.entries(settings)) {
-      if (key === 'openai_fast_policy_settings') continue
       if (value !== null && value !== undefined) {
         ;(form as Record<string, unknown>)[key] = value
       }
@@ -254,10 +235,7 @@ export function createSettingsHydration(
    * clean baseline.
    */
   function applyUpdatedSettings(updated: SystemSettings) {
-    // Fast policy has a separately tracked collection. Apply its returned rules
-    // in applySharedResponseState so draft edits and the loaded flag stay aligned.
     for (const [key, value] of Object.entries(updated)) {
-      if (key === 'openai_fast_policy_settings') continue
       if (value !== null && value !== undefined) {
         ;(form as Record<string, unknown>)[key] = value
       }

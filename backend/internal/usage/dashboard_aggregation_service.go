@@ -898,6 +898,14 @@ func (s *DashboardAggregationService) markAnalyticsLiveSuccess(ctx context.Conte
 		state.CoverageStart = &coverage
 		state.BackfillCursor = &coverage
 	}
+	if state.ModelMetricsCoverageStart == nil {
+		// Initialize independent model-metrics coverage from the same enclosing UTC
+		// hour so newly upgraded deployments backfill older hours without wiping
+		// usage_analytics_hourly.
+		coverage := start.UTC().Truncate(time.Hour)
+		state.ModelMetricsCoverageStart = &coverage
+		state.ModelMetricsBackfillCursor = &coverage
+	}
 	state.Phase = "idle"
 	state.LastSuccessAt = timePointer(now)
 	state.LastError = ""
@@ -992,6 +1000,7 @@ func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context,
 		// Phase or completed-target publication is best effort here. If persistence
 		// fails, the stored request remains available for a later admitted round.
 		_ = s.updateAnalyticsState(ctx, state, AnalyticsAutomaticProgress)
+		s.runModelMetricsHistoricalBackfill(ctx, state, now, oldestHour)
 		return
 	}
 
@@ -1053,6 +1062,100 @@ func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context,
 		}
 		previousIterationDuration = time.Since(iterationStarted)
 		if !cursor.After(oldestHour) {
+			return
+		}
+	}
+}
+
+// runModelMetricsHistoricalBackfill catches up usage_group_model_metrics_hourly
+// backward toward the retained hourly cutoff after usage_analytics_hourly has
+// finished its automatic backfill. Repositories without
+// GroupModelMetricsAggregationRepository support return immediately so legacy
+// doubles remain unaffected.
+//
+// Each completed chunk publishes ModelMetricsCoverageStart and
+// ModelMetricsBackfillCursor before starting the next hour, respecting the same
+// ten-second budget and twenty-four-hour cap used by analytics backfill. A
+// timeout after completing at least one hour pauses quietly; first-hour budget
+// timeouts and query errors log a warning without altering the main analytics
+// phase so operators can spot stalled backfill.
+func (s *DashboardAggregationService) runModelMetricsHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState, now, oldestHour time.Time) {
+	metricsRepo, ok := s.analyticsRepo.(GroupModelMetricsAggregationRepository)
+	if !ok || state == nil {
+		return
+	}
+	targetHour := oldestHour.UTC().Truncate(time.Hour)
+	if s.cfg.Retention.HourlyDays > 0 {
+		// Avoid scanning history older than the hourly retention horizon because
+		// retention cleanup removes those buckets immediately afterward.
+		retentionFloor := now.UTC().AddDate(0, 0, -s.cfg.Retention.HourlyDays).Truncate(time.Hour)
+		if retentionFloor.After(targetHour) {
+			targetHour = retentionFloor
+		}
+	}
+	cursor := now.UTC().Truncate(time.Hour)
+	if state.ModelMetricsBackfillCursor != nil {
+		cursor = state.ModelMetricsBackfillCursor.UTC().Truncate(time.Hour)
+	}
+	if !cursor.After(targetHour) {
+		if state.ModelMetricsCoverageStart == nil || state.ModelMetricsCoverageStart.After(targetHour) {
+			state.ModelMetricsCoverageStart = timePointer(targetHour)
+			state.ModelMetricsBackfillCursor = timePointer(targetHour)
+			_ = s.updateAnalyticsState(ctx, state, AnalyticsModelMetricsProgress)
+		}
+		return
+	}
+	started := time.Now()
+	budget := s.resolveBackfillBudget()
+	var previousIterationDuration time.Duration
+	for processed := range dashboardAggregationBackfillMaxHours {
+		chunkStart := cursor.Add(-time.Hour)
+		if chunkStart.Before(targetHour) {
+			chunkStart = targetHour
+		}
+		remaining := budget - time.Since(started)
+		if !shouldStartBackfillChunk(processed, remaining, previousIterationDuration) {
+			return
+		}
+		iterationStarted := time.Now()
+		// Bound each hourly backfill scan to the remaining round budget so a slow
+		// hour cannot overrun the shared ten-second background slice.
+		chunkCtx, cancel := context.WithTimeout(ctx, remaining)
+		chunkErr := metricsRepo.AggregateGroupModelMetricsHourlyRange(chunkCtx, chunkStart, cursor)
+		chunkContextErr := chunkCtx.Err()
+		cancel()
+		if chunkErr != nil {
+			// Leave the prior cursor intact so the next scheduled round resumes from
+			// this hour without failing main analytics. Log first-hour timeouts and
+			// query errors so stalled backfill stays visible, while staying quiet on
+			// shutdown cancellation or normal multi-hour budget pauses.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return
+			}
+			if errors.Is(chunkContextErr, context.DeadlineExceeded) && ctx.Err() == nil {
+				if processed == 0 {
+					s.logMessage("service.dashboard_aggregation", "[WARN] [DashboardAggregation] Model metrics backfill for hour %s exceeded the %s work budget: %v",
+						chunkStart.Format(time.RFC3339),
+						budget,
+						chunkErr,
+					)
+				}
+				return
+			}
+			s.logMessage("service.dashboard_aggregation", "[WARN] [DashboardAggregation] Model metrics backfill failed for hour %s: %v",
+				chunkStart.Format(time.RFC3339),
+				chunkErr,
+			)
+			return
+		}
+		cursor = chunkStart
+		state.ModelMetricsCoverageStart = timePointer(cursor)
+		state.ModelMetricsBackfillCursor = timePointer(cursor)
+		if err := s.updateAnalyticsState(ctx, state, AnalyticsModelMetricsProgress); err != nil {
+			return
+		}
+		previousIterationDuration = time.Since(iterationStarted)
+		if !cursor.After(targetHour) {
 			return
 		}
 	}

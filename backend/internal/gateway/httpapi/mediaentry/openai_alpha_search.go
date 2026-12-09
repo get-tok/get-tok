@@ -21,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
@@ -136,12 +135,12 @@ func (h *Runtime) recordAlphaSearchUsage(
 	})
 }
 
-// SelectAlpha selects and retains an OpenAI AlphaSearch target under the
+// SelectAlpha selects and retains an AlphaSearch-capable provider under the
 // current Key group and session hash. Missing selection or provider returns
 // false with any error; successful results include that target's configured
 // same-provider retry allowance.
 func (p *alphaRequestAdapter) SelectAlpha(ctx context.Context, excluded map[int64]struct{}) (gatewaymedia.AlphaSelection, bool, error) {
-	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.requestedModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityAlphaSearch, false, false, capability.PlatformOpenAI)
+	selected, _, err := p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.requestedModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityAlphaSearch, false, false, "")
 	p.selection = selected
 	if selected == nil || selected.Provider == nil {
 		return gatewaymedia.AlphaSelection{}, false, err
@@ -186,10 +185,15 @@ func (p *alphaRequestAdapter) ForwardAlpha(ctx context.Context, _ gatewaymedia.A
 }
 
 // ReportAlpha records selected-target scheduling health using model
-// observations from the converted search result. Success passes no error;
-// failure retains the supplied error, and the media loop invokes feedback
-// after releasing provider capacity.
-func (p *alphaRequestAdapter) ReportAlpha(_ context.Context, _ gatewaymedia.AlphaSelection, result *gatewaymedia.AlphaResult, success bool, err error) {
+// observations from the converted search result. Client cancellations skip
+// failed feedback; remaining successes pass no error and failures retain the
+// supplied error after the media loop releases provider capacity.
+func (p *alphaRequestAdapter) ReportAlpha(ctx context.Context, _ gatewaymedia.AlphaSelection, result *gatewaymedia.AlphaResult, success bool, err error) {
+	// Skip negative scheduler feedback when request cancellation ended the attempt
+	// so disconnected clients never degrade healthy Alpha Search providers.
+	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
+		return
+	}
 	provider := p.selection.Provider
 	if success {
 		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, legacyAlphaResult(result)), true, nil)
@@ -255,23 +259,25 @@ func (p *alphaRequestAdapter) ObserveAlpha(e gatewaymedia.AlphaEvent) {
 // local model diagnosis, while later selection can present its retained
 // classified failure.
 //
-// Generic forwarding errors are attempted only before writer change, keeping
-// an existing response document intact. Exhaustion delegates classified error
-// handling with its output-change flag. Capacity marking remains separate
-// from model denial, and logging uses the retained selected target. A usable
-// shared stream-state pointer and request logger are required by these
-// presentation paths.
+// Client disconnections stop in the forward stage before generic error
+// synthesis, preserving committed output or selecting 499 via
+// FailoverClientGone. Remaining generic forwarding errors are attempted only
+// before writer change, keeping an existing response document intact.
+// Exhaustion delegates classified error handling with its output-change flag.
+// Capacity marking remains separate from model denial, and logging uses the
+// retained selected target. A usable shared stream-state pointer and request
+// logger are required by these presentation paths.
 func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 	if f == nil {
 		return
 	}
 	switch f.Stage {
 	case "selection":
-		if f.Excluded == 0 {
+		if f.Excluded == 0 && f.Outcome.Err == nil {
 			if f.Err != nil && p.h.bindings.Common.Support.HandleOpenAISelectionBusinessError(p.c, f.Err, *p.streamStarted) {
 				return
 			}
-			cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestedModel, p.requestedModel, capability.PlatformOpenAI)
+			cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.requestedModel, p.requestedModel, "")
 			if !cls.ModelNotFound {
 				gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(p.c, f.Err)
 			}
@@ -284,6 +290,12 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, http.StatusBadGateway, "upstream_error", "Upstream request failed")
 		}
 	case "forward":
+		// Stop before writing a 502 error when the client disconnected, retaining
+		// committed bytes or selecting 499 for access observation.
+		if gatewayhttp.FailoverClientGone(p.c) {
+			p.reqLog.Info("openai_alpha_search.client_disconnected", zap.Int64("provider_id", p.selection.Provider.Record.ID), zap.Error(f.Err))
+			return
+		}
 		// A changed writer can already contain search output. Attempt the generic
 		// failure before output only so another JSON object cannot append to that response.
 		if !f.Outcome.OutputChanged {
@@ -306,35 +318,41 @@ func alphaResultView(result *forwardcore.OpenAIResult) *gatewaymedia.AlphaResult
 		return nil
 	}
 	return &gatewaymedia.AlphaResult{
-		RequestAttempt:   result.RequestAttempt,
-		RequestID:        result.RequestID,
-		Model:            result.Model,
-		UpstreamModel:    result.UpstreamModel,
-		UpstreamEndpoint: result.UpstreamEndpoint,
-		Headers:          http.Header(result.UpstreamHeaders).Clone(),
-		ResponseHeaders:  http.Header(result.ResponseHeaders).Clone(),
-		Duration:         result.Duration,
-		Calls:            result.WebSearchCalls,
+		RequestAttempt:         result.RequestAttempt,
+		RequestID:              result.RequestID,
+		Model:                  result.Model,
+		UpstreamModel:          result.UpstreamModel,
+		UpstreamEndpoint:       result.UpstreamEndpoint,
+		Headers:                http.Header(result.UpstreamHeaders).Clone(),
+		ResponseHeaders:        http.Header(result.ResponseHeaders).Clone(),
+		Duration:               result.Duration,
+		Calls:                  result.WebSearchCalls,
+		DeepSeekSearchCalls:    result.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:     result.DeepSeekFetchCalls,
+		DeepSeekToolStandalone: result.DeepSeekToolStandalone,
 	}
 }
 
 // legacyAlphaResult copies media search observations into forwarding fields
 // used by scheduling and completion. Nil input returns nil; both header maps
-// are cloned while identities, duration and WebSearchCalls remain copied
+// are cloned while identities, duration and search call counts remain copied
 // values.
 func legacyAlphaResult(result *gatewaymedia.AlphaResult) *forwardcore.OpenAIResult {
 	if result == nil {
 		return nil
 	}
 	return &forwardcore.OpenAIResult{
-		RequestAttempt:   result.RequestAttempt,
-		RequestID:        result.RequestID,
-		Model:            result.Model,
-		UpstreamModel:    result.UpstreamModel,
-		UpstreamEndpoint: result.UpstreamEndpoint,
-		UpstreamHeaders:  http.Header(result.Headers).Clone(),
-		ResponseHeaders:  http.Header(result.ResponseHeaders).Clone(),
-		Duration:         result.Duration,
-		WebSearchCalls:   result.Calls,
+		RequestAttempt:         result.RequestAttempt,
+		RequestID:              result.RequestID,
+		Model:                  result.Model,
+		UpstreamModel:          result.UpstreamModel,
+		UpstreamEndpoint:       result.UpstreamEndpoint,
+		UpstreamHeaders:        http.Header(result.Headers).Clone(),
+		ResponseHeaders:        http.Header(result.ResponseHeaders).Clone(),
+		Duration:               result.Duration,
+		WebSearchCalls:         result.Calls,
+		DeepSeekSearchCalls:    result.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:     result.DeepSeekFetchCalls,
+		DeepSeekToolStandalone: result.DeepSeekToolStandalone,
 	}
 }

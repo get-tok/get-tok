@@ -26,6 +26,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/providers",
+		Output:      adminapi.JSONResponse((*policy.AdvancedSchedulerScoreDiagnosticResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/providers/:id/advanced-scheduler-score", []string{"group_id"}, nil),
 	}),
 	"providers.advanced_scheduler_score.preview.create": adminapi.Define(adminapi.Operation{
@@ -33,7 +34,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Module: "providers",
 		Title:  "Preview Advanced Scheduler Score",
 		Description: "PreviewAdvancedSchedulerScore returns an advanced-group explanation using " +
-			"administrator-supplied model and provider IDs. It requires one JSON object containing known " +
+			"administrator-supplied model, provider IDs, and optional group overrides. It requires one JSON object containing known " +
 			"request fields and a positive group ID, then converts input-related diagnostic errors to bad " +
 			"requests. Omitted body fields follow the HTTP handler defaults; explicit null and empty " +
 			"collections retain their documented meanings. This operation is available through " +
@@ -43,6 +44,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/providers",
+		Output:      adminapi.JSONResponse((*policy.AdvancedSchedulerScoreDiagnosticResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/providers/:id/advanced-scheduler-score/preview", []string{}, (*policy.AdvancedSchedulerScoreDiagnosticRequest)(nil)),
 	}),
 }

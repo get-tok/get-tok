@@ -16,11 +16,12 @@ import (
 	batchpostgres "github.com/TokenFlux/TokenRouter/internal/batchimage/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
-	billingadapter "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingredis "github.com/TokenFlux/TokenRouter/internal/billing/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativepostgres "github.com/TokenFlux/TokenRouter/internal/creative/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -152,7 +153,7 @@ func provideWindowCostCache(rdb *redis.Client) billing.WindowCostCache {
 // provideBillingCalculator binds catalog pricing to the application calendar
 // and location loader.
 func provideBillingCalculator(catalog *catalogprovider.Service, calendar timezone.Calendar) *billing.Calculator {
-	return billing.NewCalculator(catalog, billing.CalculatorOptions{Now: calendar.Now, LoadLocation: billingadapter.LoadPricingLocation})
+	return billing.NewCalculator(catalog, billing.CalculatorOptions{Now: calendar.Now, LoadLocation: pricing.LoadPricingLocation})
 }
 
 // provideBillingPriceResolver combines group prices, platform model identity,
@@ -163,4 +164,29 @@ func provideBillingPriceResolver(modelConfigs *routing.PricingConfigService, cal
 	return billing.NewPriceResolver(modelConfigs, calculator, modelidentity.Identity, func(model string, err error) {
 		slog.DebugContext(context.Background(), "model catalog pricing unavailable", "model", model, "error", err)
 	}, gatewayprovider.ProviderStatsSource{Service: modelConfigs})
+}
+
+// provideCostHoldStore creates the Redis-backed store for per-request chat cost holds.
+func provideCostHoldStore(rdb *redis.Client) billing.CostHoldStore {
+	return billingredis.NewCostHoldStore(rdb)
+}
+
+// provideCostHoldManager wires balance and subscription soft-hold admission to
+// Redis storage and billing eligibility.
+func provideCostHoldManager(store billing.CostHoldStore, eligibility *billing.Eligibility) *billing.CostHoldManager {
+	return billing.NewCostHoldManager(store, eligibility, 0, logging.LegacyPrintf)
+}
+
+// provideCostGuardSettingsRuntime caches global chat cost guard settings from
+// the shared settings store with generation-guarded publication.
+func provideCostGuardSettingsRuntime(store *settingscore.Store) *billing.CostGuardSettingsRuntime {
+	return billing.NewCostGuardSettingsRuntime(store, func(msg string, args ...any) {
+		slog.Warn(msg, args...)
+	})
+}
+
+// provideChatCostGuard assembles the gateway pre-flight chat cost estimator and
+// concurrent soft-hold guard.
+func provideChatCostGuard(holds *billing.CostHoldManager, settings *billing.CostGuardSettingsRuntime) *admission.ChatCostGuard {
+	return admission.NewChatCostGuard(holds, settings)
 }

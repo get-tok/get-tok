@@ -5,6 +5,7 @@ import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
 import stripeIcon from '@/assets/icons/stripe.svg'
 import airwallexIcon from '@/assets/icons/airwallex.svg'
+import infiniIcon from '@/assets/icons/infini.svg'
 import paymentIcon from '@/assets/icons/payment.svg'
 
 /**
@@ -102,6 +103,7 @@ describe('PaymentMethodSelector', () => {
     ['wxpay_direct', wxpayIcon],
     ['stripe', stripeIcon],
     ['airwallex', airwallexIcon],
+    ['infini', infiniIcon],
     ['card_alipay', paymentIcon],
   ])('shows the correct icon and green check for %s', (type, icon) => {
     const wrapper = mount(PaymentMethodSelector, {
@@ -117,5 +119,42 @@ describe('PaymentMethodSelector', () => {
     expect(button.get('[data-animated-icon="check"]').classes()).toEqual(
       expect.arrayContaining(['text-emerald-700', 'dark:text-emerald-400']),
     )
+  })
+
+  // Foreign-currency methods format fixed fees in their own settlement currency rather than CNY.
+  // Disabled methods missing an exchange rate also render their localized unavailable reason and
+  // expose it in the card title attribute.
+  it('formats settlement-currency fixed fees and renders missing-rate hints', () => {
+    const wrapper = mount(PaymentMethodSelector, {
+      props: {
+        selected: '',
+        methods: [
+          {
+            type: 'infini',
+            currency: 'USD',
+            fee_fixed: 0.3,
+            fee_rate: 2.9,
+            available: true,
+          },
+          {
+            type: 'stripe',
+            currency: 'EUR',
+            fee_fixed: 0.5,
+            fee_rate: 0,
+            available: false,
+            unavailable_reason: 'EUR exchange rate not configured',
+          },
+        ],
+      },
+    })
+
+    expect(wrapper.text()).toContain('$0.30 + 2.9%')
+    const reason = wrapper.get('[data-testid="payment-method-unavailable-reason"]')
+    expect(reason.text()).toBe('EUR exchange rate not configured')
+    const disabledBtn = wrapper
+      .findAll('button')
+      .find((btn) => btn.attributes('disabled') !== undefined)!
+    expect(disabledBtn).toBeDefined()
+    expect(disabledBtn.attributes('title')).toContain('EUR exchange rate not configured')
   })
 })

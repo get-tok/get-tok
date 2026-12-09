@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,9 +28,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -81,6 +84,17 @@ type anthropicHTTPUpstreamRecorder struct {
 	resp     *http.Response // configured upstream response pointer
 	err      error          // configured upstream exchange error
 }
+
+// signatureRetryUpstreamStub records outbound request bodies and invokes a
+// per-attempt response callback for multi-turn signature recovery tests.
+type signatureRetryUpstreamStub struct {
+	bodies  [][]byte                                                                  // cloned wire payloads in dispatch order
+	respond func(attempt int, req *http.Request, body []byte) (*http.Response, error) // scripted upstream exchange callback
+}
+
+// signatureRoundTripFunc adapts a function to http.RoundTripper for synctest
+// timing.Do transport assertions.
+type signatureRoundTripFunc func(*http.Request) (*http.Response, error)
 
 // TestGatewayService_AnthropicAPIKeyPassthrough_ForwardStreamPreservesBodyAndAuthReplacement
 // forwards a mapped native API key stream with inbound credentials and
@@ -1093,12 +1107,10 @@ func (r *gatewayTTLSettingRepo) GetMultiple(_ context.Context, keys []string) (m
 }
 
 // newRuntimeSettingsFixture constructs runtime settings through a settings
-// service wrapper with Anthropic beta defaults. The caller retains repository
-// fixture state and invalidates readers after changing their values.
+// service wrapper. The caller retains repository fixture state and invalidates
+// readers after changing their values.
 func newRuntimeSettingsFixture(repo settings.Repository) *gateway.RuntimeSettings {
-	return gateway.NewRuntimeSettings(settings.New(repo), settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(claude.DefaultBetaPolicySettings())
-	})
+	return gateway.NewRuntimeSettings(settings.New(repo), settings.ErrSettingNotFound)
 }
 
 // strconvQuote escapes backslashes and quotes for fixture JSON string literals.
@@ -1319,6 +1331,12 @@ func TestGatewayService_Forward_StreamMissingTerminalPreservesPartialUsage(t *te
 	svc := newForwardPartialUsageServiceForTest(upstream)
 
 	ctx := requeststate.SetClaudeCodeClient(context.Background(), true)
+	ctx = requeststate.WithGroup(ctx, &routing.Group{
+		ID:                  501,
+		Status:              billing.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+	})
 	result, err := svc.Execute(ctx, gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")
@@ -1736,9 +1754,7 @@ func TestGatewayService_ForceClaude1hCache_ConversionRewritesOAuthMimicOnly(t *t
 					Header:     http.Header{"Content-Type": {"text/event-stream"}},
 					Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
 				}}
-				settingService := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{
-					gateway.SettingKeyEnableAnthropicCacheTTL1hInjection: "false",
-				}})
+				settingService := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{}})
 				executor := newHTTPRuntimeFixture(&messageforward.Options{
 					Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize,
 				}, messageforward.Dependencies{
@@ -1801,6 +1817,492 @@ func TestGatewayService_ForceClaude1hCache_ConversionRewritesOAuthMimicOnly(t *t
 
 			apiKeyForcedBody := runConversion(apiKeyTarget, true)
 			require.NotContains(t, string(apiKeyForcedBody), "cache_control")
+
+			runGroupConversion := func(target *gatewayprovider.ExecutionProvider, group *routing.Group, force1h bool) ([]byte, http.Header) {
+				transport := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
+				}}
+				settingService := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{}})
+				executor := newHTTPRuntimeFixture(&messageforward.Options{
+					Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize,
+				}, messageforward.Dependencies{
+					Transport: transport,
+					Settings:  settingService,
+					Deferred:  &providercore.DeferredService{},
+				}, nil)
+
+				ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), force1h)
+				ctx = requeststate.WithGroup(ctx, group)
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, proto.path, nil)
+				c.Request.Header.Set("User-Agent", "openai-node/4.0.0")
+
+				var err error
+				if proto.name == "responses" {
+					_, err = executor.ForwardConverted(ctx, c, target, protocolcore.ProtocolOpenAIResponses, proto.body)
+				} else {
+					_, err = executor.ForwardConverted(ctx, c, target, protocolcore.ProtocolOpenAIChatCompletions, proto.body)
+				}
+				require.NoError(t, err)
+				return transport.lastBody, transport.lastReq.Header
+			}
+
+			explicitGroup := &routing.Group{
+				ID:                             11,
+				Name:                           "claude-converted-explicit",
+				Status:                         billing.StatusActive,
+				Hydrated:                       true,
+				AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyConvertedOnly,
+				AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+				AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicyFollowRequest,
+			}
+			explicitBody, _ := runGroupConversion(apiKeyTarget, explicitGroup, false)
+			require.Equal(t, "ephemeral", gjson.GetBytes(explicitBody, "tools.0.cache_control.type").String())
+			require.False(t, gjson.GetBytes(explicitBody, "tools.0.cache_control.ttl").Exists())
+			require.Equal(t, "ephemeral", gjson.GetBytes(explicitBody, "system.0.cache_control.type").String())
+			require.Equal(t, "ephemeral", gjson.GetBytes(explicitBody, "messages.0.content.0.cache_control.type").String())
+
+			topLevel1hGroup := &routing.Group{
+				ID:                             12,
+				Name:                           "claude-converted-top-level-1h",
+				Status:                         billing.StatusActive,
+				Hydrated:                       true,
+				AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyConvertedOnly,
+				AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeTopLevel,
+				AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicy1h,
+			}
+			topLevelBody, _ := runGroupConversion(apiKeyTarget, topLevel1hGroup, false)
+			require.Equal(t, "ephemeral", gjson.GetBytes(topLevelBody, "cache_control.type").String())
+			require.Equal(t, "1h", gjson.GetBytes(topLevelBody, "cache_control.ttl").String())
+			require.False(t, gjson.GetBytes(topLevelBody, "tools.0.cache_control").Exists())
+
+			force5mGroup := &routing.Group{
+				ID:                             13,
+				Name:                           "claude-converted-force-5m",
+				Status:                         billing.StatusActive,
+				Hydrated:                       true,
+				AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyConvertedOnly,
+				AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+				AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicy5m,
+			}
+			force5mBody, _ := runGroupConversion(apiKeyTarget, force5mGroup, true)
+			require.Equal(t, "ephemeral", gjson.GetBytes(force5mBody, "tools.0.cache_control.type").String())
+			require.False(t, gjson.GetBytes(force5mBody, "tools.0.cache_control.ttl").Exists())
+			require.Equal(t, "ephemeral", gjson.GetBytes(force5mBody, "messages.0.content.0.cache_control.type").String())
+			require.False(t, gjson.GetBytes(force5mBody, "messages.0.content.0.cache_control.ttl").Exists())
 		})
 	}
+}
+
+// RoundTrip delegates HTTP transport execution to the wrapped test callback.
+func (f signatureRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// Do records a cloned copy of req.Body and returns the scripted response.
+func (s *signatureRetryUpstreamStub) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	var cloned []byte
+	if req != nil && req.Body != nil {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		cloned = bytes.Clone(raw)
+		_ = req.Body.Close()
+		req.Body = io.NopCloser(bytes.NewReader(cloned))
+	}
+	idx := len(s.bodies)
+	s.bodies = append(s.bodies, cloned)
+	return s.respond(idx, req, cloned)
+}
+
+// DoWithTLS delegates TLS-profiled exchanges to Do for signature recovery tests.
+func (s *signatureRetryUpstreamStub) DoWithTLS(
+	req *http.Request,
+	proxyURL string,
+	providerID int64,
+	providerConcurrency int,
+	_ *tlsfingerprint.Profile,
+) (*http.Response, error) {
+	return s.Do(req, proxyURL, providerID, providerConcurrency)
+}
+
+// TestRuntime_SignatureRectifierRemembersRejectedSignaturesAndPreservesPrefix
+// exercises multi-turn HTTP 400 signature recovery on an Anthropic API-key
+// provider. Turn N preserves validated messages before the failing offset and
+// 64-bit integer literals on retry, and Turn N+1 pre-filters the remembered
+// stale signature on Attempt 1 while keeping newly generated thinking intact.
+func TestRuntime_SignatureRectifierRemembersRejectedSignaturesAndPreservesPrefix(t *testing.T) {
+	rectifierJSON := `{"enabled":true,"thinking_signature_enabled":true,"thinking_budget_enabled":true,"apikey_signature_enabled":true,"apikey_signature_patterns":[]}`
+	sigErrBody := `{"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`
+	okSSE := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"id":"msg_ok","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":150,"output_tokens":1}}}`,
+		"",
+		`event: content_block_start`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+		"",
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"fresh thought"}}`,
+		"",
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_fresh_5"}}`,
+		"",
+		`event: content_block_stop`,
+		`data: {"type":"content_block_stop","index":0}`,
+		"",
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":10}}`,
+		"",
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		"",
+		"",
+	}, "\n")
+
+	stub := &signatureRetryUpstreamStub{
+		respond: func(_ int, req *http.Request, body []byte) (*http.Response, error) {
+			if bytes.Contains(body, []byte(`"sig_stale_3"`)) || bytes.Contains(body, []byte(`"sig_count_first_bad"`)) {
+				return &http.Response{
+					StatusCode: http.StatusBadRequest,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(sigErrBody)),
+				}, nil
+			}
+			if strings.Contains(req.URL.Path, "count_tokens") {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"input_tokens":128}`)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(okSSE)),
+			}, nil
+		},
+	}
+
+	settingsSvc := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{
+		gateway.SettingKeyRectifierSettings: rectifierJSON,
+	}})
+	cfg := &messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
+	svc := newHTTPRuntimeFixture(cfg, messageforward.Dependencies{
+		Transport: stub,
+		Settings:  settingsSvc,
+		Health:    newPartialHealthFixture(),
+		Deferred:  &providercore.DeferredService{},
+	}, compileResponseHeaderFilter(cfg))
+	target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           3740,
+		Name:         "DeRouter Claude",
+		Platform:     capability.PlatformAnthropic,
+		Type:         capability.ProviderTypeAPIKey,
+		Concurrency:  10,
+		Credentials:  map[string]any{"api_key": "sk-test", "base_url": "https://api.derouter.ai/proxy"},
+		Status:       billing.StatusActive,
+		Schedulable:  true,
+	}}
+
+	turnN := []byte(`{"model":"claude-opus-5-5","max_tokens":16000,"stream":true,"thinking":{"type":"adaptive"},"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"q1"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"valid cached","signature":"sig_cached_1"},{"type":"text","text":"a1"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"q2"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"stale","signature":"sig_stale_3"},{"type":"tool_use","id":"t1","name":"Lookup","input":{"exact_id":9007199254740993}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"lookup finished"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"q3"}]}` +
+		`]}`)
+	recN := httptest.NewRecorder()
+	cN, _ := gin.CreateTestContext(recN)
+	cN.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	_, err := svc.Forward(context.Background(), cN, target, &requeststate.ParsedRequest{
+		Body:           requeststate.NewRequestBodyRef(turnN),
+		Model:          "claude-opus-5-5",
+		Stream:         true,
+		SessionContext: &requeststate.SessionContext{APIKeyID: 17148},
+	})
+	require.NoError(t, err)
+	require.Len(t, stub.bodies, 2)
+
+	retryBody := stub.bodies[1]
+	require.Equal(t, "adaptive", gjson.GetBytes(retryBody, "thinking.type").String())
+	require.Equal(t, "sig_cached_1", gjson.GetBytes(retryBody, "messages.1.content.0.signature").String())
+	require.Equal(t, "tool_use", gjson.GetBytes(retryBody, "messages.3.content.0.type").String())
+	require.Equal(t, "9007199254740993", gjson.GetBytes(retryBody, "messages.3.content.0.input.exact_id").Raw)
+
+	// Next turn replays sig_stale_3 in client local history plus newly generated sig_fresh_7 in an active tool loop.
+	turnNPlus1 := []byte(`{"model":"claude-opus-5-5","max_tokens":16000,"stream":true,"thinking":{"type":"adaptive"},"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"q1"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"valid cached","signature":"sig_cached_1"},{"type":"text","text":"a1"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"q2"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"stale","signature":"sig_stale_3"},{"type":"tool_use","id":"t1","name":"Lookup","input":{"exact_id":9007199254740993}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"lookup finished"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"q3"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"fresh thought","signature":"sig_fresh_7"},{"type":"tool_use","id":"t2","name":"Lookup","input":{"exact_id":9007199254740995}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"ok2"}]}` +
+		`]}`)
+	recN1 := httptest.NewRecorder()
+	cN1, _ := gin.CreateTestContext(recN1)
+	cN1.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	_, err = svc.Forward(context.Background(), cN1, target, &requeststate.ParsedRequest{
+		Body:           requeststate.NewRequestBodyRef(turnNPlus1),
+		Model:          "claude-opus-5-5",
+		Stream:         true,
+		SessionContext: &requeststate.SessionContext{APIKeyID: 17148},
+	})
+	require.NoError(t, err)
+	require.Len(t, stub.bodies, 3, "Turn N+1 must succeed on Attempt 1 without re-triggering 400")
+	require.Equal(t, "adaptive", gjson.GetBytes(stub.bodies[2], "thinking.type").String())
+	require.Equal(t, "sig_cached_1", gjson.GetBytes(stub.bodies[2], "messages.1.content.0.signature").String())
+	require.Equal(t, "tool_use", gjson.GetBytes(stub.bodies[2], "messages.3.content.0.type").String())
+	require.Equal(t, "sig_fresh_7", gjson.GetBytes(stub.bodies[2], "messages.7.content.0.signature").String())
+
+	// Companion /v1/messages/count_tokens on the same session must also pre-filter
+	// sig_stale_3 on Attempt 1 while keeping sig_cached_1 and sig_fresh_7 intact.
+	recCount := httptest.NewRecorder()
+	cCount, _ := gin.CreateTestContext(recCount)
+	cCount.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
+	err = svc.ForwardCountTokens(context.Background(), cCount, target, &requeststate.ParsedRequest{
+		Body:           requeststate.NewRequestBodyRef(turnNPlus1),
+		Model:          "claude-opus-5-5",
+		SessionContext: &requeststate.SessionContext{APIKeyID: 17148},
+	})
+	require.NoError(t, err)
+	require.Len(t, stub.bodies, 4, "count_tokens must reuse remembered rejected signatures on Attempt 1")
+	require.Equal(t, "sig_cached_1", gjson.GetBytes(stub.bodies[3], "messages.1.content.0.signature").String())
+	require.Equal(t, "tool_use", gjson.GetBytes(stub.bodies[3], "messages.3.content.0.type").String())
+	require.Equal(t, "sig_fresh_7", gjson.GetBytes(stub.bodies[3], "messages.7.content.0.signature").String())
+
+	// Reverse order: when count_tokens encounters a new rejected signature first,
+	// its successful retry records the digest so the companion /v1/messages call
+	// succeeds on Attempt 1 without hitting HTTP 400.
+	countFirstBody := bytes.ReplaceAll(turnN, []byte("sig_stale_3"), []byte("sig_count_first_bad"))
+	recCount2 := httptest.NewRecorder()
+	cCount2, _ := gin.CreateTestContext(recCount2)
+	cCount2.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
+	err = svc.ForwardCountTokens(context.Background(), cCount2, target, &requeststate.ParsedRequest{
+		Body:           requeststate.NewRequestBodyRef(countFirstBody),
+		Model:          "claude-opus-5-5",
+		SessionContext: &requeststate.SessionContext{APIKeyID: 17148},
+	})
+	require.NoError(t, err)
+	require.Len(t, stub.bodies, 6, "count_tokens must recover via 1 retry when seeing sig_count_first_bad")
+	require.Equal(t, "sig_cached_1", gjson.GetBytes(stub.bodies[5], "messages.1.content.0.signature").String())
+
+	recMsgAfterCount := httptest.NewRecorder()
+	cMsgAfterCount, _ := gin.CreateTestContext(recMsgAfterCount)
+	cMsgAfterCount.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	_, err = svc.Forward(context.Background(), cMsgAfterCount, target, &requeststate.ParsedRequest{
+		Body:           requeststate.NewRequestBodyRef(countFirstBody),
+		Model:          "claude-opus-5-5",
+		Stream:         true,
+		SessionContext: &requeststate.SessionContext{APIKeyID: 17148},
+	})
+	require.NoError(t, err)
+	require.Len(t, stub.bodies, 7, "companion /v1/messages must skip Attempt 1 400 using digest recorded by count_tokens")
+}
+
+// TestRuntime_SlowSignatureErrorAfterKeepaliveCommitRecoversOnRetry models a
+// streaming request whose initial HTTP 400 arrives after the 10s downstream SSE
+// keepalive commits HTTP 200. Exchange must still execute its initial signature
+// recovery attempt and complete the stream instead of emitting an SSE error.
+func TestRuntime_SlowSignatureErrorAfterKeepaliveCommitRecoversOnRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rectifierJSON := `{"enabled":true,"thinking_signature_enabled":true,"thinking_budget_enabled":true,"apikey_signature_enabled":true,"apikey_signature_patterns":[]}`
+		sigErrBody := `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block"}}`
+		okSSE := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ok\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"usage\":{\"input_tokens\":40,\"output_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+
+		fakeClient := &http.Client{
+			Transport: signatureRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				raw, _ := io.ReadAll(req.Body)
+				if bytes.Contains(raw, []byte(`"sig_slow_bad"`)) {
+					// Delay past both 10s DownstreamSSEKeepalive and 10s maxRetryElapsed.
+					time.Sleep(12 * time.Second)
+					return &http.Response{
+						StatusCode: http.StatusBadRequest,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(sigErrBody)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(okSSE)),
+				}, nil
+			}),
+		}
+
+		stub := &signatureRetryUpstreamStub{
+			respond: func(_ int, req *http.Request, _ []byte) (*http.Response, error) {
+				return timing.Do(fakeClient, req)
+			},
+		}
+		settingsSvc := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{
+			gateway.SettingKeyRectifierSettings: rectifierJSON,
+		}})
+		cfg := &messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
+		svc := newHTTPRuntimeFixture(cfg, messageforward.Dependencies{
+			Transport: stub,
+			Settings:  settingsSvc,
+			Health:    newPartialHealthFixture(),
+			Deferred:  &providercore.DeferredService{},
+		}, compileResponseHeaderFilter(cfg))
+		target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           3740,
+			Name:         "DeRouter Claude",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  10,
+			Credentials:  map[string]any{"api_key": "sk-test", "base_url": "https://api.derouter.ai/proxy"},
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+		}}
+
+		var forwardErr error
+		engine := gin.New()
+		engine.POST("/v1/messages", gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Second, 5*time.Minute), func(c *gin.Context) {
+			c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocolcore.ProtocolAnthropicMessages))
+			timing.StagesFromContext(c.Request.Context()).SetStream(true)
+			reqBytes := []byte(`{"model":"claude-opus-5-5","stream":true,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"q1"},{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":"sig_slow_bad"},{"type":"text","text":"a1"}]},{"role":"user","content":"q2"}]}`)
+			_, forwardErr = svc.Forward(c.Request.Context(), c, target, &requeststate.ParsedRequest{
+				Body:   requeststate.NewRequestBodyRef(reqBytes),
+				Model:  "claude-opus-5-5",
+				Stream: true,
+			})
+		})
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		req.Header.Set("User-Agent", "claude-cli/2.1.331 (external, cli)")
+		engine.ServeHTTP(rec, req)
+
+		require.NoError(t, forwardErr)
+		require.Len(t, stub.bodies, 2, "initial signature 400 after 12s must still execute Attempt 2")
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), "event: ping")
+		require.Contains(t, rec.Body.String(), "event: message_stop")
+		require.NotContains(t, rec.Body.String(), `"type":"error"`)
+	})
+}
+
+// TestGatewayService_AnthropicAPIKeyPassthrough_ForwardCountTokensAppliesGroupCachePolicy
+// forwards count_tokens through an Anthropic API Key passthrough provider under
+// an active group cache policy. Passthrough counting must apply group breakpoint
+// injection and 1h TTL rewriting so count payloads match /v1/messages.
+func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardCountTokensAppliesGroupCachePolicy(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
+
+	body := []byte(`{"model":"claude-sonnet-4-6","system":[{"type":"text","text":"sys"}],"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
+	parsed := &requeststate.ParsedRequest{
+		Body:  requeststate.NewRequestBodyRef(body),
+		Model: "claude-sonnet-4-6",
+	}
+
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"input_tokens":55}`)),
+		},
+	}
+
+	cfg := &messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
+	svc := newHTTPRuntimeFixture(
+		cfg, messageforward.Dependencies{Transport: upstream, Health: newPartialHealthFixture()}, compileResponseHeaderFilter(cfg),
+	)
+
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           103,
+			Name:         "anthropic-apikey-pass-count-cache",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  1,
+			Credentials:  map[string]any{"api_key": "upstream-anthropic-key", "base_url": "https://api.anthropic.com"},
+			Extra:        map[string]any{"anthropic_passthrough": true},
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+		},
+	}
+
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                             21,
+		Status:                         billing.StatusActive,
+		Hydrated:                       true,
+		AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyInjectIfMissing,
+		AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+		AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicy1h,
+	})
+	err := svc.ForwardCountTokens(ctx, c, provider, parsed)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "1h", gjson.GetBytes(upstream.lastBody, "system.0.cache_control.ttl").String())
+	require.Equal(t, "1h", gjson.GetBytes(upstream.lastBody, "messages.0.content.0.cache_control.ttl").String())
+}
+
+// TestGatewayService_Forward_AppliesCachePolicyAfterSearchHistoryFilter sends a
+// Messages request whose final message ends with a synthetic web-search result
+// stripped by FilterSearchHistory. CachePolicy must run after search filtering
+// so the surviving text block receives the explicit message breakpoint.
+func TestGatewayService_Forward_AppliesCachePolicyAfterSearchHistoryFilter(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":128,"stream":false,"messages":[{"role":"assistant","content":[{"type":"text","text":"summary"},{"type":"web_search_tool_result","tool_use_id":"srvtoolu_ws_deadbeef","content":[]}]}]}`)
+	parsed := &requeststate.ParsedRequest{
+		Body:   requeststate.NewRequestBodyRef(body),
+		Model:  "claude-sonnet-4-6",
+		Stream: false,
+	}
+
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}, "x-request-id": []string{"rid-search-order"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":2}}`)),
+		},
+	}
+
+	cfg := &messageforward.Options{Configured: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
+	svc := newHTTPRuntimeFixture(
+		cfg, messageforward.Dependencies{Transport: upstream, Health: newPartialHealthFixture()}, compileResponseHeaderFilter(cfg),
+	)
+
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           104,
+			Name:         "anthropic-apikey-search-order",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  1,
+			Credentials:  map[string]any{"api_key": "upstream-anthropic-key", "base_url": "https://api.anthropic.com"},
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+		},
+	}
+
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                             22,
+		Status:                         billing.StatusActive,
+		Hydrated:                       true,
+		AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyInjectIfMissing,
+		AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+		AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicyFollowRequest,
+	})
+	_, err := svc.Forward(ctx, c, provider, parsed)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(gjson.GetBytes(upstream.lastBody, "messages.0.content").Array()))
+	require.Equal(t, "summary", gjson.GetBytes(upstream.lastBody, "messages.0.content.0.text").String())
+	require.Equal(t, "ephemeral", gjson.GetBytes(upstream.lastBody, "messages.0.content.0.cache_control.type").String())
 }

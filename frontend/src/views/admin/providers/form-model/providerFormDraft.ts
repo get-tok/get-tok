@@ -19,6 +19,8 @@ import type {
 } from '@/components/provider/form/providerFormOptions'
 import {
   apiKeyPreset,
+  defaultCNBaseUrl,
+  isCnProviderPlatform,
   type CnApiProtocol,
   type EndpointSlotAddresses,
   type ProviderMode,
@@ -176,8 +178,6 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     tlsFingerprintProfileId: ref<number | null>(null), // Selected TLS fingerprint profile.
     tlsFingerprintRouterId: ref<number | null>(null), // Selected TLS fingerprint router.
     sessionIdMaskingEnabled: ref(false), // Anthropic session masking switch.
-    cacheTTLOverrideEnabled: ref(false), // Anthropic cache duration override.
-    cacheTTLOverrideTarget: ref<string>('5m'), // Requested cache lifetime label.
     customBaseUrlEnabled: ref(false), // Anthropic relay address switch.
     customBaseUrl: ref(''), // Anthropic custom relay address.
     openaiPassthroughEnabled: ref(false), // OpenAI direct forwarding switch.
@@ -270,8 +270,6 @@ export function resetAnthropicOAuthControlDraft(draft: ProviderFormDraft) {
   draft.rpmStickyBuffer.value = null
   draft.userMsgQueueMode.value = ''
   draft.sessionIdMaskingEnabled.value = false
-  draft.cacheTTLOverrideEnabled.value = false
-  draft.cacheTTLOverrideTarget.value = '5m'
   draft.customBaseUrlEnabled.value = false
   draft.customBaseUrl.value = ''
 }
@@ -308,7 +306,9 @@ export function resetPlatformScopedDraft(
   draft.editBaseUrl.value =
     newPlatform === 'gemini' && draft.geminiProviderType.value === 'third_party'
       ? ''
-      : apiKeyPreset(newPlatform).defaultBaseUrl
+      : isCnProviderPlatform(newPlatform)
+        ? defaultCNBaseUrl(newPlatform, draft.editProviderMode.value, draft.editApiProtocol.value)
+        : apiKeyPreset(newPlatform).defaultBaseUrl
   draft.allowedModels.value = []
   draft.modelMappings.value = []
   draft.stripEffortOnEffortModelMapping.value = false

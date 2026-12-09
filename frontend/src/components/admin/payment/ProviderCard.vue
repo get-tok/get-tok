@@ -4,7 +4,7 @@
       'group relative rounded-control border transition',
       enabled
         ? 'border-gray-200 dark:border-dark-600'
-        : 'border-gray-200 bg-gray-50 opacity-50 dark:border-dark-700 dark:bg-dark-800/50',
+        : 'border-gray-200 bg-surface-subtle opacity-50 dark:border-dark-700',
       updating && 'opacity-75',
     ]"
     :title="
@@ -22,9 +22,7 @@
         <div
           :class="[
             'rounded-control p-1.5',
-            provider.enabled && enabled
-              ? 'bg-green-100 dark:bg-green-900/30'
-              : 'bg-gray-100 dark:bg-dark-700',
+            provider.enabled && enabled ? 'bg-green-100 dark:bg-green-900/30' : 'bg-surface-strong',
           ]"
         >
           <Icon
@@ -51,11 +49,11 @@
             :disabled="updating"
             @click.stop="emit('toggleType', pt.value)"
             :class="[
-              'rounded-compact px-2 py-0.5 text-xs font-medium transition',
+              'rounded-compact border px-2 py-0.5 text-xs font-medium transition',
               updating ? 'cursor-wait opacity-60' : '',
               isSelected(pt.value)
-                ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                : 'bg-gray-100 text-gray-400 dark:bg-dark-700 dark:text-gray-500',
+                ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                : 'border-transparent bg-surface-strong text-gray-400 dark:text-gray-500',
             ]"
           >
             {{ pt.label }}
@@ -71,7 +69,7 @@
           @toggle="emit('toggleField', 'enabled')"
         />
         <ToggleSwitch
-          v-if="provider.provider_key !== 'epusdt'"
+          v-if="provider.provider_key !== 'epusdt' && provider.provider_key !== 'infini'"
           :label="t('admin.settings.payment.refundEnabled')"
           :checked="provider.refund_enabled"
           :disabled="updating"
@@ -88,7 +86,7 @@
           <button
             type="button"
             @click="emit('edit')"
-            class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-primary-50 hover:text-primary-600 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+            class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
           >
             <Icon name="edit" size="sm" />
             <span class="text-xs">{{ t('common.edit') }}</span>
@@ -121,8 +119,9 @@ import {
 } from '@/utils/payment/paymentMethods'
 
 // ProviderCard.vue displays one payment provider and emits requests to edit its switches
-// or configuration. The parent supplies persistence state, and Stripe payment subtypes are
-// hidden because Checkout methods are configured through the Stripe dashboard.
+// or configuration. The parent supplies persistence state, refund switches are hidden for
+// providers without programmatic refunds, and subtype toggles are suppressed for Stripe and
+// single-method hosted providers such as GMPay and Infini.
 
 // PROVIDER_KEY_LABELS maps payment provider identifiers to the locale keys used by the
 // card heading.
@@ -133,6 +132,7 @@ const PROVIDER_KEY_LABELS: Record<string, string> = {
   stripe: 'admin.settings.payment.providerStripe',
   airwallex: 'admin.settings.payment.providerAirwallex',
   epusdt: 'admin.settings.payment.providerEPUSDT',
+  infini: 'admin.settings.payment.providerInfini',
 }
 
 // props supplies parent-owned records and presentation state consumed by this component
@@ -187,12 +187,16 @@ const selectedTypes = computed(() => {
   return Array.isArray(props.provider.supported_types) ? props.provider.supported_types : []
 })
 
-// displayTypes hides subtype controls for Stripe and the single GMPay checkout method.
+// displayTypes hides subtype controls for Stripe and single-method hosted providers.
 // Other providers expose their supplied method choices for administrator selection.
 const displayTypes = computed(() => {
-  // Stripe controls its methods in its dashboard, and GMPay has one hosted method.
-  // Suppress subtype toggles so a single-method instance cannot lose its required selection.
-  if (props.provider.provider_key === 'stripe' || props.provider.provider_key === 'epusdt') {
+  // Stripe controls its methods in its dashboard, while GMPay and Infini each expose one
+  // hosted method. Suppress subtype toggles so a single-method instance keeps its selection.
+  if (
+    props.provider.provider_key === 'stripe' ||
+    props.provider.provider_key === 'epusdt' ||
+    props.provider.provider_key === 'infini'
+  ) {
     return []
   }
   return props.availableTypes

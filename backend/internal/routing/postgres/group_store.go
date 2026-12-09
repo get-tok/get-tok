@@ -277,6 +277,13 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetAllowLive(groupIn.AllowLive).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetOpenaiFastPolicy(groupIn.EffectiveOpenAIFastPolicy()).
+		SetOpenaiFastAllowedTiers(groupIn.EffectiveOpenAIFastAllowedTiers()).
+		SetOpenaiFastDisallowedAction(groupIn.EffectiveOpenAIFastDisallowedAction()).
+		SetAnthropicFastPolicy(groupIn.EffectiveAnthropicFastPolicy()).
+		SetAnthropicContext1mPolicy(groupIn.EffectiveAnthropicContext1MPolicy()).
+		SetAnthropicCacheBreakpointPolicy(groupIn.EffectiveAnthropicCacheBreakpointPolicy()).
+		SetAnthropicCacheBreakpointMode(groupIn.EffectiveAnthropicCacheBreakpointMode()).
+		SetAnthropicCacheTTLPolicy(groupIn.EffectiveAnthropicCacheTTLPolicy()).
 		SetRequireOauthOnly(groupIn.RequireOAuthOnly).
 		SetRequirePrivacySet(groupIn.RequirePrivacySet).
 		SetDefaultMappedModel(groupIn.DefaultMappedModel).
@@ -476,6 +483,13 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetAllowLive(groupIn.AllowLive).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetOpenaiFastPolicy(groupIn.EffectiveOpenAIFastPolicy()).
+		SetOpenaiFastAllowedTiers(groupIn.EffectiveOpenAIFastAllowedTiers()).
+		SetOpenaiFastDisallowedAction(groupIn.EffectiveOpenAIFastDisallowedAction()).
+		SetAnthropicFastPolicy(groupIn.EffectiveAnthropicFastPolicy()).
+		SetAnthropicContext1mPolicy(groupIn.EffectiveAnthropicContext1MPolicy()).
+		SetAnthropicCacheBreakpointPolicy(groupIn.EffectiveAnthropicCacheBreakpointPolicy()).
+		SetAnthropicCacheBreakpointMode(groupIn.EffectiveAnthropicCacheBreakpointMode()).
+		SetAnthropicCacheTTLPolicy(groupIn.EffectiveAnthropicCacheTTLPolicy()).
 		SetRequireOauthOnly(groupIn.RequireOAuthOnly).
 		SetRequirePrivacySet(groupIn.RequirePrivacySet).
 		SetDefaultMappedModel(groupIn.DefaultMappedModel).

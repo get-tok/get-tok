@@ -19,11 +19,12 @@ import (
 
 // marketplace.go assembles authorized group model listings with quotes, route
 // attributes, and optional observations. Visible groups must have active
-// provider counts and requestable model definitions before prices or
-// observations are assembled. Group visibility requires explicit grants for
-// exclusive groups, excludes denied public groups, and requires a resolved
-// catalog. Exclusive results precede public groups; repository order remains
-// stable within each category. Public entrypoints supply zero-value access.
+// provider counts and either requestable model definitions or enabled
+// standalone DeepSeek tool protocols before prices or observations are
+// assembled. Group visibility requires explicit grants for exclusive groups,
+// excludes denied public groups, and requires a resolved catalog or tool card.
+// Exclusive results precede public groups; repository order remains stable
+// within each category. Public entrypoints supply zero-value access.
 //
 // Provider prefetch can share rows across groups; failure selects per-group
 // model resolution instead. Visible definitions retain public IDs, pricing
@@ -42,6 +43,58 @@ const (
 	SettingKeyReasoningPointRMBUnitPrice           = "reasoning_point_rmb_unit_price"
 	SettingKeyUSDExchangeRate                      = "usd_exchange_rate"
 )
+
+// deepSeekMarketplaceTools enumerates the five standalone DeepSeek tool cards
+// in canonical Marketplace display order.
+var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
+	{
+		ID:               "deepseek-search",
+		DisplayName:      "DeepSeek Search",
+		Tool:             "search",
+		Protocol:         capability.ProtocolDeepSeekSearch,
+		Endpoint:         "POST /v1/tools/search",
+		InputModalities:  []string{"text"},
+		OutputModalities: []string{"text"},
+	},
+	{
+		ID:               "deepseek-fetch",
+		DisplayName:      "DeepSeek Fetch",
+		Tool:             "fetch",
+		Protocol:         capability.ProtocolDeepSeekFetch,
+		Endpoint:         "POST /v1/tools/fetch",
+		InputModalities:  []string{"text"},
+		OutputModalities: []string{"text"},
+	},
+	{
+		ID:               "deepseek-ocr",
+		DisplayName:      "DeepSeek OCR",
+		Tool:             "ocr",
+		Protocol:         capability.ProtocolDeepSeekOCR,
+		Endpoint:         "POST /v1/tools/ocr",
+		InputModalities:  []string{"image", "pdf"},
+		OutputModalities: []string{"text"},
+		Attachment:       true,
+	},
+	{
+		ID:               "deepseek-tts",
+		DisplayName:      "DeepSeek TTS",
+		Tool:             "tts",
+		Protocol:         capability.ProtocolDeepSeekTTS,
+		Endpoint:         "POST /v1/tools/tts",
+		InputModalities:  []string{"text"},
+		OutputModalities: []string{"audio"},
+	},
+	{
+		ID:               "deepseek-asr",
+		DisplayName:      "DeepSeek ASR",
+		Tool:             "asr",
+		Protocol:         capability.ProtocolDeepSeekASR,
+		Endpoint:         "POST /v1/tools/asr",
+		InputModalities:  []string{"audio"},
+		OutputModalities: []string{"text"},
+		Attachment:       true,
+	},
+}
 
 // ModelMarketplaceGroup contains a visible product group with models and
 // optional observations.
@@ -64,6 +117,10 @@ type ModelMarketplaceGroup struct {
 	// the corresponding tag visible.
 	HideMaxDiscount    bool // hide discount header tag
 	HideRateMultiplier bool // hide multiplier header tag
+	// RuntimeMetrics lists per-group explicitly enabled runtime metrics in
+	// canonical display order. Absent configuration keeps this slice empty so
+	// runtime metrics stay opt-in per group.
+	RuntimeMetrics []MarketplaceRuntimeMetric // enabled group runtime metric keys
 	// OfficialPriceRatio and OfficialPriceRMBEquivalent are emitted only when both
 	// currency settings are valid. They derive from the group factor, with nil
 	// representing unavailable conversion metadata.
@@ -226,9 +283,9 @@ type MarketplaceQuoteRequest struct {
 }
 
 // MarketplaceTierPolicy returns the non-standard token tiers reachable on one
-// resolved target under the group's acceleration policy. The policy captures
-// one listing's global settings and does not require an authenticated API key.
-type MarketplaceTierPolicy func(modelrules.Target, string) pricing.ServiceTierSupport
+// resolved target under the group's OpenAI and Anthropic policies without
+// requiring an authenticated API key.
+type MarketplaceTierPolicy func(modelrules.Target, GroupOpenAIFastSettings, GroupAnthropicPolicySettings) pricing.ServiceTierSupport
 
 // MarketplacePrices supplies model quotes and optional legacy modality
 // metadata.
@@ -264,6 +321,9 @@ type MarketplaceOptions struct {
 	// NewMarketplace retains it as supplied, so callers configure it before using
 	// paths that can report those diagnostics.
 	Warn func(string, ...any) // synchronous marketplace diagnostic callback
+	// RuntimeMetrics reads on-demand per-group model performance trends when
+	// wired by app. Nil leaves runtime metric endpoints returning empty windows.
+	RuntimeMetrics MarketplaceRuntimeMetricsReader // optional runtime metrics reader
 }
 
 // Marketplace assembles eligible visible models with shared quotes and optional
@@ -277,6 +337,19 @@ type Marketplace struct {
 	capacity     MarketplaceCapacity     // optional runtime capacity reader
 	availability MarketplaceAvailability // optional probe-history summary reader
 	options      MarketplaceOptions      // attribute and observation callbacks
+}
+
+// deepSeekMarketplaceToolSpec defines the public Marketplace card identity,
+// protocol, modalities, and quoting key for one standalone DeepSeek tool endpoint.
+type deepSeekMarketplaceToolSpec struct {
+	ID               string                // synthetic Marketplace card identifier
+	DisplayName      string                // human-readable card title
+	Tool             string                // billing calculator tool selector
+	Protocol         capability.ProtocolID // required group and provider protocol
+	Endpoint         string                // searchable HTTP endpoint hint
+	InputModalities  []string              // accepted input modalities
+	OutputModalities []string              // produced output modalities
+	Attachment       bool                  // true when multipart file uploads are accepted
 }
 
 // NewMarketplace retains readers for active groups, models, prices, and
@@ -300,7 +373,8 @@ func (s *Marketplace) ListPublic(ctx context.Context, options MarketplaceListOpt
 // current user permissions: AllowedGroups admits exclusive groups,
 // DisabledPublicGroups excludes public groups, and the zero value restricts
 // results to all eligible public groups. Active repository records also require
-// active providers and requestable models before display enrichment.
+// active providers and either requestable models or enabled standalone DeepSeek
+// tool protocols before display enrichment.
 //
 // Group access filtering precedes provider prefetch, model resolution,
 // attribute batching, and optional observation reads so excluded groups incur
@@ -349,28 +423,41 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 	if len(eligibleGroups) == 0 {
 		return []ModelMarketplaceGroup{}, nil
 	}
+	if session := ModelAttributesFromContext(ctx); session != nil {
+		eligibleIDs := make([]int64, 0, len(eligibleGroups))
+		for i := range eligibleGroups {
+			eligibleIDs = append(eligibleIDs, eligibleGroups[i].ID)
+		}
+		session.PrimeGroups(ctx, eligibleIDs)
+	}
 
 	providersByGroup, providersPrefetched := s.PrefetchProviders(ctx)
 	visibleGroups := make([]Group, 0, len(eligibleGroups))
 	definitions := make(map[int64][]MarketplaceModelDef, len(eligibleGroups))
+	toolSpecsByGroup := make(map[int64][]deepSeekMarketplaceToolSpec, len(eligibleGroups))
 	for i := range eligibleGroups {
 		group := &eligibleGroups[i]
 
 		var models []MarketplaceModelDef
 		var resolveErr error
+		var groupProviders []CatalogueProvider
 		if providersPrefetched {
-			models, resolveErr = s.resolveGroupModelsWithProviders(ctx, group, providersByGroup[group.ID])
+			groupProviders = providersByGroup[group.ID]
+			models, resolveErr = s.resolveGroupModelsWithProviders(ctx, group, groupProviders)
 		} else {
 			models, resolveErr = s.resolveGroupModels(ctx, group)
+			groupProviders = s.groupProvidersForTools(ctx, group.ID)
 		}
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
-		if len(models) == 0 {
+		toolSpecs := enabledDeepSeekToolSpecs(s.groupWithPolicyForTools(ctx, group), groupProviders)
+		if len(models) == 0 && len(toolSpecs) == 0 {
 			continue
 		}
 		visibleGroups = append(visibleGroups, *group)
 		definitions[group.ID] = models
+		toolSpecsByGroup[group.ID] = toolSpecs
 	}
 	if len(visibleGroups) == 0 {
 		return []ModelMarketplaceGroup{}, nil
@@ -397,7 +484,9 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 	out := make([]ModelMarketplaceGroup, 0, len(visibleGroups))
 	for i := range visibleGroups {
 		group := &visibleGroups[i]
-		models := s.buildPublicModels(ctx, group, definitions[group.ID], attributes[group.ID], tierPolicy)
+		quoteModelFn, quoteToolFn := s.newGroupQuoteSession(ctx, group)
+		models := s.buildPublicModelsWithQuoter(ctx, group, definitions[group.ID], attributes[group.ID], tierPolicy, quoteModelFn)
+		models = s.appendDeepSeekToolModels(ctx, group, toolSpecsByGroup[group.ID], models, quoteToolFn)
 
 		var officialPriceRatio *float64
 		var officialPriceRMBEquivalent *float64
@@ -410,6 +499,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 		// feature maps continue to produce the default marketplace header.
 		hideMaxDiscount, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_max_discount"].(bool)
 		hideRateMultiplier, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_rate_multiplier"].(bool)
+		runtimeMetrics := EnabledMarketplaceRuntimeMetrics(group.RoutingPolicy.FeaturesConfig)
 		out = append(out, ModelMarketplaceGroup{
 			SearchTerms: GroupSearchTexts(group), Resolution: resolution,
 			ID:          group.ID,
@@ -422,6 +512,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 			RateMultiplier:             group.RateMultiplier,
 			HideMaxDiscount:            hideMaxDiscount,
 			HideRateMultiplier:         hideRateMultiplier,
+			RuntimeMetrics:             runtimeMetrics,
 			OfficialPriceRatio:         officialPriceRatio,
 			OfficialPriceRMBEquivalent: officialPriceRMBEquivalent,
 			Capacity:                   marketplaceGroupCapacity(capacityMap, group.ID),
@@ -724,11 +815,13 @@ func parsePositiveMarketplaceSettingFloat(raw string) (float64, bool) {
 	return value, true
 }
 
-// ModelsForGroup resolves saved requestable definitions and uses
-// BuildPublicModels for their quotes and metadata. Nil groups and empty
-// resolutions yield nil, following the resolver's configured model eligibility
-// rules.
+// ModelsForGroup resolves saved requestable definitions and appends enabled
+// standalone DeepSeek tool cards using one shared per-group quote snapshot.
+// Nil groups and empty resolutions yield nil.
 func (s *Marketplace) ModelsForGroup(ctx context.Context, group *Group) []ModelMarketplaceModel {
+	if group == nil {
+		return nil
+	}
 	if s.requestable.Attributes != nil && ModelAttributesFromContext(ctx) == nil {
 		ctx = WithModelAttributes(ctx, s.requestable.Attributes)
 	}
@@ -736,7 +829,22 @@ func (s *Marketplace) ModelsForGroup(ctx context.Context, group *Group) []ModelM
 	if err != nil {
 		return nil
 	}
-	return s.BuildPublicModels(ctx, group, models)
+	policyGroup := s.groupWithPolicyForTools(ctx, group)
+	toolSpecs := enabledDeepSeekToolSpecs(policyGroup, s.groupProvidersForTools(ctx, group.ID))
+	if len(models) == 0 && len(toolSpecs) == 0 {
+		return nil
+	}
+	quoteModelFn, quoteToolFn := s.newGroupQuoteSession(ctx, group)
+	var publicModels []ModelMarketplaceModel
+	if len(models) > 0 {
+		attributes := s.readAttributes(ctx, map[int64][]MarketplaceModelDef{group.ID: models})
+		publicModels = s.buildPublicModelsWithQuoter(ctx, group, models, attributes[group.ID], s.serviceTierPolicy(ctx), quoteModelFn)
+	}
+	publicModels = s.appendDeepSeekToolModels(ctx, group, toolSpecs, publicModels, quoteToolFn)
+	if len(publicModels) == 0 {
+		return nil
+	}
+	return publicModels
 }
 
 // BuildPublicModels resolves display attributes and prices for supplied group
@@ -795,11 +903,36 @@ func (s *Marketplace) readAttributes(ctx context.Context, definitions map[int64]
 // Protocol slices, per-protocol attribute maps, and nested attribute storage
 // retain their source allocations. The returned presentation remains read-only.
 func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, modelDefs []MarketplaceModelDef, attributes map[string]MarketplaceModelAttributes, tierPolicy MarketplaceTierPolicy) []ModelMarketplaceModel {
+	var quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing
+	if len(modelDefs) > 0 {
+		quoteFn, _ = s.newGroupQuoteSession(ctx, group)
+	}
+	return s.buildPublicModelsWithQuoter(ctx, group, modelDefs, attributes, tierPolicy, quoteFn)
+}
+
+// buildPublicModelsWithQuoter combines definitions, resolved attributes, and a
+// caller-supplied per-group quote closure. Sharing quoteFn lets chat models and
+// standalone DeepSeek tool cards in one group use the same BillingSettings
+// snapshot while keeping ambiguous model definitions unpriced.
+func (s *Marketplace) buildPublicModelsWithQuoter(
+	ctx context.Context,
+	group *Group,
+	modelDefs []MarketplaceModelDef,
+	attributes map[string]MarketplaceModelAttributes,
+	tierPolicy MarketplaceTierPolicy,
+	quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
+) []ModelMarketplaceModel {
 	models := make([]ModelMarketplaceModel, 0, len(modelDefs))
+	var openAISettings GroupOpenAIFastSettings
+	var anthropicSettings GroupAnthropicPolicySettings
+	if group != nil && len(modelDefs) > 0 {
+		openAISettings = group.EffectiveOpenAIFastSettings()
+		anthropicSettings = group.EffectiveAnthropicPolicySettings()
+	}
 	for _, modelDef := range modelDefs {
 		pricing := pricing.UnknownDisplayPricing()
-		if s.prices != nil && !modelDef.PricingAmbiguous {
-			pricing = s.requestableModelPricing(ctx, group, modelDef, tierPolicy)
+		if quoteFn != nil && !modelDef.PricingAmbiguous {
+			pricing = s.requestableModelPricingWithGroupState(ctx, group, openAISettings, anthropicSettings, modelDef, tierPolicy, quoteFn)
 		}
 		var inputModalities, outputModalities []string
 		var presentation *EffectiveModelAttributes
@@ -884,16 +1017,32 @@ func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group,
 	if s.prices == nil {
 		return pricing.UnknownDisplayPricing()
 	}
+	return s.requestableModelPricingWithGroupState(ctx, group, group.EffectiveOpenAIFastSettings(), group.EffectiveAnthropicPolicySettings(), model, policy, s.prices.Quote)
+}
+
+// requestableModelPricingWithGroupState quotes one definition using the group's
+// precomputed OpenAI and Anthropic policies and per-group billing quote
+// function. A blank PricingModel falls back to the public ID, and route targets
+// restrict non-standard service tiers when present.
+func (s *Marketplace) requestableModelPricingWithGroupState(
+	ctx context.Context,
+	group *Group,
+	openAISettings GroupOpenAIFastSettings,
+	anthropicSettings GroupAnthropicPolicySettings,
+	model MarketplaceModelDef,
+	policy MarketplaceTierPolicy,
+	quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
+) pricing.ModelDisplayPricing {
 	pricingModel := strings.TrimSpace(model.PricingModel)
 	if pricingModel == "" {
 		pricingModel = model.ID
 	}
 	var serviceTiers *pricing.ServiceTierSupport
 	if len(model.AttributeTargets) > 0 {
-		supported := marketplaceRouteServiceTiers(group, model.AttributeTargets, policy)
+		supported := marketplaceRouteServiceTiers(openAISettings, anthropicSettings, model.AttributeTargets, policy)
 		serviceTiers = &supported
 	}
-	return s.prices.Quote(ctx, MarketplaceQuoteRequest{
+	return quoteFn(ctx, MarketplaceQuoteRequest{
 		Model:          pricingModel,
 		GroupID:        group.ID,
 		RateMultiplier: group.RateMultiplier,
@@ -902,18 +1051,15 @@ func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group,
 }
 
 // marketplaceRouteServiceTiers computes the union of non-standard token service
-// tiers that at least one resolved group route can execute and settle. The
-// caller supplies the same non-nil policy snapshot for every target, so a
-// settings change cannot split the advertised prices within one listing.
-func marketplaceRouteServiceTiers(group *Group, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
+// tiers that at least one resolved group route can execute and settle using the
+// group's precomputed OpenAI and Anthropic policies.
+func marketplaceRouteServiceTiers(openAISettings GroupOpenAIFastSettings, anthropicSettings GroupAnthropicPolicySettings, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
 	var out pricing.ServiceTierSupport
-	openAIPolicy := group.EffectiveOpenAIFastPolicy()
 	for _, target := range targets {
-		tier := policy(target, openAIPolicy)
+		tier := policy(target, openAISettings, anthropicSettings)
 		out.Fast = out.Fast || tier.Fast
-		out.Flex = out.Flex || tier.Flex
 		out.Ultrafast = out.Ultrafast || tier.Ultrafast
-		if out.Fast && out.Flex && out.Ultrafast {
+		if out.Fast && out.Ultrafast {
 			return out
 		}
 	}
@@ -966,7 +1112,15 @@ func (s *Marketplace) resolveGroupModelsWithProviders(ctx context.Context, group
 		return nil, nil
 	}
 	groupID := group.ID
-	resolution := s.requestable.ResolveWithProviders(ctx, &groupID, "", nil, providers)
+	var resolution RequestableModelsResult
+	// Reuse the already-loaded Group's routing and protocol view when backed by
+	// a PricingConfigService configured with a group reader, preserving nil-policy
+	// semantics when ReadGroup is unconfigured while skipping N redundant SQL reads.
+	if svc, ok := s.requestable.GroupPolicies.(*PricingConfigService); ok && svc.HasGroupReader() {
+		resolution = s.requestable.ResolveWithGroupPolicy(ctx, &groupID, BuildGroupPolicyView(group), "", nil, providers)
+	} else {
+		resolution = s.requestable.ResolveWithProviders(ctx, &groupID, "", nil, providers)
+	}
 	if resolution.Err != nil {
 		return nil, resolution.Err
 	}
@@ -1001,4 +1155,175 @@ func buildMarketplaceModelDefsFromRequestable(models []RequestableModel) []Marke
 		})
 	}
 	return defs
+}
+
+// newGroupQuoteSession builds model and standalone DeepSeek tool quote closures
+// for group using a single shared BillingSettings snapshot when supported. Nil
+// receivers, missing price readers, or nil groups return two nil closures.
+func (s *Marketplace) newGroupQuoteSession(
+	ctx context.Context,
+	group *Group,
+) (
+	func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
+	func(context.Context, string, float64) pricing.ModelDisplayPricing,
+) {
+	if s == nil || s.prices == nil || group == nil {
+		return nil, nil
+	}
+	if sessionSource, ok := s.prices.(interface {
+		// GroupQuoteSession captures one group's billing settings for both models and DeepSeek tools.
+		GroupQuoteSession(context.Context, int64) (
+			func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
+			func(context.Context, string, float64) pricing.ModelDisplayPricing,
+		)
+	}); ok {
+		return sessionSource.GroupQuoteSession(ctx, group.ID)
+	}
+	quoteModel := s.prices.Quote
+	if groupQuoter, ok := s.prices.(interface {
+		// GroupQuoter captures one group's billing settings for repeated model quotes.
+		GroupQuoter(context.Context, int64) func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing
+	}); ok {
+		quoteModel = groupQuoter.GroupQuoter(ctx, group.ID)
+	}
+	var quoteTool func(context.Context, string, float64) pricing.ModelDisplayPricing
+	if toolQuoter, ok := s.prices.(interface {
+		// QuoteDeepSeekTool calculates public operation pricing for a standalone DeepSeek tool.
+		QuoteDeepSeekTool(context.Context, int64, string, float64) pricing.ModelDisplayPricing
+	}); ok {
+		quoteTool = func(callCtx context.Context, tool string, rateMultiplier float64) pricing.ModelDisplayPricing {
+			return toolQuoter.QuoteDeepSeekTool(callCtx, group.ID, tool, rateMultiplier)
+		}
+	}
+	return quoteModel, quoteTool
+}
+
+// groupWithPolicyForTools hydrates missing protocol admission fields from
+// s.requestable.GroupPolicies when callers pass a minimal Group record whose
+// AllowedProtocols slice is nil. Explicit empty slices and policy load errors
+// retain the supplied group without widening permissions.
+func (s *Marketplace) groupWithPolicyForTools(ctx context.Context, group *Group) *Group {
+	if s == nil || group == nil || group.AllowedProtocols != nil || s.requestable.GroupPolicies == nil || group.ID <= 0 {
+		return group
+	}
+	policy, err := s.requestable.GroupPolicies.GetGroupPolicy(ctx, group.ID)
+	if err != nil {
+		if s.options.Warn != nil {
+			s.options.Warn("failed to load group policy for standalone tool cards", "group_id", group.ID, "error", err)
+		}
+		return group
+	}
+	if policy == nil {
+		return group
+	}
+	hydrated := *group
+	hydrated.AllowedProtocols = policy.AllowedProtocols
+	hydrated.ProtocolFallbacks = policy.ProtocolFallbacks
+	hydrated.RequireOAuthOnly = policy.RequireOAuthOnly
+	return &hydrated
+}
+
+// groupProvidersForTools loads schedulable group providers when Marketplace
+// prefetch was unavailable or disabled so standalone tool cards stay accurate.
+// Read failures log a warning and return nil so listing hides unverified tools.
+func (s *Marketplace) groupProvidersForTools(ctx context.Context, groupID int64) []CatalogueProvider {
+	if s == nil || groupID <= 0 {
+		return nil
+	}
+	if cat, ok := s.models.(*RequestableCatalogue); ok && cat != nil && cat.Read != nil {
+		providers, err := cat.Read(ctx, &groupID)
+		if err != nil {
+			if s.options.Warn != nil {
+				s.options.Warn("failed to read group providers for standalone tool cards", "group_id", groupID, "error", err)
+			}
+			return nil
+		}
+		return providers
+	}
+	return nil
+}
+
+// enabledDeepSeekToolSpecs returns standalone DeepSeek tool specifications
+// permitted by both group.AllowedProtocols and at least one schedulable
+// DeepSeek API-key provider. OAuth-only groups, empty protocol sets, or absent
+// providers return nil.
+func enabledDeepSeekToolSpecs(group *Group, providers []CatalogueProvider) []deepSeekMarketplaceToolSpec {
+	if group == nil || group.RequireOAuthOnly || len(group.AllowedProtocols) == 0 || len(providers) == 0 {
+		return nil
+	}
+	var out []deepSeekMarketplaceToolSpec
+	for _, spec := range deepSeekMarketplaceTools {
+		if !slices.Contains(group.AllowedProtocols, spec.Protocol) {
+			continue
+		}
+		supported := false
+		for i := range providers {
+			p := &providers[i]
+			if p.Platform != capability.PlatformDeepseek || p.Type != capability.ProviderTypeAPIKey {
+				continue
+			}
+			if target, ok := capability.ResolveRoute(p.Protocols(), spec.Protocol, group.ProtocolFallbacks); ok && target == spec.Protocol {
+				supported = true
+				break
+			}
+		}
+		if supported {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+// appendDeepSeekToolModels appends synthesized Marketplace cards for enabled
+// standalone DeepSeek tool protocols that do not collide with existing IDs. A
+// nil quoteToolFn leaves synthesized cards unpriced while preserving modalities.
+func (s *Marketplace) appendDeepSeekToolModels(
+	ctx context.Context,
+	group *Group,
+	specs []deepSeekMarketplaceToolSpec,
+	existing []ModelMarketplaceModel,
+	quoteToolFn func(context.Context, string, float64) pricing.ModelDisplayPricing,
+) []ModelMarketplaceModel {
+	if group == nil || len(specs) == 0 {
+		return existing
+	}
+	seen := make(map[string]struct{}, len(existing)+len(specs))
+	for _, m := range existing {
+		seen[strings.ToLower(strings.TrimSpace(m.ID))] = struct{}{}
+	}
+	out := existing
+	for _, spec := range specs {
+		if _, duplicate := seen[strings.ToLower(spec.ID)]; duplicate {
+			continue
+		}
+		seen[strings.ToLower(spec.ID)] = struct{}{}
+		quote := pricing.UnknownDisplayPricing()
+		if quoteToolFn != nil {
+			quote = quoteToolFn(ctx, spec.Tool, group.RateMultiplier)
+		}
+		displayName := spec.DisplayName
+		inputMods := slices.Clone(spec.InputModalities)
+		outputMods := slices.Clone(spec.OutputModalities)
+		attachment := spec.Attachment
+		attrs := &EffectiveModelAttributes{
+			SearchTerms: []string{spec.Endpoint},
+			Attributes: modelcatalog.Attributes{
+				DisplayName:      &displayName,
+				InputModalities:  &inputMods,
+				OutputModalities: &outputMods,
+				Attachment:       &attachment,
+			},
+		}
+		out = append(out, ModelMarketplaceModel{
+			ID:               spec.ID,
+			DisplayName:      spec.DisplayName,
+			Pricing:          quote,
+			InputModalities:  slices.Clone(spec.InputModalities),
+			OutputModalities: slices.Clone(spec.OutputModalities),
+			Attributes:       attrs,
+			Protocols:        []capability.ProtocolID{spec.Protocol},
+			NativeProtocols:  []capability.ProtocolID{spec.Protocol},
+		})
+	}
+	return out
 }

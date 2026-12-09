@@ -40,7 +40,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	routebilling "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	routecreative "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
@@ -702,12 +701,10 @@ type routeTestHandlers struct {
 	Admin *routeTestAdminHandlers
 	// Public announcement route receiver.
 	Announcement *routesite.AnnouncementHandler
-	Auth         interface {
-		// Authentication and session methods.
-		routeidentity.AuthEndpoints
-		// WeChat authentication route methods.
-		paymenthttp.WeChatAuthEndpoints
-	} // Authentication and WeChat endpoints.
+	// Authentication and session route receiver.
+	Auth *routeidentity.AuthenticationHandler
+	// WeChat payment OAuth route receiver.
+	WeChatPayment *paymenthttp.WeChatPaymentHandler
 	// AuxiliaryHTTP overrides the OpenAI auxiliary fixture; a nil receiver
 	// is constructed from the shared media runtime when OpenAIEnabled is
 	// true.
@@ -1438,7 +1435,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 	}
 	media := func() *mediaentry.Runtime {
 		common, _, _ := base()
-		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, common, resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil)
+		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, common, resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil, nil)
 		bindings.Options.MaxSwitches = input.MaxSwitches
 		bindings.EligibilityProber = nil
 		return mediaentry.New(bindings)
@@ -1552,7 +1549,7 @@ func newGatewayExecutionPricingConfigServiceForTest(groupID int64, platform stri
 	}
 	return routingtestkit.NewPricingConfigService(repo, nil, routing.PricingConfigOptions{
 		Warn: slog.Warn,
-		Now:  time.Now, LoadLocation: pricingprovider.
+		Now:  time.Now, LoadLocation: pricing.
 			LoadPricingLocation,
 	},
 	)
@@ -1620,7 +1617,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	}
 	runtime := textattempt.New(b)
 	var prompts *promptpolicy.Service
-	messageHandler := gatewayhttp.NewBoundMessagesHandler(options, bindings, prompts, concurrency, textflow.NewMessagesExecutor(runtime, textflow.MessageOptions{MaxSwitches: options.MaxSwitches, CompletePartialFailure: true, Observe: telemetry.Failover}, textflow.MessageOptions{MaxSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
+	messageHandler := gatewayhttp.NewMessagesHandler(options, bindings, prompts, concurrency, textflow.NewMessagesExecutor(runtime, textflow.MessageOptions{MaxSwitches: options.MaxSwitches, CompletePartialFailure: true, Observe: telemetry.Failover}, textflow.MessageOptions{MaxSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
 	return &messageEndpointsFixture{
 		Messages: messageHandler.Messages,
 		prepareGatewayAttemptRequest: func(ctx context.Context, parsed *requeststate.ParsedRequest, body []byte, key *apikey.APIKey, model string) (*requeststate.ParsedRequest, routing.GroupMappingResult, error) {
@@ -2697,7 +2694,7 @@ func newGrokCredentialFailoverHandler(t *testing.T, mode string) (*gatewayHTTPEn
 	}
 	var provider *providercore.GrokTokenSource
 	if mode != "nil_provider" {
-		refresh := providercore.NewOAuthRefreshAPI(grokCredentialTokenReader{repo}, tokenCache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error, Platform: providercore.ProviderRefreshPlatformPolicy()})
+		refresh := providercore.NewOAuthRefreshAPI(grokCredentialTokenReader{repo}, tokenCache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error})
 		provider = &providercore.GrokTokenSource{
 			Repository: grokCredentialTokenReader{repo}, Cache: tokenCache,
 			Policy: providercore.GrokProviderRefreshPolicy(),
@@ -3340,6 +3337,32 @@ func (s *mixedHTTPProviders) ListSchedulableByGroupIDAndPlatform(ctx context.Con
 	return s.ListSchedulableByGroupIDAndPlatforms(ctx, id, []string{p})
 }
 
+// ListModelAvailabilityCandidates returns active schedulable ExecutionProvider
+// copies matching the optional group and platform filters for unsupported-model
+// diagnostics. When groupID is nil and includeGrouped is false, grouped records
+// are excluded while transient runtime rate-limit windows are ignored.
+func (s *mixedHTTPProviders) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, includeGrouped bool) ([]gatewayprovider.ExecutionProvider, error) {
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.Status != billing.StatusActive || !rec.Schedulable {
+			continue
+		}
+		if len(platforms) > 0 && !slices.Contains(platforms, rec.Platform) {
+			continue
+		}
+		if groupID != nil {
+			if !slices.Contains(rec.GroupIDs, *groupID) {
+				continue
+			}
+		} else if !includeGrouped && len(rec.GroupIDs) > 0 {
+			continue
+		}
+		out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+	}
+	return out, nil
+}
+
 // SetError acknowledges marking without changing any stored mixed-platform
 // provider.
 func (s *mixedHTTPProviders) SetError(context.Context, int64, string) error { return nil }
@@ -3402,8 +3425,9 @@ func newAuthRoutesTestRouter(redisClient *redis.Client) *gin.Engine {
 	RegisterAuthRoutes(
 		v1,
 		&routeTestHandlers{
-			Auth:    &identityHTTP{AuthenticationHandler: &routeidentity.AuthenticationHandler{}, WeChatPaymentHandler: &paymenthttp.WeChatPaymentHandler{}},
-			Passkey: &routeidentity.PasskeyHandler{},
+			Auth:          &routeidentity.AuthenticationHandler{},
+			WeChatPayment: &paymenthttp.WeChatPaymentHandler{},
+			Passkey:       &routeidentity.PasskeyHandler{},
 		},
 		routeidentity.JWTAuthMiddleware(func(c *gin.Context) {
 			c.Next()
@@ -3874,7 +3898,7 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 // RegisterAuthRoutes mounts authentication, sessions, public settings,
 // unsubscribe, and marketplace fixture routes. It combines JWT and audit
 // middleware with backend-mode guards, panel limits, and fail-closed endpoint
-// limits, then adds WeChat authentication through the shared identity receiver.
+// limits, then adds WeChat authentication through the supplied payment receiver.
 // @project-doc docs/domains/identity_and_tenancy.md#authentication_boundaries
 func RegisterAuthRoutes(
 	v1 *gin.RouterGroup,
@@ -3888,7 +3912,7 @@ func RegisterAuthRoutes(
 	guards := routeidentity.AuthRouteMiddleware{JWT: gin.HandlerFunc(jwtAuth), Audit: gin.HandlerFunc(auditLog), BackendAuth: routeidentity.BackendModeAuthGuard(legacyBackendModeReader(settingService)), BackendUser: routeidentity.BackendModeUserGuard(legacyBackendModeReader(settingService)), Panel: panelRateLimiter.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
 		return rateLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{FailureMode: servermiddleware.RateLimitFailClose})
 	}}
-	routeidentity.RegisterAuthenticationRoutes(v1, h.Auth, h.Passkey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, h.Auth) })
+	routeidentity.RegisterAuthenticationRoutes(v1, h.Auth, h.Passkey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, h.WeChatPayment) })
 	public := v1.Group("/settings")
 	public.Use(panelRateLimiter.PublicIP())
 	routesite.RegisterPublicSettingsRoutes(public, h.PublicSettings)
@@ -3985,14 +4009,14 @@ func RegisterGatewayRoutes(
 	}
 	commonOpenAI := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAIRuntime := provideOpenAITextAttemptRuntime(commonOpenAI)
-	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAITextHTTP := h.OpenAITextHTTP
 	if openAITextHTTP == nil && h.OpenAIEnabled {
 		openAITextHTTP = provideOpenAITextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil)
 	}
 	responsesWSHTTP := h.ResponsesWSHTTP
 	if responsesWSHTTP == nil && h.OpenAIEnabled {
-		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, commonOpenAI, nil, nil, nil, activity, nil, nil, nil, nil)
+		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, commonOpenAI, nil, nil, nil, activity, nil, nil, nil, nil, nil)
 	}
 	modelsHTTP := h.ModelsHTTP
 	if modelsHTTP == nil && h.TextEnabled {
@@ -5534,7 +5558,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		ReadGroup:    groupRepo.GetByID,
 		Warn:         slog.Warn,
 		Now:          time.Now,
-		LoadLocation: pricingprovider.LoadPricingLocation,
+		LoadLocation: pricing.LoadPricingLocation,
 	})
 	calculator := billingtestkit.Calculator(nil, buildProtocolLabPriceMap(opts))
 	prices := billingtestkit.PriceResolver(pricingConfigs, calculator)
@@ -5731,7 +5755,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
-		qoderRuntime, nil, nil, nil, cfg, prices,
+		qoderRuntime, nil, nil, nil, cfg, prices, nil,
 	)
 	lab.unified = unified
 	lab.wsExecutor = sockets
@@ -5777,7 +5801,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	msgRuntime := provideMessageAttemptRuntime(
 		retryCooldown, digest, messagesExec, antigravityExec, geminiExec,
 		funding, keys, recorders, msgBindings, errorRules, nil, nil, cfg,
-		availability, genericChoices, nil, cache, prices,
+		availability, genericChoices, nil, cache, prices, nil,
 	)
 	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
 	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices)
@@ -5806,7 +5830,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-opus-4-6",
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash",
-		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
+		"deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro",
 		"grok-4.5", "ultimate", "auto", "qwen3.8-max", "glm-5.3",
 	)
 	modelsHTTP := modelsHTTP(modelsCatalog, catalogue, geminiRuntime, activity, geminiChoices, readers.Attributes)
@@ -5818,7 +5842,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	mediaRuntime := mediaentry.New(mediaBindings(
 		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
 		source.Grok, provideGrokVideoTasks(cache, cfg), source.Auxiliary,
-		provideOpenAIImages(source.Text, activity), planner, cache, nil,
+		provideOpenAIImages(source.Text, activity), planner, cache, nil, nil,
 	))
 	mediaHTTP := provideMediaHTTP(mediaRuntime, activity)
 	auxiliaryHTTP := provideAuxiliaryHTTP(mediaRuntime, activity)
@@ -6264,7 +6288,7 @@ func buildProtocolLabProviderRecord(tb testing.TB, index int, groupID int64, spe
 		if spec.BaseURL != "" {
 			if _, hasSlots := creds["api_base_urls"]; !hasSlots {
 				switch spec.Platform {
-				case capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformOpenCode:
+				case capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformMinimax, capability.PlatformOpenCode:
 					creds["api_base_urls"] = map[string]any{
 						providercore.APIProtocolChatCompletions: spec.BaseURL,
 						providercore.APIProtocolAnthropic:       spec.BaseURL,
@@ -6319,8 +6343,8 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 		"claude-sonnet-4-5", "claude-sonnet-4-5-thinking", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6", "us.anthropic.claude-sonnet-4-6", "claude-opus-4-6", "claude-opus-4-6-thinking", "claude-fable-5",
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
-		"deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro",
-		"kimi-k2", "k3", "k3-256k", "glm-5", "glm-5.3", "grok-4.5", "grok-4.6",
+		"deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro",
+		"kimi-k2", "k3", "k3-256k", "glm-5", "glm-5.3", "MiniMax-M3.1-Flash", "minimax-m3.1-flash", "grok-4.5", "grok-4.6",
 		"auto", "ultimate", "qwen3.8-max", "qmodel_38max", "dmodel", "gmodel",
 	}
 	for _, name := range canonicalModels {

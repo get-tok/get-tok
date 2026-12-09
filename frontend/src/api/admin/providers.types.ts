@@ -1,6 +1,6 @@
 import type { Proxy, ProxyProtocol } from '@/api/admin/proxies.types'
 import type { PaginatedResponse } from '@/api/common.types'
-import type { Group } from '@/api/groups.types'
+import type { Group, GroupAdvancedSchedulerOverrides } from '@/api/groups.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import type { ModelStat, EndpointStat } from '@/api/usage.types'
 
@@ -20,6 +20,7 @@ export type ProviderPlatform =
   | 'kimi'
   | 'zhipu'
   | 'deepseek'
+  | 'minimax'
   | 'jev'
   | 'opencode'
 
@@ -289,12 +290,6 @@ export interface Provider {
   // enabled, the session identifier in metadata.user_id remains fixed during a
   // fifteen-minute interval.
   session_id_masking_enabled?: boolean | null // Session identifier masking switch.
-
-  // cache_ttl_override_enabled and cache_ttl_override_target select forced cache
-  // lifetimes for Anthropic OAuth and Setup Token providers; the switch activates
-  // substitution with the configured target lifetime.
-  cache_ttl_override_enabled?: boolean | null // Forced cache TTL switch.
-  cache_ttl_override_target?: string | null // Forced cache TTL value.
 
   // custom_base_url_enabled and custom_base_url select a relay destination for Anthropic
   // OAuth and Setup Token providers; the switch controls whether the configured relay URL
@@ -574,6 +569,7 @@ export type UpstreamUsageAdapter =
   | 'kimi_balance'
   | 'kimi_coding'
   | 'zhipu_coding'
+  | 'minimax_coding'
   | 'deepseek_balance'
   | 'opencode_go'
 
@@ -1131,6 +1127,7 @@ export interface AdvancedSchedulerScoreDiagnosticContext {
   requested_model?: string // Recorded requested model.
   sticky_provider_id?: number // Sticky provider ID.
   previous_response_provider_id?: number // Previous response provider ID.
+  simulated_overrides?: boolean // Unsaved draft simulation flag.
   baseline: boolean // Baseline calculation flag.
 }
 
@@ -1153,11 +1150,43 @@ export interface AdvancedSchedulerScoreDiagnosticCandidate {
   name: string // Human-readable display name.
   platform: string // Provider platform identifier.
   priority: number // Configured selection priority.
+  pool_state?: 'active' | 'standby_deferred' | 'degraded_probation' | string // Candidate pool partition state.
   final_score: number // Recorded final score.
   rank: number // Position within ranking.
   in_top_k: boolean // In top k.
   selection_weight?: number // Recorded selection weight.
   selection_probability?: number // Recorded selection probability.
+  decayed_error_rate?: number // Time-decayed error rate fraction.
+  effective_ttft_ms?: number // Model or provider TTFT EWMA milliseconds.
+  // base_score, sticky_bonus, and health_multiplier decompose final_score as
+  // base_score + sticky_bonus, where base_score is the factor contribution sum
+  // multiplied by health_multiplier. Older servers omit all three with factors.
+  base_score?: number // Health-scaled weighted factor sum.
+  sticky_bonus?: number // Health-scaled affinity bonus.
+  health_multiplier?: number // Quadratic error health factor.
+  factors?: AdvancedSchedulerScoreDiagnosticCandidateFactor[] // Per-factor score breakdown.
+}
+
+// AdvancedSchedulerScoreDiagnosticCandidateFactor is one candidate's compact
+// factor observation, normalized value, weight, and contribution.
+export interface AdvancedSchedulerScoreDiagnosticCandidateFactor {
+  key: string // Scoring factor identifier.
+  raw_value: string // Server-formatted source observation.
+  normalized_value: number // Normalized factor between 0 and 1.
+  weight: number // Resolved factor weight.
+  weighted_contribution: number // Weight times normalized value, before health scaling.
+  available: boolean // Observation availability flag.
+  neutral: boolean // Neutral value substituted flag.
+}
+
+// AdvancedSchedulerScoreDiagnosticExcludedProvider names one provider removed
+// before ranking and the exclusion reason counted for it.
+export interface AdvancedSchedulerScoreDiagnosticExcludedProvider {
+  id: number // Provider record identifier.
+  name: string // Provider display name.
+  platform: string // Provider platform identifier.
+  priority: number // Configured selection priority.
+  reason: string // Exclusion reason identifier.
 }
 
 // AdvancedSchedulerScoreDiagnosticCandidatePool describes candidate admission,
@@ -1172,6 +1201,7 @@ export interface AdvancedSchedulerScoreDiagnosticCandidatePool {
   top_k_weight_sum?: number // Top k weight sum.
   normalization_ranges: AdvancedSchedulerScoreDiagnosticRanges // Recorded normalization ranges.
   candidates: AdvancedSchedulerScoreDiagnosticCandidate[] // Eligible candidate entries.
+  excluded_providers?: AdvancedSchedulerScoreDiagnosticExcludedProvider[] // Excluded providers; omitted by older servers.
 }
 
 // AdvancedSchedulerScoreDiagnosticScore explains the computed score, bonuses,
@@ -1179,7 +1209,9 @@ export interface AdvancedSchedulerScoreDiagnosticCandidatePool {
 export interface AdvancedSchedulerScoreDiagnosticScore {
   base_score: number // Recorded base score.
   sticky_bonus: number // Recorded sticky bonus.
+  health_multiplier?: number // Quadratic health scaling factor.
   final_score: number // Recorded final score.
+  pool_state?: 'active' | 'standby_deferred' | 'degraded_probation' | string // Candidate pool partition state.
   rank: number // Position within ranking.
   in_top_k: boolean // In top k.
   selection_weight?: number // Recorded selection weight.
@@ -1243,13 +1275,14 @@ export interface AdvancedSchedulerScoreDiagnosticResponse {
   detail?: AdvancedSchedulerScoreDiagnosticDetail // Detailed observation data.
 }
 
-// AdvancedSchedulerScorePreviewRequest selects a group, model and
-// sticky-provider context for a score preview request.
+// AdvancedSchedulerScorePreviewRequest selects a group, model, simulated affinity,
+// and optional draft group overrides for a score preview request.
 export interface AdvancedSchedulerScorePreviewRequest {
   group_id: number // Group record identifier.
   requested_model?: string // Requested requested model.
   sticky_provider_id?: number // Sticky provider ID.
   previous_response_provider_id?: number // Previous response provider ID.
+  overrides?: GroupAdvancedSchedulerOverrides // Optional unsaved group scheduler overrides.
 }
 
 // ProviderListFilters selects optional platform, status, group, search, and

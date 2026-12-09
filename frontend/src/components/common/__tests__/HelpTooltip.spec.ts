@@ -243,6 +243,128 @@ describe('HelpTooltip', () => {
     wrapper.unmount()
   })
 
+  // In combined trigger mode, hovering into the tooltip and then leaving it must dismiss
+  // an unpinned panel, while clicking the trigger pins it across panel mouseleave events.
+  it('closes an unpinned combined-mode tooltip on panel leave but preserves click pinning', async () => {
+    const wrapper = mount(HelpTooltip, {
+      attachTo: document.body,
+      props: {
+        content: 'combined hover details',
+        trigger: 'both',
+      },
+    })
+
+    const trigger = wrapper.get('.group')
+    const tooltip = getTooltipElement()
+
+    await trigger.trigger('mouseenter')
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    await trigger.trigger('mouseleave', { relatedTarget: tooltip })
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    tooltip.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: null }))
+    await nextTick()
+    await nextMotionFrame()
+    expect(tooltip.style.display).toBe('none')
+
+    await trigger.trigger('click')
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    tooltip.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: null }))
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    wrapper.unmount()
+  })
+
+  // When a tall panel fits neither above nor below a mid-viewport trigger, it anchors
+  // to the roomier side with a capped scroll height instead of overlapping the trigger.
+  // Scrolling to a position with enough space releases the cap using unclamped scrollHeight.
+  it('anchors to the roomier side and caps scroll height when neither side fits the full panel', async () => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+
+    const wrapper = mount(HelpTooltip, {
+      attachTo: document.body,
+      props: {
+        content: 'tall details',
+        trigger: 'both',
+      },
+    })
+
+    const trigger = wrapper.get('.group')
+    let triggerRect = {
+      top: 360,
+      left: 300,
+      width: 20,
+      height: 20,
+      right: 320,
+      bottom: 380,
+      x: 300,
+      y: 360,
+      toJSON: () => ({}),
+    }
+    trigger.element.getBoundingClientRect = vi.fn(() => triggerRect)
+
+    const tooltip = getTooltipElement()
+    const scrollContent = tooltip.firstElementChild as HTMLElement
+    let measuredHeight = 500
+    tooltip.getBoundingClientRect = vi.fn(() => ({
+      top: 0,
+      left: 0,
+      width: 288,
+      height: measuredHeight,
+      right: 288,
+      bottom: measuredHeight,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }))
+    Object.defineProperty(scrollContent, 'scrollHeight', {
+      configurable: true,
+      get: () => 500,
+    })
+
+    await trigger.trigger('mouseenter')
+    await nextTick()
+    await nextTick()
+
+    // spaceAbove = 360 - 8 - 12 = 340, spaceBelow = 800 - 12 - 388 = 400 -> anchors below.
+    expect(tooltip.style.top).toBe('388px')
+    expect(tooltip.classList).toContain('translate-y-0')
+    expect(scrollContent.style.maxHeight).toBe('400px')
+
+    // Simulate a clamped bounding rect on the next scroll pass where spaceBelow is 420
+    // (larger than clamped 400, still smaller than natural 500): cap must stay active.
+    measuredHeight = 400
+    triggerRect = { ...triggerRect, top: 340, bottom: 360, y: 340 }
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.top).toBe('368px')
+    expect(scrollContent.style.maxHeight).toBe('420px')
+
+    // Scroll higher so spaceBelow = 800 - 12 - 228 = 560 >= 500 -> cap is cleared.
+    triggerRect = { ...triggerRect, top: 200, bottom: 220, y: 200 }
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.top).toBe('228px')
+    expect(scrollContent.style.maxHeight).toBe('')
+
+    // Scroll near the lower half where spaceAbove (440) > spaceBelow (300) -> anchors above.
+    measuredHeight = 500
+    triggerRect = { ...triggerRect, top: 460, bottom: 480, y: 460 }
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.top).toBe('calc(452px)')
+    expect(tooltip.classList).toContain('-translate-y-full')
+    expect(scrollContent.style.maxHeight).toBe('440px')
+
+    wrapper.unmount()
+  })
+
   // A bottom-preferred tooltip has insufficient space below its measured trigger and
   // enough space above. The resulting top coordinate and translation class must
   // position the panel above the trigger.
@@ -345,6 +467,48 @@ describe('HelpTooltip', () => {
 
     wrapper.unmount()
   })
+
+  // Mounting a closed tooltip must not register document or window listeners upfront.
+  // Opening attaches all six dismissal and viewport listeners, closing detaches them
+  // immediately, and unmounting while open detaches any active listeners cleanly.
+  it('attaches document and window listeners only while open and cleans up on close and unmount', async () => {
+    const docAdd = vi.spyOn(document, 'addEventListener')
+    const docRemove = vi.spyOn(document, 'removeEventListener')
+    const winAdd = vi.spyOn(window, 'addEventListener')
+    const winRemove = vi.spyOn(window, 'removeEventListener')
+
+    const wrapper = mount(HelpTooltip, {
+      attachTo: document.body,
+      props: { content: 'lazy listeners', trigger: 'both' },
+      global: { stubs: { Icon: true } },
+    })
+
+    const tooltipDocEvents = ['click', 'pointerdown', 'touchstart', 'keydown']
+    const tooltipWinEvents = ['resize', 'scroll']
+    expect(docAdd.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(0)
+    expect(winAdd.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(0)
+
+    const trigger = wrapper.get('.group')
+    await trigger.trigger('mouseenter')
+    await nextTick()
+
+    expect(docAdd.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(4)
+    expect(winAdd.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(2)
+
+    await trigger.trigger('mouseleave')
+    await nextTick()
+
+    expect(docRemove.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(4)
+    expect(winRemove.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(2)
+
+    await trigger.trigger('click')
+    await nextTick()
+    expect(docAdd.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(8)
+
+    wrapper.unmount()
+    expect(docRemove.mock.calls.filter(([type]) => tooltipDocEvents.includes(type))).toHaveLength(8)
+    expect(winRemove.mock.calls.filter(([type]) => tooltipWinEvents.includes(type))).toHaveLength(4)
+  })
 })
 
 // An interactive panel changes height through a ResizeObserver notification after
@@ -385,6 +549,40 @@ it('repositions interactive content and supports keyboard return to its trigger'
     .querySelector('button')!
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
   expect(document.activeElement).toBe(wrapper.get('button').element)
+  wrapper.unmount()
+  expect(disconnect).toHaveBeenCalledOnce()
+  vi.restoreAllMocks()
+  document.body.innerHTML = ''
+})
+
+// A hover-only tooltip updates its text width while open and receives a ResizeObserver
+// callback. The test protects recalculating the caret offset so the arrow remains centered
+// under the trigger after dynamic content changes.
+it('recenters the caret when a hover tooltip resizes while visible', async () => {
+  let notify: ResizeObserverCallback | undefined
+  const disconnect = vi.fn()
+  vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(function (callback) {
+    notify = callback
+    return { observe: vi.fn(), unobserve: vi.fn(), disconnect }
+  })
+  const wrapper = mount(HelpTooltip, {
+    attachTo: document.body,
+    props: { trigger: 'hover', closable: false, content: 'Click to copy' },
+  })
+  const panel = getTooltipElement()
+  wrapper.get('.group').element.getBoundingClientRect = vi.fn(
+    () => ({ left: 200, right: 240, top: 300, bottom: 320, width: 40, height: 20 }) as DOMRect,
+  )
+  let width = 120
+  panel.getBoundingClientRect = vi.fn(() => ({ width, height: 40 }) as DOMRect)
+  await wrapper.get('.group').trigger('mouseenter')
+  await nextTick()
+  const caret = panel.lastElementChild as HTMLElement
+  expect(caret.style.left).toBe('60px')
+  width = 160
+  notify!([], {} as ResizeObserver)
+  await nextTick()
+  expect(caret.style.left).toBe('80px')
   wrapper.unmount()
   expect(disconnect).toHaveBeenCalledOnce()
   vi.restoreAllMocks()

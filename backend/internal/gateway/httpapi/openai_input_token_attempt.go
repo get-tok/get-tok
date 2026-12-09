@@ -130,9 +130,17 @@ func (p *inputTokensAttemptBridge) Forward(_ textflow.Selection) *textflow.Attem
 	return &textflow.AttemptFailure{Cause: err}
 }
 
-// ForwardFailed logs an unclassified count failure with its selected provider
-// ID.
+// ForwardFailed logs an unclassified input-token count failure with its
+// selected provider ID. When the client disconnected mid-request, it marks
+// unwritten responses with 499 via FailoverClientGone and downgrades logging to
+// info instead of emitting an error-level forward failure.
 func (p *inputTokensAttemptBridge) ForwardFailed(selected textflow.Selection, err error) {
+	// Mark canceled unwritten input-token requests with 499 and avoid error-level
+	// logs when the client disconnected mid-request.
+	if FailoverClientGone(p.c) {
+		p.call.Log.Info("openai_responses_input_tokens.client_disconnected", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
+		return
+	}
 	p.call.Log.Error("openai_responses_input_tokens.forward_failed", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
 }
 
@@ -143,7 +151,19 @@ func (p *inputTokensAttemptBridge) ForwardFailed(selected textflow.Selection, er
 func (p *inputTokensAttemptBridge) Exhausted(failure *textflow.AttemptFailure) {
 	var original *forwardcore.UpstreamFailoverError
 	errors.As(failure.Cause, &original)
-	WriteOpenAIFailoverExhausted(p.c, ProjectOpenAIFailoverError(original), false, p.ports.Rules, FailoverErrorHooks{Upstream: func(c *gin.Context, status int, message string) { SetOpsUpstreamError(c, status, message, "") }, SkipMonitoring: MarkOpsSkipMonitoring}, func(c *gin.Context, status int, kind, message string, _ bool) {
-		writeOpenAITokenError(c, status, kind, message)
-	})
+	WriteOpenAIFailoverExhausted(
+		p.c,
+		ProjectOpenAIFailoverError(original),
+		false,
+		p.ports.Rules,
+		FailoverErrorHooks{
+			Upstream: func(c *gin.Context, status int, message string) {
+				SetOpsUpstreamError(c, status, message, "")
+			},
+			ApplyRuleObservation: ApplyOpsErrorRuleObservation,
+		},
+		func(c *gin.Context, status int, kind, message string, _ bool) {
+			writeOpenAITokenError(c, status, kind, message)
+		},
+	)
 }

@@ -17,8 +17,8 @@
 
 | 层级 | 管理的策略 | 职责范围之外 |
 | --- | --- | --- |
-| API Key | 分组选择、复合前缀、Key 级模型重定向、Key 限额、Fast 偏好、强制 Claude 1 小时缓存 | 上游提供商凭据和平台 |
-| Group | 组内提供商关联、基础或高级调度器选择、高级调度稀疏覆盖、客户端协议与媒体准入、fallback、OAuth 与 privacy、推理上限、模型可见性、OpenAI 加速策略和 RPM | 上游 token |
+| API Key | 分组选择、复合前缀、Key 级模型重定向、Key 限额、Fast 偏好、强制 Claude 1 小时缓存（分组 TTL 为 `follow_request` 时生效） | 上游提供商凭据和平台 |
+| Group | 组内提供商关联、基础或高级调度器选择、高级调度稀疏覆盖、客户端协议与媒体准入、fallback、OAuth 与 privacy、推理上限、模型可见性、OpenAI 加速策略、Anthropic 特性策略和 RPM | 上游 token |
 | PricingConfig | 可被多分组复用的价卡、价格引用、计费设置、计费模型来源和提供商成本配置 | 模型权限、请求模型改写和功能开关 |
 | Provider | 凭据、代理、模型映射与白名单、重试状态码、临时不可调度、Header override 和 capability | 超出分组对用户公开的能力范围 |
 | Setting/config | 高级调度评分参数、跨分组运行策略、兼容开关、默认 Header 与 UA、缓存和安全策略 | 分组调度器选择及各提供商运行状态 |
@@ -50,7 +50,7 @@
 
 分组没有平台字段，协议能力按入口和转换目标控制：
 
-- 入口与转换：`allowed_protocols` 控制客户端入口，`protocol_fallbacks` 按入口存有序转换目标（未配置自动匹配，空数组仅原生协议，非空限定目标与顺序）。提供商 `credentials.upstream_protocols` 只勾选原生协议；完整的 24 项协议目录和默认值见[统一协议能力](../interfaces/protocol_capabilities.md)。
+- 入口与转换：`allowed_protocols` 控制客户端入口，`protocol_fallbacks` 按入口存有序转换目标（未配置自动匹配，空数组仅原生协议，非空限定目标与顺序）。提供商 `credentials.upstream_protocols` 只勾选原生协议；完整的 30 项协议目录和默认值见[统一协议能力](../interfaces/protocol_capabilities.md)。
 - 硬资格规则：候选先匹配原生协议，既无原生协议又无允许的单步转换路线时不参与评分；模型、配额、媒体和会话约束照常生效。换号时重新解析，请求失败后不临时换用其他协议。转换目标无需同时作为客户端入口开放。
 - 媒体与已有作业：Images 生成和编辑单独控制。Responses 图片工具使用 `responses_image_policy`，支持继承、开启桥接、关闭桥接、屏蔽四种状态（分组优先，继承时沿用提供商和全局设置）。已有视频和批量作业资源按任务归属授权，新建入口开关不影响它们。
 
@@ -82,8 +82,8 @@
 
 分组调度器与稀疏覆盖：
 
-- `scheduler_type` 默认为 `basic`；设为 `advanced` 时在硬过滤后启用通用高级评分。Top-K、评分权重、粘性加权和订阅优先是网关通用设置（无全局启用开关），不会将 `basic` 分组切为 `advanced`；OpenAI 和 Grok 专有能力仅作用于具备这些能力的提供商。
-- 高级分组可在 `advanced_scheduler_overrides` 中稀疏覆盖，缺失字段依次继承数据库通用设置和 `scheduling.advanced` 默认值。可覆盖项：Top-K、评分权重、粘性与订阅开关、错误率和 TTFT 的 EWMA alpha（`(0, 1]`）、sticky escape 开关及阈值（TTFT 为正，错误率在 `[0, 1]`）。
+- `scheduler_type` 默认为 `basic`；设为 `advanced` 时在硬过滤后启用候选池分层、健康乘子评分与 Top-K 抽样，详细公式见[调度器模式](../architecture/provider_scheduling_and_cache.md#advanced_scheduler_selection)。Top-K、评分权重、粘性加权和订阅优先属于网关通用设置，不会将 `basic` 分组切为 `advanced`。
+- 高级分组可在 `advanced_scheduler_overrides` 中稀疏覆盖，缺失字段依次继承数据库通用设置和 `scheduling.advanced` 默认值。可覆盖项包括场景预设 `preset`、优先级策略 `priority_mode`（`tiered_spillover` 或 `weighted`）、Top-K、评分权重、粘性与订阅开关、错误率和 TTFT 的 EWMA alpha（`(0, 1]`），以及 sticky escape 开关和阈值（TTFT 为正，错误率在 `[0, 1]`）。
 - 已出现字段（含 `false` 和 `0`）以分组值为准，空对象表示全部恢复继承。`basic` 分组即使留有该对象也不会读取，切为 `advanced` 后重新生效。
 
 ## 认证与隐私
@@ -97,13 +97,14 @@
 
 - Reasoning effort：分组可设置最大 reasoning effort 和 effort 映射，由平台适配器转为 Anthropic thinking、OpenAI reasoning 或 Qoder、Gemini 原生字段。手动关闭、平台不支持和管理员上限三者优先级固定；无效字符串保持默认值或被拒绝，不会静默提高推理强度。
 - 档位快照：HTTP 在策略改写点记录客户端档位并固化请求策略快照；WS 共用报文规则和用量解码器，每轮区分客户端原始档位与最终发给上游的档位。桥接补出的默认档位不算客户端请求；任何阶段不从模型名后缀推断档位；提供商组合映射消费策略后的有效档位，见[提供商组合映射](routing_and_billing.md#provider_effort_model_mapping)；异步完成只读取固化值。
-- Fast / Ultra Fast 判定：系统、分组和 Key 三层规则统一由 `gateway/tierpolicy.Resolve` 执行，HTTP 报文和 WS 帧共用结果。系统层短路或分组强制关闭即结束（不执行后续 Key 开启时的查价）；Key 强制开启产生的新档位须再经过一次系统策略。协议拒绝、HTTP/SSE 错误和 WS 错误帧由各协议适配层输出。
+- Fast / Ultra Fast 判定：分组和 Key 两层规则统一由 `gateway/tierpolicy.Resolve` 执行，HTTP 报文、WS 帧和模型广场报价共用结果。分组 `force_off` 或分组禁用档位的 `block` / `filter` 立即结束（不执行后续 Key 开启时的查价）；分组 `downgrade` 降级为 `priority` 或 Key 强制开启产生的新档位均须经过分组允许档位检查，详见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。协议拒绝、HTTP/SSE 错误和 WS 错误帧由各协议适配层输出。
+- Anthropic 分组特性策略：分组通过 `anthropic_fast_policy` 与 `anthropic_context_1m_policy` 独立控制 Claude Fast Mode 与 1M 上下文 Beta，并通过 `anthropic_cache_breakpoint_policy`、`anthropic_cache_breakpoint_mode` 与 `anthropic_cache_ttl_policy` 控制提示词缓存断点、写入模式与 TTL 覆写，常规、直通、Bedrock、Vertex 与兼容平台 Claude 均在出站准备前执行，详见[Anthropic 上游](../interfaces/anthropic_upstream.md#模型与请求策略)。
 - Header 策略：由平台默认值、全局设置和允许的提供商 override 组合，认证头、hop-by-hop 头、Host 和长度等受保护头不可随意覆盖。
-- 平台兼容与缓存：Anthropic beta/cache、OpenAI UA/客户端元数据、Claude Code 模拟、dateline 和 metadata 兼容在平台适配层处理并经出站安全校验。Key 级 `force_claude_1h_cache` 与全局 OAuth 1 小时缓存注入差异见 [Claude 缓存 TTL 策略](../interfaces/anthropic_upstream.md#claude_cache_ttl_policy)。
+- 平台兼容与缓存：Anthropic beta/cache、OpenAI UA/客户端元数据、Claude Code 模拟、dateline 和 metadata 兼容在平台适配层处理并经出站安全校验。分组缓存策略与 Key 级 `force_claude_1h_cache` 优先级及计费口径见 [Claude 提示词缓存策略](../interfaces/anthropic_upstream.md#claude_cache_ttl_policy)。
 
 ## 重试与降级
 
-- 池模式默认同提供商重试状态码为 `401`、`403`、`429`、`502`、`503`。提供商显式配置的列表会替换默认列表，显式空数组关闭按状态码匹配。具体是否重试仍取决于入口的错误分类、输出状态和重试预算。
+- 池模式默认同提供商重试状态码为 `401`、`403`、`429`、`502`、`503`。提供商显式配置的列表会替换默认列表，显式空数组关闭按状态码匹配。当高级调度选出的目标节点已处于运行时降级状态且分组内存在其他候选时，网关自动抑制该次请求的同提供商池重试并立即切换备选节点。
 - 换号取决于平台错误分类、临时不可调度规则、响应是否已开始、attempt 上限和上下文截止时间。
 - 切换限制：同分组内不同平台的提供商可竞争同一模型，但 `previous_response_id`、WS/Live 状态、thinking 签名及已开始的流会限制可切换范围。
 - 阶段边界：重试发生在同分组内 attempt 之间，fallback 是显式跨分组策略，错误响应规则仅改变最终返回内容。修改这些阶段时须确保不重复扣费、不重复写流，且不把本地策略拒绝记为提供商故障。

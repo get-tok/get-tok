@@ -29,6 +29,15 @@ type groupAwareMockProviderRepo struct {
 			ExecutionProvider
 }
 
+// persistentGenericRepoFixture wraps mockProviderRepoForPlatform with
+// persistent availability reads so tests can reproduce snapshot or SQL omission
+// of temporarily unavailable providers.
+type persistentGenericRepoFixture struct {
+	*mockProviderRepoForPlatform                                     // schedulable query fixture
+	persistent                   []gatewayprovider.ExecutionProvider // persistent active/schedulable pool
+	persistentErr                error                               // optional persistent read failure
+}
+
 // TestAdvancedSchedulerCoreSelectsNonOpenAIGroupAndMarksResult supplies an
 // advanced Gemini group and one eligible target to the generic core. The result
 // is marked advanced, while separately prepared basic results retain basic
@@ -885,6 +894,91 @@ func TestGatewayService_SelectProviderForModelWithPlatform_NoModelSupport(t *tes
 	require.Contains(t, err.Error(), "Available models: claude-3-5-haiku-20241022")
 }
 
+// TestGatewayService_SelectProviderForModelWithPlatform_EffortAndAllowlistRegression
+// configures an effort-only Gemini provider alongside a plain-mapped provider
+// under a group request allowlist. Without effort, requesting an effort-only
+// model reports valid efforts and omits unwhitelisted suffixed models and the
+// rejected model from AvailableModels.
+func TestGatewayService_SelectProviderForModelWithPlatform_EffortAndAllowlistRegression(t *testing.T) {
+	groupID := int64(59)
+	group := &routing.Group{
+		ID:       groupID,
+		Hydrated: true,
+		Status:   routing.StatusActive,
+		RoutingPolicy: routing.GroupRoutingPolicy{
+			Enabled:                true,
+			RestrictModels:         true,
+			RestrictionModelSource: routing.BillingModelSourceRequested,
+			AllowedModels:          []string{"gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"},
+		},
+	}
+	ctx := requeststate.WithGroup(context.Background(), group)
+	repo := &mockProviderRepoForPlatform{
+		providers: []gatewayprovider.ExecutionProvider{
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 1,
+					Platform:    capability.PlatformGemini,
+					Priority:    1,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"effort_model_mapping": map[string]any{
+							"gemini-4-carbon": map[string]any{
+								"low":    "gemini-4-carbon-low",
+								"medium": "gemini-4-carbon-medium",
+								"high":   "gemini-4-carbon-high",
+							},
+							"gemini-4-hydrogen": map[string]any{
+								"low":    "gemini-4-hydrogen-low",
+								"medium": "gemini-4-hydrogen-medium",
+								"high":   "gemini-4-hydrogen-high",
+								"xhigh":  "gemini-4-hydrogen-xhigh",
+							},
+						},
+						"model_whitelist": []any{
+							"gemini-4-carbon-low",
+							"gemini-4-carbon-medium",
+							"gemini-4-carbon-high",
+							"gemini-4-hydrogen-low",
+							"gemini-4-hydrogen-medium",
+							"gemini-4-hydrogen-high",
+							"gemini-4-hydrogen-xhigh",
+						},
+					},
+				},
+			},
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 2,
+					Platform:    capability.PlatformGemini,
+					Priority:    2,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{"gemini-4-neon": "gemini-4-neon"},
+					},
+				},
+			},
+		},
+		providersByID: map[int64]*gatewayprovider.ExecutionProvider{},
+	}
+	for i := range repo.providers {
+		repo.providersByID[repo.providers[i].Record.ID] = &repo.providers[i]
+	}
+
+	svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+	acc, err := svc.selectProviderForModelWithPlatform(ctx, &groupID, "", "gemini-4-hydrogen", nil, capability.PlatformGemini)
+	require.Error(t, err)
+	require.Nil(t, acc)
+	var modelErr *routing.GroupModelUnsupportedError
+	require.ErrorAs(t, err, &modelErr)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh"}, modelErr.SupportedEfforts)
+	require.Equal(t, []string{"gemini-4-neon"}, modelErr.AvailableModels)
+	require.NotContains(t, modelErr.AvailableModels, "gemini-4-hydrogen")
+}
+
 // TestGatewayService_SelectProviderForModelWithPlatform_ModelRateLimitedNotGroupUnsupported
 // cools down a supporting provider beside one lacking the model. Exhaustion
 // remains ErrNoAvailableProviders, protecting the distinction between current
@@ -1256,6 +1350,172 @@ func TestLegacySchedulers_FilterUpstreamRestrictedProvidersInEveryShortcut(t *te
 			require.Equal(t, int64(2), selected.Record.ID)
 		})
 	}
+}
+
+// ListModelAvailabilityCandidates returns configured persistent candidates or
+// the injected storage failure for unsupported-model confirmation tests.
+func (r *persistentGenericRepoFixture) ListModelAvailabilityCandidates(context.Context, *int64, []string, bool) ([]gatewayprovider.ExecutionProvider, error) {
+	if r.persistentErr != nil {
+		return nil, r.persistentErr
+	}
+	return r.persistent, nil
+}
+
+// TestGatewayService_SelectProviderForModelWithPlatform_RuntimeUnavailabilityNotGroupUnsupported
+// exercises rate-limited, temporarily unschedulable, quota-exceeded,
+// failover-excluded, snapshot-omitted, and effort-mismatched Generic pools.
+// Runtime unavailability must return ErrNoAvailableProviders rather than
+// GroupModelUnsupportedError, while true model or effort mismatches retain 403.
+func TestGatewayService_SelectProviderForModelWithPlatform_RuntimeUnavailabilityNotGroupUnsupported(t *testing.T) {
+	future := time.Now().Add(10 * time.Minute)
+	groupID := int64(59)
+	group := &routing.Group{ID: groupID, Hydrated: true, Status: routing.StatusActive}
+
+	supportingBase := func(id int64) gatewayprovider.ExecutionProvider {
+		return gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation,
+				ID:           id,
+				Platform:     capability.PlatformGemini,
+				Type:         capability.ProviderTypeAPIKey,
+				Priority:     1,
+				Status:       billing.StatusActive,
+				Schedulable:  true,
+				GroupIDs:     []int64{groupID},
+				Credentials:  map[string]any{"model_mapping": map[string]any{"gemini-4-hydrogen": "gemini-4-hydrogen"}},
+			},
+		}
+	}
+	otherModelProvider := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           2,
+			Platform:     capability.PlatformGemini,
+			Type:         capability.ProviderTypeAPIKey,
+			Priority:     2,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			GroupIDs:     []int64{groupID},
+			Credentials:  map[string]any{"model_mapping": map[string]any{"gemini-4-neon": "gemini-4-neon"}},
+		},
+	}
+
+	t.Run("rate limited supporting provider in stale snapshot beside non supporting provider", func(t *testing.T) {
+		p1 := supportingBase(1)
+		p1.Record.RateLimitResetAt = &future
+		repo := &persistentGenericRepoFixture{
+			mockProviderRepoForPlatform: &mockProviderRepoForPlatform{providers: []gatewayprovider.ExecutionProvider{p1, otherModelProvider}},
+			persistent:                  []gatewayprovider.ExecutionProvider{p1, otherModelProvider},
+		}
+		svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+		acc, err := svc.selectProviderForModelWithPlatform(requeststate.WithGroup(context.Background(), group), &groupID, "", "gemini-4-hydrogen", nil, capability.PlatformGemini)
+		require.Error(t, err)
+		require.Nil(t, acc)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("temporarily unschedulable and quota exceeded supporting providers", func(t *testing.T) {
+		p1 := supportingBase(1)
+		p1.Record.TempUnschedulableUntil = &future
+		p3 := supportingBase(3)
+		p3.Record.Extra = map[string]any{"quota_limit": 1.0, "quota_used": 2.0}
+		repo := &persistentGenericRepoFixture{
+			mockProviderRepoForPlatform: &mockProviderRepoForPlatform{providers: []gatewayprovider.ExecutionProvider{p1, p3, otherModelProvider}},
+			persistent:                  []gatewayprovider.ExecutionProvider{p1, p3, otherModelProvider},
+		}
+		svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+		acc, err := svc.selectProviderForModelWithPlatform(requeststate.WithGroup(context.Background(), group), &groupID, "", "gemini-4-hydrogen", nil, capability.PlatformGemini)
+		require.Error(t, err)
+		require.Nil(t, acc)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("failover excluded supporting provider beside non supporting provider", func(t *testing.T) {
+		p1 := supportingBase(1)
+		repo := &mockProviderRepoForPlatform{providers: []gatewayprovider.ExecutionProvider{p1, otherModelProvider}}
+		svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+		acc, err := svc.selectProviderForModelWithPlatform(requeststate.WithGroup(context.Background(), group), &groupID, "", "gemini-4-hydrogen", map[int64]struct{}{1: {}}, capability.PlatformGemini)
+		require.Error(t, err)
+		require.Nil(t, acc)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("supporting provider omitted from schedulable snapshot but present persistently", func(t *testing.T) {
+		p1 := supportingBase(1)
+		p1.Record.RateLimitResetAt = &future
+		repo := &persistentGenericRepoFixture{
+			mockProviderRepoForPlatform: &mockProviderRepoForPlatform{providers: []gatewayprovider.ExecutionProvider{otherModelProvider}},
+			persistent:                  []gatewayprovider.ExecutionProvider{p1, otherModelProvider},
+		}
+		svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+		acc, err := svc.selectProviderForModelWithPlatform(requeststate.WithGroup(context.Background(), group), &groupID, "", "gemini-4-hydrogen", nil, capability.PlatformGemini)
+		require.Error(t, err)
+		require.Nil(t, acc)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.False(t, errors.As(err, &modelErr))
+		require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	})
+
+	t.Run("effort mismatch on temporarily unschedulable provider preserves effort guidance", func(t *testing.T) {
+		restrictedGroup := &routing.Group{
+			ID:       groupID,
+			Hydrated: true,
+			Status:   routing.StatusActive,
+			RoutingPolicy: routing.GroupRoutingPolicy{
+				Enabled:                true,
+				RestrictModels:         true,
+				RestrictionModelSource: routing.BillingModelSourceRequested,
+				AllowedModels:          []string{"gemini-4-hydrogen", "gemini-4-neon"},
+			},
+		}
+		p1 := gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation:           time.LoadLocation,
+				ID:                     1,
+				Platform:               capability.PlatformGemini,
+				Type:                   capability.ProviderTypeAPIKey,
+				Priority:               1,
+				Status:                 billing.StatusActive,
+				Schedulable:            true,
+				GroupIDs:               []int64{groupID},
+				TempUnschedulableUntil: &future,
+				Credentials: map[string]any{
+					"effort_model_mapping": map[string]any{
+						"gemini-4-hydrogen": map[string]any{
+							"low":  "gemini-4-hydrogen-low",
+							"high": "gemini-4-hydrogen-high",
+						},
+					},
+					"model_whitelist": []any{"gemini-4-hydrogen-low", "gemini-4-hydrogen-high"},
+				},
+			},
+		}
+		repo := &persistentGenericRepoFixture{
+			mockProviderRepoForPlatform: &mockProviderRepoForPlatform{providers: []gatewayprovider.ExecutionProvider{otherModelProvider}},
+			persistent:                  []gatewayprovider.ExecutionProvider{p1, otherModelProvider},
+		}
+		svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+		ctx := requeststate.WithRoutingReasoningEffort(requeststate.WithGroup(context.Background(), restrictedGroup), "medium")
+		acc, err := svc.selectProviderForModelWithPlatform(ctx, &groupID, "", "gemini-4-hydrogen", nil, capability.PlatformGemini)
+		require.Error(t, err)
+		require.Nil(t, acc)
+		var modelErr *routing.GroupModelUnsupportedError
+		require.ErrorAs(t, err, &modelErr)
+		require.Equal(t, []string{"low", "high"}, modelErr.SupportedEfforts)
+		require.Equal(t, []string{"gemini-4-neon"}, modelErr.AvailableModels)
+		require.NotContains(t, modelErr.AvailableModels, "gemini-4-hydrogen")
+	})
 }
 
 // selectProviderForModelWithPlatform invokes the shared generic core with a

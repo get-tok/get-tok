@@ -29,7 +29,7 @@ import (
 const BillingDefaultsKey = "_billing_defaults"
 
 // CatalogRules contains verified supplemental media prices and token pricing
-// factors. FastMultiplier, FlexMultiplier, MaxReasoningEffortMultiplier,
+// factors. FastMultiplier, UltrafastMultiplier, MaxReasoningEffortMultiplier,
 // CacheWriteMultiplier, and CacheWrite1hMultiplier retain optional rule
 // presence. Nil supplies no additional rule; catalog validation requires a
 // finite positive value for each supplied factor.
@@ -46,8 +46,8 @@ type CatalogRules struct {
 	VideoPrices MediaPrices `json:"video_prices,omitempty"`
 	// optional catalog Fast scaling factor
 	FastMultiplier *float64 `json:"fast_multiplier,omitempty"`
-	// optional catalog Flex scaling factor
-	FlexMultiplier *float64 `json:"flex_multiplier,omitempty"`
+	// optional catalog Ultrafast scaling factor
+	UltrafastMultiplier *float64 `json:"ultrafast_multiplier,omitempty"`
 	// optional max-effort token scaling factor
 	MaxReasoningEffortMultiplier *float64 `json:"max_reasoning_effort_multiplier,omitempty"`
 	// CacheWriteMultiplier derives missing standard and priority cache-write
@@ -72,9 +72,11 @@ type CatalogRules struct {
 
 // OperationPrices contains optional USD prices and provenance for operation
 // billing. WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
-// AudioTTSPricePerMillionChars, and AudioSTTPricePerHour preserve availability:
-// nil is missing, while a pointer to zero declares free usage in that operation
-// unit.
+// AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
+// DeepSeekFetchPricePer1k, DeepSeekOCRPricePer1kPages,
+// DeepSeekTTSPricePer10kChars, and DeepSeekASRPricePerHour preserve
+// availability: nil is missing, while a pointer to zero declares free usage in
+// that operation unit.
 type OperationPrices struct {
 	// USD per web-search call
 	WebSearchPricePerCall *float64 `json:"web_search_price_per_call,omitempty"`
@@ -86,6 +88,16 @@ type OperationPrices struct {
 	AudioTTSPricePerMillionChars *float64 `json:"audio_tts_price_per_million_chars,omitempty"`
 	// USD per STT hour
 	AudioSTTPricePerHour *float64 `json:"audio_stt_price_per_hour,omitempty"`
+	// USD per thousand DeepSeek search calls
+	DeepSeekSearchPricePer1k *float64 `json:"deepseek_search_price_per_1k,omitempty"`
+	// USD per thousand DeepSeek fetch calls
+	DeepSeekFetchPricePer1k *float64 `json:"deepseek_fetch_price_per_1k,omitempty"`
+	// USD per thousand DeepSeek OCR pages
+	DeepSeekOCRPricePer1kPages *float64 `json:"deepseek_ocr_price_per_1k_pages,omitempty"`
+	// USD per ten thousand DeepSeek TTS characters
+	DeepSeekTTSPricePer10kChars *float64 `json:"deepseek_tts_price_per_10k_chars,omitempty"`
+	// USD per DeepSeek ASR audio hour
+	DeepSeekASRPricePerHour *float64 `json:"deepseek_asr_price_per_hour,omitempty"`
 	// per-operation provenance label map
 	Sources map[string]string `json:"sources,omitempty"`
 	// operation-price verification date text
@@ -122,7 +134,7 @@ func (r CatalogRules) Clone() CatalogRules {
 		r.ServiceTierPrices[i].Factors = maps.Clone(r.ServiceTierPrices[i].Factors)
 	}
 	r.FastMultiplier = copyOptional(r.FastMultiplier)
-	r.FlexMultiplier = copyOptional(r.FlexMultiplier)
+	r.UltrafastMultiplier = copyOptional(r.UltrafastMultiplier)
 	r.MaxReasoningEffortMultiplier = copyOptional(r.MaxReasoningEffortMultiplier)
 	r.CacheWriteMultiplier = copyOptional(r.CacheWriteMultiplier)
 	r.CacheWrite1hMultiplier = copyOptional(r.CacheWrite1hMultiplier)
@@ -148,7 +160,7 @@ func (r CatalogRules) Validate() error {
 			return fmt.Errorf("invalid image_prices.%s", key)
 		}
 	}
-	for name, value := range map[string]*float64{"fast_multiplier": r.FastMultiplier, "flex_multiplier": r.FlexMultiplier, "max_reasoning_effort_multiplier": r.MaxReasoningEffortMultiplier, "cache_write_multiplier": r.CacheWriteMultiplier, "cache_write_1h_multiplier": r.CacheWrite1hMultiplier} {
+	for name, value := range map[string]*float64{"fast_multiplier": r.FastMultiplier, "ultrafast_multiplier": r.UltrafastMultiplier, "max_reasoning_effort_multiplier": r.MaxReasoningEffortMultiplier, "cache_write_multiplier": r.CacheWriteMultiplier, "cache_write_1h_multiplier": r.CacheWrite1hMultiplier} {
 		if value != nil && (!validAmount(*value) || *value == 0) {
 			return fmt.Errorf("invalid %s", name)
 		}
@@ -179,6 +191,11 @@ func (p OperationPrices) Clone() OperationPrices {
 	p.AudioRealtimePricePerMin = copyOptional(p.AudioRealtimePricePerMin)
 	p.AudioTTSPricePerMillionChars = copyOptional(p.AudioTTSPricePerMillionChars)
 	p.AudioSTTPricePerHour = copyOptional(p.AudioSTTPricePerHour)
+	p.DeepSeekSearchPricePer1k = copyOptional(p.DeepSeekSearchPricePer1k)
+	p.DeepSeekFetchPricePer1k = copyOptional(p.DeepSeekFetchPricePer1k)
+	p.DeepSeekOCRPricePer1kPages = copyOptional(p.DeepSeekOCRPricePer1kPages)
+	p.DeepSeekTTSPricePer10kChars = copyOptional(p.DeepSeekTTSPricePer10kChars)
+	p.DeepSeekASRPricePerHour = copyOptional(p.DeepSeekASRPricePerHour)
 	p.Sources = maps.Clone(p.Sources)
 	return p
 }
@@ -187,7 +204,18 @@ func (p OperationPrices) Clone() OperationPrices {
 // Omitted values and explicit zero are valid for partial records. Map iteration
 // determines which invalid field is reported first when several fields fail.
 func (p OperationPrices) Validate() error {
-	for name, value := range map[string]*float64{"web_search_price_per_call": p.WebSearchPricePerCall, "search_price_per_1k": p.SearchPricePer1k, "audio_realtime_price_per_min": p.AudioRealtimePricePerMin, "audio_tts_price_per_million_chars": p.AudioTTSPricePerMillionChars, "audio_stt_price_per_hour": p.AudioSTTPricePerHour} {
+	for name, value := range map[string]*float64{
+		"web_search_price_per_call":         p.WebSearchPricePerCall,
+		"search_price_per_1k":               p.SearchPricePer1k,
+		"audio_realtime_price_per_min":      p.AudioRealtimePricePerMin,
+		"audio_tts_price_per_million_chars": p.AudioTTSPricePerMillionChars,
+		"audio_stt_price_per_hour":          p.AudioSTTPricePerHour,
+		"deepseek_search_price_per_1k":      p.DeepSeekSearchPricePer1k,
+		"deepseek_fetch_price_per_1k":       p.DeepSeekFetchPricePer1k,
+		"deepseek_ocr_price_per_1k_pages":   p.DeepSeekOCRPricePer1kPages,
+		"deepseek_tts_price_per_10k_chars":  p.DeepSeekTTSPricePer10kChars,
+		"deepseek_asr_price_per_hour":       p.DeepSeekASRPricePerHour,
+	} {
 		if value != nil && !validAmount(*value) {
 			return fmt.Errorf("invalid %s", name)
 		}

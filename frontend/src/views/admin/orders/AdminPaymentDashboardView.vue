@@ -8,7 +8,7 @@
           @change="onDateRangeChange"
         />
         <button
-          @click="loadDashboard"
+          @click="refreshDashboard"
           :disabled="loading"
           class="btn btn-secondary shrink-0 btn-icon"
           :title="t('common.refresh')"
@@ -66,9 +66,10 @@
             </h3>
             <div
               v-if="!stats.payment_methods?.length"
-              class="flex h-32 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+              class="flex h-32 flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('payment.admin.noData') }}
+              <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('payment.admin.noData') }}</span>
             </div>
             <div v-else class="space-y-3">
               <div
@@ -105,9 +106,10 @@
             </h3>
             <div
               v-if="!hasTopUsers(stats.top_users)"
-              class="flex h-32 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+              class="flex h-32 flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('payment.admin.noData') }}
+              <Icon name="users" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('payment.admin.noData') }}</span>
             </div>
             <div v-else class="space-y-2">
               <div
@@ -119,7 +121,7 @@
                 <div
                   v-for="(user, idx) in users"
                   :key="user.user_id"
-                  class="flex items-center justify-between rounded-control px-3 py-2 hover:bg-gray-50 dark:hover:bg-dark-700"
+                  class="flex items-center justify-between rounded-control px-3 py-2 hover:bg-surface-hover"
                 >
                   <div class="flex items-center gap-3">
                     <span
@@ -140,7 +142,7 @@
           </div>
         </div>
       </template>
-      <LoadErrorState v-else class="card" :message="dashboardError" @retry="loadDashboard" />
+      <LoadErrorState v-else class="card" :message="dashboardError" @retry="refreshDashboard" />
     </div>
   </AppLayout>
 </template>
@@ -153,6 +155,12 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminPaymentAPI } from '@/api/admin/payment'
 import { extractI18nErrorMessage } from '@/utils/apiError'
+import {
+  formatLocalDate,
+  isRollingRangePreset,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import type { CurrencyAmounts, DashboardStats, TopUserPaymentStats } from '@/api/payment.types'
 import LoadErrorState from '@/components/common/LoadErrorState.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -185,11 +193,6 @@ let dashboardRequest = 0
 // any response has populated the page.
 const stats = ref<DashboardStats | null>(null)
 
-// formatLocalDate formats local calendar fields as a zero-padded API date string.
-function formatLocalDate(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
 // getLast30DaysRange returns local date strings covering today and the preceding twenty-
 // nine days. Calendar subtraction includes today's date in the thirty-day range sent to
 // the dashboard API.
@@ -210,12 +213,11 @@ function getLast30DaysRange(): {
 // defaultRange initializes local date inputs once during setup so the first dashboard
 // request covers the selected default period.
 const defaultRange = getLast30DaysRange()
-// startDate stores the inclusive range start sent to the dashboard API and is updated by
-// date-picker changes.
+// startDate, endDate, and activeRollingPreset store the selected range sent to the
+// dashboard API and track whether manual refreshes resample a rolling preset.
 const startDate = ref(defaultRange.start)
-// endDate stores the range end sent to the dashboard API and is updated together with the
-// start date.
 const endDate = ref(defaultRange.end)
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 
 // methodColor returns the dashboard color class for a payment method code. Known provider
 // aliases have dedicated colors, while unrecognized methods use a neutral class to remain
@@ -238,9 +240,9 @@ function methodColor(type: string): string {
 // neutral style.
 function rankClass(idx: number): string {
   if (idx === 0) return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-  if (idx === 1) return 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+  if (idx === 1) return 'bg-surface-strong text-gray-600 dark:text-gray-300'
   if (idx === 2) return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
-  return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
+  return 'bg-surface-subtle text-gray-500 dark:text-gray-400'
 }
 
 // sortedAmounts sorts separate currency totals alphabetically for consistent dashboard
@@ -263,8 +265,14 @@ function hasTopUsers(usersByCurrency: Record<string, TopUserPaymentStats[]>): bo
 }
 
 // formatMoney formats a numeric amount as a localized currency string for display.
+// Non-ISO currency codes fall back to currency-prefixed fixed decimal formatting.
 function formatMoney(currency: string, amount: number): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)
+  } catch {
+    // Keep non-ISO three-letter codes readable when Intl rejects the currency identifier.
+    return `${currency} ${(Number.isFinite(amount) ? amount : 0).toFixed(2)}`
+  }
 }
 
 // loadDashboard reads analytics for the chosen start and end dates. Only the
@@ -298,14 +306,25 @@ async function loadDashboard() {
   }
 }
 
-// onDateRangeChange adopts the date picker's start and end values before reloading
-// analytics. The preset label is presentation metadata; the API query uses the concrete
-// dates supplied by the picker.
+// refreshDashboard resamples an active rolling preset from now before reloading payment
+// analytics so manual refresh picks up recent orders without drifting fixed date ranges.
+function refreshDashboard() {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+  }
+  void loadDashboard()
+}
+
+// onDateRangeChange adopts the date picker's start and end values and tracks rolling
+// presets before reloading analytics.
 function onDateRangeChange(range: {
-  startDate: string // selected range start date
-  endDate: string // selected range end date
+  startDate: string // selected range start date or timestamp
+  endDate: string // selected range end date or timestamp
   preset: string | null // date picker preset identifier
 }) {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   void loadDashboard()

@@ -8,14 +8,19 @@ import type { ModelModality } from '@/api/models.types'
 // through each advertised group.
 
 // MarketplacePricingMode identifies the unit selected for a public model quote.
-export type MarketplacePricingMode = 'token' | 'image' | 'video' | 'unknown'
+export type MarketplacePricingMode = 'token' | 'per_request' | 'image' | 'video' | 'unknown'
 
 // MarketplacePriceStatus distinguishes an available public price from an unpriced model.
 export type MarketplacePriceStatus = 'priced' | 'unpriced'
 
-// MarketplacePricingInterval supplies token prices within one context-length pricing
-// interval.
-/** Effective token rates for one directory service tier. */
+// MarketplaceRequestUnit carries one quoted per-request or standalone-tool unit price.
+export interface MarketplaceRequestUnit {
+  label?: string // Configured tier label when non-empty.
+  unit?: string // Canonical unit code ('request', '1k_calls', '1k_pages', '10k_chars', 'hour').
+  usd_per_unit: number // Group-adjusted USD amount per unit.
+}
+
+// MarketplaceServiceTierPricing supplies effective token rates for one directory service tier.
 export interface MarketplaceServiceTierPricing {
   input_price_per_token?: number // USD per ordinary input token.
   output_price_per_token?: number // USD per output token.
@@ -29,6 +34,8 @@ export interface MarketplaceServiceTierPricing {
   image_output_price_per_token?: number // USD per image output token.
 }
 
+// MarketplacePricingInterval supplies token prices within one context-length pricing
+// interval.
 export interface MarketplacePricingInterval {
   min_tokens: number // Minimum context token count.
   max_tokens?: number | null // Maximum context token count.
@@ -43,7 +50,6 @@ export interface MarketplacePricingInterval {
   fast_cache_write_5m_price_per_token?: number // Fast USD per five-minute cache write.
   fast_cache_write_30m_price_per_token?: number // Fast USD per thirty-minute cache write.
   fast_cache_write_12h_price_per_token?: number // Fast USD per twelve-hour cache write.
-  flex?: MarketplaceServiceTierPricing // Effective Flex token rates.
   ultrafast?: MarketplaceServiceTierPricing // Effective Ultrafast token rates.
   cache_read_price_per_token?: number // Cache read price per token.
   image_output_price_per_token?: number // Image output price per token.
@@ -90,7 +96,6 @@ export interface MarketplaceModelPricing {
   fast_cache_write_5m_price_per_token?: number // Fast USD per five-minute cache write.
   fast_cache_write_30m_price_per_token?: number // Fast USD per thirty-minute cache write.
   fast_cache_write_12h_price_per_token?: number // Fast USD per twelve-hour cache write.
-  flex?: MarketplaceServiceTierPricing // Effective Flex token rates.
   ultrafast?: MarketplaceServiceTierPricing // Effective Ultrafast token rates.
   cache_read_price_per_token?: number // Cache read price per token.
   image_output_price_per_token?: number // Image output price per token.
@@ -110,6 +115,7 @@ export interface MarketplaceModelPricing {
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.
+  request_units?: MarketplaceRequestUnit[] // Per-request or standalone-tool unit prices.
 }
 
 // MarketplaceModel describes a requestable model and its public pricing and capabilities.
@@ -166,6 +172,10 @@ export interface MarketplaceGroupAvailability {
   days: MarketplaceGroupAvailabilityDay[] // Daily probe outcome buckets.
 }
 
+// MarketplaceRuntimeMetricKey identifies one per-group opt-in runtime quality
+// metric exposed on marketplace model cards and detail dialogs.
+export type MarketplaceRuntimeMetricKey = 'ttft' | 'tps' | 'cache_hit_rate' | 'avg_duration'
+
 // MarketplaceGroup describes a visible routing group and its requestable model catalog.
 export interface MarketplaceGroup {
   search_terms?: string[] // Additional searchable text.
@@ -181,12 +191,59 @@ export interface MarketplaceGroup {
   // Absent flags keep both tags eligible for display when reading older server responses.
   hide_max_discount?: boolean // Hide discount header tag.
   hide_rate_multiplier?: boolean // Hide multiplier header tag.
+  // runtime_metrics lists enabled quality metric keys for this group in canonical display order.
+  // Omission or an empty list hides the runtime-metrics trigger on every card in this group.
+  runtime_metrics?: MarketplaceRuntimeMetricKey[] // Enabled per-group runtime metric keys.
   official_price_ratio?: number // Official price ratio.
   official_price_rmb_equivalent?: number // Official price rmb equivalent.
   capacity?: MarketplaceGroupCapacity // Aggregated group load.
   availability?: MarketplaceGroupAvailability // Recent availability observations.
   model_count: number // Requestable model count.
   models: MarketplaceModel[] // Requestable model catalog entries.
+}
+
+// MarketplaceModelRuntimeMetricsParams specifies query filters for an on-demand
+// model runtime metrics fetch.
+export interface MarketplaceModelRuntimeMetricsParams {
+  model: string // Public marketplace model ID.
+  start_time?: string // Inclusive local or RFC3339 range start.
+  end_time?: string // Exclusive local or RFC3339 range end.
+  granularity?: 'hour' | 'day' // Optional bucket precision override.
+  timezone?: string // Reporting IANA timezone name.
+}
+
+// MarketplaceModelRuntimeMetricsSummary carries period-wide weighted averages
+// for metrics enabled on the queried group.
+export interface MarketplaceModelRuntimeMetricsSummary {
+  avg_ttft_ms?: number | null // Weighted TTFT average in ms.
+  avg_tps?: number | null // Weighted TPS average.
+  avg_cache_hit_rate?: number | null // Token-weighted cache hit percentage.
+  avg_duration_ms?: number | null // Weighted total duration in ms.
+}
+
+// MarketplaceModelRuntimeMetricsPoint carries one local-timezone bucket's
+// weighted runtime averages.
+export interface MarketplaceModelRuntimeMetricsPoint {
+  bucket: string // Formatted local bucket label (YYYY-MM-DD HH:00 or YYYY-MM-DD).
+  avg_ttft_ms?: number | null // Bucket TTFT average in ms.
+  avg_tps?: number | null // Bucket TPS average.
+  avg_cache_hit_rate?: number | null // Bucket cache hit percentage.
+  avg_duration_ms?: number | null // Bucket total duration in ms.
+}
+
+// MarketplaceModelRuntimeMetrics carries masked on-demand runtime metric trends
+// for one visible group and model without exposing exact request volumes.
+export interface MarketplaceModelRuntimeMetrics {
+  group_id: number // Visible group identifier.
+  model: string // Public marketplace model ID.
+  start_time: string // Applied inclusive UTC start timestamp.
+  end_time: string // Applied exclusive UTC end timestamp.
+  granularity: 'hour' | 'day' // Applied bucket precision.
+  timezone: string // Applied IANA timezone name.
+  enabled_metrics: MarketplaceRuntimeMetricKey[] // Enabled metrics for this group.
+  low_sample: boolean // True when non-empty window has fewer than 10 samples.
+  summary: MarketplaceModelRuntimeMetricsSummary // Weighted averages across the full range.
+  points: MarketplaceModelRuntimeMetricsPoint[] // Ordered observed bucket points.
 }
 
 // MarketplaceStats reports public token usage totals and the registered user count.

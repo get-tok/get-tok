@@ -88,19 +88,21 @@ func provideHTTPRouteMount(auth authRouteMount, user userRouteMount, admin admin
 // provideAuthRouteMount binds authentication, public settings, unsubscribe,
 // marketplace, and session routes. Its authentication limiter uses fail-close
 // dependency handling, while public settings use the panel public-IP limiter
-// supplied through security.
+// supplied through security. Central browser sessions and native application
+// grants retain their dedicated registrars beside the shared login routes.
 func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 	ePublicSettings *sitehttp.PublicHandler,
 	eNotification *notificationhttp.Handler,
 	ePasskey *identityhttp.PasskeyHandler,
-	eAuth *identityHTTP,
+	eAuth *identityhttp.AuthenticationHandler,
+	eWeChatPayment *paymenthttp.WeChatPaymentHandler,
 	native *nativeClientRuntime,
 ) authRouteMount {
 	return func(v1 *gin.RouterGroup, security httpRouteSecurity) {
 		guards := identityhttp.AuthRouteMiddleware{JWT: security.JWT, Audit: security.Audit, BackendAuth: security.BackendAuth, BackendUser: security.BackendUser, Panel: security.Panel.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
 			return security.AuthLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{FailureMode: servermiddleware.RateLimitFailClose})
 		}}
-		identityhttp.RegisterAuthenticationRoutes(v1, eAuth, ePasskey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, eAuth) })
+		identityhttp.RegisterAuthenticationRoutes(v1, eAuth, ePasskey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, eWeChatPayment) })
 		identityhttp.RegisterCentralAuthenticationRoutes(v1, eAuth.Central, guards)
 		if native != nil && native.Service != nil {
 			identityhttp.RegisterNativeClientRoutes(v1, native.Service, guards)
@@ -109,7 +111,7 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 		public.Use(security.Panel.PublicIP())
 		sitehttp.RegisterPublicSettingsRoutes(public, ePublicSettings)
 		notificationhttp.RegisterUnsubscribeRoute(public, eNotification)
-		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace)
+		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace, security.Panel.PublicIP())
 		identityhttp.RegisterSessionRoutes(v1, eAuth, guards)
 	}
 }

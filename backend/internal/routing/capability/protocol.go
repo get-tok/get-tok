@@ -65,6 +65,16 @@ const (
 	ProtocolAlphaSearch = protocol.ProtocolAlphaSearch
 	ProtocolWebSearch   = protocol.ProtocolWebSearch // Grok web search entry
 	ProtocolXSearch     = protocol.ProtocolXSearch   // Grok X search entry
+	// DeepSeek standalone web search entry identity.
+	ProtocolDeepSeekSearch = protocol.ProtocolDeepSeekSearch
+	// DeepSeek standalone webpage fetch entry identity.
+	ProtocolDeepSeekFetch = protocol.ProtocolDeepSeekFetch
+	// DeepSeek standalone document and image OCR entry identity.
+	ProtocolDeepSeekOCR = protocol.ProtocolDeepSeekOCR
+	// DeepSeek standalone text-to-speech entry identity.
+	ProtocolDeepSeekTTS = protocol.ProtocolDeepSeekTTS
+	// DeepSeek standalone speech-to-text entry identity.
+	ProtocolDeepSeekASR = protocol.ProtocolDeepSeekASR
 	// dedicated Qoder upstream identity.
 	ProtocolQoderChat = protocol.ProtocolQoderChat
 	// dedicated Gemini batch identity.
@@ -98,7 +108,7 @@ type ProtocolID = protocol.ProtocolID
 // adapter ranges. Dedicated Qoder and batch entries are marked upstream-only so
 // they remain outside group client admission choices.
 func buildProtocolCatalog() []Protocol {
-	all := []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok, PlatformQoder, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformOpenCode}
+	all := []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok, PlatformQoder, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax, PlatformOpenCode}
 	openai := []string{PlatformOpenAI}
 	grok := []string{PlatformGrok}
 	both := []string{PlatformOpenAI, PlatformGrok}
@@ -122,7 +132,12 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolResponsesWebSocket, Name: "Responses WebSocket", Platforms: both},
 		{ID: ProtocolLive, Name: "OpenAI Live", Platforms: openai},
 		{ID: ProtocolResponsesCompact, Name: "Responses Compact", Platforms: both},
-		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: openai},
+		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: []string{PlatformOpenAI, PlatformDeepseek}},
+		{ID: ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekFetch, Name: "DeepSeek Fetch", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekOCR, Name: "DeepSeek OCR", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekTTS, Name: "DeepSeek TTS", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekASR, Name: "DeepSeek ASR", Platforms: []string{PlatformDeepseek}},
 		{ID: ProtocolWebSearch, Name: "Web Search", Platforms: grok},
 		{ID: ProtocolXSearch, Name: "X Search", Platforms: grok},
 		{ID: ProtocolQoderChat, Name: "Qoder Chat", Platforms: []string{PlatformQoder}, UpstreamOnly: true},
@@ -163,13 +178,23 @@ func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID
 				selected = append(selected, ProtocolLive)
 			}
 		}
-	case PlatformKimi:
+	case PlatformKimi, PlatformMinimax:
 		if providerType == ProviderTypeAPIKey {
 			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses}
 		}
 	case PlatformDeepseek:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses}
+			selected = []ProtocolID{
+				ProtocolAnthropicMessages,
+				ProtocolOpenAIChatCompletions,
+				ProtocolOpenAIResponses,
+				ProtocolAlphaSearch,
+				ProtocolDeepSeekSearch,
+				ProtocolDeepSeekFetch,
+				ProtocolDeepSeekOCR,
+				ProtocolDeepSeekTTS,
+				ProtocolDeepSeekASR,
+			}
 		}
 	case PlatformZhipu:
 		if providerType == ProviderTypeAPIKey {
@@ -223,9 +248,7 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 			targets = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
 		case PlatformOpenCode:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent}
-		case PlatformKimi:
-			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
-		case PlatformDeepseek:
+		case PlatformKimi, PlatformDeepseek, PlatformMinimax:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
 		case PlatformZhipu:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions}
@@ -238,8 +261,12 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 		if platform == PlatformOpenAI {
 			targets = []ProtocolID{ProtocolOpenAIResponses}
 		}
-	case ProtocolResponsesWebSocket, ProtocolAlphaSearch, ProtocolWebSearch, ProtocolXSearch:
+	case ProtocolResponsesWebSocket, ProtocolWebSearch, ProtocolXSearch:
 		targets = []ProtocolID{ProtocolOpenAIResponses}
+	case ProtocolAlphaSearch:
+		if platform == PlatformOpenAI {
+			targets = []ProtocolID{ProtocolOpenAIResponses}
+		}
 	case ProtocolResponsesCompact:
 		if platform == PlatformGrok {
 			targets = []ProtocolID{ProtocolOpenAIResponses}

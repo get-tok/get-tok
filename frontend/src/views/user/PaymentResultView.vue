@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gray-50 px-4 dark:bg-dark-900">
+  <div class="flex min-h-screen items-center justify-center bg-surface-canvas px-4">
     <div v-content-reveal="route.path" class="w-full max-w-md space-y-6">
       <!-- Loading -->
       <div
@@ -50,7 +50,7 @@
           </p>
         </div>
         <!-- Order Info -->
-        <div v-if="order" class="rounded-surface bg-white p-5 shadow-sm dark:bg-dark-900">
+        <div v-if="order" class="rounded-surface bg-surface p-5 shadow-sm">
           <div class="space-y-3 text-sm">
             <div v-if="hasOrderId(order)" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{
@@ -101,7 +101,7 @@
               <span class="text-gray-500 dark:text-gray-400">{{
                 t('payment.orders.payAmount')
               }}</span>
-              <span class="font-bold text-primary-600 dark:text-primary-400">{{
+              <span class="font-bold text-gray-900 dark:text-white">{{
                 formatGatewayAmount(order.pay_amount)
               }}</span>
             </div>
@@ -142,7 +142,7 @@
           </div>
         </div>
         <!-- EasyPay return info (when no order loaded) -->
-        <div v-else-if="returnInfo" class="rounded-surface bg-white p-5 shadow-sm dark:bg-dark-900">
+        <div v-else-if="returnInfo" class="rounded-surface bg-surface p-5 shadow-sm">
           <div class="space-y-3 text-sm">
             <div v-if="returnInfo.outTradeNo" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{
@@ -208,7 +208,11 @@ import { useAuthStore } from '@/stores/auth'
 import { paymentAPI } from '@/api/payment'
 import type { PublicOrderVerifyResult } from '@/api/payment'
 import type { OrderStatus, PaymentOrder, PublicPaymentOrder } from '@/api/payment.types'
-import { formatPaymentAmount, normalizePaymentCurrency } from '@/utils/payment/currency'
+import {
+  formatPaymentAmount,
+  normalizePaymentCurrency,
+  paymentCurrencyFractionDigits,
+} from '@/utils/payment/currency'
 import { normalizePaymentMethodForDisplay, paymentMethodI18nKey } from './payment/paymentUx'
 
 /**
@@ -272,23 +276,25 @@ let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let userBalanceRefreshStarted = false
 const refreshAttempts = ref(0)
 
-/** baseAmount subtracts an explicit fee amount from the gateway charge. Replies without that fee split reconstruct the base from the stored percentage rate, rounding to two decimals. */
+/** baseAmount subtracts an explicit fee amount from the gateway charge. Replies without that fee split reconstruct the base from the stored percentage rate, rounding at the payment currency's precision. */
 const baseAmount = computed(() => {
   if (!hasAmountFields(order.value)) return 0
+  const scale = 10 ** paymentCurrencyFractionDigits(currency.value)
   const feeRate = Number(order.value.fee_rate) || 0
   if ((order.value.fee_amount || 0) > 0)
-    return Math.round((order.value.pay_amount - order.value.fee_amount) * 100) / 100
+    return Math.round((order.value.pay_amount - order.value.fee_amount) * scale) / scale
   if (feeRate <= 0) return order.value.pay_amount ?? 0
-  return Math.round((order.value.pay_amount / (1 + feeRate / 100)) * 100) / 100
+  return Math.round((order.value.pay_amount / (1 + feeRate / 100)) * scale) / scale
 })
 
 /** feeAmount prefers the explicit fee split. When the split is absent and a positive rate exists, the displayed fee is the charge minus the reconstructed base amount. */
 const feeAmount = computed(() => {
   if (!hasAmountFields(order.value)) return 0
+  const scale = 10 ** paymentCurrencyFractionDigits(currency.value)
   const feeRate = Number(order.value.fee_rate) || 0
   if ((order.value.fee_amount || 0) > 0) return order.value.fee_amount
   if (feeRate <= 0) return 0
-  return Math.round((order.value.pay_amount - baseAmount.value) * 100) / 100
+  return Math.round((order.value.pay_amount - baseAmount.value) * scale) / scale
 })
 
 const localeCode = computed(() => {

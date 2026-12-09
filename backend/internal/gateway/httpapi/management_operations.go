@@ -25,7 +25,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/error-passthrough-rules",
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules", []string{}, (*CreateErrorPassthroughRuleRequest)(nil)),
 	}),
 	"error_passthrough_rules.delete": adminapi.Define(adminapi.Operation{
@@ -39,7 +39,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "DELETE",
 		Path:        "/api/v1/admin/error-passthrough-rules/:id",
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, nil),
 	}),
 	"error_passthrough_rules.get": adminapi.Define(adminapi.Operation{
@@ -54,7 +54,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/error-passthrough-rules/:id",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, nil),
 	}),
 	"error_passthrough_rules.list": adminapi.Define(adminapi.Operation{
@@ -69,7 +69,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/error-passthrough-rules",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules", []string{}, nil),
 	}),
 	"error_passthrough_rules.update": adminapi.Define(adminapi.Operation{
@@ -89,38 +89,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/error-passthrough-rules/:id",
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, (*UpdateErrorPassthroughRuleRequest)(nil)),
-	}),
-	"settings.beta_policy.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.beta_policy.list",
-		Module: "settings",
-		Title:  "Get Beta Policy Settings",
-		Description: "GetBetaPolicySettings returns the shared service's ordered beta rules as HTTP DTO values. A " +
-			"zero-length list is encoded as an array; service errors are presented using the request " +
-			"context and shared response helper. This operation is available through read_operation.",
-		Method:      "GET",
-		Path:        "/api/v1/admin/settings/beta-policy",
-		ReadOnly:    true,
-		Response:    "json",
-		BrowserPath: "/admin/settings",
-		Input:       adminapi.Arguments("/api/v1/admin/settings/beta-policy", []string{}, nil),
-	}),
-	"settings.beta_policy.update": adminapi.Define(adminapi.Operation{
-		ID:     "settings.beta_policy.update",
-		Module: "settings",
-		Title:  "Update Beta Policy Settings",
-		Description: "UpdateBetaPolicySettings replaces the supplied ordered beta rules after service validation. " +
-			"The service can normalize whitelist strings in those rules, and the response reads settings " +
-			"again after saving; readback failure does not roll back persisted configuration. Omitted " +
-			"body fields follow the HTTP handler defaults; explicit null and empty collections retain " +
-			"their documented meanings. Browser confirmation by the token owner is required.",
-		Method:      "PUT",
-		Path:        "/api/v1/admin/settings/beta-policy",
-		Sensitive:   true,
-		Response:    "json",
-		BrowserPath: "/admin/settings",
-		Input:       adminapi.Arguments("/api/v1/admin/settings/beta-policy", []string{}, (*UpdateBetaPolicySettingsRequest)(nil)),
 	}),
 	"settings.rectifier.list": adminapi.Define(adminapi.Operation{
 		ID:     "settings.rectifier.list",

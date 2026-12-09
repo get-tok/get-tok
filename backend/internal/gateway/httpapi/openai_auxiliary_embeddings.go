@@ -72,6 +72,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 		WriteEmbeddingsError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return nil, fmt.Errorf("missing model in request")
 	}
+	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, originalModel)
 
 	billingModel := gatewayprovider.ExecutionModelPolicy(provider).ForwardModel(originalModel, defaultMappedModel)
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
@@ -131,7 +132,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 
 		UserAgent: provider.View().GetOpenAIUserAgent(),
 
-		ApplyHeaders: gatewayprovider.BindExecutionHeaders(provider),
+		ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 
 		RequestContext: gatewayprovider.DetachUpstreamContext,
 
@@ -144,6 +145,11 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 		},
 
 		TransportError: func(err error) error {
+			// Return client cancellation unwrapped before writing a 502 or Ops error
+			// so outer Embeddings handling marks client disconnect instead.
+			if errors.Is(err, context.Canceled) {
+				return err
+			}
 			safeErr := logredact.SanitizeUpstreamQueries(err.Error())
 			SetOpsUpstreamError(c, 0, safeErr, "")
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{

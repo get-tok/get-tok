@@ -14,8 +14,8 @@
             :class="[
               'flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold',
               step >= 1
-                ? 'bg-primary-600 text-white'
-                : 'bg-gray-200 text-gray-500 dark:bg-dark-600',
+                ? 'bg-gray-900 text-white dark:bg-dark-50 dark:text-dark-900'
+                : 'bg-surface-subtle text-gray-600 dark:text-dark-300',
             ]"
             >1</span
           >
@@ -23,14 +23,14 @@
             t('admin.providers.oauth.authMethod')
           }}</span>
         </div>
-        <div class="h-0.5 w-8 bg-gray-300 dark:bg-dark-600" />
+        <div class="h-0.5 w-8 bg-surface-strong" />
         <div class="flex items-center gap-2">
           <span
             :class="[
               'flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold',
               step >= 2
-                ? 'bg-primary-600 text-white'
-                : 'bg-gray-200 text-gray-500 dark:bg-dark-600',
+                ? 'bg-gray-900 text-white dark:bg-dark-50 dark:text-dark-900'
+                : 'bg-surface-subtle text-gray-600 dark:text-dark-300',
             ]"
             >2</span
           >
@@ -270,7 +270,7 @@
               class="space-y-2"
             >
               <div class="flex items-center gap-1">
-                <span class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+                <span class="text-sm font-medium text-ink-ui">{{
                   t('admin.providers.cnProviders.zhipuTeam.title')
                 }}</span>
                 <HelpTooltip trigger="click" width-class="w-80">
@@ -653,8 +653,8 @@
                   :class="[
                     'rounded-control border-2 border-dashed px-4 py-4 transition-colors',
                     vertexServiceAccountDragActive
-                      ? 'border-primary-500 bg-primary-50 dark:bg-primary-500/8'
-                      : 'border-gray-300 bg-gray-50 hover:border-primary-400 dark:border-dark-500 dark:bg-dark-800/40 dark:hover:border-primary-500/60',
+                      ? 'border-gray-900 bg-surface-strong dark:border-dark-300'
+                      : 'border-gray-300 bg-surface-subtle hover:border-gray-400 dark:border-dark-500 dark:hover:border-dark-400',
                   ]"
                   @dragenter.prevent="vertexServiceAccountDragActive = true"
                   @dragover.prevent="vertexServiceAccountDragActive = true"
@@ -663,9 +663,7 @@
                 >
                   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div class="min-w-0">
-                      <div
-                        class="flex items-center gap-2 text-sm font-medium text-primary-900 dark:text-dark-50"
-                      >
+                      <div class="flex items-center gap-2 text-sm font-medium text-ink-ui">
                         <Icon name="upload" size="sm" />
                         <span>{{
                           vertexClientEmail
@@ -692,7 +690,7 @@
                   </div>
                   <div
                     v-if="vertexClientEmail"
-                    class="mt-3 rounded-control border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700 dark:border-dark-600 dark:bg-dark-900 dark:text-gray-300"
+                    class="mt-3 rounded-control border border-gray-200 bg-surface px-3 py-2 text-xs text-gray-700 dark:border-dark-600 dark:text-gray-300"
                   >
                     <div class="truncate">
                       {{ t('admin.providers.vertexProjectId') }}:
@@ -1213,6 +1211,18 @@
                 :placeholder="item.placeholder"
                 :data-testid="`provider-endpoint-${item.slot}`"
               />
+              <CnBaseUrlPresets
+                v-if="
+                  isCNPlatform && apiProtocol === 'adaptive' && isCnNativeApiProtocol(item.slot)
+                "
+                class="mt-2"
+                :platform="cnPresetPlatform"
+                :mode="providerMode"
+                :protocol="item.slot"
+                :current-url="adaptiveBaseUrls[item.slot]"
+                match-mode
+                @select="onCnAdaptiveSlotPresetSelect"
+              />
             </div>
             <p v-if="isCNPlatform && !cnSupportsNativeResponses(form.platform)" class="input-hint">
               {{ t('admin.providers.cnProviders.apiProtocol.responsesFallbackDesc') }}
@@ -1467,8 +1477,6 @@
           <AnthropicOAuthRequestFields
             v-if="isAnthropicOAuthCategory"
             v-model:session-id-masking-enabled="sessionIdMaskingEnabled"
-            v-model:cache-ttl-enabled="cacheTTLOverrideEnabled"
-            v-model:cache-ttl-target="cacheTTLOverrideTarget"
             v-model:custom-base-url-enabled="customBaseUrlEnabled"
             v-model:custom-base-url="customBaseUrl"
           />
@@ -1666,7 +1674,7 @@
         </p>
         <div class="overflow-x-auto">
           <table class="w-full text-xs">
-            <thead class="bg-gray-50 dark:bg-dark-600">
+            <thead class="bg-surface">
               <tr>
                 <th class="px-3 py-2 text-left font-medium text-gray-700 dark:text-gray-300">
                   {{ t('admin.providers.gemini.quotaPolicy.columns.channel') }}
@@ -1679,7 +1687,7 @@
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 dark:divide-dark-600">
+            <tbody class="divide-y divide-gray-200 bg-surface dark:divide-dark-600">
               <tr>
                 <td class="px-3 py-2 text-gray-900 dark:text-white">
                   {{ t('admin.providers.gemini.quotaPolicy.rows.gcp.channel') }}
@@ -1896,16 +1904,21 @@ import {
 } from '@/components/provider/form/headerOverrides'
 import {
   apiKeyPreset,
+  applyCnAdaptiveSlotPreset,
   cnSupportsNativeResponses,
   defaultCNAdaptiveBaseUrls,
   defaultCNBaseUrl,
   derivedEndpointOverrides,
   derivedEndpointSlots,
   ENDPOINT_SLOT_PROTOCOLS,
+  isCnNativeApiProtocol,
+  isCnProviderPlatform,
   providerModeChoices,
   type CnApiProtocol,
+  type CnBaseUrlPreset,
   type CnNativeApiProtocol,
   type CnProviderMode,
+  type CnProviderPlatform,
   type ProviderMode,
 } from '@/components/provider/form/providerEndpoints'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
@@ -2012,8 +2025,6 @@ const {
   tlsFingerprintProfileId,
   tlsFingerprintRouterId,
   sessionIdMaskingEnabled,
-  cacheTTLOverrideEnabled,
-  cacheTTLOverrideTarget,
   customBaseUrlEnabled,
   customBaseUrl,
   openaiPassthroughEnabled,
@@ -2237,12 +2248,10 @@ const openCodeProtocols = ref(openCodeDraft())
 
 // modeChoices lists the provider modes offered by the selected platform; empty hides the selector.
 const modeChoices = computed(() => providerModeChoices(form.platform))
-const isCNPlatform = computed(
-  () => form.platform === 'kimi' || form.platform === 'zhipu' || form.platform === 'deepseek',
-)
+const isCNPlatform = computed(() => isCnProviderPlatform(form.platform))
 // The preset component accepts only CN platforms, so this computed value narrows the selected platform before template binding.
-const cnPresetPlatform = computed<'kimi' | 'zhipu' | 'deepseek'>(() => {
-  if (form.platform === 'kimi' || form.platform === 'zhipu' || form.platform === 'deepseek') {
+const cnPresetPlatform = computed<CnProviderPlatform>(() => {
+  if (isCnProviderPlatform(form.platform)) {
     return form.platform
   }
   return 'kimi'
@@ -2271,14 +2280,14 @@ const endpointSlots = computed(() => {
 })
 // resetAdaptiveBaseUrls restores the CN endpoint family for the selected
 // billing mode.
-function resetAdaptiveBaseUrls(platform: 'kimi' | 'zhipu' | 'deepseek', mode: ProviderMode) {
+function resetAdaptiveBaseUrls(platform: CnProviderPlatform, mode: ProviderMode) {
   adaptiveBaseUrls.value = defaultCNAdaptiveBaseUrls(platform, mode)
 }
 
 // selectCNPlatform selects API Key authentication and resets CN endpoint drafts.
 // The caller has already restricted the billing mode to the platform's choices, so
 // adaptive defaults are restored for that mode.
-function selectCNPlatform(platform: 'kimi' | 'zhipu' | 'deepseek') {
+function selectCNPlatform(platform: CnProviderPlatform) {
   form.platform = platform
   form.type = 'apikey'
   providerCategory.value = 'apikey'
@@ -2342,6 +2351,18 @@ function onCnPresetSelect(preset: {
   providerMode.value = preset.mode
   apiProtocol.value = 'adaptive'
   if (preset.protocol !== 'adaptive') adaptiveBaseUrls.value[preset.protocol] = preset.url
+  apiKeyBaseUrl.value = adaptiveBaseUrls.value.chat_completions
+}
+
+// onCnAdaptiveSlotPresetSelect applies a regional or official endpoint preset inside the
+// adaptive request tab without overwriting the chosen billing mode. Untouched sibling
+// slots synchronize to the selected host while custom relay addresses stay intact.
+function onCnAdaptiveSlotPresetSelect(preset: CnBaseUrlPreset) {
+  adaptiveBaseUrls.value = applyCnAdaptiveSlotPreset(
+    cnPresetPlatform.value,
+    adaptiveBaseUrls.value,
+    preset,
+  )
   apiKeyBaseUrl.value = adaptiveBaseUrls.value.chat_completions
 }
 
@@ -2666,6 +2687,7 @@ const platformRows: Array<
     { value: 'kimi' },
     { value: 'zhipu' },
     { value: 'deepseek' },
+    { value: 'minimax' },
   ],
 ]
 // selectPlatform selects a platform through the CN preset reset when
@@ -2682,7 +2704,7 @@ function selectPlatform(platform: ProviderPlatform) {
   if (choices.length > 0 && !choices.some((choice) => choice.value === providerMode.value)) {
     providerMode.value = choices[0]!.value
   }
-  if (platform === 'kimi' || platform === 'zhipu' || platform === 'deepseek') {
+  if (isCnProviderPlatform(platform)) {
     selectCNPlatform(platform)
     return
   }
@@ -3544,7 +3566,7 @@ const handleSubmit = async () => {
   // CN credentials carry the protocol selector and per-protocol endpoint settings. The
   // shared creation boundary subsequently replaces the legacy protocol selector
   // with the supported native protocol set before the provider API receives it.
-  if (form.platform === 'kimi' || form.platform === 'zhipu' || form.platform === 'deepseek') {
+  if (isCnProviderPlatform(form.platform)) {
     credentials.api_protocol = apiProtocol.value
     if (apiProtocol.value === 'adaptive') {
       const defaults = defaultCNAdaptiveBaseUrls(form.platform, providerMode.value)
@@ -4439,6 +4461,6 @@ const handleCookieAuth = async (sessionKey: string) => {
 
 <style scoped>
 .provider-choice-badge {
-  @apply rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300;
+  @apply rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300;
 }
 </style>

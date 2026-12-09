@@ -24,6 +24,7 @@ import {
 import { readPlanType } from '@/components/provider/form/planType'
 import {
   apiKeyPreset,
+  isCnProviderPlatform,
   isCustomGrokBaseUrl,
   cnSupportsNativeResponses,
   defaultCNAdaptiveBaseUrls,
@@ -239,8 +240,6 @@ export function hydrateProviderFormDraft(
     tlsFingerprintProfileId,
     tlsFingerprintRouterId,
     sessionIdMaskingEnabled,
-    cacheTTLOverrideEnabled,
-    cacheTTLOverrideTarget,
     customBaseUrlEnabled,
     customBaseUrl,
     openaiPassthroughEnabled,
@@ -341,8 +340,6 @@ export function hydrateProviderFormDraft(
     tlsFingerprintProfileId.value = null
     tlsFingerprintRouterId.value = null
     sessionIdMaskingEnabled.value = false
-    cacheTTLOverrideEnabled.value = false
-    cacheTTLOverrideTarget.value = '5m'
     customBaseUrlEnabled.value = false
     customBaseUrl.value = ''
     if (supportsTLSFingerprint(provider)) {
@@ -382,10 +379,6 @@ export function hydrateProviderFormDraft(
     userMsgQueueMode.value = provider.user_msg_queue_mode ?? ''
     if (provider.session_id_masking_enabled === true) {
       sessionIdMaskingEnabled.value = true
-    }
-    if (provider.cache_ttl_override_enabled === true) {
-      cacheTTLOverrideEnabled.value = true
-      cacheTTLOverrideTarget.value = provider.cache_ttl_override_target || '5m'
     }
     if (provider.custom_base_url_enabled === true) {
       customBaseUrlEnabled.value = true
@@ -705,11 +698,7 @@ export function hydrateProviderFormDraft(
       }
       editAdaptiveBaseUrls.value = nextSlotAddresses
     }
-    if (
-      newProvider.platform === 'kimi' ||
-      newProvider.platform === 'zhipu' ||
-      newProvider.platform === 'deepseek'
-    ) {
+    if (isCnProviderPlatform(newProvider.platform)) {
       const storedProtocol =
         apiCreds.upstream_protocols !== undefined ? 'adaptive' : apiCreds.api_protocol
       editApiProtocol.value =
@@ -770,14 +759,11 @@ export function hydrateProviderFormDraft(
           typeof apiCreds.zhipu_project === 'string' ? apiCreds.zhipu_project : ''
       }
     }
-    const platformDefaultUrl =
-      newProvider.platform === 'kimi' ||
-      newProvider.platform === 'zhipu' ||
-      newProvider.platform === 'deepseek'
-        ? defaultCNBaseUrl(newProvider.platform, editProviderMode.value, editApiProtocol.value)
-        : apiKeyPreset(newProvider.platform).defaultBaseUrl
+    const platformDefaultUrl = isCnProviderPlatform(newProvider.platform)
+      ? defaultCNBaseUrl(newProvider.platform, editProviderMode.value, editApiProtocol.value)
+      : apiKeyPreset(newProvider.platform).defaultBaseUrl
     editBaseUrl.value =
-      ['kimi', 'zhipu', 'deepseek'].includes(newProvider.platform) &&
+      isCnProviderPlatform(newProvider.platform) &&
       newProvider.type === 'apikey' &&
       editApiProtocol.value === 'adaptive'
         ? editAdaptiveBaseUrls.value.chat_completions

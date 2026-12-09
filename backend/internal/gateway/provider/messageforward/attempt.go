@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -213,8 +214,9 @@ func (a *attempt) SystemSettings(ctx context.Context) (bool, string, string) {
 }
 
 // RewriteSystem applies the selected OAuth prompt blocks to the parsed system
-// value.
+// value after recording pre-mimic cache state for group cache policy.
 func (a *attempt) RewriteSystem(body []byte, p *requeststate.ParsedRequest, prompt, blocks string) []byte {
+	a.recordPreMimicCacheState(body)
 	system, _ := p.SystemValue()
 	return claude.RewriteSystemForNonClaudeCodeWithPromptBlocks(body, system, prompt, blocks)
 }
@@ -241,15 +243,23 @@ func (a *attempt) Metadata(ctx context.Context, p *requeststate.ParsedRequest) s
 }
 
 // NormalizeOAuth delegates Anthropic OAuth body normalization using the
-// supplied preparation options.
+// supplied preparation options after recording pre-mimic cache state.
 func (a *attempt) NormalizeOAuth(body []byte, o forwardcore.NormalizeOptions) []byte {
+	a.recordPreMimicCacheState(body)
 	return claude.NormalizeClaudeOAuthRequestBody(body, claude.ClaudeOAuthNormalizeOptions{StripSystemCacheControl: o.StripSystemCacheControl, InjectMetadata: o.InjectMetadata, MetadataUserID: o.MetadataUserID})
 }
 
-// RewriteCache delegates the runtime message cache policy for current request
-// bytes.
-func (a *attempt) RewriteCache(ctx context.Context, body []byte) []byte {
-	return a.s.rewriteCache(ctx, body)
+// recordPreMimicCacheState captures whether body carried any client
+// cache_control marker before OAuth mimicry modifies system or tool blocks.
+func (a *attempt) recordPreMimicCacheState(body []byte) {
+	if a.state == nil {
+		return
+	}
+	a.state.MimicApplied = true
+	if a.state.ClientHadCacheControl == nil {
+		had := claude.HasAnyCacheControl(body)
+		a.state.ClientHadCacheControl = &had
+	}
 }
 
 // RewriteTools stores the selected tool map and returns rewritten bytes when a
@@ -286,32 +296,31 @@ func (a *attempt) PrepareNativeReplay(ctx context.Context, body []byte, model st
 	return a.s.prepareNativeMessagesReplay(ctx, a.provider, model, body)
 }
 
-// CacheLimit delegates Anthropic cache breakpoint limit enforcement for
-// prepared bytes.
-func (a *attempt) CacheLimit(body []byte) []byte {
-	return claude.EnforceCacheControlLimit(body)
-}
-
 // PlatformModel returns the Anthropic wire identifier for the supplied mapped
 // model.
 func (a *attempt) PlatformModel(model string) string {
 	return gatewayprovider.ExecutionModelPolicy(a.provider).AnthropicUpstream(model)
 }
 
-// InjectTTL reports whether current provider and per-Key runtime policy permit
-// cache TTL injection for the resolved upstream model.
-func (a *attempt) InjectTTL(ctx context.Context, model string) bool {
-	return a.s.injectTTL(ctx, a.provider, model)
-}
-
-// CacheTTL delegates one-hour TTL injection into Anthropic cache control
-// annotations and marks the attempt state so buildPassthroughRequest does not
-// repeat the scan.
-func (a *attempt) CacheTTL(body []byte) []byte {
+// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+// four-breakpoint limit enforcement, and ephemeral TTL rewriting for the
+// resolved upstream model and marks the attempt state so buildRequest does not
+// repeat the pass.
+func (a *attempt) CachePolicy(ctx context.Context, body []byte, model string) []byte {
+	var clientHadCache *bool
+	preserveMimic := false
 	if a.state != nil {
-		a.state.CacheTTL1hApplied = true
+		a.state.CachePolicyApplied = true
+		clientHadCache = a.state.ClientHadCacheControl
+		preserveMimic = a.state.MimicApplied
 	}
-	return claude.InjectAnthropicCacheControlTTL1h(body)
+	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin:                gatewayprovider.AnthropicCacheOriginNative,
+		Models:                []string{model},
+		ClientHadCacheControl: clientHadCache,
+		PreserveMimicBlocks:   preserveMimic,
+		EnforceLimit:          true,
+	})
 }
 
 // Credential resolves and saves the selected provider token and credential
@@ -341,9 +350,28 @@ func (a *attempt) FilterSearchHistory(body []byte, model string) []byte {
 }
 
 // FilterThinking delegates model-specific thinking block filtering for prepared
-// request bytes.
+// request bytes, then strips historical blocks whose signatures were rejected
+// on earlier turns for this provider, API Key, and upstream model. Models
+// outside standard Claude retry filtering (passback-required or unknown
+// families) and unrecorded namespaces skip the second pass untouched.
 func (a *attempt) FilterThinking(body []byte, model string) []byte {
-	return gatewayprovider.FilterThinkingBlocks(body, model)
+	filtered := gatewayprovider.FilterThinkingBlocks(body, model)
+	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || !modelidentity.ShouldApplyRetryFilters(model) {
+		return filtered
+	}
+	var apiKeyID int64
+	if a.state != nil {
+		apiKeyID = a.state.APIKeyID
+	}
+	matcher := a.s.rejectedSignatures.Matcher(a.provider.Record.ID, apiKeyID, model)
+	if matcher == nil {
+		return filtered
+	}
+	rewritten, changed := protocolanthropic.StripMessagesRejectedSignatures(filtered, false, matcher)
+	if !changed {
+		return filtered
+	}
+	return rewritten
 }
 
 // PassbackThinking reports whether the selected model requires thinking block
