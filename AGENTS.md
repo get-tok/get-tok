@@ -48,6 +48,14 @@ Use the repository's [project-doc](.agents/skills/project-doc/SKILL.md) workflow
 - For a PR created for the project owner, use [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md). Do not use the agent PR template for the project owner unless the owner explicitly requests it.
 - For other agent-created PRs, read and fill [.agents/github/PR.md](.agents/github/PR.md) as the entire body, unless the project owner explicitly requests the human template. Record commands or steps actually performed and the observed results; a claim that `go build` or tests passed is insufficient. Follow the template's issue-linking, scope, research, and verification requirements before opening the PR.
 
+### Upstream references without backlinks
+
+1. In GitHub issue and PR titles, bodies, review comments, ordinary comments, discussions, release notes, and new commit messages, refer to the original project as `upstream` or `TokenRouter`. Do not publish direct `github.com` links to the original upstream repository or its issues, PRs, commits, and files.
+2. Prefer links to the relevant GetTok revision or file. When an upstream source link is necessary, use `https://redirect.github.com/TokenFlux/TokenRouter/...`. GitHub documents this host as the way to [avoid backlinks to linked references](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/autolinked-references-and-urls#avoiding-backlinks-to-linked-references).
+3. Do not use upstream repository-qualified autolinks such as `OWNER/REPO#123` or `OWNER/REPO@SHA`, or `Fixes`, `Closes`, and `Resolves` references targeting upstream issues. Write upstream revision identifiers as inline code without a repository prefix. Normal links and closing references within GetTok remain allowed.
+4. Check copied text, templates, and quotations before publishing. As an exception to verbatim quotation rules above, convert upstream URLs and repository-qualified references to equivalent `redirect.github.com` links. Disclose that reference-only substitution beside the quotation and preserve the rest of its text.
+5. This rule governs authored GitHub communication. Keep required attribution, license notices, and technical repository and module identifiers accurate.
+
 ## Verification and delivery
 
 - During development, run local tests for the changed package or component. Select scope and commands under the [Verification strategy](docs/operations/development_workflow.md#验证策略).
