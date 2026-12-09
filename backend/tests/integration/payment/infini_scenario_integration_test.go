@@ -403,7 +403,7 @@ func TestInfiniCrossCurrencyCheckoutAndFulfillment(t *testing.T) {
 	require.Equal(t, "USD", created.Currency)
 	require.Equal(t, 14.49, created.PayAmount)
 	require.Equal(t, "14.49", capture.captured.Amount)
-	require.Equal(t, "TokenRouter 13.79 USD", capture.captured.Subject)
+	require.Equal(t, "GetTok 13.79 USD", capture.captured.Subject)
 
 	// 3. Fulfill via signed webhook metadata and verify 200 balance credit + CNY daily limit enforcement.
 	adapter, err := paymentadapter.NewInfini(*existing.ProviderInstanceID, baseCfg)

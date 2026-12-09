@@ -293,6 +293,7 @@
     "backend/shared-billing/stable_id_test.go": "A",
     "backend/tests/integration/apikey/native_client_scenario_integration_test.go": "A",
     "backend/tests/integration/migrations/gettok_upstream_scenario_integration_test.go": "A",
+    "backend/tests/integration/payment/infini_scenario_integration_test.go": "M",
     "backend/tools/native-postgres.sh": "A",
     "deploy/DOCKER.md": "M",
     "deploy/README.md": "M",
