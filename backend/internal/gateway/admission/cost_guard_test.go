@@ -407,6 +407,9 @@ func TestChatCostGuardPreservesNativePaidAdmission(t *testing.T) {
 	ordinaryGrant := *subscription
 	ordinaryGrant.NativePaidCycleID = nil
 	ordinaryGrant.FundingPolicy = ""
+	// The ordinary control must pass group eligibility before its smaller
+	// allowance can exercise the upstream affordability rejection.
+	ordinaryGrant.Plan = &billing.SubscriptionPlan{ID: 1, GroupIDs: []int64{groupID}}
 	ordinary.Subscription = &ordinaryGrant
 	err := guard.CheckAndHold(ctx, ordinary)
 	require.ErrorIs(t, err, billing.ErrPreferredSubscriptionInsufficient)
