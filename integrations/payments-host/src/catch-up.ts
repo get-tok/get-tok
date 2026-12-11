@@ -21,13 +21,19 @@ export type CatchUpReconcile = (scanId: string, epoch: string, query: Reconcilia
 /** catchUpEpoch names the query semantics; changing the query shape needs a new epoch. */
 export const catchUpEpoch = 'periodic-catch-up-v1';
 
+/** catchUpMaxOverlap bounds how many windows observe one event. Payments SDK 0.5.1
+ * publishes a new evidence revision, and GetTok retains a receipt, for every scan
+ * observation even when nothing changed, so each extra overlap multiplies callbacks.
+ */
+export const catchUpMaxOverlap = 4;
+
 /** validateCatchUpConfig accepts bounded integer settings where windows overlap. */
 export function validateCatchUpConfig(value: unknown): CatchUpScanConfig {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid catch-up scan configuration');
   const interval = Reflect.get(value, 'intervalSeconds');
   const window = Reflect.get(value, 'windowSeconds');
   if (!Number.isSafeInteger(interval) || interval < 30 || interval > 3600 ||
-      !Number.isSafeInteger(window) || window <= interval || window > 7 * 24 * 3600) {
+      !Number.isSafeInteger(window) || window <= interval || window > interval * catchUpMaxOverlap) {
     throw new RangeError('Catch-up scan windows must overlap within bounded intervals');
   }
   return { intervalSeconds: interval, windowSeconds: window };
