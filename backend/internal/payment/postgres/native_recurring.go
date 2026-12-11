@@ -47,9 +47,20 @@ p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
 type NativeStore struct {
-	db       *sql.DB                    // Borrowed native database pool.
-	scope    payment.NativePaymentScope // Configured verified financial connection.
-	producer string                     // Configured immutable SDK publisher.
+	db        *sql.DB                      // Borrowed native database pool.
+	scope     payment.NativePaymentScope   // Configured verified financial connection.
+	producer  string                       // Configured immutable SDK publisher.
+	transfers payment.NativeTransferPolicy // Admitted direct-transfer destinations.
+}
+
+// NativeStoreOption adjusts one store before it is exposed to callers.
+type NativeStoreOption func(*NativeStore)
+
+// WithTransferPolicy selects which direct-transfer destinations the store retains.
+// The default is NativeTransferSynthetic, so only an explicitly configured
+// provider sandbox evaluation can persist a payable destination.
+func WithTransferPolicy(policy payment.NativeTransferPolicy) NativeStoreOption {
+	return func(s *NativeStore) { s.transfers = policy }
 }
 
 // nativeScanner accepts a row from either an owned transaction or the borrowed pool.
@@ -61,11 +72,18 @@ type nativeScanner interface {
 // NewNativeStore binds native custody to one configured provider namespace.
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
-func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer string) (*NativeStore, error) {
+func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer string, options ...NativeStoreOption) (*NativeStore, error) {
 	if db == nil || !payment.ValidNativePaymentScope(scope) || producer == "" {
 		return nil, payment.ErrNativePurchaseConflict
 	}
-	return &NativeStore{db: db, scope: scope, producer: producer}, nil
+	store := &NativeStore{db: db, scope: scope, producer: producer, transfers: payment.NativeTransferSynthetic}
+	for _, option := range options {
+		option(store)
+	}
+	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	return store, nil
 }
 
 // scanNativePurchase decodes the retained native terms without consulting the mutable current catalog.
@@ -255,7 +273,7 @@ func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase
 	}
 	var transfer any
 	if value.Transfer != nil {
-		if p.Catalog.Offer.Profile != "one_time" || p.Scope.Environment != "sandbox" || !value.Transfer.Valid() || value.CheckoutURL != "" {
+		if p.Catalog.Offer.Profile != "one_time" || p.Scope.Environment != "sandbox" || !value.Transfer.ValidFor(s.transfers) || value.CheckoutURL != "" {
 			return payment.ErrNativePurchaseConflict
 		}
 		encoded, err := json.Marshal(value.Transfer)
