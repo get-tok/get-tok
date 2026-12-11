@@ -10,6 +10,7 @@
 
 - [Native GetTok subscription operations](native_gettok_subscriptions.md)：原生应用凭据、精确付费周期、订阅专用结算、暂停及恢复边界。读取时机：部署或恢复 Desktop 订阅接入、处理付款证据或排查已接受请求时读取。
 - [Paddle sandbox agent handoff](native_gettok_paddle_handoff.md): Russian-language owner-requested assignment for merchant setup, SDK provider qualification and native paid-period acceptance. Read when handing the authorized sandbox work to another agent.
+- [NOWPayments completion plan](native_gettok_nowpayments_completion_plan.md): sandbox evidence so far, host composition, real sandbox transfer addresses, buyer renewal behaviour and open owner decisions for the manual crypto profile. Read before planning NOWPayments work.
 - [Native subscription scope and financial review](native_gettok_evidence/identity_r1_r7_review.md)：源码摘要、独立审查发现及对应复查。读取时机：评估原生订阅的状态归属、并发、延迟结算和验证范围时读取。
 - [Native payment custody and restore review](native_gettok_evidence/payments_r8_review.md)：独立检查付款证据、原始交易归属和完整数据库恢复。读取时机：评估付款确认、重放及恢复边界的验证结果时读取。
 - [Native qualification workflow review](native_gettok_evidence/qualification_r10_review.md)：独立检查真实服务编排、固定源码与客户端包、系统凭据库及证据脱敏。读取时机：评估原生订阅 CI、源码输入和端到端验证范围时读取。
