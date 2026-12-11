@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -518,8 +519,7 @@ func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string
 			return
 		}
 		var currentText string
-		for i := len(chat.Messages) - 1; i >= 0; i-- {
-			message := chat.Messages[i]
+		for _, message := range slices.Backward(chat.Messages) {
 			if message.Role != "user" {
 				continue
 			}
