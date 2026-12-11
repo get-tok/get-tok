@@ -415,13 +415,46 @@ func TestNativePaymentsImmutableGrantAndOverlap(t *testing.T) {
 	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_limit_usd=1000 WHERE user_id=$1`, f.purchase.UserID); err == nil {
 		t.Fatal("paid grant terms became mutable")
 	}
+	// Without the evidence transaction's marker, even an earlier end is refused.
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET expires_at=expires_at-interval '1 day' WHERE user_id=$1`, f.purchase.UserID); err == nil {
+		t.Fatal("paid grant end became mutable without an early renewal")
+	}
+	for _, change := range []string{`expires_at+interval '1 day'`, `starts_at`} {
+		tx, err := f.db.BeginTx(f.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(f.ctx, `SELECT set_config('gettok.native_early_renewal_cycle',(SELECT native_paid_cycle_id FROM user_subscriptions WHERE user_id=$1),true)`, f.purchase.UserID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.ExecContext(f.ctx, `UPDATE user_subscriptions SET expires_at=`+change+` WHERE user_id=$1`, f.purchase.UserID)
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if err == nil {
+			t.Fatalf("early renewal marker allowed expires_at=%s", change)
+		}
+	}
+	// An early renewal of the same subscription ends the current grant at the
+	// renewal start, so the two paid allowances never overlap.
 	renewal := f.complete(t, 1, 1)
 	renewal.Completion.Lines[0].Period = &payment.NativePaidInterval{StartsAt: "2026-10-15T00:00:00Z", EndsAt: "2026-11-15T00:00:00Z"}
-	if receipt := f.receive(t, renewal); receipt.Disposition != "held" {
-		t.Fatal("overlapping paid cycle granted")
+	if receipt := f.receive(t, renewal); receipt.Disposition != "applied" {
+		t.Fatalf("early renewal disposition %q", receipt.Disposition)
 	}
-	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 1 {
-		t.Fatal("overlap duplicated allowance")
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions a JOIN user_subscriptions b ON a.user_id=b.user_id AND a.id<b.id
+WHERE a.user_id=$1 AND a.starts_at<b.expires_at AND b.starts_at<a.expires_at`) != 0 {
+		t.Fatal("early renewal overlapped paid allowances")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND starts_at='2026-10-01T00:00:00.123456Z' AND expires_at='2026-10-15T00:00:00Z'`) != 1 {
+		t.Fatal("early renewal did not end the current grant at the renewal start")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM user_subscriptions g JOIN gettok_native_paid_cycles c ON c.id=g.native_paid_cycle_id
+WHERE g.user_id=$1 AND c.starts_at='2026-10-15T00:00:00Z' AND g.starts_at=c.starts_at AND g.expires_at=c.ends_at`) != 1 {
+		t.Fatal("early renewal grant lost its exact provider period")
+	}
+	if f.count(t, `SELECT COUNT(*) FROM gettok_native_paid_cycles c JOIN gettok_native_purchases p ON p.id=c.purchase_id WHERE p.user_id=$1 AND c.ends_at='2026-11-01T00:00:00.123456Z'`) != 1 {
+		t.Fatal("original paid cycle lost its provider period")
 	}
 	copy := f.complete(t, 0, 1)
 	expectation := payment.NativePaymentExpectation{UserID: f.purchase.UserID, Offer: f.purchase.Catalog.Offer, ExpectedMinorUnits: "1000"}
@@ -439,6 +472,42 @@ func TestNativePaymentsImmutableGrantAndOverlap(t *testing.T) {
 	}
 	if one.CycleID != two.CycleID {
 		t.Fatal("application alias changed financial cycle identity")
+	}
+}
+
+// TestNativePaymentsEarlyRenewalHoldsOtherOverlaps keeps every overlap that is not
+// a plain early renewal of the payer's current unheld grant on hold.
+func TestNativePaymentsEarlyRenewalHoldsOtherOverlaps(t *testing.T) {
+	cases := []struct {
+		name   string
+		period payment.NativePaidInterval
+		hold   bool
+	}{
+		{name: "starts before the current grant", period: payment.NativePaidInterval{StartsAt: "2026-09-15T00:00:00Z", EndsAt: "2026-10-15T00:00:00Z"}},
+		{name: "ends with the current grant", period: payment.NativePaidInterval{StartsAt: "2026-10-05T00:00:00.123456Z", EndsAt: "2026-11-01T00:00:00.123456Z"}},
+		{name: "current grant is on refund hold", period: payment.NativePaidInterval{StartsAt: "2026-10-15T00:00:00Z", EndsAt: "2026-11-15T00:00:00Z"}, hold: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeFinancialFixture(t)
+			f.receive(t, f.complete(t, 0, 1))
+			if tc.hold {
+				adverse := f.complete(t, 0, 2)
+				adverse.Adjustments = []json.RawMessage{json.RawMessage(`{"action":"refund","status":"approved"}`)}
+				if receipt := f.receive(t, adverse); receipt.Disposition != "held" {
+					t.Fatal("refund did not hold the current grant")
+				}
+			}
+			renewal := f.complete(t, 1, 1)
+			period := tc.period
+			renewal.Completion.Lines[0].Period = &period
+			if receipt := f.receive(t, renewal); receipt.Disposition != "held" {
+				t.Fatalf("overlapping renewal disposition %q", receipt.Disposition)
+			}
+			if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 1 {
+				t.Fatal("held overlap issued another allowance")
+			}
+		})
 	}
 }
 

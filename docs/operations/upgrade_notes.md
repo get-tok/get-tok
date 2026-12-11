@@ -25,6 +25,10 @@
 
 ## 未发布与近期升级
 
+### Migration 334: native early renewal ends the current paid grant
+
+The native paid-grant guard now permits one change: when a verified renewal of the same provider subscription starts inside the current grant (billing date moved earlier or early resume), the evidence transaction ends that grant at the renewal start. All other paid-term edits still fail. No data migration or downtime is required. Roll back by deploying a binary that predates this change together with the previous guard function; grants already shortened keep their shorter end.
+
 ### 未发布：插件调用方用量票据的签发范围
 
 1. 按单实例规则整体切换前后端。新宿主要求 `usage.self` 票据包含签发时获准的用量范围；升级前签发的普通票据仍可用于其他既有能力，调用方用量查询需通过正常鉴权的插件 HTTP 请求取得新票据。插件新增权限不会扩大旧票据的范围。

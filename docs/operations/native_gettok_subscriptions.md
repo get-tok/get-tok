@@ -78,6 +78,7 @@ retain their existing behavior.
 | --- | --- | --- |
 | Verified paid cycle | One immutable native grant with original start/end instants | Keep exact cycle and originating order identity |
 | Pending or failed renewal | No new paid grant | Retain the prior paid interval and show the observed lifecycle state |
+| Early renewal of the same subscription | The current grant ends at the renewal start; one grant for the exact renewal period | Billing date moved earlier or early resume; usage keeps its original grant and any other overlap stays held as `overlapping_paid_period` |
 | Period-end cancellation | Future collection stops through the SDK | Existing paid interval and accepted work retain their facts |
 | Duplicate delivery | Return the retained matching result | Do not issue another grant or reset counters |
 | Conflicting identity/body | Retain the conflicting evidence and withhold ACK | Reconcile the original operation; do not create another purchase |

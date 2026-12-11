@@ -374,8 +374,16 @@ WHERE financial_scope=$1 AND (transaction_ref=$2 OR (provider_subscription_ref=$
 AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Scan(&overlap); err != nil {
 		return "", "", err
 	}
+	// An early renewal of the same subscription is the only overlap that can
+	// still be granted; it first ends the current grant at the new period start.
 	if overlap {
-		return "held", "overlapping_paid_period", nil
+		admitted, err := nativeEndGrantForEarlyRenewal(ctx, tx, p, cycle, fact.Classification)
+		if err != nil {
+			return "", "", err
+		}
+		if !admitted {
+			return "held", "overlapping_paid_period", nil
+		}
 	}
 	var initialApplied bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_paid_cycles WHERE purchase_id=$1 AND order_id=$2)`, p.ID, p.OrderID).Scan(&initialApplied); err != nil {
@@ -423,6 +431,69 @@ updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.Bindin
 		return "", "", err
 	}
 	return "applied", "", nil
+}
+
+// nativeEndGrantForEarlyRenewal handles a renewal whose provider period starts
+// inside the payer's current paid grant. Paddle does this when the billing date
+// is moved earlier or a paused subscription resumes early: the provider's
+// current period now ends where the renewal starts, and any unused time is the
+// merchant's proration decision on the provider side. The renewal is admitted
+// only when exactly one native grant overlaps it, that grant belongs to the same
+// purchase and provider subscription, it has no refund or dispute hold, and the
+// renewal starts after the grant starts and ends after the grant ends. The
+// current grant then ends at the renewal start, under the database guard that
+// permits only this shortening, so the two allowances never overlap. Accepted
+// work keeps settling against its original grant. Every other overlap stays
+// held for review.
+func nativeEndGrantForEarlyRenewal(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, cycle *payment.NativeValidatedCycle, classification string) (bool, error) {
+	if classification != "renewal" || cycle.ProviderSubscriptionRef == "" {
+		return false, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT g.id,g.native_paid_cycle_id,g.starts_at,g.expires_at,g.refund_hold_operation_id IS NOT NULL,c.purchase_id,COALESCE(c.provider_subscription_ref,'')
+FROM user_subscriptions g JOIN gettok_native_paid_cycles c ON c.id=g.native_paid_cycle_id
+WHERE g.user_id=$1 AND g.native_paid_cycle_id IS NOT NULL AND g.starts_at<$3 AND g.expires_at>$2
+ORDER BY g.starts_at LIMIT 2 FOR UPDATE OF g`, p.UserID, cycle.StartsAt, cycle.EndsAt)
+	if err != nil {
+		return false, err
+	}
+	// overlapping describes one native grant that the renewal period intersects.
+	type overlapping struct {
+		grant      int64     // Grant row identity.
+		cycle      string    // Paid cycle that funded the grant.
+		start, end time.Time // Grant interval.
+		held       bool      // Refund or dispute hold on the grant.
+		purchase   string    // Native purchase that funded the grant.
+		reference  string    // Provider subscription of that purchase.
+	}
+	var found []overlapping
+	for rows.Next() {
+		var item overlapping
+		if err := rows.Scan(&item.grant, &item.cycle, &item.start, &item.end, &item.held, &item.purchase, &item.reference); err != nil {
+			return false, errors.Join(err, rows.Close())
+		}
+		found = append(found, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	if len(found) != 1 {
+		return false, nil
+	}
+	current := found[0]
+	if current.held || current.purchase != p.ID || current.reference != cycle.ProviderSubscriptionRef ||
+		!current.start.Before(cycle.StartsAt) || !current.end.Before(cycle.EndsAt) {
+		return false, nil
+	}
+	// The guard reads this transaction-local marker and allows only an earlier
+	// end for this exact paid cycle; every other paid-term change still fails.
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('gettok.native_early_renewal_cycle',$1,true)`, current.cycle); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE user_subscriptions SET expires_at=$2,updated_at=clock_timestamp() WHERE id=$1`, current.grant, cycle.StartsAt); err != nil {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `SELECT set_config('gettok.native_early_renewal_cycle','',true)`)
+	return err == nil, err
 }
 
 // validateCycle keeps period authority in the native receipt transaction.
