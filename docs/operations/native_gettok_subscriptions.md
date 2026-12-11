@@ -78,7 +78,8 @@ retain their existing behavior.
 | --- | --- | --- |
 | Verified paid cycle | One immutable native grant with original start/end instants | Keep exact cycle and originating order identity |
 | Pending or failed renewal | No new paid grant | Retain the prior paid interval and show the observed lifecycle state |
-| Early renewal of the same subscription | The current grant ends at the renewal start; one grant for the exact renewal period | Billing date moved earlier or early resume; usage keeps its original grant and any other overlap stays held as `overlapping_paid_period` |
+| Early renewal of the same subscription | The successor paid cycle is stored, the current grant then ends at the renewal start, and one grant covers the exact renewal period | Only a billing date moved earlier with Paddle `proration_billing_mode` `do_not_bill` is accepted automatically: the payer is charged the full price on the new date and the unused old time is not credited. Other proration modes are not supported; a proration charge or credit is not a full-price renewal and stays held for review. Work accepted before the renewal evidence arrived settles against its own paid cycle. Any other overlap stays held as `overlapping_paid_period` |
+| Refund, dispute or conflict on an early renewal | Hold the successor grant and give the predecessor grant its paid end back | The restored end never passes the start of another usable grant of the payer, so a later paid renewal keeps the only allowance for its period |
 | Period-end cancellation | Future collection stops through the SDK | Existing paid interval and accepted work retain their facts |
 | Duplicate delivery | Return the retained matching result | Do not issue another grant or reset counters |
 | Conflicting identity/body | Retain the conflicting evidence and withhold ACK | Reconcile the original operation; do not create another purchase |

@@ -11,13 +11,14 @@ import (
 
 // native_early_renewal.go owns the one exception to immutable native grant
 // ends. Paddle starts a renewal inside the current paid period when the billing
-// date is moved earlier (with proration_billing_mode do_not_bill, so the full
-// price is charged at the new date) or a paused subscription resumes early. The
-// predecessor grant then ends at the renewal start, so the payer never holds two
-// usable allowances for the same time. Accepted work keeps settling against the
-// immutable paid cycle. If the successor later receives adverse evidence, the
-// predecessor gets its paid end back. Migration 334 lets only these two changes
-// through, and only under a transaction-local marker naming the grant's cycle.
+// date is moved earlier; with proration_billing_mode do_not_bill the full price
+// is charged on the new date and nothing is credited, which is the only mode
+// qualified for this path. The predecessor grant then ends at the renewal start,
+// so the payer never holds two usable allowances for the same time. Accepted
+// work keeps settling against the immutable paid cycle. If the successor later
+// receives adverse evidence, the predecessor gets its paid end back. Migration
+// 334 lets only these two changes through, and only under a transaction-local
+// marker naming the grant's cycle.
 
 // nativeGrantEndMarker is the transaction-local setting the paid-grant guard reads.
 const nativeGrantEndMarker = "gettok.native_grant_end_cycle"

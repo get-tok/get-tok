@@ -27,7 +27,54 @@
 
 ### Migration 334: native early renewal ends the current paid grant
 
-The native paid-grant guard now permits one change: when a verified renewal of the same provider subscription starts inside the current grant (billing date moved earlier or early resume), the evidence transaction ends that grant at the renewal start. All other paid-term edits still fail. No data migration or downtime is required. Roll back by deploying a binary that predates this change together with the previous guard function; grants already shortened keep their shorter end.
+The native paid-grant guard now permits two changes to a grant end, and only inside the evidence transaction that sets the transaction-local marker `gettok.native_grant_end_cycle` to the grant's own paid cycle:
+
+- An earlier end at the start of a successor paid cycle of the same purchase and provider subscription that runs past the old end. This is an early renewal: Paddle billing date moved earlier with `proration_billing_mode` `do_not_bill`.
+- A later end, up to the grant's own paid cycle end, that overlaps no other usable native grant of the payer. A refund, dispute or conflict on the successor uses it to give the predecessor its paid time back.
+
+Every other paid-term edit still fails. Settlement now checks the accepted time of native work against the immutable paid cycle instead of the grant end, so work accepted just before an early renewal is applied still settles. No data migration or downtime is required.
+
+Rollback: first make sure no accepted work waits on a shortened grant, because the previous binary checks it against the grant end and would hold it. This query must return no rows:
+
+```sql
+SELECT a.id FROM gettok_native_admissions a JOIN user_subscriptions s ON s.id = a.grant_id
+WHERE a.state IN ('accepted', 'held') AND a.accepted_at >= s.expires_at;
+```
+
+Then deploy the previous binary and restore the previous guard in one transaction:
+
+```sql
+BEGIN;
+CREATE OR REPLACE FUNCTION gettok_guard_native_paid_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.native_paid_cycle_id IS NOT NULL AND
+       (NEW.native_paid_cycle_id IS DISTINCT FROM OLD.native_paid_cycle_id OR
+        NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.plan_id IS DISTINCT FROM OLD.plan_id OR
+        NEW.source_order_id IS DISTINCT FROM OLD.source_order_id OR
+        NEW.starts_at IS DISTINCT FROM OLD.starts_at OR NEW.expires_at IS DISTINCT FROM OLD.expires_at OR
+        NEW.funding_policy IS DISTINCT FROM OLD.funding_policy OR NEW.paid_terms IS DISTINCT FROM OLD.paid_terms OR
+        NEW.monthly_limit_usd IS DISTINCT FROM OLD.monthly_limit_usd OR
+        NEW.daily_limit_usd IS DISTINCT FROM OLD.daily_limit_usd OR
+        NEW.weekly_limit_usd IS DISTINCT FROM OLD.weekly_limit_usd OR
+        NEW.monthly_window_start IS DISTINCT FROM OLD.monthly_window_start) THEN
+        RAISE EXCEPTION 'externally paid grant terms are immutable';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+DELETE FROM schema_migrations WHERE filename = '334_gettok_native_early_renewal.sql';
+COMMIT;
+```
+
+Grants already shortened keep their shorter end, and their successor grants stay. After rollback a refund of such a successor no longer restores the predecessor. An operator restores it by hand, after checking that the restored end is not later than the predecessor's paid cycle `ends_at` and overlaps no other usable grant of the payer. The `ALTER TABLE` lock keeps other writers out until the transaction ends:
+
+```sql
+BEGIN;
+ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant;
+UPDATE user_subscriptions SET expires_at = :restored_end, updated_at = NOW() WHERE id = :predecessor_grant_id;
+ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant;
+COMMIT;
+```
 
 ### 未发布：插件调用方用量票据的签发范围
 
