@@ -51,6 +51,7 @@ type NativeStore struct {
 	scope     payment.NativePaymentScope   // Configured verified financial connection.
 	producer  string                       // Configured immutable SDK publisher.
 	transfers payment.NativeTransferPolicy // Admitted direct-transfer destinations.
+	simulated bool                         // Sandbox-simulated collection may grant.
 }
 
 // NativeStoreOption adjusts one store before it is exposed to callers.
@@ -69,6 +70,13 @@ func WithTransferPolicy(policy payment.NativeTransferPolicy) NativeStoreOption {
 	return func(s *NativeStore) { s.transfers = policy }
 }
 
+// WithSimulatedSandboxCollection lets receipts whose collection the NOWPayments sandbox
+// only simulated grant a paid period. It is valid only with the NOWPayments sandbox
+// transfer policy; every other store holds such receipts as simulated_collection_disabled.
+func WithSimulatedSandboxCollection() NativeStoreOption {
+	return func(s *NativeStore) { s.simulated = true }
+}
+
 // NewNativeStore binds native custody to one configured provider namespace.
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
@@ -80,7 +88,8 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 	for _, option := range options {
 		option(store)
 	}
-	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") {
+	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") ||
+		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	return store, nil

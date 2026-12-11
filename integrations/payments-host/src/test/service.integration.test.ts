@@ -93,11 +93,16 @@ async function bridgeCall<T>(info: BridgeInfo, path: string, body?: unknown): Pr
 
 /** startBridge launches the actual Go test binary under the same disposable database process tree.
  * Its profile selects recurring Paddle or one-time NOWPayments. Readiness contains native identities without
- * credentials, while parent cleanup joins the process before removing fixture archives.
+ * credentials, while parent cleanup joins the process before removing fixture archives. A live sandbox run
+ * opts the Go owner into simulated collection, because GetTok never trusts the host's simulation flag alone.
  */
-async function startBridge(binary: string, profile: 'monthly' | 'one_time' = 'monthly') {
+async function startBridge(binary: string, profile: 'monthly' | 'one_time' = 'monthly', simulatedCollection = false) {
   const child = spawn(binary, ['-test.run=^TestNativePaymentsServiceBridge$'], {
-    env: { ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true', GETTOK_NATIVE_SERVICE_BRIDGE_PROFILE: profile }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true', GETTOK_NATIVE_SERVICE_BRIDGE_PROFILE: profile,
+      ...(simulatedCollection ? { GETTOK_NATIVE_SERVICE_BRIDGE_SIMULATED_COLLECTION: 'true' } : {}),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   const lines = createInterface({ input: child.stdout });
   let diagnostic = '';
@@ -686,7 +691,7 @@ async function runLiveSandbox(t: { diagnostic: (message: string) => void }, lose
   const binary = process.env['GETTOK_NATIVE_SERVICE_BINARY'];
   const connectionString = process.env['GETTOK_PAYMENTS_TEST_DATABASE_URL'];
   assert.ok(live && binary && connectionString, 'Live sandbox qualification needs its launcher inputs');
-  const bridge = await startBridge(binary, 'one_time');
+  const bridge = await startBridge(binary, 'one_time', true);
   const { info } = bridge;
   const pool = new Pool({ connectionString, max: 8 });
   const database = createNodePostgresPaymentDatabase(pool);

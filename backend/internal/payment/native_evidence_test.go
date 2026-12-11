@@ -1,0 +1,67 @@
+package payment
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// simulatedOneTimeEvidence returns a valid one-time completion whose source profile is the SDK's simulated sandbox collection.
+func simulatedOneTimeEvidence(scope NativePaymentScope) (*NativeEvidenceEnvelope, NativePaymentExpectation) {
+	quote := NativeMoney{Currency: "USD", MinorUnits: "1000"}
+	offer := NativeOffer{
+		ApplicationID: "gettok", OfferID: "one-time-v1", Version: "1", PolicyVersion: "q4a-1", Profile: "one_time", Currency: "USD",
+		Lines: []NativeOfferLine{}, FixedQuote: &NativeFixedQuote{QuoteID: "quote-1", BenefitSlotID: "native_allowance", Amount: quote},
+	}
+	message := &NativeEvidenceEnvelope{
+		EnvelopeVersion: 1, SchemaVersion: 1, Scope: scope, Revision: 1, Kind: "complete",
+		MessageID: strings.Repeat("a", 64), Flags: []string{}, Adjustments: []json.RawMessage{},
+	}
+	message.Aggregate.Type, message.Aggregate.ID = "transaction", "6180314270"
+	source := NativeEvidenceSource{
+		Kind: "authenticated_api", ReceiptID: "receipt-1", RepresentationDigest: strings.Repeat("b", 64),
+		DecoderVersion: "nowpayments-direct-synthetic-v1", APIProfile: "nowpayments-direct-sandbox-simulated-v1",
+	}
+	message.Completion = &NativeCompletion{
+		FactID: "fact-1", Scope: scope, TransactionRef: "6180314270", IntentID: "intent-1", BuyerID: "42",
+		Classification: "one_time", Offer: offer, Total: quote, Lines: []NativeCompletionLine{}, Source: source,
+	}
+	return message, NativePaymentExpectation{UserID: 42, Offer: offer, ExpectedMinorUnits: "1000", SDKIntentID: "intent-1"}
+}
+
+// TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn keeps a sandbox-simulated receipt,
+// which no crypto paid for, from granting on the payment host's flag alone. Only the
+// NOWPayments sandbox with GetTok's own opt-in admits it; real profiles are unaffected.
+func TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn(t *testing.T) {
+	sandbox := NativePaymentScope{ApplicationID: "gettok", Provider: "nowpayments", PaymentAccountID: "merchant", Environment: "sandbox"}
+	accepted := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	message, expected := simulatedOneTimeEvidence(sandbox)
+	if _, err := ValidateNativeOneTimeCycle(message, expected, "purchase-1", accepted); !errors.Is(err, ErrNativeEvidenceHeld) {
+		t.Fatalf("simulated collection granted without opt-in: %v", err)
+	}
+	expected.SimulatedCollection = true
+	if cycle, err := ValidateNativeOneTimeCycle(message, expected, "purchase-1", accepted); err != nil || !cycle.StartsAt.Equal(accepted) {
+		t.Fatalf("opted-in sandbox evaluation refused simulated collection: %+v %v", cycle, err)
+	}
+	for name, change := range map[string]func(*NativeEvidenceEnvelope){
+		"production": func(m *NativeEvidenceEnvelope) { m.Scope.Environment = "production"; m.Completion.Scope = m.Scope },
+		"paddle":     func(m *NativeEvidenceEnvelope) { m.Scope.Provider = "paddle"; m.Completion.Scope = m.Scope },
+	} {
+		changed, _ := simulatedOneTimeEvidence(sandbox)
+		change(changed)
+		if _, ok := nativeCompletionFor(changed, expected); ok {
+			t.Fatalf("%s scope admitted simulated collection", name)
+		}
+	}
+	real, _ := simulatedOneTimeEvidence(sandbox)
+	real.Completion.Source.APIProfile = "nowpayments-direct-quoted-v1"
+	expected.SimulatedCollection = false
+	if !NativeSimulatedCollection(message.Completion.Source) || NativeSimulatedCollection(real.Completion.Source) {
+		t.Fatal("simulated profile detection is wrong")
+	}
+	if _, ok := nativeCompletionFor(real, expected); !ok {
+		t.Fatal("a real collection profile was held by the simulation gate")
+	}
+}

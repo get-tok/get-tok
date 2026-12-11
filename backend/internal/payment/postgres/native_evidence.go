@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -211,6 +212,13 @@ WHERE producer_namespace=$1 AND message_id=$2`, s.producer, message.MessageID, d
 	if err := tx.Commit(); err != nil {
 		return payment.NativeEvidenceReceipt{}, err
 	}
+	if disposition == "applied" && message.Completion != nil && payment.NativeSimulatedCollection(message.Completion.Source) {
+		// Audit every grant that no crypto paid for, so a sandbox flag left on is visible.
+		slog.WarnContext(ctx, "native payment granted a sandbox-simulated collection",
+			"component", "repository.native_payments", "purchase_id", purchase.ID,
+			"transaction_ref", message.Completion.TransactionRef, "message_id", message.MessageID,
+			"api_profile", message.Completion.Source.APIProfile, "environment", message.Scope.Environment)
+	}
 	result := payment.NativeEvidenceReceipt{MessageID: message.MessageID, BodyDigest: digest, Disposition: disposition}
 	if purchase != nil {
 		result.UserID = purchase.UserID
@@ -336,6 +344,9 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	if fact.Classification == "renewal" && p.ProviderSubscriptionRef == "" {
 		return "held", "awaiting_initial_cycle", nil
 	}
+	if payment.NativeSimulatedCollection(fact.Source) && !s.simulated {
+		return "held", "simulated_collection_disabled", nil
+	}
 	cycle, err := s.validateCycle(ctx, tx, message, p)
 	if errors.Is(err, payment.ErrNativeEvidenceHeld) {
 		return "held", "paid_profile_mismatch", nil
@@ -437,6 +448,7 @@ func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *pa
 	expected := payment.NativePaymentExpectation{
 		UserID: p.UserID, Offer: p.Catalog.Offer,
 		ExpectedMinorUnits: p.Catalog.ExpectedMinorUnits, SDKIntentID: p.SDKIntentID, SDKBindingID: p.SDKBindingID, ProviderSubscriptionRef: p.ProviderSubscriptionRef,
+		SimulatedCollection: s.simulated,
 	}
 	if p.Catalog.Offer.Profile != "one_time" {
 		return payment.ValidateNativeCycle(message, expected)

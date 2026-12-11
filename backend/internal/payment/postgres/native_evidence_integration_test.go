@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -661,6 +664,65 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-after-held", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
 		t.Fatalf("held duplicate or late payment released the payer slot: %v", err)
+	}
+}
+
+// TestNativePaymentsSimulatedCollectionRequiresOptIn keeps the payment host's sandbox
+// simulation flag from granting by itself. A receipt whose collection the sandbox only
+// simulated is held unless this store opted in, and the opt-in exists only for the
+// NOWPayments sandbox transfer policy. An admitted grant leaves an audit line.
+func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	paddle := f.scope
+	paddle.Provider = "paddle"
+	production := f.scope
+	production.Environment = "production"
+	for name, build := range map[string]func() (*NativeStore, error){
+		"synthetic transfers": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, f.scope, f.producer, WithSimulatedSandboxCollection())
+		},
+		"another provider": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, paddle, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+		},
+		"production": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, production, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+		},
+	} {
+		if _, err := build(); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+			t.Fatalf("%s admitted simulated collection: %v", name, err)
+		}
+	}
+
+	simulated := f.manualCompletion(t, 0, 1)
+	simulated.Completion.Source.APIProfile = "nowpayments-direct-sandbox-simulated-v1"
+	if got := f.receive(t, simulated); got.Disposition != "held" {
+		t.Fatalf("simulated collection granted without opt-in: %+v", got)
+	}
+	var reason string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`, f.producer, simulated.MessageID).Scan(&reason); err != nil || reason != "simulated_collection_disabled" {
+		t.Fatalf("simulated receipt reason=%q err=%v", reason, err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
+		t.Fatalf("simulated collection created %d grants", got)
+	}
+
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	opted, err := NewNativeStore(f.db, f.scope, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revised := f.manualCompletion(t, 0, 2)
+	revised.Completion.Source.APIProfile = "nowpayments-direct-sandbox-simulated-v1"
+	raw, digest := evidenceBytes(t, revised)
+	got, err := opted.Receive(f.ctx, raw, digest, f.purchase.RequestKey)
+	if err != nil || got.Disposition != "applied" {
+		t.Fatalf("opted-in sandbox evaluation refused simulated collection: %+v %v", got, err)
+	}
+	if !strings.Contains(audit.String(), "sandbox-simulated collection") || !strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("simulated grant left no audit line: %s", audit.String())
 	}
 }
 

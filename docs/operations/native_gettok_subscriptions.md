@@ -495,6 +495,15 @@ checkout disabled outside a reviewed sandbox evaluation.
 The cursor and backoff live in memory. A restart reads every waiting purchase
 once more, which is harmless because a read never grants by itself.
 
+`native_payments.manual.simulated_sandbox_collection` must be `true` before a
+receipt with a `nowpayments-direct-sandbox-simulated` profile can grant. The
+setting is valid only with `nowpayments_sandbox_evaluation_v1`, and the store
+refuses it for any other provider, environment or transfer policy. Without it,
+such a receipt is held as `simulated_collection_disabled`, even when the payment
+host's own `simulatedSandboxCollection` is on. Every simulated grant logs
+`native payment granted a sandbox-simulated collection` with the purchase,
+transaction and message identities.
+
 Two opt-in live tests in `service.integration.test.ts`
 (`GETTOK_NOWPAYMENTS_SANDBOX_LIVE=true` with a sandbox API key, IPN secret and a
 public HTTPS relay) passed on 11 December 2026 against the real NOWPayments
