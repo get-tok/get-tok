@@ -548,3 +548,12 @@ composes Paddle only; it does not deploy this manual provider scope. Keep manual
 checkout disabled. External NOWPayments A0 sandbox and production qualification
 remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
 merchant, network, fee or finality behavior.
+
+| Manual profile | Retained transfer destination | Meaning |
+| --- | --- | --- |
+| `synthetic_crypto_usd_v1` | Only `synthetic...` fixture addresses | Controlled fixture qualification |
+| `nowpayments_sandbox_evaluation_v1` | A provider-issued TRON address with a valid Base58Check checksum | Bounded NOWPayments sandbox evaluation; requires the payment host to compose the sandbox provider |
+
+Both profiles are sandbox only and the purchase page labels the instruction as a
+test that must not receive real funds. The evaluation profile does not qualify
+the provider or permit production checkout.

@@ -65,14 +65,14 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly")
+	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly", payment.NativeTransferSynthetic)
 	if err != nil {
 		return nil, err
 	}
 	var additional []payment.NativePaymentConnection
 	var manualRoutes []paymenthttp.NativeEvidenceRoute
 	if settings.Manual.Enabled {
-		manual, manualStore, manualSecret, err := nativePaymentConnection(settings.ManualSettings(), db, "nowpayments", "one_time")
+		manual, manualStore, manualSecret, err := nativePaymentConnection(settings.ManualSettings(), db, "nowpayments", "one_time", manualTransferPolicy(settings.Manual.QualificationProfile))
 		if err != nil {
 			return nil, err
 		}
@@ -126,8 +126,17 @@ func validateNativeOfferOutputLimits(offers []payment.NativeCatalogOffer, models
 	return nil
 }
 
+// manualTransferPolicy maps the validated manual profile to the destinations its store may retain.
+// Only the explicit NOWPayments sandbox evaluation admits a provider-issued payable address.
+func manualTransferPolicy(profile string) payment.NativeTransferPolicy {
+	if profile == config.ManualNOWPaymentsSandboxProfile {
+		return payment.NativeTransferSandboxTron
+	}
+	return payment.NativeTransferSynthetic
+}
+
 // nativePaymentConnection composes one provider scope without granting access to the other scope's credentials.
-func nativePaymentConnection(settings config.NativePaymentsConfig, db *sql.DB, provider, profile string) (payment.NativePaymentConnection, *paymentpostgres.NativeStore, string, error) {
+func nativePaymentConnection(settings config.NativePaymentsConfig, db *sql.DB, provider, profile string, transfers payment.NativeTransferPolicy) (payment.NativePaymentConnection, *paymentpostgres.NativeStore, string, error) {
 	var empty payment.NativePaymentConnection
 	serviceSecret, callbackSecret := os.Getenv(settings.ServiceSecretEnv), os.Getenv(settings.CallbackSecretEnv)
 	if !nativePaymentsSecret(serviceSecret) || !nativePaymentsSecret(callbackSecret) || serviceSecret == callbackSecret {
@@ -138,7 +147,7 @@ func nativePaymentConnection(settings config.NativePaymentsConfig, db *sql.DB, p
 		return empty, nil, "", err
 	}
 	scope := payment.NativePaymentScope{ApplicationID: settings.ApplicationID, Provider: provider, PaymentAccountID: settings.PaymentAccountID, Environment: settings.Environment}
-	store, err := paymentpostgres.NewNativeStore(db, scope, settings.ProducerNamespace)
+	store, err := paymentpostgres.NewNativeStore(db, scope, settings.ProducerNamespace, paymentpostgres.WithTransferPolicy(transfers))
 	if err != nil {
 		return empty, nil, "", err
 	}

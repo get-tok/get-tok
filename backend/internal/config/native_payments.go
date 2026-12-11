@@ -10,13 +10,22 @@ import (
 // Checkout enablement is independent from receipt custody and management, so an
 // operator can stop new collection while retaining recovery for existing orders.
 // New collection remains sandbox-only. The recurring scope admits one reviewed
-// Paddle merchant as well as synthetic fixtures; manual checkout stays synthetic
-// and requires independent financial identities and credentials.
+// Paddle merchant as well as synthetic fixtures; manual checkout admits the
+// synthetic fixture or an explicit NOWPayments sandbox evaluation, and requires
+// independent financial identities and credentials.
+
+const (
+	// ManualSyntheticProfile is the controlled fixture profile with non-payable transfer destinations.
+	ManualSyntheticProfile = "synthetic_crypto_usd_v1"
+	// ManualNOWPaymentsSandboxProfile admits provider-issued NOWPayments sandbox TRC20 destinations.
+	// It is a bounded external sandbox evaluation, not provider qualification or production admission.
+	ManualNOWPaymentsSandboxProfile = "nowpayments_sandbox_evaluation_v1"
+)
 
 // nativePaymentEnvironmentName limits credential references to ordinary environment variable names supplied by deployment.
 var nativePaymentEnvironmentName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,127}$`)
 
-// NativeManualPaymentsConfig supplies the optional synthetic one-time scope. It is disabled unless explicitly enabled.
+// NativeManualPaymentsConfig supplies the optional one-time scope. It is disabled unless explicitly enabled.
 type NativeManualPaymentsConfig struct {
 	Enabled              bool   `yaml:"enabled"`
 	CheckoutEnabled      bool   `yaml:"checkout_enabled"`
@@ -51,13 +60,14 @@ type NativePaymentsConfig struct {
 func (c NativePaymentsConfig) Validate() error {
 	if c.Manual.Enabled {
 		manual := c.ManualSettings()
-		if !c.Enabled || c.Environment != "sandbox" || c.Manual.QualificationProfile != "synthetic_crypto_usd_v1" ||
+		profile := c.Manual.QualificationProfile
+		if !c.Enabled || c.Environment != "sandbox" || (profile != ManualSyntheticProfile && profile != ManualNOWPaymentsSandboxProfile) ||
 			manual.PaymentAccountID == c.PaymentAccountID || manual.ProducerNamespace == c.ProducerNamespace ||
 			manual.ServiceSecretEnv == c.ServiceSecretEnv || manual.ServiceSecretEnv == c.CallbackSecretEnv ||
 			manual.CallbackSecretEnv == c.ServiceSecretEnv || manual.CallbackSecretEnv == c.CallbackSecretEnv {
-			return errors.New("native_payments.manual requires a separate synthetic sandbox scope")
+			return errors.New("native_payments.manual requires a separate sandbox scope with an admitted manual profile")
 		}
-		if err := manual.validateProfile("synthetic_crypto_usd_v1"); err != nil {
+		if err := manual.validateProfile(profile); err != nil {
 			return err
 		}
 	}
@@ -77,7 +87,7 @@ func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
 
 // validateProfile admits private custody and checks the selected checkout scope.
 // Only recurring custody can use the specifically reviewed Paddle merchant;
-// manual custody must match its synthetic profile and cannot inherit that exception.
+// manual custody must match its own selected profile and cannot inherit that exception.
 func (c NativePaymentsConfig) validateProfile(profile string) error {
 	if !c.Enabled {
 		return nil
