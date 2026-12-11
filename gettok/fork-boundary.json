@@ -217,6 +217,7 @@
     "backend/internal/payment/native_recurring.go": "A",
     "backend/internal/payment/nativehost/client.go": "A",
     "backend/internal/payment/nativehost/client_test.go": "A",
+    "backend/internal/payment/postgres/native_early_renewal.go": "A",
     "backend/internal/payment/postgres/native_evidence.go": "A",
     "backend/internal/payment/postgres/native_evidence_integration_test.go": "A",
     "backend/internal/payment/postgres/native_lifecycle.go": "A",

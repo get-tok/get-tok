@@ -35,7 +35,7 @@ type nativeSettlementRow struct {
 	daily, weekly                          sql.NullTime    // original simultaneous quota anchors
 	maxCost                                float64         // qualified per-request exposure ceiling
 	actual, covered, operator              sql.NullFloat64 // already committed cost partition
-	startsAt, endsAt                       time.Time       // exact original paid interval
+	startsAt, endsAt                       time.Time       // exact paid cycle interval, never the shortened grant end
 	dailyLimit, weeklyLimit                sql.NullFloat64 // optional overlapping quota limits
 	periodLimit, periodUsed                float64         // original purchased allowance counter
 	terms                                  []byte          // immutable purchased request pricing
@@ -56,11 +56,14 @@ func (r *SettlementStore) applyNativeUsage(ctx context.Context, tx *sql.Tx, cmd 
 		return billing.ErrNativeAdmissionInvalid
 	}
 	var row nativeSettlementRow
+	// Acceptance is checked against the immutable paid cycle, not the grant end.
+	// An early renewal can end the grant later than work it already accepted.
 	err := tx.QueryRowContext(ctx, `SELECT a.user_id,a.api_key_id,a.grant_id,a.group_id,a.cycle_id,a.policy,a.model,a.state,
  COALESCE(a.settlement_request_id,''),a.accepted_at,a.daily_window_start,a.weekly_window_start,a.max_cost_usd,
- a.actual_cost_usd,a.customer_covered_usd,a.operator_covered_usd,s.starts_at,s.expires_at,
+ a.actual_cost_usd,a.customer_covered_usd,a.operator_covered_usd,c.starts_at,c.ends_at,
  s.daily_limit_usd,s.weekly_limit_usd,s.monthly_limit_usd,s.monthly_usage_usd,s.paid_terms
  FROM gettok_native_admissions a JOIN user_subscriptions s ON s.id=a.grant_id
+ JOIN gettok_native_paid_cycles c ON c.id=a.cycle_id
  WHERE a.id=$1 AND s.native_paid_cycle_id=a.cycle_id AND s.user_id=a.user_id AND s.funding_policy=a.policy
  FOR UPDATE OF a,s`, native.AdmissionID).Scan(&row.userID, &row.keyID, &row.grantID, &row.groupID, &row.cycle, &row.policy, &row.model, &row.state,
 		&row.requestID, &row.acceptedAt, &row.daily, &row.weekly, &row.maxCost, &row.actual, &row.covered, &row.operator,
