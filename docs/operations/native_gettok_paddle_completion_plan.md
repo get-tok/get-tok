@@ -30,9 +30,9 @@ separately and are out of scope here.
   subscriptions are active with scheduled cancellation and no next payment. For example
   `sub_01m96wkqb4jwdey2xmp14f1kwh` has the billing period Dec 6, 2026 to Jan 6, 2027 and
   is scheduled to cancel on Jan 6, 2027. Its saved method is the `4242` test card.
-- The evaluation webhook destination
-  `https://gettok.org/_paddle-sandbox/webhooks/paddle` is active and the host answers
-  `405 Allow: POST` with `X-Payments-Contract: 1` to a plain GET.
+- The evaluation notification destination (a path under the production domain that
+  ends at the host `/webhooks/paddle`) is active with 21 subscribed events, and the
+  host answers `405 Allow: POST` with `X-Payments-Contract: 1` to a plain GET.
 
 ### What an accelerated renewal would show
 
