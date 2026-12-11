@@ -29,7 +29,9 @@ const (
 	// Contract and response bounds protect the private cross-language API while retaining exact SDK result states.
 	contractVersion = "1"
 	responseLimit   = 2 * 1024 * 1024
-	defaultTimeout  = 12 * time.Second
+	// The host bounds each SDK operation and provider read at 15 seconds. Waiting longer lets
+	// the host report its own pending or unknown outcome instead of this client timing out first.
+	defaultTimeout = 20 * time.Second
 )
 
 // Config supplies one fixed financial namespace and the private host transport.

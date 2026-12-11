@@ -485,6 +485,16 @@ waiting one-time purchases through `/v1/purchases/refresh`. The normal
 sandbox provider when its configuration has a `manual` block. Keep manual
 checkout disabled outside a reviewed sandbox evaluation.
 
+| Refresh worker | Behavior |
+| --- | --- |
+| Order | A per-scope cursor walks waiting purchases from the last two days in ID order, so abandoned checkouts cannot starve a newer paid purchase |
+| Backoff | Each purchase waits 30 seconds after its first read, then twice as long after every read, up to 30 minutes |
+| Budget | At most 20 reads per scope and pass; each read waits up to 20 seconds, above the host's 15 second provider timeout; a pass stops before a read it cannot finish within 60 seconds |
+| Logs | `native payment refresh pass failed` with counts and `failed_passes`, then up to five `native payment refresh failed` lines with `purchase_id`, `stage` and `error_kind`; no error text, provider body or credential |
+
+The cursor and backoff live in memory. A restart reads every waiting purchase
+once more, which is harmless because a read never grants by itself.
+
 Two opt-in live tests in `service.integration.test.ts`
 (`GETTOK_NOWPAYMENTS_SANDBOX_LIVE=true` with a sandbox API key, IPN secret and a
 public HTTPS relay) passed on 11 December 2026 against the real NOWPayments

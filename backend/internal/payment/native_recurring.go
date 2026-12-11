@@ -125,8 +125,9 @@ type NativePurchaseRepository interface {
 	// allowance or accepted usage. Unknown outcomes preserve their original request key.
 	SaveManagementResult(context.Context, NativePurchase, string, string, NativeCheckout) error
 	// PendingCollection lists this scope's recent one-time purchases that still wait
-	// for provider evidence and already have an SDK intent to read. It is bounded.
-	PendingCollection(context.Context, int) ([]NativePurchase, error)
+	// for provider evidence and already have an SDK intent to read, ordered by ID
+	// after the given ID. An empty ID starts from the beginning. It is bounded.
+	PendingCollection(ctx context.Context, afterID string, limit int) ([]NativePurchase, error)
 }
 
 // NativePaymentConnection binds one trusted catalog to its existing scoped SDK host and receipt store.
@@ -145,6 +146,7 @@ type NativeRecurring struct {
 	routes  map[NativePaymentScope]NativePaymentConnection
 	catalog map[string]NativeCatalogOffer
 	offers  map[string]NativePaymentScope
+	refresh nativeRefreshSchedule // Recovery cursor and backoff shared by refresh passes.
 }
 
 // ValidNativePaymentScope reports whether the configured financial connection is admitted.
@@ -306,37 +308,6 @@ func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requ
 		return NativeCheckout{}, err
 	}
 	return result, nil
-}
-
-// RefreshPending recovers lost provider notifications for waiting one-time purchases.
-// Each configured scope reads at most limit purchases through its own host. Failures
-// are joined and returned while the remaining purchases are still attempted; nothing
-// here changes a purchase, grant or balance directly.
-func (s *NativeRecurring) RefreshPending(ctx context.Context, limit int) (int, error) {
-	refreshed := 0
-	var failed error
-	for _, route := range s.routes {
-		if route.Host == nil {
-			continue
-		}
-		pending, err := route.Store.PendingCollection(ctx, limit)
-		if err != nil {
-			failed = errors.Join(failed, err)
-			continue
-		}
-		for _, purchase := range pending {
-			if purchase.Catalog.Offer.Profile != "one_time" || purchase.SDKIntentID == "" ||
-				(purchase.State != "pending" && purchase.State != "unknown") {
-				continue
-			}
-			if err := route.Host.Refresh(ctx, purchase); err != nil {
-				failed = errors.Join(failed, err)
-				continue
-			}
-			refreshed++
-		}
-	}
-	return refreshed, failed
 }
 
 func (s *NativeRecurring) checkoutEnabled() bool {

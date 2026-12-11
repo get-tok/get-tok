@@ -256,15 +256,16 @@ func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.Nativ
 }
 
 // PendingCollection returns this scope's waiting one-time purchases created in the last two days.
-// Only purchases with an SDK intent can be read back from the provider; the oldest come first.
-func (s *NativeStore) PendingCollection(ctx context.Context, limit int) ([]payment.NativePurchase, error) {
+// Only purchases with an SDK intent can be read back from the provider. Rows come in ID order
+// after afterID, so a caller's cursor reaches every waiting purchase however many stay abandoned.
+func (s *NativeStore) PendingCollection(ctx context.Context, afterID string, limit int) ([]payment.NativePurchase, error) {
 	if limit <= 0 || limit > 100 {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
 WHERE p.financial_scope=$1 AND p.offer->>'profile'='one_time' AND p.state IN ('pending','unknown')
-AND p.sdk_intent_id IS NOT NULL AND p.created_at>clock_timestamp()-interval '2 days'
-ORDER BY p.created_at,p.id LIMIT $2`, payment.NativeFinancialScope(s.scope), limit)
+AND p.sdk_intent_id IS NOT NULL AND p.created_at>clock_timestamp()-interval '2 days' AND p.id>$3
+ORDER BY p.id LIMIT $2`, payment.NativeFinancialScope(s.scope), limit, afterID)
 	if err != nil {
 		return nil, err
 	}

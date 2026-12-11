@@ -870,8 +870,18 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	}
 	// A lost provider notification is recovered by reading the waiting purchase again, never by granting directly.
 	// The scope is shared with other fixtures, so only this purchase's intent is asserted.
-	if refreshed, err := service.RefreshPending(f.ctx, 100); err != nil || refreshed < 1 || !slices.Contains(host.refreshed, purchase.SDKIntentID) {
-		t.Fatalf("waiting purchase was not read back: refreshed=%d intents=%v err=%v", refreshed, host.refreshed, err)
+	if report, err := service.RefreshPending(f.ctx, 100); err != nil || report.Refreshed < 1 || !slices.Contains(host.refreshed, purchase.SDKIntentID) {
+		t.Fatalf("waiting purchase was not read back: report=%+v intents=%v err=%v", report, host.refreshed, err)
+	}
+	// The cursor continues strictly after the last handled ID, so the same purchase is not listed again in one sweep.
+	after, err := f.store.PendingCollection(f.ctx, purchase.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pending := range after {
+		if pending.ID <= purchase.ID {
+			t.Fatalf("cursor listed %q at or before %q", pending.ID, purchase.ID)
+		}
 	}
 	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
 		t.Fatal("recovery read created a paid allowance")
