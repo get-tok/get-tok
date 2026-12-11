@@ -52,7 +52,7 @@ Native financial identity excludes application/SDK aliases: provider, canonical 
 
 ## Deployment and lifecycle
 
-`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations`.
+`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations` and `catchUpScan`.
 
 Environment secrets are `GETTOK_PAYMENTS_SERVICE_SECRET`, distinct `GETTOK_PAYMENTS_CALLBACK_SECRET`, `GETTOK_PAYMENTS_PADDLE_API_KEY` and `GETTOK_PAYMENTS_WEBHOOK_SECRET`. The two private bearer values require 32–1024 non-whitespace characters. `GETTOK_PAYMENTS_DATABASE_URL` supplies the normal pool; `GETTOK_PAYMENTS_MIGRATION_DATABASE_URL` supplies a separate migration role. None of these values belongs in browser/Desktop configuration or inference environments.
 
@@ -64,6 +64,8 @@ pnpm start
 Migration installs SDK correctness and worker schemas. Normal startup qualifies them and registers the original consumer before opening ingress. The listener defaults to loopback; deployments provide the HTTPS boundary. Clients allow cleartext only for explicit loopback fixtures. SIGTERM/SIGINT stop ingress and join both SDK drains before closing the borrowed pool. Failed physical cleanup retains its unresolved-work error and does not prematurely close that pool.
 
 Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event/adjustment scans. Their immutable queries/cursors belong to existing SDK custody and queue workers. Operators schedule overlapping required-type windows, wider retention sweeps and relevant adjustment scans only under a qualified API profile. Gaps remain visible; exhausted queries do not prove complete provider history. The default synthetic profile claims no live polling qualification.
+
+`catchUpScan: {"intervalSeconds": 60, "windowSeconds": 7200}` makes the host admit one read-only event scan at startup and one per interval. Windows end on interval boundaries and overlap by the window length, so a restart or a repeated tick reuses the same checkpoint. A tick is skipped while the previous admission is still running, and failures are reported on stderr without payloads and retried by the next window. Interval is 30 to 3600 seconds and the window must be longer than the interval and at most 7 days. Without this setting the host only runs the immediate webhook scan below, and a payment whose event Paddle had not listed yet stays incomplete until an operator scan.
 
 After durable intake of a supported verified Paddle `transaction.completed` webhook, the host
 admits a bounded event scan before acknowledging the notification. Its stable
