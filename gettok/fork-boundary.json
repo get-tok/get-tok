@@ -481,7 +481,10 @@
     "plugin-sdk/go/go.mod": "M",
     "plugin-sdk/go/go.sum": "M",
     "tools/architecture/catalog.go": "M",
+    "tools/architecture/go.mod": "M",
     "tools/architecture/policy.go": "M",
-    "tools/architecture/policy_test.go": "M"
+    "tools/architecture/policy_test.go": "M",
+    "tools/clientlab/Dockerfile": "M",
+    "tools/declorder/go.mod": "M"
   }
 }
