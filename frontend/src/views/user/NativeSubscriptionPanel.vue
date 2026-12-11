@@ -16,6 +16,7 @@
       <p v-if="purchase.paidUntil && purchase.profile === 'one_time'" class="text-sm">
         {{ t('paidUntil', { date: formatDateTime(purchase.paidUntil) }) }}
       </p>
+      <p v-if="renewalNote" class="text-sm">{{ renewalNote }}</p>
       <div v-if="transferInstruction" class="space-y-2 rounded-control border p-3 text-sm">
         <p class="font-semibold">{{
           t(transferInstruction.synthetic ? 'syntheticWarning' : 'sandboxWarning')
@@ -66,7 +67,7 @@
     </template>
     <div v-if="enabled && canPurchase" class="grid gap-3 sm:grid-cols-2">
       <article
-        v-for="offer in offers"
+        v-for="offer in purchasableOffers"
         :key="offer.id"
         class="rounded-control border border-gray-200 p-4 dark:border-dark-700"
       >
@@ -154,6 +155,9 @@ const { t } = useI18n({
       cryptoPurchase: 'Crypto (test)',
       manualRenewal: 'Manual renewal — one paid period',
       paidUntil: 'Paid until {date}',
+      renewNow:
+        'You can pay for the next period now. It starts on {date}, when the current one ends.',
+      renewFrom: 'You can pay for the next period from {date}.',
       syntheticWarning: 'Synthetic test only — do not send funds.',
       sandboxWarning: 'Sandbox test only — do not send real funds.',
       expired: 'Expired',
@@ -189,6 +193,8 @@ const { t } = useI18n({
       cryptoPurchase: '加密货币（测试）',
       manualRenewal: '手动续订 — 单个付费周期',
       paidUntil: '已付费至 {date}',
+      renewNow: '现在即可支付下一个周期。它将于 {date} 当前周期结束时开始。',
+      renewFrom: '你可以从 {date} 起支付下一个周期。',
       syntheticWarning: '仅供模拟测试，请勿转账。',
       sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
       expired: '已过期',
@@ -220,9 +226,33 @@ const error = ref('')
 const managementUrl = ref('')
 let controller: AbortController | undefined
 let disposed = false
+// renewalOpen allows paying for the next one-time period in advance; the server starts it
+// where the running period ends, so paying early never shortens the current one.
+const renewalOpen = computed(() => {
+  const retained = purchase.value
+  const opens = retained?.renewalOpensAt ? Date.parse(retained.renewalOpensAt) : Number.NaN
+  return retained?.profile === 'one_time' && retained.state === 'active' && opens <= Date.now()
+})
 const canPurchase = computed(
-  () => !purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state),
+  () =>
+    !purchase.value ||
+    ['canceled', 'rejected', 'expired'].includes(purchase.value.state) ||
+    renewalOpen.value,
 )
+// purchasableOffers limits an advance renewal to one-time offers, the only kind it can follow.
+const purchasableOffers = computed(() =>
+  renewalOpen.value ? offers.value.filter((offer) => offer.profile === 'one_time') : offers.value,
+)
+// renewalNote tells the payer of a running one-time period when the next one can be paid.
+const renewalNote = computed(() => {
+  const retained = purchase.value
+  if (retained?.profile !== 'one_time' || retained.state !== 'active') return ''
+  if (renewalOpen.value && retained.paidUntil)
+    return t('renewNow', { date: formatDateTime(retained.paidUntil) })
+  if (retained.renewalOpensAt && !renewalOpen.value)
+    return t('renewFrom', { date: formatDateTime(retained.renewalOpensAt) })
+  return ''
+})
 const canRecoverPurchase = computed(() => {
   const retained = purchase.value
   const key = retained?.requestKey

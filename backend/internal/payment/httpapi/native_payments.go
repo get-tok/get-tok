@@ -124,6 +124,7 @@ func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
 		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
+		"renewalOpensAt": p.RenewalOpensAt,
 	})
 }
 

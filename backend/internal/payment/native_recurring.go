@@ -26,6 +26,11 @@ import (
 // binding. The native paid grant and accepted usage survive cancellation of
 // future collection; this coordinator never adjusts balances or grant periods.
 
+// NativeManualRenewalWindow is how long before a running one-time period ends its payer may
+// pay for the next one. The next period starts where the running one ends, so paying early
+// neither shortens it nor leaves a gap. Seven days matches the first expiry reminder.
+const NativeManualRenewalWindow = 7 * 24 * time.Hour
+
 var (
 	// Native purchase errors preserve unavailable configuration, conflicting payer
 	// ownership and an existing recurring commitment as distinct application refusals.
@@ -70,6 +75,7 @@ type NativePurchase struct {
 	CheckoutURL             string             `json:"checkoutUrl,omitempty"`             // verified checkout destination
 	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact direct-transfer instruction
 	PaidUntil               *time.Time         `json:"paidUntil,omitempty"`               // retained paid interval end
+	RenewalOpensAt          *time.Time         `json:"renewalOpensAt,omitempty"`          // earliest advance payment of the next one-time period
 	CancellationEffectiveAt *time.Time         `json:"cancellationEffectiveAt,omitempty"` // scheduled collection end
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
 	SubscriptionVersion     string             `json:"-"`                                 // original provider lifecycle version

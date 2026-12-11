@@ -486,7 +486,8 @@ func (s *SubscriptionExpiryService) smtpConfigured(ctx context.Context) bool {
 // sendExpiryReminderIfDue submits a reminder only for a loaded user with
 // nonempty email and upward-rounded remaining days equal to seven, three or
 // one. The supplied repository page determines active status; this helper does
-// not repeat status admission.
+// not repeat status admission. A grant whose access continues into a following
+// grant gets no reminder, since nothing actually expires for the payer.
 //
 // The injected clock chooses days, the loaded plan supplies
 // display/localization data, and missing plan text uses the generic label.
@@ -514,6 +515,9 @@ func (s *SubscriptionExpiryService) sendExpiryReminderIfDue(parent context.Conte
 	// same scan.
 	ctx, cancel := context.WithTimeout(parent, s.expiryReminderSendTimeout())
 	defer cancel()
+	if s.continuedAfter(ctx, sub) {
+		return
+	}
 	// Observe a failed delivery without aborting later due rows or reversing
 	// status maintenance; notifier identity and retry handling remain outside
 	// this selector.
@@ -524,6 +528,27 @@ func (s *SubscriptionExpiryService) sendExpiryReminderIfDue(parent context.Conte
 	}); err != nil {
 		s.observe("[SubscriptionExpiry] Send expiry reminder failed: subscription=%d user=%d err=%v", sub.ID, sub.UserID, err)
 	}
+}
+
+// continuedAfter reports whether another usable grant of the same payer starts
+// no later than sub expires and runs past it, such as a period paid in advance.
+// A failed read keeps the reminder: a redundant reminder costs less than a
+// missed one.
+func (s *SubscriptionExpiryService) continuedAfter(ctx context.Context, sub *UserSubscription) bool {
+	grants, err := s.userSubRepo.ListByUserID(ctx, sub.UserID)
+	if err != nil {
+		s.observe("[SubscriptionExpiry] Read following grants failed: subscription=%d user=%d err=%v", sub.ID, sub.UserID, err)
+		return false
+	}
+	for i := range grants {
+		next := &grants[i]
+		if next.ID != sub.ID && next.DeletedAt == nil && next.RefundHoldOperationID == nil &&
+			(next.Status == SubscriptionStatusActive || next.Status == SubscriptionStatusPending) &&
+			!next.StartsAt.After(sub.ExpiresAt) && next.ExpiresAt.After(sub.ExpiresAt) {
+			return true
+		}
+	}
+	return false
 }
 
 // expiredStatusUpdateTimeout returns a positive stored status-update budget or

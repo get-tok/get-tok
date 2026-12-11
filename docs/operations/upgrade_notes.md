@@ -25,6 +25,30 @@
 
 ## 未发布与近期升级
 
+### Migration 335: native one-time periods paid in advance
+
+`335_gettok_native_advance_renewal.sql` adds the nullable `gettok_native_purchases.renews_purchase_id`. A one-time purchase bought during the last seven days of the payer's running one-time period names that purchase, and its paid period starts where the running one ends. A unique index allows at most one live follower per purchase, and the one-live-purchase index now covers only purchases that follow none. Existing rows keep `NULL`; no data migration or downtime is required.
+
+Rollback: the previous binary and index allow one live purchase per payer. First make sure no payer has a live advance purchase; this query must return no rows:
+
+```sql
+SELECT id FROM gettok_native_purchases
+WHERE renews_purchase_id IS NOT NULL AND state NOT IN ('canceled', 'rejected', 'expired');
+```
+
+Then deploy the previous binary and restore the previous schema in one transaction. Paid cycles and grants keep their periods; only the link between the purchases is dropped:
+
+```sql
+BEGIN;
+ALTER TABLE gettok_native_purchases DROP COLUMN renews_purchase_id;
+CREATE UNIQUE INDEX gettok_native_purchases_one_recurring_payer
+    ON gettok_native_purchases(user_id) WHERE state NOT IN ('canceled','rejected','expired');
+DELETE FROM schema_migrations WHERE filename = '335_gettok_native_advance_renewal.sql';
+COMMIT;
+```
+
+Dropping the column also drops both indexes that use it.
+
 ### 未发布：插件调用方用量票据的签发范围
 
 1. 按单实例规则整体切换前后端。新宿主要求 `usage.self` 票据包含签发时获准的用量范围；升级前签发的普通票据仍可用于其他既有能力，调用方用量查询需通过正常鉴权的插件 HTTP 请求取得新票据。插件新增权限不会扩大旧票据的范围。

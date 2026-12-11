@@ -270,6 +270,64 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Sandbox test only')
   })
 
+  it('offers an advance one-time renewal only inside the renewal window', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const running = {
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 10 * day).toISOString(),
+      renewalOpensAt: new Date(Date.now() + 3 * day).toISOString(),
+    }
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'manual',
+          name: 'Manual sandbox',
+          profile: 'one_time',
+          currency: 'USD',
+          amountMinor: '2000',
+          allowanceUsd: 20,
+        },
+        {
+          id: 'synthetic',
+          name: 'Synthetic plan',
+          profile: 'monthly',
+          currency: 'USD',
+          amountMinor: '1000',
+          allowanceUsd: 10,
+        },
+      ],
+    })
+    controls.current.mockResolvedValue(running)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('You can pay for the next period from')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
+
+    controls.current.mockResolvedValue({
+      ...running,
+      paidUntil: new Date(Date.now() + 5 * day).toISOString(),
+      renewalOpensAt: new Date(Date.now() - 2 * day).toISOString(),
+    })
+    controls.purchase.mockResolvedValue({ ...running, purchaseId: 'manual-next', state: 'pending' })
+    await click('Refresh status')
+    expect(wrapper?.text()).toContain('You can pay for the next period now')
+    const actions = wrapper?.findAll('button').map((button) => button.text())
+    expect(actions).toContain('Crypto (test)')
+    expect(actions).not.toContain('Subscribe')
+    await click('Crypto (test)')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      'manual',
+      expect.any(String),
+      expect.any(AbortSignal),
+    )
+    expect(controls.purchase.mock.calls[0]?.[1]).not.toBe(running.purchaseId)
+  })
+
   it('stops showing the transfer request once the payment is held for review', async () => {
     const retained = {
       purchaseId: 'manual-held',

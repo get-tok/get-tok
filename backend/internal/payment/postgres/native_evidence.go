@@ -476,6 +476,8 @@ updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.Bindin
 
 // validateCycle keeps period authority in the native receipt transaction.
 // Recurring evidence uses the provider's observed paid line; the manual sandbox profile uses the first retained receipt time.
+// A purchase bought in advance starts where the period it renews ends, or at the receipt time when that period
+// already ended, so paying early neither shortens the running period nor leaves a gap.
 // A later revision or restored producer reuses the existing paid cycle start, never the current clock.
 func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (*payment.NativeValidatedCycle, error) {
 	expected := payment.NativePaymentExpectation{
@@ -489,7 +491,10 @@ func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *pa
 	var start time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(
 (SELECT starts_at FROM gettok_native_paid_cycles WHERE purchase_id=$1 AND provider_subscription_ref IS NULL),
-(SELECT created_at FROM gettok_native_payment_receipts WHERE producer_namespace=$2 AND message_id=$3))`, p.ID, s.producer, message.MessageID).Scan(&start); err != nil {
+(SELECT GREATEST(r.created_at,COALESCE((SELECT c.ends_at FROM gettok_native_purchases n JOIN gettok_native_paid_cycles c ON c.purchase_id=n.renews_purchase_id
+WHERE n.id=$1 AND c.provider_subscription_ref IS NULL),r.created_at))
+FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$2 AND r.message_id=$3))`,
+		p.ID, s.producer, message.MessageID).Scan(&start); err != nil {
 		return nil, err
 	}
 	return payment.ValidateNativeOneTimeCycle(message, expected, p.ID, start)

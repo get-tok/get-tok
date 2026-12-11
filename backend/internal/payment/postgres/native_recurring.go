@@ -36,6 +36,18 @@ AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_ope
 AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
 WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r.disposition='held')`
 
+	// manualRenewable selects the payer's running one-time period in one scope that may be renewed
+	// in advance: it ends within the window ($3 seconds), it has no live follower yet, and neither
+	// its grant nor its receipts wait for review. A window of zero selects nothing.
+	manualRenewable = `SELECT q.id AS purchase_id,g.id AS grant_id FROM gettok_native_purchases q
+JOIN gettok_native_paid_cycles c ON c.purchase_id=q.id JOIN user_subscriptions g ON g.id=c.grant_id AND g.native_paid_cycle_id=c.id
+WHERE q.user_id=$1 AND q.financial_scope=$2 AND q.state='active' AND q.offer->>'profile'='one_time'
+AND c.provider_subscription_ref IS NULL AND c.starts_at<=clock_timestamp() AND c.ends_at>clock_timestamp()
+AND c.ends_at<=clock_timestamp()+make_interval(secs=>$3) AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL
+AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
+WHERE r.financial_scope=q.financial_scope AND r.purchase_key=q.request_key AND r.disposition='held')
+AND NOT EXISTS(SELECT 1 FROM gettok_native_purchases f WHERE f.renews_purchase_id=q.id AND f.state NOT IN ('canceled','rejected','expired'))`
+
 	// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
 	nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
 p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
@@ -120,6 +132,10 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	if paidUntil.Valid {
 		p.PaidUntil = &paidUntil.Time
 	}
+	if paidUntil.Valid && p.State == "active" && p.Catalog.Offer.Profile == "one_time" {
+		opens := paidUntil.Time.Add(-payment.NativeManualRenewalWindow)
+		p.RenewalOpensAt = &opens
+	}
 	if daily.Valid {
 		p.Catalog.DailyLimitUSD = &daily.Float64
 	}
@@ -144,9 +160,13 @@ func nativeIdentity(prefix string) (string, error) {
 // Prepare commits a payer-serialized order and immutable quote before checkout can begin.
 // An existing request returns its original snapshot. A different live recurring
 // purchase or unexpired paid cycle refuses another collection, including after
-// a future-cancellation request. Order and purchase either both commit or both
-// roll back, so the callback never needs to reconstruct purchased terms from
-// a current catalog or infer an order from only payer and offer identity.
+// a future-cancellation request. The one exception is a one-time offer bought in
+// advance: a running one-time period of the same scope that ends within
+// NativeManualRenewalWindow does not occupy the payer. The new purchase records
+// it as renews_purchase_id, and validateCycle starts the new period where it
+// ends. Order and purchase either both commit or both roll back, so the
+// callback never needs to reconstruct purchased terms from a current catalog
+// or infer an order from only payer and offer identity.
 func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, scope payment.NativePaymentScope, catalog payment.NativeCatalogOffer) (*payment.NativePurchase, error) {
 	if scope != s.scope || !payment.ValidNativeOfferScope(scope, catalog) {
 		return nil, payment.ErrNativePurchaseConflict
@@ -180,9 +200,17 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 WHERE p.user_id=$1 AND `+manualCycleElapsed, userID); err != nil {
 		return nil, err
 	}
+	var renewalWindow float64
+	if catalog.Offer.Profile == "one_time" {
+		renewalWindow = payment.NativeManualRenewalWindow.Seconds()
+	}
 	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired'))
-OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp())`, userID).Scan(&occupied); err != nil {
+	var renews sql.NullString
+	if err := tx.QueryRowContext(ctx, `WITH renewable AS (`+manualRenewable+`)
+SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired') AND id NOT IN (SELECT purchase_id FROM renewable))
+OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp() AND id NOT IN (SELECT grant_id FROM renewable)),
+(SELECT max(purchase_id) FROM renewable)`,
+		userID, payment.NativeFinancialScope(scope), renewalWindow).Scan(&occupied, &renews); err != nil {
 		return nil, err
 	}
 	if occupied {
@@ -216,10 +244,10 @@ OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycl
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO gettok_native_purchases
-(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,daily_limit_usd,weekly_limit_usd)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, userID, orderID, planID, key,
+(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,daily_limit_usd,weekly_limit_usd,renews_purchase_id)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, userID, orderID, planID, key,
 		payment.NativeFinancialScope(scope), scopeJSON, offerJSON, termsJSON, catalog.ExpectedMinorUnits,
-		catalog.AllowanceUSD, catalog.DailyLimitUSD, catalog.WeeklyLimitUSD)
+		catalog.AllowanceUSD, catalog.DailyLimitUSD, catalog.WeeklyLimitUSD, renews)
 	if err != nil {
 		return nil, err
 	}

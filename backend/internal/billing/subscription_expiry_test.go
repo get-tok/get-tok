@@ -38,6 +38,13 @@ type subscriptionExpiryRepoStub struct {
 	// unsynchronized.
 	listCalls       int     // successful list invocation count
 	listContextErrs []error // post-validation context error observations
+	// timelines answers ListByUserID per payer; an absent payer has no other grant.
+	timelines map[int64][]UserSubscription
+}
+
+// subscriptionExpiryRecordingSender accepts every reminder and records which grants it covered.
+type subscriptionExpiryRecordingSender struct {
+	sent []int64 // reminded grant IDs in send order
 }
 
 // subscriptionExpiryBlockingSender records send calls and blocks
@@ -138,6 +145,40 @@ func TestSubscriptionExpiryReminderSendTimeoutDoesNotPoisonNextPageList(t *testi
 	require.NoError(t, repo.listContextErrs[0])
 	require.NoError(t, repo.listContextErrs[1])
 	require.ErrorIs(t, sender.errs[0], context.DeadlineExceeded)
+}
+
+// TestSubscriptionExpiryReminderSkipsGrantContinuedByAnother keeps a payer who already
+// paid the next period from being told the current one expires. Only a usable grant that
+// starts by the expiry and runs past it suppresses the reminder; a gap or a held grant does not.
+func TestSubscriptionExpiryReminderSkipsGrantContinuedByAnother(t *testing.T) {
+	now := time.Now()
+	due := func(id, user int64) UserSubscription {
+		return UserSubscription{
+			ID: id, UserID: user, PlanID: 100, StartsAt: now.Add(-24 * time.Hour), ExpiresAt: now.Add(3 * SubscriptionDailyWindow),
+			Status: SubscriptionStatusActive, User: &UserSummary{ID: user, Email: "payer@example.com"}, Plan: &SubscriptionPlan{Name: "Pro"},
+		}
+	}
+	next := func(id, user int64, start time.Time) UserSubscription {
+		return UserSubscription{ID: id, UserID: user, PlanID: 100, StartsAt: start, ExpiresAt: start.AddDate(0, 1, 0), Status: SubscriptionStatusActive}
+	}
+	continued, gap, held := due(1, 10), due(2, 20), due(3, 30)
+	heldNext := next(31, 30, held.ExpiresAt)
+	operation := "refund-1"
+	heldNext.RefundHoldOperationID = &operation
+	repo := &subscriptionExpiryRepoStub{
+		pages: [][]UserSubscription{{continued, gap, held}},
+		timelines: map[int64][]UserSubscription{
+			10: {continued, next(11, 10, continued.ExpiresAt)},
+			20: {gap, next(21, 20, gap.ExpiresAt.Add(time.Hour))},
+			30: {held, heldNext},
+		},
+	}
+	sender := &subscriptionExpiryRecordingSender{}
+	svc := NewSubscriptionExpiryService(repo, ExpiryOptions{Interval: time.Minute, Notifier: sender, Observe: log.Printf})
+
+	svc.sendExpiryReminders(context.Background())
+
+	require.Equal(t, []int64{2, 3}, sender.sent)
 }
 
 // TestSubscriptionExpiryService_ExpiryReminderEnabledDefaultsToTrue supplies
@@ -329,6 +370,20 @@ func (r *subscriptionExpiryRepoStub) List(ctx context.Context, params pagination
 		return nil, &pagination.PaginationResult{Page: params.Page, PageSize: params.PageSize, Pages: len(r.pages)}, nil
 	}
 	return r.pages[pageIndex], &pagination.PaginationResult{Page: params.Page, PageSize: params.PageSize, Pages: len(r.pages)}, nil
+}
+
+// ListByUserID returns the payer's configured grant timeline.
+func (r *subscriptionExpiryRepoStub) ListByUserID(_ context.Context, userID int64) ([]UserSubscription, error) {
+	return r.timelines[userID], nil
+}
+
+// Ready reports a usable reminder transport.
+func (*subscriptionExpiryRecordingSender) Ready(context.Context) error { return nil }
+
+// Send records the reminded grant.
+func (s *subscriptionExpiryRecordingSender) Send(_ context.Context, input ExpiryReminder) error {
+	s.sent = append(s.sent, input.SubscriptionID)
+	return nil
 }
 
 // requireSubscriptionExpiryListParams panics for nil context or any page

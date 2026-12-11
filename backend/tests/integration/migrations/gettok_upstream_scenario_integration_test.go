@@ -53,6 +53,7 @@ var (
 		"324_gettok_native_client.sql",
 		"325_gettok_native_paid_cycles.sql",
 		"326_gettok_native_manual_cycles.sql",
+		"335_gettok_native_advance_renewal.sql",
 	}
 	// gettokUpstreamMigrations names the upstream SQL absent from product
 	// 9d27e389. Existing upstream migrations through 320 remain in that product

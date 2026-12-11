@@ -31,7 +31,8 @@ An older list response cannot replace a newer accepted observation.
 
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
-   records alongside the existing owners; they do not create a second migrator.
+   records alongside the existing owners, and 335 links an advance one-time
+   purchase to the one it renews; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -512,6 +513,24 @@ dropped the refresh route recovered the same single paid cycle. The sandbox
 reports zero collected value for its simulated payments, so these runs use the
 sandbox-only `simulatedSandboxCollection` setting. Production qualification is
 **NOT QUALIFIED**: no real production payment has been observed yet.
+
+### Paying the next period in advance
+
+A one-time period does not renew by itself. During the last seven days of a
+running one-time period (`NativeManualRenewalWindow`), the purchase panel shows
+when the next period can be paid and offers the one-time offer again. The
+payer can then start one more one-time purchase in the same scope, and that
+purchase records the running one in `renews_purchase_id` (migration 335). When
+its payment is accepted while the running period still lasts, the new period
+starts exactly where the running one ends, so paying early neither shortens it
+nor leaves a gap. Paid after the running period ended, it starts at the
+accepted receipt time as before. Only one advance purchase can wait for a
+running purchase, and a running period with a refund hold or a held receipt
+cannot be renewed early.
+
+GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. A
+grant whose access continues into another usable grant of the same payer, such
+as a period paid in advance, gets no expiry email.
 
 ### Paid value and review
 

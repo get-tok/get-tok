@@ -617,6 +617,36 @@ WHERE native_paid_cycle_id=(SELECT id FROM gettok_native_paid_cycles WHERE purch
 	}
 }
 
+// endManualCycleForTest moves the fixture's running one-time period so it ends at end,
+// keeping its calendar month and the production immutability trigger outside this fixture.
+func endManualCycleForTest(t *testing.T, f *nativeFinancialFixture, end time.Time) {
+	t.Helper()
+	tx, err := f.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	start := end.AddDate(0, -1, 0)
+	for _, statement := range []string{
+		`ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant`,
+		`UPDATE gettok_native_paid_cycles SET starts_at=$2,ends_at=$3 WHERE purchase_id=$1`,
+		`UPDATE user_subscriptions SET starts_at=$2,monthly_window_start=$2,expires_at=$3
+WHERE native_paid_cycle_id=(SELECT id FROM gettok_native_paid_cycles WHERE purchase_id=$1)`,
+		`ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant`,
+	} {
+		args := []any{f.purchase.ID, start, end}
+		if strings.HasPrefix(statement, "ALTER") {
+			args = nil
+		}
+		if _, err := tx.ExecContext(f.ctx, statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestNativePaymentsManualCustody verifies one paid cycle, exact repeat delivery and duplicate-payment hold in PostgreSQL.
 // A different provider cannot occupy the payer while the original paid interval remains active.
 func TestNativePaymentsManualCustody(t *testing.T) {
@@ -723,6 +753,64 @@ func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
 	}
 	if !strings.Contains(audit.String(), "sandbox-simulated collection") || !strings.Contains(audit.String(), f.purchase.ID) {
 		t.Fatalf("simulated grant left no audit line: %s", audit.String())
+	}
+}
+
+// TestNativePaymentsManualAdvanceRenewal lets a payer pay the next one-time period during the
+// last NativeManualRenewalWindow of the running one. The new period starts exactly where the
+// running one ends, so there is no gap and no overlap, and only one advance purchase can wait.
+func TestNativePaymentsManualAdvanceRenewal(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("manual first payment: %+v", got)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-early", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("renewal opened a month early: %v", err)
+	}
+	end := time.Now().UTC().Add(3 * 24 * time.Hour).Truncate(time.Microsecond)
+	endManualCycleForTest(t, f, end)
+	running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey)
+	if err != nil || running.State != "active" || running.RenewalOpensAt == nil || !running.RenewalOpensAt.Equal(end.Add(-payment.NativeManualRenewalWindow)) {
+		t.Fatalf("running purchase renewal window: %+v %v", running, err)
+	}
+	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog)
+	if err != nil || next.State != "pending" {
+		t.Fatalf("advance renewal refused inside the window: %+v %v", next, err)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-third", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("second advance purchase admitted: %v", err)
+	}
+	var renews sql.NullString
+	if err := f.db.QueryRowContext(f.ctx, `SELECT renews_purchase_id FROM gettok_native_purchases WHERE id=$1`, next.ID).Scan(&renews); err != nil || renews.String != f.purchase.ID {
+		t.Fatalf("advance purchase does not name the running one: %+v %v", renews, err)
+	}
+
+	nextFixture := *f
+	nextFixture.purchase = next
+	paid := nextFixture.manualCompletion(t, 1, 1)
+	paid.Completion.IntentID = "intent-" + next.ID
+	if got := nextFixture.receive(t, paid); got.Disposition != "applied" {
+		t.Fatalf("advance payment: %+v", got)
+	}
+	var start, stop time.Time
+	if err := f.db.QueryRowContext(f.ctx, `SELECT starts_at,ends_at FROM gettok_native_paid_cycles WHERE purchase_id=$1`, next.ID).Scan(&start, &stop); err != nil {
+		t.Fatal(err)
+	}
+	if !start.Equal(end) || stop.Sub(start) < 27*24*time.Hour || stop.Sub(start) > 32*24*time.Hour {
+		t.Fatalf("advance period %s-%s does not follow %s", start, stop, end)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions a JOIN user_subscriptions b ON a.user_id=b.user_id AND a.id<b.id
+WHERE a.user_id=$1 AND a.starts_at<b.expires_at AND b.starts_at<a.expires_at`); got != 0 {
+		t.Fatalf("advance renewal overlaps the running grant %d times", got)
+	}
+	if got := nextFixture.receive(t, paid); got.Disposition != "applied" {
+		t.Fatalf("advance payment replay: %+v", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 2 {
+		t.Fatalf("advance renewal grants: %d", got)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-after", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("a paid advance period left the payer open for a third: %v", err)
 	}
 }
 
