@@ -832,7 +832,7 @@ func TestNativePaymentsManualTransferPolicy(t *testing.T) {
 	issued := payment.NativeCheckout{
 		State:    "succeeded",
 		IntentID: "intent-" + f.purchase.ID,
-		Transfer: &payment.NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Asset: "usdttrc20", Amount: "20.000000"},
+		Transfer: &payment.NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z", Asset: "usdttrc20", Amount: "20.000000"},
 	}
 	if err := f.store.SaveCheckout(f.ctx, *f.purchase, issued); !errors.Is(err, payment.ErrNativePurchaseConflict) {
 		t.Fatalf("synthetic store retained a payable address: %v", err)
@@ -858,7 +858,7 @@ func TestNativePaymentsManualTransferPolicy(t *testing.T) {
 		t.Fatalf("sandbox transfer not retained exactly: purchase=%+v err=%v", saved, err)
 	}
 	typo := issued
-	typo.Transfer = &payment.NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u", Asset: "usdttrc20", Amount: "20.000000"}
+	typo.Transfer = &payment.NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD61", Asset: "usdttrc20", Amount: "20.000000"}
 	if err := sandbox.SaveCheckout(f.ctx, *f.purchase, typo); !errors.Is(err, payment.ErrNativePurchaseConflict) {
 		t.Fatalf("checksum-invalid address replaced or joined retained custody: %v", err)
 	}

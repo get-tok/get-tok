@@ -248,7 +248,7 @@ describe('native browser surfaces', () => {
       profile: 'one_time',
       state: 'pending',
       checkoutTransfer: {
-        address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
         asset: 'usdttrc20',
         amount: '20.000000',
       },
@@ -257,7 +257,7 @@ describe('native browser surfaces', () => {
     await render(NativeSubscriptionPanel)
     expect(wrapper?.text()).toContain('Sandbox test only — do not send real funds.')
     expect(wrapper?.text()).not.toContain('Synthetic test only')
-    expect(wrapper?.text()).toContain('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t')
+    expect(wrapper?.text()).toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
     controls.current.mockResolvedValue({
       ...retained,
       checkoutTransfer: {

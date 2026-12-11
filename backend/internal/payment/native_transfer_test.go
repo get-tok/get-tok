@@ -6,7 +6,7 @@ import "testing"
 // checkout. A synthetic deployment must never retain a payable address, and the
 // sandbox evaluation must reject a mistyped address before the buyer can see it.
 func TestNativeTransferPolicyBoundary(t *testing.T) {
-	const tron = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" // public USDT TRC20 contract address, valid Base58Check
+	const tron = "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z" // synthetic address with a valid Base58Check checksum, not a real account
 	tests := []struct {
 		name     string
 		policy   NativeTransferPolicy
@@ -17,8 +17,8 @@ func TestNativeTransferPolicyBoundary(t *testing.T) {
 		{"synthetic refuses payable address", NativeTransferSynthetic, NativeTransfer{Address: tron, Asset: "usdttrc20", Amount: "20"}, false},
 		{"sandbox accepts provider address", NativeTransferSandboxTron, NativeTransfer{Address: tron, Asset: "usdttrc20", Amount: "20.123456"}, true},
 		{"sandbox refuses fixture address", NativeTransferSandboxTron, NativeTransfer{Address: "syntheticTRONaddress123456789", Asset: "usdttrc20", Amount: "1"}, false},
-		{"sandbox refuses checksum typo", NativeTransferSandboxTron, NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u", Asset: "usdttrc20", Amount: "1"}, false},
-		{"sandbox refuses non-base58 character", NativeTransferSandboxTron, NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj60", Asset: "usdttrc20", Amount: "1"}, false},
+		{"sandbox refuses checksum typo", NativeTransferSandboxTron, NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD61", Asset: "usdttrc20", Amount: "1"}, false},
+		{"sandbox refuses non-base58 character", NativeTransferSandboxTron, NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD60", Asset: "usdttrc20", Amount: "1"}, false},
 		{"sandbox refuses other network", NativeTransferSandboxTron, NativeTransfer{Address: tron, Asset: "usdterc20", Amount: "1"}, false},
 		{"sandbox refuses zero amount", NativeTransferSandboxTron, NativeTransfer{Address: tron, Asset: "usdttrc20", Amount: "0.000"}, false},
 		{"sandbox refuses exponent amount", NativeTransferSandboxTron, NativeTransfer{Address: tron, Asset: "usdttrc20", Amount: "1e2"}, false},
