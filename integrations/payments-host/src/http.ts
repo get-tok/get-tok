@@ -20,7 +20,7 @@ import { authenticated, commandBodyLimit, contractVersion, evidenceBodyLimit, Pa
 /** HttpPayments gives the private server only commands, scoped reads and verified custody capabilities. */
 export type HttpPayments = PaymentsCheckout & PaymentsRead &
   Pick<PaymentsManagement, 'requestCancellation' | 'openPaymentUpdate'> &
-  Pick<PaymentsProcessing, 'ingestVerifiedInput'>;
+  Pick<PaymentsProcessing, 'ingestVerifiedInput' | 'refreshPurchase'>;
 
 /** HttpOptions binds the listener to one owner and an independently verified provider ingress. */
 export type HttpOptions = Readonly<{
@@ -41,6 +41,7 @@ const commandFields: Readonly<Record<string, readonly string[]>> = {
   '/v1/purchases': ['buyerId', 'offerId', 'requestKey', 'expectedOffer'],
   '/v1/operations/read': ['buyerId', 'operationId'],
   '/v1/purchases/read': ['buyerId', 'intentId'],
+  '/v1/purchases/refresh': ['buyerId', 'intentId'],
   '/v1/subscriptions/read': ['buyerId', 'bindingId'],
   '/v1/subscriptions/cancel': ['buyerId', 'bindingId', 'requestKey'],
   '/v1/subscriptions/payment-update': ['buyerId', 'bindingId', 'requestKey'],
@@ -82,6 +83,10 @@ async function executeCommand(path: string, fields: Record<string, string>, paym
       const value = await payments.readPurchase(buyerId, fields['intentId']!);
       return value === undefined ? { kind: 'rejected', code: 'ownership_mismatch' } : { kind: 'succeeded', value };
     }
+    case '/v1/purchases/refresh':
+      // Authenticated provider reads of the buyer's own transactions recover a lost or delayed
+      // notification. Evidence still passes the SDK completion rules and native receipt custody.
+      return payments.refreshPurchase(buyerId, fields['intentId']!);
     case '/v1/subscriptions/read': {
       const value = await payments.readObservedSubscription(buyerId, fields['bindingId']!);
       return value === undefined ? { kind: 'rejected', code: 'ownership_mismatch' } : { kind: 'succeeded', value };

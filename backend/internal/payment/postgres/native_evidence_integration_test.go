@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -41,8 +42,9 @@ type nativeFinancialFixture struct {
 
 // nativeManualPaymentHostFixture returns stable synthetic transfer instructions for one-time dispatch tests.
 type nativeManualPaymentHostFixture struct {
-	calls      int    // Number of idempotent host dispatch attempts.
-	requestKey string // First native request identity observed by the fixture.
+	calls      int      // Number of idempotent host dispatch attempts.
+	requestKey string   // First native request identity observed by the fixture.
+	refreshed  []string // SDK intents read back by the lost-notification recovery.
 }
 
 // newNativeFinancialFixture seeds a distinct payer in the fully migrated test database.
@@ -801,6 +803,12 @@ func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payme
 	}, nil
 }
 
+// Refresh records which waiting purchase the recovery asked the host to read again.
+func (h *nativeManualPaymentHostFixture) Refresh(_ context.Context, purchase payment.NativePurchase) error {
+	h.refreshed = append(h.refreshed, purchase.SDKIntentID)
+	return nil
+}
+
 // Manage rejects every recurring action because this fixture represents a one-time payment with no provider binding.
 // Callers receive an error and must not infer a cancellation or refund.
 func (h *nativeManualPaymentHostFixture) Manage(context.Context, payment.NativePurchase, string, string) (payment.NativeCheckout, error) {
@@ -837,10 +845,22 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 		*repeated.CheckoutTransfer != *purchase.CheckoutTransfer {
 		t.Fatalf("manual retry changed its original intent: calls=%d first=%+v repeated=%+v", host.calls, purchase, repeated)
 	}
+	// A lost provider notification is recovered by reading the waiting purchase again, never by granting directly.
+	// The scope is shared with other fixtures, so only this purchase's intent is asserted.
+	if refreshed, err := service.RefreshPending(f.ctx, 100); err != nil || refreshed < 1 || !slices.Contains(host.refreshed, purchase.SDKIntentID) {
+		t.Fatalf("waiting purchase was not read back: refreshed=%d intents=%v err=%v", refreshed, host.refreshed, err)
+	}
+	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("recovery read created a paid allowance")
+	}
 	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
 		t.Fatalf("manual paid receipt: %+v", got)
 	}
 	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`) != 1 {
 		t.Fatal("verified one-time payment did not create exactly one native paid cycle")
+	}
+	host.refreshed = nil
+	if _, err := service.RefreshPending(f.ctx, 100); err != nil || slices.Contains(host.refreshed, purchase.SDKIntentID) {
+		t.Fatalf("paid purchase was read again: intents=%v err=%v", host.refreshed, err)
 	}
 }

@@ -205,6 +205,17 @@ func (c *Client) ReadPurchase(ctx context.Context, query PurchaseQuery) (Result[
 	return call[json.RawMessage](ctx, c, "/v1/purchases/read", query, false)
 }
 
+// RefreshPurchase asks the host to read the buyer's own purchase transactions from the
+// provider and admit them through SDK custody. It recovers a lost or delayed provider
+// notification. The returned count is diagnostic; quota still comes only from the
+// independently validated evidence callback.
+func (c *Client) RefreshPurchase(ctx context.Context, query PurchaseQuery) (Result[int64], error) {
+	if !validIdentifier(query.BuyerID) || !validIdentifier(query.IntentID) {
+		return Result[int64]{}, errors.New("invalid payment purchase identity")
+	}
+	return call[int64](ctx, c, "/v1/purchases/refresh", query, false)
+}
+
 // ReadSubscription returns the SDK's buyer-scoped public recurring observation snapshot.
 // Absence and unsupported fields remain part of that SDK representation. This
 // read cannot activate native allowance or replace the original paid-cycle evidence.

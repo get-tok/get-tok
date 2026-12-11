@@ -7,12 +7,12 @@
   },
   "x-sdk-source": {
     "repository": "https://github.com/agent-teams-ai/payments-sdk",
-    "revision": "c69b004d5822c34c4ce11966333745eeddb24b45",
+    "revision": "2b73bf2e039f125c90330246f3986115ea2da7ae",
     "version": "0.5.1",
     "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
     "kind": "unreleased_source_candidate"
   },
-  "x-qualification": "Synthetic USD monthly fixed-price recurring and synthetic USD one-time fixed-quote profiles. Reviewed Paddle sandbox evaluation remains merchant-scoped. NOWPayments remains private and synthetic-only. Production collection is not qualified.",
+  "x-qualification": "Synthetic USD monthly fixed-price recurring and synthetic USD one-time fixed-quote profiles. Reviewed Paddle sandbox evaluation remains merchant-scoped. NOWPayments is a private sandbox-only provider; its evaluation profile is not production qualified. Production collection is not qualified.",
   "paths": {
     "/v1/purchases": {
       "post": {
@@ -208,6 +208,101 @@
       "post": {
         "operationId": "readPurchase",
         "description": "Return the original public SDK PurchaseRead without monetary number conversion. Intent.requestKey supplies detached callback correlation.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
+    "/v1/purchases/refresh": {
+      "post": {
+        "operationId": "refreshPurchase",
+        "description": "Run authenticated provider reads for the buyer's own purchase transactions and admit them through SDK custody. Recovers a lost or delayed provider notification; the result counts acquired receipts and never proves paid quota.",
         "security": [
           {
             "NativeServiceBearer": []

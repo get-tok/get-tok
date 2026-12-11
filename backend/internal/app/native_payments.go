@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
@@ -39,7 +40,7 @@ type nativePaymentsRuntime struct {
 // The existing database owner retains its pool lifetime. Catalog and credentials
 // are copied at construction; no order, provider mutation or native allowance is
 // created during application assembly, and new collection requires its separate flag.
-func provideNativePayments(cfg *config.Config, db *sql.DB) (*nativePaymentsRuntime, error) {
+func provideNativePayments(cfg *config.Config, db *sql.DB, manager *lifecycle.Manager) (*nativePaymentsRuntime, error) {
 	result := &nativePaymentsRuntime{}
 	settings := cfg.NativePayments
 	if !settings.Enabled {
@@ -72,6 +73,10 @@ func provideNativePayments(cfg *config.Config, db *sql.DB) (*nativePaymentsRunti
 	}
 	result.Service, result.Store = service, store
 	result.Handler = paymenthttp.NewNativePaymentsHandler(service, store, secret, manualRoutes...)
+	if settings.Manual.Enabled {
+		// Only the one-time scope depends on provider notifications that can be lost for good.
+		registerNativePaymentRefresh(manager, service)
+	}
 	return result, nil
 }
 

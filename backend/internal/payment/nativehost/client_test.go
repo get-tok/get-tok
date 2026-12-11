@@ -147,3 +147,28 @@ func testClient(t *testing.T, origin string) *Client {
 func testOffer() json.RawMessage {
 	return json.RawMessage(`{"applicationId":"native-test","offerId":"fixed-v1","version":"1","policyVersion":"q4a-1","profile":"monthly","currency":"USD","allowZeroTotal":false,"lines":[{"providerPriceRef":"pri_fixture","benefitSlotId":"allowance","quantity":1}]}`)
 }
+
+// TestClientRefreshPurchaseUsesBuyerScopedRoute checks the lost-notification recovery call.
+// It must carry only the buyer and intent identities and must never be treated as a mutation.
+func TestClientRefreshPurchaseUsesBuyerScopedRoute(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if r.URL.Path != "/v1/purchases/refresh" || json.NewDecoder(r.Body).Decode(&body) != nil ||
+			len(body) != 2 || body["buyerId"] != "payer-a" || body["intentId"] != "intent-a" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("X-Payments-Contract", "1")
+		fmt.Fprint(w, `{"kind":"succeeded","value":2}`)
+	}))
+	defer server.Close()
+	client := testClient(t, server.URL)
+	result, err := client.RefreshPurchase(context.Background(), PurchaseQuery{BuyerID: "payer-a", IntentID: "intent-a"})
+	if err != nil || result.Kind != "succeeded" || result.Value == nil || *result.Value != 2 {
+		t.Fatalf("refresh result: %+v err=%v", result, err)
+	}
+	if _, err := client.RefreshPurchase(context.Background(), PurchaseQuery{BuyerID: "payer-a"}); err == nil {
+		t.Fatal("missing intent identity was sent")
+	}
+}

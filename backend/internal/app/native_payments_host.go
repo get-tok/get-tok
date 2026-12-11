@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -56,6 +57,19 @@ func (h nativePaymentsHost) Start(ctx context.Context, p payment.NativePurchase)
 		}
 	}
 	return result, nil
+}
+
+// Refresh asks the host to read the purchase's own provider transactions again.
+// A typed refusal is returned as an error so the caller retries on its next pass.
+func (h nativePaymentsHost) Refresh(ctx context.Context, p payment.NativePurchase) error {
+	response, err := h.client.RefreshPurchase(ctx, nativehost.PurchaseQuery{BuyerID: strconv.FormatInt(p.UserID, 10), IntentID: p.SDKIntentID})
+	if err != nil {
+		return err
+	}
+	if response.Kind != "succeeded" {
+		return errors.New("native payment refresh was not completed")
+	}
+	return nil
 }
 
 // Manage requests one supported recurring action against the saved payer binding.

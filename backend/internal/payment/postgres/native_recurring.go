@@ -255,6 +255,31 @@ func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.Nativ
 	return scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
 }
 
+// PendingCollection returns this scope's waiting one-time purchases created in the last two days.
+// Only purchases with an SDK intent can be read back from the provider; the oldest come first.
+func (s *NativeStore) PendingCollection(ctx context.Context, limit int) ([]payment.NativePurchase, error) {
+	if limit <= 0 || limit > 100 {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
+WHERE p.financial_scope=$1 AND p.offer->>'profile'='one_time' AND p.state IN ('pending','unknown')
+AND p.sdk_intent_id IS NOT NULL AND p.created_at>clock_timestamp()-interval '2 days'
+ORDER BY p.created_at,p.id LIMIT $2`, payment.NativeFinancialScope(s.scope), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var pending []payment.NativePurchase
+	for rows.Next() {
+		purchase, err := scanNativePurchase(rows)
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, *purchase)
+	}
+	return pending, rows.Err()
+}
+
 // FindOrder maps the payer's original or renewal order back to its retained recurring terms.
 func (s *NativeStore) FindOrder(ctx context.Context, userID, orderID int64) (*payment.NativePurchase, error) {
 	p, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p

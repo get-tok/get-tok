@@ -470,21 +470,31 @@ owner must decide whether the commercial period uses a provider-authoritative
 paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
-The current NOWPayments candidate is pinned to Payments SDK revision
-`c69b004d5822c34c4ce11966333745eeddb24b45`. Its package remains private and
-accepts only an injected synthetic transport. The installed-service E2E uses
-`ManualScopeOptions` and intercepted sandbox HTTP to verify the fixed USD quote,
-USDT TRC20 transfer instructions, signed IPN, independent authenticated payment
-read, SDK PostgreSQL custody, native receipt, lost-ACK retry and one paid cycle.
-It uses no live provider credential or real transaction.
+The NOWPayments provider is pinned to Payments SDK revision
+`2b73bf2e039f125c90330246f3986115ea2da7ae`. Its package remains private. The
+synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
+HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
+independent authenticated payment read, SDK PostgreSQL custody, native receipt,
+lost-ACK retry and one paid cycle.
 
 When the native manual scope is enabled, GetTok registers the separate
 `/internal/payments/evidence/nowpayments` callback with its own secret and
-receiver. The normal `integrations/payments-host/src/main.ts` entrypoint still
-composes Paddle only; it does not deploy this manual provider scope. Keep manual
-checkout disabled. External NOWPayments A0 sandbox and production qualification
-remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
-merchant, network, fee or finality behavior.
+receiver, and a lifecycle worker asks the host every 30 seconds to re-read recent
+waiting one-time purchases through `/v1/purchases/refresh`. The normal
+`integrations/payments-host/src/main.ts` entrypoint composes the NOWPayments
+sandbox provider when its configuration has a `manual` block. Keep manual
+checkout disabled outside a reviewed sandbox evaluation.
+
+Two opt-in live tests in `service.integration.test.ts`
+(`GETTOK_NOWPAYMENTS_SANDBOX_LIVE=true` with a sandbox API key, IPN secret and a
+public HTTPS relay) passed on 11 December 2026 against the real NOWPayments
+sandbox: a genuine signed IPN reached one native paid cycle, and with every IPN
+dropped the refresh route recovered the same single paid cycle. The sandbox
+reports zero collected value for its simulated payments, so these runs use the
+sandbox-only `simulatedSandboxCollection` setting. Production qualification is
+**NOT QUALIFIED**: the real authenticated payment read has no
+`actually_paid_at_fiat`, so the strict rule cannot complete a payment from that
+read until the owner decides how to prove paid value.
 
 | Manual profile | Retained transfer destination | Meaning |
 | --- | --- | --- |

@@ -575,7 +575,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	appPaymentRouteMount := providePaymentRouteMount(paymentHandler, paymentWebhookHandler, httpapiAdminHandler, planHandler)
 	httpapiPublicHandler := providePluginPublicHandler(pluginManager, packageFiles, grants, userService)
 	appPluginRouteMount := providePluginRouteMount(httpapiPublicHandler)
-	appNativePaymentsRuntime, err := provideNativePayments(cfg, db)
+	appNativePaymentsRuntime, err := provideNativePayments(cfg, db, manager)
 	if err != nil {
 		return nil, err
 	}

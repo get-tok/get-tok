@@ -100,6 +100,7 @@ await test('callback rejects mismatched receipt and malformed SDK digest', async
 // A valid request preserves the original stable key, and an unauthorized buyer cannot read an operation by identifier alone.
 await test('private HTTP rejects scope, shape and changed terms before SDK roles', async () => {
   const commands: unknown[] = [];
+  const refreshes: unknown[] = [];
   const payments: HttpPayments = {
     async startPurchase(command) { commands.push(command); return { kind: 'pending', operationId: 'retained-operation' }; },
     async readOperation() { return undefined; },
@@ -109,6 +110,7 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
     async requestCancellation() { return { kind: 'succeeded', value: { kind: 'scheduled', effectiveAt: '2027-01-01T00:00:00Z' } }; },
     async openPaymentUpdate() { return { kind: 'unsupported', capability: 'payment_update' }; },
     async ingestVerifiedInput() { throw new Error('Unexpected webhook'); },
+    async refreshPurchase(buyerId, intentId) { refreshes.push({ buyerId, intentId }); return { kind: 'succeeded', value: 1 }; },
   };
   const host = await startHttpHost({ payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer, verifyWebhook: async () => ({ kind: 'rejected', code: 'validation' }) });
   const base = `http://127.0.0.1:${host.port}`;
@@ -127,6 +129,14 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
     const foreign = await fetch(`${base}/v1/operations/read`, { method: 'POST', headers: headers(), body: JSON.stringify({ buyerId: 'payer-b', operationId: 'retained-operation' }) });
     assert.deepEqual(await foreign.json(), { kind: 'rejected', code: 'ownership_mismatch' });
     assert.equal((await fetch(`${base}/v1/recovery`, { method: 'POST', headers: headers(), body: '{}' })).status, 404);
+    // A lost provider notification is recovered only through the buyer's own purchase reads.
+    const refreshBody = JSON.stringify({ buyerId: 'payer-a', intentId: 'intent-a' });
+    assert.equal((await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: { ...headers(), authorization: 'Bearer wrong' }, body: refreshBody })).status, 401);
+    assert.equal((await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: headers(), body: JSON.stringify({ buyerId: 'payer-a' }) })).status, 400);
+    assert.equal(refreshes.length, 0);
+    const refreshed = await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: headers(), body: refreshBody });
+    assert.deepEqual(await refreshed.json(), { kind: 'succeeded', value: 1 });
+    assert.deepEqual(refreshes, [{ buyerId: 'payer-a', intentId: 'intent-a' }]);
   } finally {
     await host.close();
   }
@@ -156,6 +166,7 @@ await test('webhook ACK follows raw custody and durable reconciliation admission
       phases.push('custody');
       return rejectCustody ? { kind: 'rejected', code: 'unavailable' } : { kind: 'succeeded', value: undefined };
     },
+    async refreshPurchase() { throw new Error('Unexpected provider read'); },
   };
   const options = { payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer,
     async verifyWebhook() { phases.push('verify'); return { kind: 'succeeded' as const, value: input }; },

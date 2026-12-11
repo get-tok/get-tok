@@ -1,4 +1,4 @@
-import { createPaymentReconciler, createPayments, sameScope } from '@agent-teams/payments-core';
+import { assertIdentifier, createPaymentReconciler, createPayments, sameScope } from '@agent-teams/payments-core';
 import type { EvidenceMessage, OfferSnapshot, PaymentScope, Payments, ReconciliationQuery, VerifiedInput } from '@agent-teams/payments-core';
 import type { PaymentProvider, ProviderResult } from '@agent-teams/payments-core/provider';
 import { createPaddleProvider, createPaddleReconciliationSource } from '@agent-teams/payments-paddle';
@@ -57,6 +57,36 @@ export type RuntimeOptions = ScopedOptions & Readonly<{
   port?: number;
   hostname?: string;
 }>;
+
+/** validOffer is the single host admission rule for catalog offers of either collection profile.
+ * Recurring offers carry exactly one provider price line; one-time offers carry no line and an exact
+ * positive fixed USD quote. Both deployment parsing and runtime composition use this same check.
+ */
+export function validOffer(value: unknown, applicationId: string, profile: 'monthly' | 'one_time'): value is OfferSnapshot {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const offer = value as OfferSnapshot;
+  try {
+    for (const field of ['applicationId', 'offerId', 'version', 'policyVersion'] as const) assertIdentifier(offer[field]);
+    if (offer.applicationId !== applicationId || offer.profile !== profile || offer.currency !== 'USD' ||
+        offer.allowZeroTotal !== false || !Array.isArray(offer.lines)) {
+      return false;
+    }
+    if (profile === 'monthly') {
+      const line = offer.lines[0];
+      if (offer.fixedQuote !== undefined || offer.lines.length !== 1 || line?.quantity !== 1) return false;
+      assertIdentifier(line.providerPriceRef);
+      assertIdentifier(line.benefitSlotId);
+      return true;
+    }
+    const quote = offer.fixedQuote;
+    if (offer.lines.length !== 0 || quote === undefined || quote.amount.currency !== offer.currency) return false;
+    assertIdentifier(quote.quoteId);
+    assertIdentifier(quote.benefitSlotId);
+    return /^[1-9][0-9]{0,17}$/u.test(quote.amount.minorUnits);
+  } catch {
+    return false;
+  }
+}
 
 /** RuntimeCloseError retains every failed cleanup and the SDK's unresolved-work report for operators. */
 export class RuntimeCloseError extends AggregateError {
@@ -165,14 +195,7 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
   const manual = 'provider' in options;
   const offers = new Map<string, OfferSnapshot>();
   for (const offer of options.offers) {
-    const validProfile = manual
-      // The one-time provider has no line items; its exact amount is the retained fixed quote.
-      ? offer.profile === 'one_time' && offer.lines.length === 0 &&
-        offer.fixedQuote !== undefined && offer.fixedQuote.amount.currency === offer.currency
-      : offer.profile === 'monthly' && offer.fixedQuote === undefined &&
-        offer.lines.length === 1 && offer.lines[0]?.quantity === 1;
-    if (offer.applicationId !== options.scope.applicationId || !validProfile ||
-        offer.currency !== 'USD' || offer.allowZeroTotal !== false || offers.has(offer.offerId)) {
+    if (!validOffer(offer, options.scope.applicationId, manual ? 'one_time' : 'monthly') || offers.has(offer.offerId)) {
       throw new TypeError('Invalid or repeated native payment offer');
     }
     offers.set(offer.offerId, structuredClone(offer));
