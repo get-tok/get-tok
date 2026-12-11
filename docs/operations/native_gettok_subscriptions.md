@@ -347,6 +347,28 @@ price `pri_01m95qv6h547q1vs490m27b65x`, USD 20 per month inclusive, quantity one
 no trial or discount, and USD 20 native test allowance with no automatic wallet
 overage. Bind those terms in the reviewed native catalog and matching host offer;
 the profile name alone does not validate the catalog or provider evidence.
+
+| Offer version | Request terms | Status |
+| --- | --- | --- |
+| 1 | `gpt-4o-mini`, 65,536 input bytes, 1,024 output tokens, USD 0.10 per request | Retained by existing purchases; refuses every Desktop OpenCode request |
+| 2 | `gpt-4o-mini`, 262,144 input bytes, 32,000 output tokens, four outstanding admissions, USD 0.10 per request | Reviewed example for new purchases |
+
+Desktop OpenCode sends output caps of 32,000 and 8,192 tokens and requests up to
+149,812 bytes in the joined journey. Admission refuses a larger cap instead of
+lowering it, so new checkout must use version 2. The
+[example catalog](../../deploy/native-payments/paddle-sandbox-47300-v2.catalog.example.json)
+and [host offers](../../deploy/native-payments/paddle-sandbox-47300-v2.host-offers.example.json)
+use placeholder plan and group IDs; replace them with the deployment's records.
+Add the version 2 host offer beside the retained version 1 offer, so earlier
+intents keep recovering against their original revision. Version 1 purchases and
+grants keep their saved terms.
+
+The version 2 ceiling assumes a qualified fixed tariff of USD 0.15 input, 0.075
+cache read and 0.60 output per million tokens, giving a worst case of USD 0.0585
+per request. The embedded commercial catalog entry for `gpt-4o-mini` carries a
+priority service-tier multiplier, so the exposure guard refuses it. The qualified
+route must supply a fixed tariff without service-tier prices.
+
 Do not label external evaluation as synthetic. Public SDK host evaluation can
 establish a narrower provider boundary, but cannot qualify joined native checkout.
 The loopback-only joined fixture above must not receive external credentials.
