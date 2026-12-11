@@ -4,9 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { assertIdentifier, assertScope } from '@agent-teams/payments-core';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
-import { createNowPaymentsSandboxProvider } from '@agent-teams/payments-nowpayments';
 import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
-import { migrateHost, startRuntime, RuntimeStartupError, validOffer } from './runtime.js';
+import { migrateHost, startRuntime, RuntimeStartupError, validateManualNamespace, validOffer } from './runtime.js';
 import type { HostNamespace, ManualScopeOptions } from './runtime.js';
 import { privateEndpoint, validSecret } from './transport.js';
 
@@ -132,7 +131,9 @@ function requiredEnvironment(name: string): string {
  * The provider pins the sandbox API origin and refuses production scope; the runtime then keeps its
  * schemas, producer and credentials separate from the Paddle scope.
  */
-function manualScope(config: ManualHostConfig, namespace: HostNamespace): ManualScopeOptions {
+async function manualScope(config: ManualHostConfig, namespace: HostNamespace): Promise<ManualScopeOptions> {
+  // Loaded only for a configured manual scope, so a Paddle-only host never imports the NOWPayments adapter.
+  const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
   const serviceSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET');
   const callbackSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET');
   const provider = createNowPaymentsSandboxProvider({
@@ -183,6 +184,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   const namespace = hostNamespace(config);
   if (command === 'migrate') {
     try {
+      if (config.manual !== undefined) validateManualNamespace(namespace, hostNamespace(config.manual));
       await migrateHost(namespace);
       if (config.manual !== undefined) await migrateHost(hostNamespace(config.manual));
     } finally {
@@ -191,7 +193,10 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     }
     return;
   }
-  const manual = config.manual === undefined ? undefined : manualScope(config.manual, hostNamespace(config.manual));
+  const manual = config.manual === undefined ? undefined : await manualScope(config.manual, hostNamespace(config.manual)).catch(async (error: unknown) => {
+    await pool.end();
+    throw error;
+  });
   const host = await startRuntime({
     ...namespace,
     offers: config.offers,

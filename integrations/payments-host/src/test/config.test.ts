@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readConfig } from '../main.js';
+import { validateManualNamespace } from '../runtime.js';
+import type { HostNamespace } from '../runtime.js';
 
 // config.test.ts covers the deployment gate for the optional NOWPayments scope:
 // it must stay sandbox only, keep its own schemas and state its fee and
@@ -55,4 +57,24 @@ await test('NOWPayments manual scope is admitted only as an explicit separate sa
   ]) {
     await assert.rejects(load({ ...recurring, manual: broken }));
   }
+});
+
+await test('migration refuses a manual scope that shares custody with the primary scope', async () => {
+  const config = await load({ ...recurring, manual });
+  const database = {} as HostNamespace['database'];
+  const namespace = (owner: Pick<HostNamespace, 'paymentSchema' | 'jobSchema' | 'scope' | 'producerNamespace' | 'consumerId'>): HostNamespace => ({
+    database, paymentSchema: owner.paymentSchema, jobSchema: owner.jobSchema, scope: owner.scope,
+    producerNamespace: owner.producerNamespace, consumerId: owner.consumerId, onError() {},
+  });
+  const primary = namespace(config);
+  const separate = namespace(config.manual!);
+  assert.doesNotThrow(() => validateManualNamespace(primary, separate));
+  for (const shared of [
+    { ...separate, producerNamespace: primary.producerNamespace },
+    { ...separate, scope: { ...separate.scope, paymentAccountId: primary.scope.paymentAccountId } },
+    { ...separate, database: {} as HostNamespace['database'] },
+  ]) {
+    assert.throws(() => validateManualNamespace(primary, shared), /manual payment namespace/u);
+  }
+  assert.throws(() => validateManualNamespace({ ...primary, scope: { ...primary.scope, environment: 'production' } }, separate), /manual payment namespace/u);
 });

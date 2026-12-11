@@ -331,19 +331,27 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
   };
 }
 
-/** validateManual rejects mixed or overlapping synthetic scopes before any SDK worker or listener is constructed.
- * Both providers share one sandbox application and database, while merchant, schemas, producer identity and all four private credentials remain separate.
+/** validateManualNamespace rejects mixed or overlapping scopes before any schema, SDK worker or listener exists.
+ * Both providers share one sandbox application and database, while merchant, schemas and producer identity
+ * remain separate. Migration runs it as well, so a bad configuration cannot create schemas first.
  */
-function validateManual(options: RuntimeOptions, manual: ManualScopeOptions): void {
-  const schemas = [options.paymentSchema, options.jobSchema, manual.paymentSchema, manual.jobSchema];
-  const credentials = [options.serviceSecret, options.callbackSecret, manual.serviceSecret, manual.callbackSecret];
-  if (options.scope.environment !== 'sandbox' || options.scope.provider !== 'paddle' ||
-      options.scope.applicationId !== manual.scope.applicationId ||
+export function validateManualNamespace(primary: HostNamespace, manual: HostNamespace): void {
+  const schemas = [primary.paymentSchema, primary.jobSchema, manual.paymentSchema, manual.jobSchema];
+  if (primary.scope.environment !== 'sandbox' || primary.scope.provider !== 'paddle' ||
+      primary.scope.applicationId !== manual.scope.applicationId ||
       manual.scope.environment !== 'sandbox' || manual.scope.provider !== 'nowpayments' ||
-      options.scope.paymentAccountId === manual.scope.paymentAccountId ||
-      options.database !== manual.database || new Set(schemas).size !== schemas.length ||
-      new Set(credentials).size !== credentials.length ||
-      options.producerNamespace === manual.producerNamespace || !sameScope(manual.scope, manual.provider.scope)) {
+      primary.scope.paymentAccountId === manual.scope.paymentAccountId ||
+      primary.database !== manual.database || new Set(schemas).size !== schemas.length ||
+      primary.producerNamespace === manual.producerNamespace) {
+    throw new TypeError('Invalid synthetic manual payment namespace');
+  }
+}
+
+/** validateManual adds the serving checks: all four private credentials differ and the provider owns the manual scope. */
+function validateManual(options: RuntimeOptions, manual: ManualScopeOptions): void {
+  validateManualNamespace(options, manual);
+  const credentials = [options.serviceSecret, options.callbackSecret, manual.serviceSecret, manual.callbackSecret];
+  if (new Set(credentials).size !== credentials.length || !sameScope(manual.scope, manual.provider.scope)) {
     throw new TypeError('Invalid synthetic manual payment namespace');
   }
 }
