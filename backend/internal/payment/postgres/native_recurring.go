@@ -347,6 +347,10 @@ AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jso
 // A repeated client request key must identify the same action. A later deliberate
 // action can use a new key, including renewal of an expired payment-update link.
 func (s *NativeStore) SaveManagement(ctx context.Context, p payment.NativePurchase, action, requestKey string) (string, error) {
+	// Like Prepare and SaveCheckout, management writes stay inside this store's financial scope.
+	if p.Scope != s.scope {
+		return "", payment.ErrNativePurchaseConflict
+	}
 	key := "native_manage:" + strconv.FormatInt(p.UserID, 10) + ":" + requestKey
 	var existing string
 	err := s.db.QueryRowContext(ctx, `INSERT INTO gettok_native_management_requests(purchase_id,request_key,kind)
@@ -364,6 +368,9 @@ VALUES($1,$2,$3) ON CONFLICT(purchase_id,request_key) DO UPDATE SET request_key=
 // It changes no allowance, paid boundary or usage counter. Pending and unknown
 // results leave the action available for recovery through its original SDK key.
 func (s *NativeStore) SaveManagementResult(ctx context.Context, p payment.NativePurchase, action, key string, value payment.NativeCheckout) error {
+	if p.Scope != s.scope {
+		return payment.ErrNativePurchaseConflict
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
