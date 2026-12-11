@@ -56,17 +56,17 @@ type NativeStore struct {
 // NativeStoreOption adjusts one store before it is exposed to callers.
 type NativeStoreOption func(*NativeStore)
 
+// nativeScanner accepts a row from either an owned transaction or the borrowed pool.
+type nativeScanner interface {
+	// Scan reads the complete selected native purchase into its caller-owned destinations.
+	Scan(...any) error
+}
+
 // WithTransferPolicy selects which direct-transfer destinations the store retains.
 // The default is NativeTransferSynthetic, so only an explicitly configured
 // provider sandbox evaluation can persist a payable destination.
 func WithTransferPolicy(policy payment.NativeTransferPolicy) NativeStoreOption {
 	return func(s *NativeStore) { s.transfers = policy }
-}
-
-// nativeScanner accepts a row from either an owned transaction or the borrowed pool.
-type nativeScanner interface {
-	// Scan reads the complete selected native purchase into its caller-owned destinations.
-	Scan(...any) error
 }
 
 // NewNativeStore binds native custody to one configured provider namespace.
