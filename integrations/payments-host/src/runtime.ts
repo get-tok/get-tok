@@ -1,5 +1,5 @@
 import { createPaymentReconciler, createPayments, sameScope } from '@agent-teams/payments-core';
-import type { EvidenceMessage, OfferSnapshot, PaymentScope, Payments, ReconciliationQuery, VerifiedInput } from '@agent-teams/payments-core';
+import type { EvidenceMessage, OfferSnapshot, PaymentScope, Payments, ReconciliationQuery, ScanCheckpoint, VerifiedInput } from '@agent-teams/payments-core';
 import type { PaymentProvider, ProviderResult } from '@agent-teams/payments-core/provider';
 import { createPaddleProvider, createPaddleReconciliationSource } from '@agent-teams/payments-paddle';
 import type { PaddleProviderOptions } from '@agent-teams/payments-paddle';
@@ -303,6 +303,12 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
       if (reconciler === undefined) throw new Error('Provider scan is not qualified');
       return reconciler.beginScan({ scanId, epoch, query });
     },
+    // Periodic catch-up admits, reads and redrives its own scans through the same SDK owner.
+    scans: reconciler === undefined ? undefined : {
+      begin: (scanId: string, epoch: string, query: ReconciliationQuery) => reconciler.beginScan({ scanId, epoch, query }),
+      read: (scanId: string) => store.readCheckpoint(options.scope, scanId),
+      retry: (checkpoint: ScanCheckpoint) => reconciler.retryScan(checkpoint),
+    },
     close: () => closeWork(payments, jobs),
     status: () => jobs.status(),
   };
@@ -350,6 +356,7 @@ export async function startRuntime(options: RuntimeOptions) {
     port: listener.port,
     // The existing recurring scan API remains scoped to the original provider. Manual collection uses authenticated reads.
     reconcile: scopes[0]!.reconcile,
+    scans: scopes[0]!.scans,
     close(): Promise<PaymentJobStopResult> {
       closing ??= (async () => {
         const failures: unknown[] = [];
