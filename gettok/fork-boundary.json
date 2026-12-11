@@ -221,6 +221,7 @@
     "backend/internal/payment/postgres/native_evidence.go": "A",
     "backend/internal/payment/postgres/native_evidence_integration_test.go": "A",
     "backend/internal/payment/postgres/native_lifecycle.go": "A",
+    "backend/internal/payment/postgres/native_offer_replacement_scenario_integration_test.go": "A",
     "backend/internal/payment/postgres/native_recurring.go": "A",
     "backend/internal/payment/postgres/native_service_scenario_integration_test.go": "A",
     "backend/internal/payment/provider/airwallex_test.go": "M",

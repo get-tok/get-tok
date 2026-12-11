@@ -26,7 +26,7 @@
       "groupRates": {"1": 1},
       "models": ["gpt-4o-mini"],
       "maxInputBytes": 262144,
-      "maxOutputTokens": 32000,
+      "maxOutputTokens": 16384,
       "maxAccepted": 4,
       "maxRequestCostUsd": 0.1
     },
