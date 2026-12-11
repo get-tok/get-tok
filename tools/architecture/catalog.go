@@ -63,7 +63,7 @@ github.com/agent-teams-ai/identity/packages/contracts/gen/go/identity/v1/identit
 github.com/hashicorp/go-plugin github.com/hashicorp/go-plugin/runner github.com/hashicorp/go-hclog
 google.golang.org/grpc/... google.golang.org/protobuf/... google.golang.org/genproto/googleapis/rpc/...
 github.com/shirou/gopsutil/v4/process golang.org/x/sync/singleflight golang.org/x/time/rate
-golang.org/x/crypto/bcrypt github.com/ory/fosite github.com/ory/fosite/compose
+golang.org/x/crypto/bcrypt
 github.com/alibabacloud-go/captcha-20230305/client
 github.com/alibabacloud-go/darabonba-openapi/v2/utils github.com/alibabacloud-go/tea/dara
 github.com/alibabacloud-go/tea/tea github.com/aws/aws-sdk-go-v2/aws
@@ -470,6 +470,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/app/runtime_shared_billing.go":                  "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
 		"internal/app/runtime_shared_billing_test.go":             "github.com/get-tok/get-tok/backend/shared-billing",
 		"internal/app/runtime_shared_billing_integration_test.go": "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
+
+		// The joined native test observes actual response writes without replacing optional HTTP writer interfaces.
+		"internal/app/native_subscription_scenario_integration_test.go": "github.com/felixge/httpsnoop",
 	}
 
 	// File permissions bind imports to reviewed source files; neighboring files

@@ -20,7 +20,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -30,6 +32,7 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/felixge/httpsnoop"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -67,6 +70,9 @@ const (
 	// purchased input admission; neither the real handler nor its limit uses it.
 	nativeJoinedInputCaptureLimit = 1 << 20
 
+	// nativeJoinedDenialCaptureLimit bounds the test-only capture to the synthetic request envelope.
+	nativeJoinedDenialCaptureLimit = 256 * 1024
+
 	// nativeJoinedModelCatalog fixes the synthetic tariff in the ordinary catalog
 	// source. Explicit free output and cache buckets cannot inherit commercial rates.
 	nativeJoinedModelCatalog = `{
@@ -102,6 +108,22 @@ type nativeJoinedFixture struct {
 	SubscriptionID string `json:"subscriptionId"` // evidence-issued paid grant identity
 	CheckoutOrigin string `json:"checkoutOrigin"` // exact synthetic HTTPS origin
 	MeteredCost    bool   `json:"meteredCost"`    // actual native settlement witness
+	DenialWitness  string `json:"denialWitness"`  // private original refusal observation
+}
+
+// nativeJoinedDenialCapture retains a bounded copy without changing stream writes.
+type nativeJoinedDenialCapture struct {
+	body     []byte // bounded original body bytes
+	overflow bool   // original body exceeded capture
+	complete bool   // original request body reached a verified end
+}
+
+// nativeJoinedDenialBody observes bytes as the actual handler consumes them.
+// It retains the original closer and never drains unread request input.
+type nativeJoinedDenialBody struct {
+	source        io.ReadCloser              // original request stream
+	capture       *nativeJoinedDenialCapture // bounded observer state
+	contentLength int64                      // advertised request size, or -1 if unknown
 }
 
 // nativeJoinedPayment describes one privately started synthetic SDK payment host.
@@ -129,6 +151,32 @@ type nativeJoinedPublicSettings struct{}
 type nativeJoinedInputCapture struct {
 	data []byte // private observed prefix
 	read int    // consumed byte count
+}
+
+// nativeJoinedIncompleteBody simulates an interrupted transfer for the refusal observer regression.
+type nativeJoinedIncompleteBody struct {
+	body []byte // prefix delivered before the simulated interruption
+	sent bool   // the prefix has been delivered
+}
+
+// Read records consumed bytes without changing the original read result.
+func (body *nativeJoinedDenialBody) Read(p []byte) (int, error) {
+	n, err := body.source.Read(p)
+	if n > 0 {
+		_, _ = body.capture.Write(p[:n])
+		if body.contentLength >= 0 && int64(len(body.capture.body)) == body.contentLength {
+			body.capture.complete = true
+		}
+	}
+	if err == io.EOF {
+		body.capture.complete = true
+	}
+	return n, err
+}
+
+// Close releases the original request stream without reading additional bytes.
+func (body *nativeJoinedDenialBody) Close() error {
+	return body.source.Close()
 }
 
 // Receive delegates to the explicit test observation of the actual handler's authenticated ingress.
@@ -200,6 +248,7 @@ func TestNativePaymentEvidenceEmbeddedRoutes(t *testing.T) {
 // source. The commercial fallback remains unqualified, while the fixture's local
 // publication must establish its exact charge amounts through ordinary billing.
 func TestNativeSubscriptionFixtureCatalog(t *testing.T) {
+	t.Run("server denial witness", nativeJoinedDenialWitness)
 	groupID := int64(1)
 	terms := billing.NativePaidTerms{
 		PlanName: "Catalog regression", OfferID: "catalog-regression", OfferVersion: "1", PolicyVersion: "1",
@@ -334,6 +383,8 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	application, err := Initialize(run, cfg, BuildInfo{Version: "native-subscriptions-synthetic"}, restarter)
 	require.NoError(t, err)
 	application.Server.Handler = nativeJoinedObserveInput(application.Server.Handler, func(summary []byte) { t.Log(string(summary)) })
+	fixture.DenialWitness = filepath.Join(directory, "native-denial-witness.json")
+	application.Server.Handler = nativeJoinedObserveDenials(t, application.Server.Handler, fixture.DenialWitness)
 	finished := make(chan error, 1)
 	go func() { finished <- application.Run(run) }()
 	// Drain HTTP and financial workers before the fixture closes its storage.
@@ -382,6 +433,355 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
 	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual"}`)
 }
+
+// nativeJoinedObserveDenials observes the original inference handler without
+// replacing its response or admission decisions. The existing HTTP wrapper
+// preserves flushing, cancellation and optional writer interfaces, while request
+// and response copies are limited to 256 KiB each. Only a complete request with
+// one public turn tag and the actual paid-limit HTTP 402 can publish evidence.
+// Correlation uses only bytes the actual owner consumed. Missing correlation
+// cannot delay the original response; request bodies and credentials never reach disk.
+func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string) http.Handler {
+	t.Helper()
+	tag := regexp.MustCompile(`HOST_GETTOK_DENIAL_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+	paidRefusal := func(status int, response *nativeJoinedDenialCapture) string {
+		if status != http.StatusPaymentRequired || response.overflow {
+			return ""
+		}
+		var envelope struct {
+			Error struct {
+				Type string `json:"type"`
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(response.body, &envelope) != nil ||
+			envelope.Error.Type != "insufficient_quota" || envelope.Error.Code != "USAGE_LIMIT_EXCEEDED" {
+			return ""
+		}
+		return envelope.Error.Code
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/v1/chat/completions" || request.Body == nil {
+			next.ServeHTTP(w, request)
+			return
+		}
+		var requestBody, responseBody nativeJoinedDenialCapture
+		originalBody := request.Body
+		observedBody := &nativeJoinedDenialBody{
+			source: originalBody, capture: &requestBody, contentLength: request.ContentLength,
+		}
+		request.Body = observedBody
+		status := 0
+		writer := httpsnoop.Wrap(w, httpsnoop.Hooks{
+			WriteHeader: func(next httpsnoop.WriteHeaderFunc) httpsnoop.WriteHeaderFunc {
+				return func(code int) {
+					if status == 0 && code >= http.StatusOK {
+						status = code
+					}
+					next(code)
+				}
+			},
+			Write: func(next httpsnoop.WriteFunc) httpsnoop.WriteFunc {
+				return func(body []byte) (int, error) {
+					if status == 0 {
+						status = http.StatusOK
+					}
+					n, err := next(body)
+					_, _ = responseBody.Write(body[:n])
+					return n, err
+				}
+			},
+			Flush: func(next httpsnoop.FlushFunc) httpsnoop.FlushFunc {
+				return func() {
+					if status == 0 {
+						status = http.StatusOK
+					}
+					next()
+				}
+			},
+		})
+		next.ServeHTTP(writer, request)
+		code := paidRefusal(status, &responseBody)
+		if code == "" {
+			return
+		}
+		if !requestBody.complete || requestBody.overflow || !json.Valid(requestBody.body) {
+			return
+		}
+		// Only text in the active user turn can correlate this refusal.
+		var chat struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if json.Unmarshal(requestBody.body, &chat) != nil {
+			return
+		}
+		var currentText string
+		for _, message := range slices.Backward(chat.Messages) {
+			if message.Role != "user" {
+				continue
+			}
+			if json.Unmarshal(message.Content, &currentText) != nil {
+				var parts []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if json.Unmarshal(message.Content, &parts) != nil {
+					return
+				}
+				var texts []string
+				for _, part := range parts {
+					if part.Type == "text" {
+						texts = append(texts, part.Text)
+					}
+				}
+				currentText = strings.Join(texts, "\n")
+			}
+			break
+		}
+		matches := tag.FindAllStringSubmatch(currentText, -1)
+		if len(matches) == 0 {
+			return
+		}
+		messageID := matches[0][1]
+		for _, match := range matches[1:] {
+			if match[1] != messageID {
+				return
+			}
+		}
+		evidence, err := json.Marshal(map[string]any{
+			"messageId": messageID, "status": status, "code": code,
+			"observedAt": time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		if err == nil {
+			// Publish only a complete private witness. A direct WriteFile can expose
+			// a truncated JSON file while the Desktop reader is polling it.
+			var temporary *os.File
+			temporary, err = os.CreateTemp(filepath.Dir(filename), ".native-denial-witness-*")
+			if err == nil {
+				temporaryName := temporary.Name()
+				defer func() { _ = os.Remove(temporaryName) }()
+				if err = temporary.Chmod(0o600); err == nil {
+					_, err = temporary.Write(evidence)
+				}
+				if err == nil {
+					err = temporary.Sync()
+				}
+				closeErr := temporary.Close()
+				if err == nil {
+					err = closeErr
+				}
+				if err == nil {
+					err = os.Rename(temporaryName, filename)
+				}
+				if err == nil {
+					var directory *os.File
+					directory, err = os.Open(filepath.Dir(filename))
+					if err == nil {
+						err = directory.Sync()
+						_ = directory.Close()
+					}
+				}
+			}
+		}
+		if err != nil {
+			t.Errorf("native denial witness could not be retained: %v", err)
+		}
+	})
+}
+
+// Write retains at most 256 KiB and reports the original consumed byte count.
+// Overflow invalidates this observation without truncating or rejecting bytes
+// delivered to the real handler or its original response writer.
+func (capture *nativeJoinedDenialCapture) Write(body []byte) (int, error) {
+	remaining := nativeJoinedDenialCaptureLimit - len(capture.body)
+	capture.body = append(capture.body, body[:min(len(body), remaining)]...)
+	capture.overflow = capture.overflow || len(body) > remaining
+	return len(body), nil
+}
+
+// nativeJoinedDenialWitness verifies that only the original bounded refusal
+// becomes evidence. Successful streaming and unrelated errors keep their exact
+// responses, and neither credentials nor raw prompts appear in the retained JSON.
+func nativeJoinedDenialWitness(t *testing.T) {
+	const messageID = "12345678-1234-1234-1234-123456789abc"
+	const prompt = `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + ` private-prompt"}]}`
+	const rejected = `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"private-response","param":null}}`
+	const capacityRefusal = `{"error":{"type":"rate_limit_error","code":"NATIVE_ALLOWANCE_UNAVAILABLE","message":"private-response","param":null}}`
+	const legacyRefusal = `{"code":"USAGE_LIMIT_EXCEEDED","message":"private-response"}`
+	for _, scenario := range []struct {
+		name     string // individual observation boundary
+		status   int    // actual handler status
+		body     string // actual handler response
+		prompt   string // actual incoming JSON
+		readBody bool   // admission reads before refusal
+		witness  bool   // exact refusal is expected
+	}{
+		{"before body read", http.StatusPaymentRequired, rejected, prompt, false, false},
+		{"after admission read", http.StatusPaymentRequired, rejected, prompt, true, true},
+		{"successful stream", http.StatusOK, rejected, prompt, true, false},
+		{"retryable capacity refusal", http.StatusTooManyRequests, capacityRefusal, prompt, false, false},
+		{"paid code with retryable status", http.StatusTooManyRequests, rejected, prompt, false, false},
+		{"capacity code with terminal status", http.StatusPaymentRequired, capacityRefusal, prompt, false, false},
+		{"legacy envelope with terminal status", http.StatusPaymentRequired, legacyRefusal, prompt, false, false},
+		{"wrong error type", http.StatusPaymentRequired, strings.Replace(rejected, "insufficient_quota", "rate_limit_error", 1), prompt, false, false},
+		{"missing public tag", http.StatusPaymentRequired, rejected, `{"messages":[]}`, false, false},
+		{"tag only in history", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + `"},{"role":"assistant","content":"done"},{"role":"user","content":"unrelated"}]}`, false, false},
+		{"current tag with different history tag", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_22345678-1234-1234-1234-123456789abc"},{"role":"assistant","content":"done"},{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + `"}]}`, true, true},
+		{"current text part", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":[{"type":"text","text":"HOST_GETTOK_DENIAL_` + messageID + ` private-prompt"}]}]}`, true, true},
+		{"tag only in non-text part", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"HOST_GETTOK_DENIAL_` + messageID + `"}},{"type":"text","text":"unrelated"}]}]}`, false, false},
+		{"ambiguous tags", http.StatusPaymentRequired, rejected, strings.Replace(prompt, " private-prompt", " HOST_GETTOK_DENIAL_22345678-1234-1234-1234-123456789abc", 1), false, false},
+		{"retained context beyond former witness limit", http.StatusPaymentRequired, rejected, strings.Replace(prompt, "HOST_GETTOK_DENIAL_", strings.Repeat("x", 96*1024)+" HOST_GETTOK_DENIAL_", 1), true, true},
+		{"oversized prompt", http.StatusPaymentRequired, rejected, strings.Replace(prompt, "private-prompt", strings.Repeat("x", nativeJoinedDenialCaptureLimit), 1), false, false},
+		{"oversized response", http.StatusPaymentRequired, strings.Replace(rejected, "private-response", strings.Repeat("x", nativeJoinedDenialCaptureLimit), 1), prompt, false, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "denial.json")
+			next := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if scenario.readBody {
+					body, err := io.ReadAll(request.Body)
+					require.NoError(t, err)
+					require.Equal(t, scenario.prompt, string(body))
+					require.NoError(t, request.Body.Close())
+				}
+				w.Header().Set("X-Original-Handler", "retained")
+				w.WriteHeader(scenario.status)
+				_, err := io.WriteString(w, scenario.body)
+				require.NoError(t, err)
+				flusher, ok := w.(http.Flusher)
+				if !ok {
+					t.Error("response writer lost its original Flush interface")
+					return
+				}
+				flusher.Flush()
+			})
+			request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(scenario.prompt))
+			request.Header.Set("Authorization", "Bearer private-credential")
+			response := httptest.NewRecorder()
+			nativeJoinedObserveDenials(t, next, filename).ServeHTTP(response, request)
+			require.Equal(t, scenario.status, response.Code)
+			require.Equal(t, scenario.body, response.Body.String())
+			require.Equal(t, "retained", response.Header().Get("X-Original-Handler"))
+			require.True(t, response.Flushed)
+			evidence, err := os.ReadFile(filename)
+			if !scenario.witness {
+				require.ErrorIs(t, err, os.ErrNotExist)
+				return
+			}
+			require.NoError(t, err)
+			var observed map[string]any
+			require.NoError(t, json.Unmarshal(evidence, &observed))
+			require.Len(t, observed, 4)
+			require.Equal(t, messageID, observed["messageId"])
+			require.Equal(t, float64(http.StatusPaymentRequired), observed["status"])
+			require.Equal(t, "USAGE_LIMIT_EXCEEDED", observed["code"])
+			for _, private := range []string{"private-prompt", "private-response", "private-credential"} {
+				require.NotContains(t, string(evidence), private)
+			}
+			info, err := os.Stat(filename)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		})
+	}
+	t.Run("real HTTP server preserves consumed-body refusal", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "denial.json")
+		next := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			_, err := io.Copy(io.Discard, request.Body)
+			require.NoError(t, err)
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, err = io.WriteString(w, rejected)
+			require.NoError(t, err)
+			flusher, ok := w.(http.Flusher)
+			if !ok {
+				t.Error("response writer lost its original Flush interface")
+				return
+			}
+			flusher.Flush()
+		})
+		server := httptest.NewServer(nativeJoinedObserveDenials(t, next, filename))
+		defer server.Close()
+		client := server.Client()
+		client.Timeout = 5 * time.Second
+		response, err := client.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(prompt))
+		require.NoError(t, err)
+		defer func() { _ = response.Body.Close() }()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusPaymentRequired, response.StatusCode)
+		require.Equal(t, rejected, string(body))
+		evidence, err := os.ReadFile(filename)
+		require.NoError(t, err)
+		require.Contains(t, string(evidence), messageID)
+		require.NotContains(t, string(evidence), "private-prompt")
+	})
+	t.Run("pending unread body cannot delay original response", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "denial.json")
+		body, sender := io.Pipe()
+		defer func() { _ = body.Close() }()
+		defer func() { _ = sender.Close() }()
+		request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		request.ContentLength = -1
+		request.Body = body
+		response := httptest.NewRecorder()
+		finished := make(chan struct{})
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = io.WriteString(w, rejected)
+			flusher, ok := w.(http.Flusher)
+			if !ok {
+				t.Error("response writer lost its original Flush interface")
+				return
+			}
+			flusher.Flush()
+		})
+		go func() {
+			nativeJoinedObserveDenials(t, next, filename).ServeHTTP(response, request)
+			close(finished)
+		}()
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+			_ = sender.Close()
+			<-finished
+			t.Fatal("denial observer waited for unread request bytes")
+		}
+		require.True(t, response.Flushed)
+		require.Equal(t, http.StatusPaymentRequired, response.Code)
+		require.Equal(t, rejected, response.Body.String())
+		_, err := os.ReadFile(filename)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+	t.Run("incomplete transfer", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "denial.json")
+		request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		request.ContentLength = -1
+		request.Body = &nativeJoinedIncompleteBody{body: []byte(prompt)}
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, err := io.WriteString(w, rejected)
+			require.NoError(t, err)
+		})
+		response := httptest.NewRecorder()
+		nativeJoinedObserveDenials(t, next, filename).ServeHTTP(response, request)
+		require.Equal(t, http.StatusPaymentRequired, response.Code)
+		_, err := os.ReadFile(filename)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+// Read returns the available prefix, followed by an incomplete-transfer error.
+func (body *nativeJoinedIncompleteBody) Read(p []byte) (int, error) {
+	if body.sent {
+		return 0, io.ErrUnexpectedEOF
+	}
+	body.sent = true
+	return copy(p, body.body), nil
+}
+
+// Close is a no-op for the in-memory test stream.
+func (body *nativeJoinedIncompleteBody) Close() error { return nil }
 
 // nativeJoinedObserveInput observes only bytes the real handler consumes from
 // the first matching requests. The tee retains a private prefix, while its
@@ -603,6 +1003,7 @@ func nativeJoinedPaidTariff(t *testing.T, cfg *config.Config, fixture nativeJoin
 	}
 	require.NoError(t, json.Unmarshal([]byte(paidIdentity), &paid))
 	require.NoError(t, paid.Terms.Validate())
+	require.GreaterOrEqual(t, paid.Terms.MaxAccepted, 8, "accepted-request capacity must not mask paid-period exhaustion")
 	groupID, err := strconv.ParseInt(fixture.GroupID, 10, 64)
 	require.NoError(t, err)
 	require.Contains(t, paid.Terms.GroupIDs, groupID)
