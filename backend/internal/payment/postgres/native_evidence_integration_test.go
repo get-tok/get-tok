@@ -662,6 +662,29 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 }
 
+// TestNativePaymentsManualRenewalFactIsTerminal holds a renewal-classified fact on a
+// one-time purchase as a profile mismatch. It must not wait as awaiting_initial_cycle,
+// which would replay it on every later applied receipt, and it must never grant.
+func TestNativePaymentsManualRenewalFactIsTerminal(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	message := f.manualCompletion(t, 0, 1)
+	message.Completion.Classification = "renewal"
+	if got := f.receive(t, message); got.Disposition != "held" {
+		t.Fatalf("renewal fact on a one-time purchase: %+v", got)
+	}
+	var reason string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`,
+		f.producer, message.MessageID).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "paid_profile_mismatch" {
+		t.Fatalf("renewal fact on a one-time purchase was held as %q", reason)
+	}
+	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("renewal fact on a one-time purchase issued a grant")
+	}
+}
+
 // TestNativePaymentsManualExpiredUnheldCycleReleasesPayer verifies a second
 // paid manual period without replenishing or rebinding the expired grant.
 func TestNativePaymentsManualExpiredUnheldCycleReleasesPayer(t *testing.T) {
