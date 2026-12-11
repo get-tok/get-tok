@@ -15,14 +15,15 @@ import (
 // the sandbox policy admits a real provider-issued TRON address so a provider
 // sandbox checkout can be completed end to end.
 
-// NativeTransferPolicy names which checkout destinations one manual scope may retain.
-type NativeTransferPolicy string
-
 const (
 	// NativeTransferSynthetic admits only non-payable fixture destinations.
 	NativeTransferSynthetic NativeTransferPolicy = "synthetic"
 	// NativeTransferSandboxTron admits a provider sandbox TRON (TRC20) address with a valid Base58Check checksum.
 	NativeTransferSandboxTron NativeTransferPolicy = "sandbox_tron"
+	// tronAddressVersion is the TRON mainnet address prefix byte that encodes to a leading "T".
+	tronAddressVersion = 0x41
+	// base58Alphabet lists the Base58 digits in ascending value order.
+	base58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 )
 
 var (
@@ -30,10 +31,8 @@ var (
 	nativeTransferAmount     = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$`)
 )
 
-// tronAddressVersion is the TRON mainnet address prefix byte that encodes to a leading "T".
-const tronAddressVersion = 0x41
-
-const base58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+// NativeTransferPolicy names which checkout destinations one manual scope may retain.
+type NativeTransferPolicy string
 
 // Known reports whether the policy is one of the supported selections.
 func (p NativeTransferPolicy) Known() bool {
@@ -63,7 +62,7 @@ func validTronAddress(address string) bool {
 	}
 	value := new(big.Int)
 	radix := big.NewInt(58)
-	for i := 0; i < len(address); i++ {
+	for i := range len(address) {
 		digit := strings.IndexByte(base58Alphabet, address[i])
 		if digit < 0 {
 			return false

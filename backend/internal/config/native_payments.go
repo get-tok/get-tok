@@ -14,9 +14,6 @@ import (
 // synthetic fixture or an explicit NOWPayments sandbox evaluation, and requires
 // independent financial identities and credentials.
 
-// nativePaymentEnvironmentName limits credential references to ordinary environment variable names supplied by deployment.
-var nativePaymentEnvironmentName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,127}$`)
-
 const (
 	// ManualSyntheticProfile is the controlled fixture profile with non-payable transfer destinations.
 	ManualSyntheticProfile = "synthetic_crypto_usd_v1"
@@ -24,6 +21,9 @@ const (
 	// It is a bounded external sandbox evaluation, not provider qualification or production admission.
 	ManualNOWPaymentsSandboxProfile = "nowpayments_sandbox_evaluation_v1"
 )
+
+// nativePaymentEnvironmentName limits credential references to ordinary environment variable names supplied by deployment.
+var nativePaymentEnvironmentName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,127}$`)
 
 // NativeManualPaymentsConfig supplies the optional one-time scope. It is disabled unless explicitly enabled.
 type NativeManualPaymentsConfig struct {
