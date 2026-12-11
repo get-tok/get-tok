@@ -1,6 +1,6 @@
 # Paddle completion plan for native GetTok subscriptions
 
-Status: in progress, updated 11 December 2026 with real sandbox results. Baselines: GetTok `5bc50e618e274da63540fa6d56bf1cdb672984ad`,
+Status: in progress, updated 12 December 2026 with real sandbox results and review fixes. Baselines: GetTok `5bc50e618e274da63540fa6d56bf1cdb672984ad`,
 Desktop `feat/provider-migration-stage-1` at `bc1554bc7e5fbe3dc6eb6ea5c5d5a9d15ce793fc`,
 pinned Payments SDK `c69b004d5822c34c4ce11966333745eeddb24b45`.
 
@@ -10,8 +10,8 @@ separately and are out of scope here.
 
 | Item | Current state | Blocking reason |
 | --- | --- | --- |
-| 1. Actual monthly renewal | Real early renewal and real declined renewal PASS on an isolated stand with #26 and #27; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
-| 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 proposed in #23 | Desktop OpenCode requests exceed the version 1 limits on every call |
+| 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both PRs are still open drafts under review, and their review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
+| 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 proposed in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
 | 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is still an unreleased candidate | No SDK release to pin; needs a reviewed production profile and live merchant inputs from the owner |
 
 ## 1. Actual monthly renewal
@@ -40,12 +40,14 @@ On 11 December 2026 we ran our own GetTok server and payment host on a Linux hos
 against the Paddle sandbox, with a temporary tunnel as the notification destination,
 a separate API key and isolated databases. Every payment below is a real sandbox
 charge through the hosted checkout or a real Paddle renewal, not a simulator event.
+The stand ran the first draft builds of #26 and #27. Neither is merged, and the later
+review changes to both were checked with automated tests, not with another live run.
 
 | Case | Paddle | GetTok |
 | --- | --- | --- |
-| Purchase, `4242` card | `transaction.completed`, period 19:38:10 to 2027-01-11 | Pending until periodic catch-up scans were added (#27), then one grant with the exact period |
+| Purchase, `4242` card | `transaction.completed`, period 19:38:10 to 2027-01-11 | Pending until periodic catch-up scans were added (draft #27), then one grant with the exact period |
 | Purchase, `4000 0027 6000 3184` card | Simulated 3-D Secure, approved, completed | One grant with the exact period |
-| Early renewal: billing date moved to 20:32:15 with `do_not_bill` | Charged at 20:33, `origin: subscription_recurring` | With #26: old grant ends at 20:32:15, one new grant 20:32:15 to 2027-01-11 20:32:15, one `native_recurring` order; applied at 20:35:53 |
+| Early renewal: billing date moved to 20:32:15 with `do_not_bill` | Charged at 20:33, `origin: subscription_recurring` | With draft #26: old grant ends at 20:32:15, one new grant 20:32:15 to 2027-01-11 20:32:15, one `native_recurring` order; applied at 20:35:53 |
 | Cancel at period end through GetTok | `scheduled_change: cancel` at the grant end | `cancel_scheduled`, `cancellationEffectiveAt` equals the grant end |
 | Full refund in the dashboard | Refund issued | Grant held with `refund_hold_operation_id` at once, from the refund request |
 | Declined renewal: same card, billing date moved to 20:46:41 | Payment `error` with `authentication_failed`, transaction and subscription `past_due` | Purchase `past_due`; no new cycle, grant or order; the paid grant keeps its original end |
@@ -59,9 +61,13 @@ observed.
 Without #26 an earlier billing date makes Paddle charge a renewal whose period starts
 inside the current native grant, and native custody holds it as
 `overlapping_paid_period`: the customer pays and gets no allowance until an operator
-acts. The same happens when a support agent changes a billing date or a paused
-subscription resumes early. #26 ends the current grant at the renewal start for that
-one case and keeps every other overlap held; the stand result above is with #26.
+acts. The same happens when a support agent changes a billing date. The owner chose to
+end the old access in that case. Draft #26 ends the current grant at the renewal start,
+but only after the successor paid cycle is stored, and keeps every other overlap held.
+Only a billing date moved earlier with `proration_billing_mode` `do_not_bill` is accepted
+automatically. Work accepted on the old grant after the renewal start still settles on
+its own paid cycle, and a refund or dispute of the renewal gives the old grant its paid
+end back. The stand result above is from the first draft of #26.
 
 ### Target
 
@@ -99,8 +105,11 @@ period end, whose new grant must start exactly at the previous end.
 - Existing PostgreSQL coverage stays the regression net:
   `TestNativePaymentsRenewalReorderAndAdverse`, `TestNativePaymentsPastDueDoesNotRenew`,
   `TestNativePaymentsImmutableGrantAndOverlap`, `TestNativePaymentsCalendarLengths`.
-- `TestNativePaymentsEarlyRenewalHoldsOtherOverlaps` and the updated
-  `TestNativePaymentsImmutableGrantAndOverlap` in #26 cover the early billing-date change.
+- Draft #26 adds coverage for the early billing-date change: the guard probes in
+  `TestNativePaymentsImmutableGrantAndOverlap`, held overlaps (other purchase, two grants,
+  held grant), refund of one and of two stacked early renewals, and
+  `TestNativeEarlyRenewalSettlesDelayedWork` for work accepted before the renewal
+  evidence arrives.
 
 ## 2. Desktop journey on the merchant offer terms
 
@@ -131,30 +140,42 @@ OpenCode to stay within them
 
 | Option | Change | Reliability | Confidence |
 | --- | --- | --- | --- |
-| A. New merchant offer version with 256 KiB input and 32,000 output tokens (recommended) | Catalog and host offer only; existing purchases keep their terms | 8/10 | 8/10 |
+| A. Offer version 2 with 256 KiB input and 16,384 output tokens, plus Desktop declaring the `gpt-4o-mini` output limit in its GetTok provider configuration (recommended) | Catalog and host offer replaced; existing purchases keep their terms; small Desktop configuration change | 8/10 | 7/10 |
 | B. Expose purchased limits in `NativeModel` and make Desktop write OpenCode `limit.output`/`limit.context` | Native client minor release, Desktop change, OpenCode behavior check | 7/10 | 6/10 |
 | C. Clamp oversized client caps on the server | Changes the reviewed admission rule | 5/10 | 7/10 |
+| D. A model with a larger output limit, such as `gpt-4.1-nano` (32,768) | New reviewed catalog revision and tariff | 6/10 | 6/10 |
+
+The purchased output maximum cannot go above the model's own output limit: a larger
+value would sell requests the upstream rejects. Version 2 alone therefore admits the
+8,192 cap but still refuses Desktop calls that ask for 32,000 tokens.
 
 Rough cost check for option A, assuming `gpt-4o-mini` list rates of USD 0.15 input and
 USD 0.60 output per million tokens (re-check against the qualified route's tariff):
-262,144 input tokens in the worst case plus 32,000 output tokens is about USD 0.06,
-under the current USD 0.10 ceiling. The exact ceiling must still go through the
+262,144 input tokens in the worst case plus 16,384 output tokens is about USD 0.049,
+under the current USD 0.10 ceiling. The offer uses `groupRates` `{"1": 1}`, so the
+allowance is charged at the upstream tariff with no markup (see risks). The exact ceiling must still go through the
 production price resolver, including cache buckets.
 
 ### Steps
 
-Option A is proposed in get-tok/get-tok#23 as offer version 2; it still needs the owner
-approval in step 1. The embedded catalog also gives `gpt-4o-mini` a priority tier,
+The offer part of option A is proposed in get-tok/get-tok#23 as offer version 2; it
+still needs the owner approval in step 1. The Desktop cap is a separate change. The embedded catalog also gives `gpt-4o-mini` a priority tier,
 which makes the native text cost upper bound refuse it; check that before running the
 journey against a real route.
 
 1. Owner approves the new offer terms (input bytes, output tokens, request ceiling,
    outstanding admissions, allowance).
-2. Add the new offer version to the reviewed native catalog and the host `offers`.
-   Never edit saved purchase terms.
-3. Run the joined Desktop journey with the merchant catalog and the synthetic
+2. With checkout disabled, replace the version 1 entry with version 2 in both the
+   reviewed native catalog and the host `offers`, keeping the same offer ID, plan and
+   provider price, then restart both and enable checkout again. Both catalogs refuse a
+   repeated offer ID, so the two versions cannot run side by side. Existing purchases
+   keep the terms snapshot saved with their order, including on renewal; a version 1
+   subscriber moves only by cancelling at period end and buying version 2 after the
+   paid period ends. Never edit saved purchase terms.
+3. Make Desktop send at most 16,384 output tokens for `gpt-4o-mini`.
+4. Run the joined Desktop journey with the merchant catalog and the synthetic
    upstream on the Desktop revision under test. Record bytes, caps and refusals.
-4. With an authorized test-only route, repeat once against the real model and compare
+5. With an authorized test-only route, repeat once against the real model and compare
    measured cost with provider billing (this is the DeepInfra or OpenAI route item in
    the subscription runbook).
 
@@ -217,21 +238,24 @@ provider-profile cases.
    merchant ID and `environment: production`, with tests for wrong merchant, wrong
    environment and missing catalog. `checkout_enabled` stays false by default.
 4. Deploy native routes and the host on the production origin with checkout disabled
-   and periodic catch-up scans enabled (`catchUpScan`, get-tok/get-tok#27), run custody
+   and periodic catch-up scans enabled (`catchUpScan`, draft get-tok/get-tok#27), run custody
    and recovery checks, then open checkout for a small allowlist first.
 
 ## Risks
 
-- Billing-date changes and early resume strand paid renewals in a held state. Options:
-  keep the hold and document an operator procedure (safest), or end the old grant at
-  the new period start (changes the immutable-period rule). The second option is now
-  implemented for review in get-tok/get-tok#26 with a guarded migration; the owner
-  still decides whether to take it.
+- Billing-date changes strand paid renewals in a held state until #26 lands. The owner
+  chose to end the old grant at the new period start, which changes the immutable-period
+  rule. Draft get-tok/get-tok#26 implements it with a guarded migration that needs a real
+  successor paid cycle, settles accepted work on the immutable paid cycle, and restores
+  the old end when the renewal is refunded or disputed. Other proration modes than
+  `do_not_bill` stay held for review.
 - Payments SDK 0.5.1 publishes a new evidence revision for every scan observation, even
   when nothing changed, and GetTok keeps a receipt for each. With a 60 second catch-up
   interval and a 2 hour window one sandbox purchase collected over 300 identical
-  revisions in 20 minutes. #27 caps the overlap; the real fix is an SDK change that
-  skips unchanged observations.
+  revisions in 20 minutes. Draft #27 scans each event type separately and chains windows
+  from the stored previous end with the SDK `nextReconciliationWindow`, so each event is
+  read by two to four windows; the real fix is an SDK change that skips unchanged
+  observations.
 - Any adjustment, including a refund that is only requested, holds the grant at once,
   and a later positive message cannot clear it. That is safe for money, but a rejected
   refund then needs an operator. The buyer `current` view still shows the purchase as
@@ -241,7 +265,9 @@ provider-profile cases.
   Automated checkout runs need to answer it.
 - Allowance versus net revenue: the sandbox price is USD 20 including tax. For the
   observed buyer with 20% tax, the net amount is USD 16.67 before Paddle fees, below
-  the USD 20 allowance measured at actual cost.
+  the USD 20 allowance measured at actual cost. With `groupRates` `{"1": 1}` there is
+  no markup, so only unused allowance leaves a margin; a margin needs a larger group
+  rate or a smaller allowance in a reviewed revision.
 - The evaluation deployment shares the production domain through a path prefix. Keep
   its credentials and databases isolated and remove it after the renewal checks.
 - Option C in item 2 weakens a reviewed admission rule; prefer A or B.
@@ -253,6 +279,6 @@ All are draft PRs for review; none is merged.
 | PR | Change |
 | --- | --- |
 | get-tok/get-tok#20 | Native orders are left out of the legacy order expiry query, so abandoned native checkouts no longer retry provider resolution and write a misleading cancellation-failure audit |
-| get-tok/get-tok#23 | Merchant 47300 sandbox offer version 2 with Desktop-sized limits (item 2, option A) |
-| get-tok/get-tok#26 | An early renewal of the same subscription ends the current grant at the renewal start (item 1 and the first risk) |
-| get-tok/get-tok#27 | The payment host runs periodic overlapping catch-up event scans; without them a real purchase whose event was not listed yet stayed pending |
+| get-tok/get-tok#23 | Merchant 47300 sandbox offer version 2 replacing version 1, output capped at the 16,384 `gpt-4o-mini` limit (item 2, option A without the Desktop part) |
+| get-tok/get-tok#26 | An early renewal of the same subscription ends the current grant at the renewal start, bound to a stored successor cycle, with settlement on the paid cycle and restore after an adverse renewal (item 1 and the first risk) |
+| get-tok/get-tok#27 | The payment host runs periodic catch-up event scans per event type, chained from the stored previous window end, with gap retries; without them a real purchase whose event was not listed yet stayed pending |
