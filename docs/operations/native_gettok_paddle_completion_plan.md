@@ -1,6 +1,6 @@
 # Paddle completion plan for native GetTok subscriptions
 
-Status: proposal, 11 December 2026. Baselines: GetTok `5bc50e618e274da63540fa6d56bf1cdb672984ad`,
+Status: in progress, updated 11 December 2026 with real sandbox results. Baselines: GetTok `5bc50e618e274da63540fa6d56bf1cdb672984ad`,
 Desktop `feat/provider-migration-stage-1` at `bc1554bc7e5fbe3dc6eb6ea5c5d5a9d15ce793fc`,
 pinned Payments SDK `c69b004d5822c34c4ce11966333745eeddb24b45`.
 
@@ -10,9 +10,9 @@ separately and are out of scope here.
 
 | Item | Current state | Blocking reason |
 | --- | --- | --- |
-| 1. Actual monthly renewal | NOT RUN with a real provider; simulator only | Paddle sandbox has no clock control; an earlier billing date creates an overlapping period that native custody holds by design |
-| 2. Desktop journey on merchant terms | NOT QUALIFIED | Desktop OpenCode requests exceed the merchant offer limits on every call |
-| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is an unreleased candidate | Needs a reviewed production profile, a released SDK and live merchant inputs |
+| 1. Actual monthly renewal | Real early renewal and real declined renewal PASS on an isolated stand with #26 and #27; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
+| 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 proposed in #23 | Desktop OpenCode requests exceed the version 1 limits on every call |
+| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is still an unreleased candidate | No SDK release to pin; needs a reviewed production profile and live merchant inputs from the owner |
 
 ## 1. Actual monthly renewal
 
@@ -34,22 +34,40 @@ separately and are out of scope here.
   ends at the host `/webhooks/paddle`) is active with 21 subscribed events, and the
   host answers `405 Allow: POST` with `X-Payments-Contract: 1` to a plain GET.
 
-### What an accelerated renewal would show
+### Results on an isolated sandbox stand
 
-Changing the next billing date to "now" would charge the sandbox card and deliver a
-real `transaction.completed` renewal. Native custody would hold it as
-`overlapping_paid_period` because the old grant still runs to Jan 6. That proves the
-safety property, not a usable successor period. It is a useful negative case, but it
-does not close item 1.
+On 11 December 2026 we ran our own GetTok server and payment host on a Linux host
+against the Paddle sandbox, with a temporary tunnel as the notification destination,
+a separate API key and isolated databases. Every payment below is a real sandbox
+charge through the hosted checkout or a real Paddle renewal, not a simulator event.
 
-The same rule applies in production whenever a support agent changes a billing date
-or a paused subscription resumes early: the customer pays and the renewal stays held
-until an operator acts. This needs an explicit owner decision (see risks).
+| Case | Paddle | GetTok |
+| --- | --- | --- |
+| Purchase, `4242` card | `transaction.completed`, period 19:38:10 to 2027-01-11 | Pending until periodic catch-up scans were added (#27), then one grant with the exact period |
+| Purchase, `4000 0027 6000 3184` card | Simulated 3-D Secure, approved, completed | One grant with the exact period |
+| Early renewal: billing date moved to 20:32:15 with `do_not_bill` | Charged at 20:33, `origin: subscription_recurring` | With #26: old grant ends at 20:32:15, one new grant 20:32:15 to 2027-01-11 20:32:15, one `native_recurring` order; applied at 20:35:53 |
+| Cancel at period end through GetTok | `scheduled_change: cancel` at the grant end | `cancel_scheduled`, `cancellationEffectiveAt` equals the grant end |
+| Full refund in the dashboard | Refund issued | Grant held with `refund_hold_operation_id` at once, from the refund request |
+| Declined renewal: same card, billing date moved to 20:46:41 | Payment `error` with `authentication_failed`, transaction and subscription `past_due` | Purchase `past_due`; no new cycle, grant or order; the paid grant keeps its original end |
+
+Paddle requires a new billing date at least 30 minutes ahead, so a moved billing date is
+the shortest real renewal available. A renewal at the natural month end is still not
+observed.
+
+### What an accelerated renewal showed
+
+Without #26 an earlier billing date makes Paddle charge a renewal whose period starts
+inside the current native grant, and native custody holds it as
+`overlapping_paid_period`: the customer pays and gets no allowance until an operator
+acts. The same happens when a support agent changes a billing date or a paused
+subscription resumes early. #26 ends the current grant at the renewal start for that
+one case and keeps every other overlap held; the stand result above is with #26.
 
 ### Target
 
-One actual sandbox renewal that produces exactly one successor cycle and grant whose
-start equals the previous end, plus one actual failed renewal that produces no grant.
+Done on the stand: one real early renewal with exactly one successor cycle and grant,
+and one real failed renewal with no grant. Still open: one renewal at the natural
+period end, whose new grant must start exactly at the previous end.
 
 ### Steps
 
@@ -64,7 +82,7 @@ start equals the previous end, plus one actual failed renewal that produces no g
 3. Successful renewal, option B: open checkout for the 47300 profile for one fresh
    purchase and wait one calendar month. This also re-checks the first purchase on
    the current revisions.
-4. Failed renewal: buy one fresh subscription with Paddle's documented
+4. Failed renewal (done on the stand, see the table above): buy one fresh subscription with Paddle's documented
    "Initial success, subsequent decline" card `4000 0027 6000 3184`
    ([Paddle test cards](https://developer.paddle.com/concepts/payment-methods/credit-debit-card)).
    The first payment grants one period; the renewal must leave `past_due` lifecycle
@@ -81,7 +99,8 @@ start equals the previous end, plus one actual failed renewal that produces no g
 - Existing PostgreSQL coverage stays the regression net:
   `TestNativePaymentsRenewalReorderAndAdverse`, `TestNativePaymentsPastDueDoesNotRenew`,
   `TestNativePaymentsImmutableGrantAndOverlap`, `TestNativePaymentsCalendarLengths`.
-- Add one PostgreSQL case for an early billing-date change once the owner picks a policy.
+- `TestNativePaymentsEarlyRenewalHoldsOtherOverlaps` and the updated
+  `TestNativePaymentsImmutableGrantAndOverlap` in #26 cover the early billing-date change.
 
 ## 2. Desktop journey on the merchant offer terms
 
@@ -124,6 +143,11 @@ production price resolver, including cache buckets.
 
 ### Steps
 
+Option A is proposed in get-tok/get-tok#23 as offer version 2; it still needs the owner
+approval in step 1. The embedded catalog also gives `gpt-4o-mini` a priority tier,
+which makes the native text cost upper bound refuse it; check that before running the
+journey against a real route.
+
 1. Owner approves the new offer terms (input bytes, output tokens, request ceiling,
    outstanding admissions, allowance).
 2. Add the new offer version to the reviewed native catalog and the host `offers`.
@@ -141,6 +165,28 @@ production price resolver, including cache buckets.
 - Negative case: an explicit client cap above the offer maximum is still refused.
 
 ## 3. Production checkout and SDK acceptance
+
+### Status on 11 December 2026
+
+- No released SDK exists to pin: the only GitHub releases are `v0.1.0` and `v0.2.0`
+  (pre-releases), nothing is published on npm, and `c69b004` is still only on the
+  open draft SDK PR #34, which is 2 commits ahead of and 1 behind SDK `main`.
+- The red `scenarios (24.22.1)` job on that PR fails with `Query read timeout`
+  (`commit_unknown`) and an `outcome_unknown` that follows from it. This looks like a
+  database timing flake on the runner, not a contract failure, but it needs a rerun
+  and a green result before a release.
+- So item 3 cannot move to a released pin yet. The GetTok side stays as is until the
+  SDK release exists; the change is then one PR (step 1 below).
+
+Only the owner can do these:
+
+- Paddle live account onboarding and verification for the merchant.
+- Live product and price for the approved offer version, live notification
+  destination with the 21 SDK events, live API key with `notification.read` and the
+  subscription and adjustment permissions the host needs, and the live client token.
+- Approve the production offer terms and the allowance versus net revenue (see risks).
+- Approve merging the SDK PR and cutting the release tag.
+- Decide when native routes and the host go live on the production origin.
 
 ### Current gates
 
@@ -170,14 +216,29 @@ provider-profile cases.
 3. Code: add one production profile in `validateProfile` bound to application, live
    merchant ID and `environment: production`, with tests for wrong merchant, wrong
    environment and missing catalog. `checkout_enabled` stays false by default.
-4. Deploy native routes and the host on the production origin with checkout disabled,
-   run custody and recovery checks, then open checkout for a small allowlist first.
+4. Deploy native routes and the host on the production origin with checkout disabled
+   and periodic catch-up scans enabled (`catchUpScan`, get-tok/get-tok#27), run custody
+   and recovery checks, then open checkout for a small allowlist first.
 
 ## Risks
 
 - Billing-date changes and early resume strand paid renewals in a held state. Options:
   keep the hold and document an operator procedure (safest), or end the old grant at
-  the new period start (changes the immutable-period rule). Owner decision needed.
+  the new period start (changes the immutable-period rule). The second option is now
+  implemented for review in get-tok/get-tok#26 with a guarded migration; the owner
+  still decides whether to take it.
+- Payments SDK 0.5.1 publishes a new evidence revision for every scan observation, even
+  when nothing changed, and GetTok keeps a receipt for each. With a 60 second catch-up
+  interval and a 2 hour window one sandbox purchase collected over 300 identical
+  revisions in 20 minutes. #27 caps the overlap; the real fix is an SDK change that
+  skips unchanged observations.
+- Any adjustment, including a refund that is only requested, holds the grant at once,
+  and a later positive message cannot clear it. That is safe for money, but a rejected
+  refund then needs an operator. The buyer `current` view still shows the purchase as
+  `cancel_scheduled` with the old `paidUntil` while the grant is held.
+- The `4000 0027 6000 3184` card asks for a simulated 3-D Secure approval on the first
+  payment in the current sandbox (`sandbox-pspmock.paddle.com`, Approve or Fail).
+  Automated checkout runs need to answer it.
 - Allowance versus net revenue: the sandbox price is USD 20 including tax. For the
   observed buyer with 20% tax, the net amount is USD 16.67 before Paddle fees, below
   the USD 20 allowance measured at actual cost.
@@ -185,10 +246,13 @@ provider-profile cases.
   its credentials and databases isolated and remove it after the renewal checks.
 - Option C in item 2 weakens a reviewed admission rule; prefer A or B.
 
-## Already fixed alongside this plan
+## Changes proposed alongside this plan
 
-Abandoned native checkouts stayed pending in the legacy order expiry query. The
-expiry worker then retried provider resolution for them every cycle and wrote a
-misleading cancellation-failure audit. A local change excludes the native order type
-from that query and adds a PostgreSQL regression test. It is not part of this
-documentation PR.
+All are draft PRs for review; none is merged.
+
+| PR | Change |
+| --- | --- |
+| get-tok/get-tok#20 | Native orders are left out of the legacy order expiry query, so abandoned native checkouts no longer retry provider resolution and write a misleading cancellation-failure audit |
+| get-tok/get-tok#23 | Merchant 47300 sandbox offer version 2 with Desktop-sized limits (item 2, option A) |
+| get-tok/get-tok#26 | An early renewal of the same subscription ends the current grant at the renewal start (item 1 and the first risk) |
+| get-tok/get-tok#27 | The payment host runs periodic overlapping catch-up event scans; without them a real purchase whose event was not listed yet stayed pending |
