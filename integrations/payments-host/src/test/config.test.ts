@@ -44,12 +44,19 @@ await test('NOWPayments manual scope is admitted only as an explicit separate sa
   const config = await load({ ...recurring, manual });
   assert.equal(config.manual?.scope.provider, 'nowpayments');
   assert.equal(config.manual?.simulatedSandboxCollection, true);
+  // The fee payer and the tolerance are optional; the SDK supplies the buyer-pays and exact defaults.
+  const defaults = await load({ ...recurring, manual: { ...manual, feePaidByUser: undefined } });
+  assert.equal(defaults.manual?.feePaidByUser, undefined);
+  assert.equal((await load({ ...recurring, manual: { ...manual, underpaymentToleranceBps: 50 } })).manual?.underpaymentToleranceBps, 50);
   for (const broken of [
     { ...manual, scope: { ...manual.scope, environment: 'production' } },
     { ...manual, scope: { ...manual.scope, provider: 'paddle' } },
     { ...manual, scope: { ...manual.scope, applicationId: 'other' } },
     { ...manual, paymentSchema: recurring.paymentSchema },
-    { ...manual, feePaidByUser: undefined },
+    { ...manual, feePaidByUser: 'yes' },
+    { ...manual, underpaymentToleranceBps: -1 },
+    { ...manual, underpaymentToleranceBps: 1.5 },
+    { ...manual, underpaymentToleranceBps: '50' },
     { ...manual, simulatedSandboxCollection: 'yes' },
     { ...manual, offers: recurring.offers },
     { ...manual, offers: [{ ...manual.offers[0], fixedQuote: { ...manual.offers[0]!.fixedQuote, amount: { currency: 'USD', minorUnits: '0' } } }] },

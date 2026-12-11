@@ -65,7 +65,7 @@ packages:
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
   '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz':
-    resolution: {integrity: sha512-lMboQDRYvYeufNIGnn+a+UKUJoJGS87i5RpNmYHG61jpdKzlcNv1mkn5WExY+6ePfqYSuR3AOVA+R2s7mIDORA==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz}
+    resolution: {integrity: sha512-smNELZdYfXCljddjIKVJa9YBVFvUhjXq6uxSqclY5j3PzAp7/7jNn7SKUg5rOTaczGP3SboHnD0bngLoBUaSCg==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz}
     version: 0.5.1
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 

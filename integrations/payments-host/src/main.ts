@@ -48,7 +48,8 @@ export type ManualHostConfig = Readonly<{
   callbackUrl: string; // Private native evidence endpoint for the manual scope.
   webhookEndpointId: string; // IPN endpoint identity.
   ipnCallbackUrl: string; // Public HTTPS URL ending at /webhooks/nowpayments.
-  feePaidByUser: boolean; // Explicit NOWPayments fee owner; no default.
+  feePaidByUser?: boolean; // NOWPayments fee owner; the SDK default is the buyer (true).
+  underpaymentToleranceBps?: number; // Accepted crypto shortfall; the SDK default is 0 and its maximum is 500.
   simulatedSandboxCollection?: boolean; // Sandbox only: accept the sandbox's simulated zero collection.
   offers: readonly OfferSnapshot[]; // Immutable one-time fixed-quote offers.
 }>;
@@ -70,9 +71,12 @@ function readManualConfig(value: unknown, applicationId: string): ManualHostConf
   }
   if (typeof raw['callbackUrl'] !== 'string' || typeof raw['ipnCallbackUrl'] !== 'string') throw new TypeError('Missing manual payment endpoints');
   privateEndpoint(raw['callbackUrl']);
-  if (typeof raw['feePaidByUser'] !== 'boolean' ||
-      (raw['simulatedSandboxCollection'] !== undefined && typeof raw['simulatedSandboxCollection'] !== 'boolean')) {
-    throw new TypeError('Manual payment fee and collection policy must be explicit booleans');
+  // The SDK factory owns the defaults and the tolerance range; this only rejects mistyped values early.
+  const tolerance = raw['underpaymentToleranceBps'];
+  if ((raw['feePaidByUser'] !== undefined && typeof raw['feePaidByUser'] !== 'boolean') ||
+      (raw['simulatedSandboxCollection'] !== undefined && typeof raw['simulatedSandboxCollection'] !== 'boolean') ||
+      (tolerance !== undefined && (!Number.isSafeInteger(tolerance) || (tolerance as number) < 0))) {
+    throw new TypeError('Invalid manual payment fee or collection policy');
   }
   const offers = raw['offers'];
   if (!Array.isArray(offers) || offers.length === 0 || offers.length > 16 || !offers.every((offer) => validOffer(offer, applicationId, 'one_time'))) {
@@ -140,7 +144,8 @@ async function manualScope(config: ManualHostConfig, namespace: HostNamespace): 
     scope: config.scope,
     apiKey: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'),
     ipnCallbackUrl: config.ipnCallbackUrl,
-    feePaidByUser: config.feePaidByUser,
+    ...(config.feePaidByUser === undefined ? {} : { feePaidByUser: config.feePaidByUser }),
+    ...(config.underpaymentToleranceBps === undefined ? {} : { underpaymentToleranceBps: config.underpaymentToleranceBps }),
     ...(config.simulatedSandboxCollection === undefined ? {} : { simulatedSandboxCollection: config.simulatedSandboxCollection }),
     webhook: { endpointId: config.webhookEndpointId, secret: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET') },
   });
