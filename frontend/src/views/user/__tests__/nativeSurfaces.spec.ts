@@ -269,4 +269,28 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
   })
+
+  it('stops showing the transfer request once the payment is held for review', async () => {
+    const retained = {
+      purchaseId: 'manual-held',
+      orderId: '3',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'held',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Needs review')
+    expect(wrapper?.text()).toContain('waiting for a manual review')
+    expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    expect(wrapper?.text()).not.toContain('Waiting for payment confirmation')
+    const actions = wrapper?.findAll('button').map((button) => button.text())
+    expect(actions).not.toContain('Crypto (test)')
+  })
 })

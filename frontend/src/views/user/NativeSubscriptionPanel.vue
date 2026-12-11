@@ -26,11 +26,7 @@
       <p v-if="purchase.cancellationEffectiveAt" class="text-sm">{{
         t('ends', { date: formatDateTime(purchase.cancellationEffectiveAt) })
       }}</p>
-      <p
-        v-if="['pending', 'unknown', 'held'].includes(purchase.state)"
-        class="text-sm text-gray-600 dark:text-gray-400"
-        >{{ t('pending') }}</p
-      >
+      <p v-if="statusNote" class="text-sm text-gray-600 dark:text-gray-400">{{ statusNote }}</p>
       <div class="flex flex-wrap gap-3">
         <button
           class="btn btn-secondary"
@@ -171,6 +167,8 @@ const { t } = useI18n({
       past_due: 'Payment overdue',
       canceled: 'Canceled',
       held: 'Needs review',
+      heldNote:
+        'This payment could not be confirmed as paid in full, so it is waiting for a manual review. Do not send funds to the old payment address; contact support.',
       pendingState: 'Pending payment',
       unknownState: 'Unknown',
       rejected: 'Not completed',
@@ -203,6 +201,8 @@ const { t } = useI18n({
       past_due: '付款逾期',
       canceled: '已取消',
       held: '需要审核',
+      heldNote:
+        '这笔付款未能确认已足额支付，正在等待人工审核。请勿再向原付款地址转账，请联系客服。',
       pendingState: '等待付款',
       unknownState: '未知',
       rejected: '未完成',
@@ -233,6 +233,12 @@ const canRecoverPurchase = computed(() => {
     key.length >= 16 &&
     key.length <= 128
   )
+})
+// statusNote explains an unsettled purchase; a held one-time payment must not read as still payable.
+const statusNote = computed(() => {
+  const retained = purchase.value
+  if (!retained || !['pending', 'unknown', 'held'].includes(retained.state)) return ''
+  return t(retained.state === 'held' && retained.profile === 'one_time' ? 'heldNote' : 'pending')
 })
 const stateLabel = computed(() => {
   const state = purchase.value?.state ?? 'unknown'

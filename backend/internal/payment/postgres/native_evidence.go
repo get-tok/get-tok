@@ -212,18 +212,44 @@ WHERE producer_namespace=$1 AND message_id=$2`, s.producer, message.MessageID, d
 	if err := tx.Commit(); err != nil {
 		return payment.NativeEvidenceReceipt{}, err
 	}
-	if disposition == "applied" && message.Completion != nil && payment.NativeSimulatedCollection(message.Completion.Source) {
-		// Audit every grant that no crypto paid for, so a sandbox flag left on is visible.
-		slog.WarnContext(ctx, "native payment granted a sandbox-simulated collection",
-			"component", "repository.native_payments", "purchase_id", purchase.ID,
-			"transaction_ref", message.Completion.TransactionRef, "message_id", message.MessageID,
-			"api_profile", message.Completion.Source.APIProfile, "environment", message.Scope.Environment)
-	}
+	auditNativeEvidence(ctx, message, purchase, key, disposition, reason)
 	result := payment.NativeEvidenceReceipt{MessageID: message.MessageID, BodyDigest: digest, Disposition: disposition}
 	if purchase != nil {
 		result.UserID = purchase.UserID
 	}
 	return result, nil
+}
+
+// nativeOneTimeAwaitingPayment reports whether evidence for the caller's own key belongs to a
+// one-time purchase that is still waiting for its payment.
+func nativeOneTimeAwaitingPayment(p *payment.NativePurchase, key string) bool {
+	return p != nil && key != "" && key == p.RequestKey && p.Catalog.Offer.Profile == "one_time" &&
+		(p.State == "pending" || p.State == "unknown")
+}
+
+// auditNativeEvidence leaves one warning for each committed outcome an operator must review:
+// a grant no crypto paid for, a grant with a surplus or tolerated shortfall, and a one-time
+// purchase that adverse evidence moved to held. Log lines carry identifiers only, never amounts or bodies.
+func auditNativeEvidence(ctx context.Context, message *payment.NativeEvidenceEnvelope, purchase *payment.NativePurchase, key, disposition, reason string) {
+	if purchase == nil {
+		return
+	}
+	attributes := []any{
+		"component", "repository.native_payments", "purchase_id", purchase.ID,
+		"transaction_ref", message.Aggregate.ID, "message_id", message.MessageID, "environment", message.Scope.Environment,
+	}
+	switch {
+	case disposition == "applied" && message.Completion != nil && payment.NativeSimulatedCollection(message.Completion.Source):
+		// Audit every grant that no crypto paid for, so a sandbox flag left on is visible.
+		slog.WarnContext(ctx, "native payment granted a sandbox-simulated collection",
+			append(attributes, "api_profile", message.Completion.Source.APIProfile)...)
+	case disposition == "applied" && message.Completion != nil && payment.NativeCollectionReview(message.Completion.Source) != "":
+		slog.WarnContext(ctx, "native payment granted a collection that needs review",
+			append(attributes, "review", payment.NativeCollectionReview(message.Completion.Source),
+				"api_profile", message.Completion.Source.APIProfile)...)
+	case disposition == "held" && reason == "adverse_evidence" && nativeOneTimeAwaitingPayment(purchase, key):
+		slog.WarnContext(ctx, "native one-time purchase held for operator review", append(attributes, "reason", reason)...)
+	}
 }
 
 // evidencePurchase resolves the caller's exact detached request key or an aggregate when no key is available.
@@ -320,6 +346,13 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		if message.Aggregate.Type == "subscription" && p != nil {
 			_, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp() WHERE id=$1`, p.ID)
 			return "held", "adverse_subscription_evidence", err
+		}
+		if nativeOneTimeAwaitingPayment(p, key) {
+			// An expired, failed or short payment can never complete this quote, so the purchase
+			// stops showing its transfer request and leaves the refresh queue until an operator decides.
+			if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp() WHERE id=$1 AND state IN ('pending','unknown')`, p.ID); err != nil {
+				return "", "", err
+			}
 		}
 		return "held", "adverse_evidence", holdNativeTransaction(ctx, tx, financial, message.Aggregate.ID, message.MessageID)
 	}

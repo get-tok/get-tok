@@ -726,6 +726,67 @@ func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
 	}
 }
 
+// TestNativePaymentsManualAdverseHoldsPurchase moves a one-time purchase whose own payment
+// expired, failed or arrived short to held. The buyer no longer sees a payable transfer
+// request, the refresh worker stops reading it, a later clean read still cannot grant,
+// and the payer slot stays reserved for the operator's decision.
+func TestNativePaymentsManualAdverseHoldsPurchase(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	adverse := f.manualCompletion(t, 0, 1)
+	adverse.Kind, adverse.Completion, adverse.Flags = "held", nil, []string{"pending_adverse"}
+	if got := f.receive(t, adverse); got.Disposition != "held" {
+		t.Fatalf("adverse one-time evidence: %+v", got)
+	}
+	var state string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT state FROM gettok_native_purchases WHERE id=$1`, f.purchase.ID).Scan(&state); err != nil || state != "held" {
+		t.Fatalf("one-time purchase state=%q err=%v", state, err)
+	}
+	if !strings.Contains(audit.String(), "held for operator review") || !strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("held purchase left no audit line: %s", audit.String())
+	}
+	pending, err := f.store.PendingCollection(f.ctx, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purchase := range pending {
+		if purchase.ID == f.purchase.ID {
+			t.Fatal("held purchase stayed in the refresh queue")
+		}
+	}
+	if got := f.receive(t, f.manualCompletion(t, 0, 2)); got.Disposition != "held" {
+		t.Fatalf("clean read after adverse evidence: %+v", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
+		t.Fatalf("held one-time purchase granted %d periods", got)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-retry", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("held purchase released the payer slot without review: %v", err)
+	}
+}
+
+// TestNativePaymentsManualCollectionReviewIsAudited grants an overpaid collection the
+// quote it paid for and leaves a review line, so an operator can settle the surplus.
+func TestNativePaymentsManualCollectionReviewIsAudited(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	overpaid := f.manualCompletion(t, 0, 1)
+	overpaid.Completion.Source.APIProfile = "nowpayments-direct-quoted-overpaid-v1"
+	if got := f.receive(t, overpaid); got.Disposition != "applied" {
+		t.Fatalf("overpaid collection: %+v", got)
+	}
+	if !strings.Contains(audit.String(), "collection that needs review") || !strings.Contains(audit.String(), `"review":"overpaid"`) ||
+		!strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("overpaid grant left no review line: %s", audit.String())
+	}
+}
+
 // TestNativePaymentsManualRenewalFactIsTerminal holds a renewal-classified fact on a
 // one-time purchase as a profile mismatch. It must not wait as awaiting_initial_cycle,
 // which would replay it on every later applied receipt, and it must never grant.

@@ -26,9 +26,15 @@ import (
 // restored or credentials change. These value checks perform no external calls
 // and leave transaction ownership with the native payment store.
 
-// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
-// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
-const nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
+const (
+	// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
+	// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
+	nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
+	// nativeOverpaidCollectionProfile and nativeToleratedCollectionProfile prefix SDK receipts
+	// that paid the full quote with a surplus or with a shortfall inside the configured tolerance.
+	nativeOverpaidCollectionProfile  = "nowpayments-direct-quoted-overpaid"
+	nativeToleratedCollectionProfile = "nowpayments-direct-quoted-underpaid-tolerated"
+)
 
 var (
 	// These errors distinguish malformed delivery identity from retained evidence
@@ -211,6 +217,21 @@ func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, p
 // Such a receipt pays nothing, so it may grant only where the deployment explicitly opted in.
 func NativeSimulatedCollection(source NativeEvidenceSource) bool {
 	return strings.HasPrefix(source.APIProfile, nativeSimulatedCollectionProfile)
+}
+
+// NativeCollectionReview names why a granted receipt still needs an operator's look:
+// "overpaid" when the buyer sent more than the quote, "underpaid_tolerated" when the
+// shortfall stayed inside the configured tolerance, and "" for an exact collection.
+// Neither case changes the granted quote; the surplus or shortfall is settled outside GetTok.
+func NativeCollectionReview(source NativeEvidenceSource) string {
+	switch {
+	case strings.HasPrefix(source.APIProfile, nativeOverpaidCollectionProfile):
+		return "overpaid"
+	case strings.HasPrefix(source.APIProfile, nativeToleratedCollectionProfile):
+		return "underpaid_tolerated"
+	default:
+		return ""
+	}
 }
 
 // nativeCompletionFor applies the checks every paid profile shares: one version-one

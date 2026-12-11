@@ -471,7 +471,7 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`2b73bf2e039f125c90330246f3986115ea2da7ae`. Its package remains private. The
+`56374d7b8ebc0cdebe6708ea688e13e69e5ffa35`. Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
@@ -511,9 +511,40 @@ sandbox: a genuine signed IPN reached one native paid cycle, and with every IPN
 dropped the refresh route recovered the same single paid cycle. The sandbox
 reports zero collected value for its simulated payments, so these runs use the
 sandbox-only `simulatedSandboxCollection` setting. Production qualification is
-**NOT QUALIFIED**: the real authenticated payment read has no
-`actually_paid_at_fiat`, so the strict rule cannot complete a payment from that
-read until the owner decides how to prove paid value.
+**NOT QUALIFIED**: no real production payment has been observed yet.
+
+### Paid value and review
+
+The real authenticated payment read has no `actually_paid_at_fiat`, and the IPN
+reports it as 0, so the SDK proves the fixed USD quote from the fixed-rate
+payment itself: the read must report the quoted `price_amount` in USD,
+`usdttrc20`, the same order and payment, and `actually_paid` of at least
+`pay_amount` less the host's `underpaymentToleranceBps` (default 0, at most
+500). The host's `feePaidByUser` defaults to `true`, so the buyer pays the
+NOWPayments fee on top of the quote.
+
+| Collection | GetTok outcome | Operator signal | Operator action |
+| --- | --- | --- | --- |
+| Exactly the quoted crypto amount | One paid period | None | None |
+| More than the quote | One paid period, surplus not credited | `native payment granted a collection that needs review`, `review=overpaid` | Refund or keep the surplus in the NOWPayments dashboard |
+| Short, inside the tolerance | One paid period | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
+| Short beyond the tolerance, expired, failed or refunded | Receipt held as `adverse_evidence`; the purchase moves to `held` | `native one-time purchase held for operator review` | Decide outside GetTok: refund, or ask the buyer to pay again after the slot is released |
+| Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection` | `native payment granted a sandbox-simulated collection` | Sandbox only |
+
+A held one-time purchase no longer shows its transfer request, leaves the
+refresh queue, and cannot be granted by a later clean read of the same payment.
+It still reserves the payer slot: GetTok has no operator release command yet,
+so the payer cannot start another crypto purchase until an operator resolves
+it. Find held one-time purchases and their reasons with a read-only query:
+
+```sql
+SELECT p.id, p.user_id, p.updated_at, r.aggregate_id AS transaction_ref, r.reason
+FROM gettok_native_purchases p
+JOIN gettok_native_payment_receipts r
+  ON r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key
+WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held'
+ORDER BY p.updated_at;
+```
 
 | Manual profile | Retained transfer destination | Meaning |
 | --- | --- | --- |
