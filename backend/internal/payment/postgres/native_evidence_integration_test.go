@@ -760,6 +760,49 @@ FROM user_subscriptions WHERE user_id=$1 AND source_order_id=$2`, f.purchase.Use
 	}
 }
 
+// TestNativePaymentsManualTransferPolicy verifies that only an explicitly
+// configured sandbox evaluation store retains a provider-issued payable address,
+// while the default synthetic store refuses it without writing transfer custody.
+func TestNativePaymentsManualTransferPolicy(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	issued := payment.NativeCheckout{
+		State:    "succeeded",
+		IntentID: "intent-" + f.purchase.ID,
+		Transfer: &payment.NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Asset: "usdttrc20", Amount: "20.000000"},
+	}
+	if err := f.store.SaveCheckout(f.ctx, *f.purchase, issued); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+		t.Fatalf("synthetic store retained a payable address: %v", err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM gettok_native_purchases WHERE user_id=$1 AND checkout_transfer IS NOT NULL`); got != 0 {
+		t.Fatalf("refused transfer was persisted: %d", got)
+	}
+	production := f.scope
+	production.Environment = "production"
+	production.Provider = "paddle"
+	if _, err := NewNativeStore(f.db, production, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron)); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+		t.Fatalf("sandbox transfer policy admitted for production custody: %v", err)
+	}
+	sandbox, err := NewNativeStore(f.db, f.scope, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sandbox.SaveCheckout(f.ctx, *f.purchase, issued); err != nil {
+		t.Fatalf("sandbox evaluation refused a valid provider address: %v", err)
+	}
+	saved, err := sandbox.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey)
+	if err != nil || saved.CheckoutTransfer == nil || *saved.CheckoutTransfer != *issued.Transfer || saved.State != "pending" {
+		t.Fatalf("sandbox transfer not retained exactly: purchase=%+v err=%v", saved, err)
+	}
+	typo := issued
+	typo.Transfer = &payment.NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u", Asset: "usdttrc20", Amount: "20.000000"}
+	if err := sandbox.SaveCheckout(f.ctx, *f.purchase, typo); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+		t.Fatalf("checksum-invalid address replaced or joined retained custody: %v", err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`); got != 0 {
+		t.Fatalf("checkout instruction issued a grant: %d", got)
+	}
+}
+
 // Start accepts only the retained one-time NOWPayments quote and returns stable synthetic transfer instructions.
 // The fixture records the original request identity so the coordinator cannot replace the native order key.
 func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payment.NativePurchase) (payment.NativeCheckout, error) {

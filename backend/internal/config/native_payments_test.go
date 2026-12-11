@@ -166,6 +166,21 @@ func TestNativePaymentsConfigSeparateManualScope(t *testing.T) {
 	if err := wrong.Validate(); err == nil {
 		t.Fatal("recurring profile admitted for manual scope")
 	}
+	evaluation := cfg
+	evaluation.Manual.QualificationProfile = ManualNOWPaymentsSandboxProfile
+	if err := evaluation.Validate(); err != nil {
+		t.Fatalf("NOWPayments sandbox evaluation refused: %v", err)
+	}
+	production := evaluation
+	production.Environment = "production"
+	if err := production.Validate(); err == nil {
+		t.Fatal("NOWPayments sandbox evaluation admitted outside sandbox")
+	}
+	unknown := cfg
+	unknown.Manual.QualificationProfile = "nowpayments_production_v1"
+	if err := unknown.Validate(); err == nil {
+		t.Fatal("unknown manual profile admitted")
+	}
 }
 
 // nativePaymentsEvaluationConfig returns a complete deployment without reading payment secrets.

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,9 +33,6 @@ var (
 	ErrNativePurchaseConflict = errors.New("native subscription purchase conflicts with retained terms")
 	ErrNativePurchaseExists   = errors.New("a recurring purchase already exists for this payer")
 	ErrNativePurchaseNotFound = errors.New("native subscription purchase not found")
-
-	syntheticTransferAddress = regexp.MustCompile(`^synthetic[A-Za-z0-9]{1,247}$`)
-	syntheticTransferAmount  = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$`)
 )
 
 // NativeCatalogOffer combines immutable checkout terms and native allowance policy.
@@ -50,8 +46,8 @@ type NativeCatalogOffer struct {
 	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
 }
 
-// NativeTransfer is an exact synthetic checkout instruction, not a paid fact.
-// This profile deliberately accepts only non-payable fixture destinations.
+// NativeTransfer is an exact direct-transfer checkout instruction, not a paid fact.
+// The owning scope's NativeTransferPolicy decides which destinations are admitted.
 type NativeTransfer struct {
 	Address string `json:"address"`
 	Asset   string `json:"asset"`
@@ -72,7 +68,7 @@ type NativePurchase struct {
 	ProviderSubscriptionRef string             `json:"-"`                                 // original provider recurring stream
 	State                   string             `json:"state"`                             // authoritative native lifecycle state
 	CheckoutURL             string             `json:"checkoutUrl,omitempty"`             // verified checkout destination
-	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact synthetic instruction
+	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact direct-transfer instruction
 	PaidUntil               *time.Time         `json:"paidUntil,omitempty"`               // retained paid interval end
 	CancellationEffectiveAt *time.Time         `json:"cancellationEffectiveAt,omitempty"` // scheduled collection end
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
@@ -87,7 +83,7 @@ type NativeCheckout struct {
 	OperationID string          // durable SDK operation identity
 	BindingID   string          // stable SDK recurring owner
 	CheckoutURL string          // trusted provider checkout URL
-	Transfer    *NativeTransfer // exact synthetic transfer instruction
+	Transfer    *NativeTransfer // exact direct-transfer instruction
 	EffectiveAt *time.Time      // observed cancellation effective time
 }
 
@@ -142,12 +138,6 @@ type NativeRecurring struct {
 	routes  map[NativePaymentScope]NativePaymentConnection
 	catalog map[string]NativeCatalogOffer
 	offers  map[string]NativePaymentScope
-}
-
-// Valid checks the bounded synthetic instruction without converting asset units to floating point.
-func (t NativeTransfer) Valid() bool {
-	return syntheticTransferAddress.MatchString(t.Address) && t.Asset == "usdttrc20" &&
-		syntheticTransferAmount.MatchString(t.Amount) && strings.Trim(t.Amount, "0.") != ""
 }
 
 // ValidNativePaymentScope reports whether the configured financial connection is admitted.

@@ -238,4 +238,35 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Update payment method')
     expect(wrapper?.text()).not.toContain('Cancel renewal at period end')
   })
+
+  it('labels a provider sandbox TRON transfer and hides malformed destinations', async () => {
+    const retained = {
+      purchaseId: 'manual-sandbox',
+      orderId: '2',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'pending',
+      checkoutTransfer: {
+        address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Sandbox test only — do not send real funds.')
+    expect(wrapper?.text()).not.toContain('Synthetic test only')
+    expect(wrapper?.text()).toContain('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t')
+    controls.current.mockResolvedValue({
+      ...retained,
+      checkoutTransfer: {
+        ...retained.checkoutTransfer,
+        address: '0x0000000000000000000000000000000000000001',
+      },
+    })
+    await click('Refresh status')
+    expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
+    expect(wrapper?.text()).not.toContain('Sandbox test only')
+  })
 })
