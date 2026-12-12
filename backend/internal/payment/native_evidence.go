@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,9 +27,15 @@ import (
 // restored or credentials change. These value checks perform no external calls
 // and leave transaction ownership with the native payment store.
 
-// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
-// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
-const nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
+const (
+	// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
+	// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
+	nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
+	// nativeOverpaidCollectionProfile and nativeToleratedCollectionProfile prefix SDK receipts
+	// that paid the full quote with a surplus or with a shortfall inside the configured tolerance.
+	nativeOverpaidCollectionProfile  = "nowpayments-direct-quoted-overpaid"
+	nativeToleratedCollectionProfile = "nowpayments-direct-quoted-underpaid-tolerated"
+)
 
 var (
 	// These errors distinguish malformed delivery identity from retained evidence
@@ -213,6 +220,42 @@ func NativeSimulatedCollection(source NativeEvidenceSource) bool {
 	return strings.HasPrefix(source.APIProfile, nativeSimulatedCollectionProfile)
 }
 
+// NativeCollectionReview names why a granted receipt still needs an operator's look:
+// "overpaid" when the buyer sent more than the quote, "underpaid_tolerated" when the
+// shortfall stayed inside the configured tolerance, and "" for an exact collection.
+// Neither case changes the granted quote; the surplus or shortfall is settled outside GetTok.
+func NativeCollectionReview(source NativeEvidenceSource) string {
+	switch {
+	case strings.HasPrefix(source.APIProfile, nativeOverpaidCollectionProfile):
+		return "overpaid"
+	case strings.HasPrefix(source.APIProfile, nativeToleratedCollectionProfile):
+		return "underpaid_tolerated"
+	default:
+		return ""
+	}
+}
+
+// NativeCollectionMarker is the durable receipt reason of a granted collection an operator
+// should look at: "collection_simulated", "collection_overpaid", "collection_underpaid_tolerated",
+// or "" for an exact collection.
+func NativeCollectionMarker(source NativeEvidenceSource) string {
+	if NativeSimulatedCollection(source) {
+		return "collection_simulated"
+	}
+	if review := NativeCollectionReview(source); review != "" {
+		return "collection_" + review
+	}
+	return ""
+}
+
+// NativeUnfundedExpiry reports adverse evidence whose every retained fact says the provider
+// collected nothing for the transaction, such as a crypto payment that expired unpaid. It may
+// release an order that can no longer be paid; it never grants, clears or refunds anything.
+func NativeUnfundedExpiry(message *NativeEvidenceEnvelope) bool {
+	return message != nil && message.Completion == nil && len(message.Adjustments) == 0 &&
+		slices.Contains(message.Flags, "pending_adverse") && slices.Contains(message.Flags, "unfunded_terminal")
+}
+
 // nativeCompletionFor applies the checks every paid profile shares: one version-one
 // transaction completion without flags or adjustments, for this payer, intent and
 // immutable offer, from an identified provider receipt. Profile rules stay with
@@ -293,9 +336,11 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 
 // ValidateNativeOneTimeCycle checks an authenticated one-time completion against its retained native purchase.
 // The sandbox-only profile has no recurring stream, external price line or provider-reported paid period.
-// The caller supplies the first committed qualifying receipt's time, or the already retained cycle start.
-// A repeated receipt cannot move the interval: its identity belongs to the original local purchase and slot.
-func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt time.Time) (*NativeValidatedCycle, error) {
+// The caller supplies the first committed qualifying receipt's time, or the already retained cycle start,
+// and the start of the first period in the unbroken chain of advance renewals that ends there; a zero
+// anchor means the period starts its own chain. A repeated receipt cannot move the interval: its identity
+// belongs to the original local purchase and slot.
+func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt, anchor time.Time) (*NativeValidatedCycle, error) {
 	fact, ok := nativeCompletionFor(message, expected)
 	if !ok || message.Scope.Environment != "sandbox" || expected.Offer.Profile != "one_time" || purchaseID == "" || acceptedAt.IsZero() {
 		return nil, ErrNativeEvidenceHeld
@@ -309,7 +354,7 @@ func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected Native
 		return nil, ErrNativeEvidenceHeld
 	}
 	start := acceptedAt.UTC().Truncate(time.Microsecond)
-	end := nativeNextPaidMonth(start)
+	end := nativePaidMonthAfter(anchor.UTC().Truncate(time.Microsecond), start)
 	// Unlike a recurring provider stream, the native purchase and benefit slot are the only grant identity.
 	identity, err := json.Marshal([]string{"one_time", NativeFinancialScope(message.Scope), purchaseID, expected.Offer.FixedQuote.BenefitSlotID})
 	if err != nil {
@@ -322,12 +367,30 @@ func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected Native
 	}, nil
 }
 
-// nativeNextPaidMonth preserves the UTC time of day and clamps month-end dates.
-// The synthetic manual profile grants one calendar month, not an elapsed thirty-day reset.
-func nativeNextPaidMonth(start time.Time) time.Time {
-	lastDay := time.Date(start.Year(), start.Month()+2, 0, 0, 0, 0, 0, time.UTC).Day()
-	day := min(start.Day(), lastDay)
-	return time.Date(start.Year(), start.Month()+1, day, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), time.UTC)
+// nativePaidMonthAfter ends a one-time period one calendar month after start, keeping the UTC
+// time of day and clamping to the last day of a shorter month. A period that continues a chain of
+// advance renewals ends on the chain anchor's day when that falls later in the same month, so a
+// chain that starts on January 31 runs to February 28, then March 31, instead of drifting to the
+// 28th with every renewal. The anchor never shortens a period, and a zero anchor is ignored. The
+// manual profile grants calendar months, not an elapsed thirty-day reset.
+func nativePaidMonthAfter(anchor, start time.Time) time.Time {
+	end := nativeAddPaidMonths(start, 1)
+	if anchor.IsZero() || !anchor.Before(start) {
+		return end
+	}
+	months := (end.Year()-anchor.Year())*12 + int(end.Month()) - int(anchor.Month())
+	if aligned := nativeAddPaidMonths(anchor, months); aligned.After(end) {
+		return aligned
+	}
+	return end
+}
+
+// nativeAddPaidMonths moves anchor by whole calendar months, keeping its UTC time of day and
+// clamping its day to the target month's last day.
+func nativeAddPaidMonths(anchor time.Time, months int) time.Time {
+	month := anchor.Month() + time.Month(months)
+	lastDay := time.Date(anchor.Year(), month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	return time.Date(anchor.Year(), month, min(anchor.Day(), lastDay), anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), time.UTC)
 }
 
 // NativeFinancialScope identifies money independently from application aliases and SDK storage.

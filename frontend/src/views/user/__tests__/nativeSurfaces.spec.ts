@@ -269,4 +269,153 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
   })
+
+  it('offers an advance one-time renewal only inside the renewal window', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const running = {
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 10 * day).toISOString(),
+      renewalOpensAt: new Date(Date.now() + 3 * day).toISOString(),
+    }
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'manual',
+          name: 'Manual sandbox',
+          profile: 'one_time',
+          currency: 'USD',
+          amountMinor: '2000',
+          allowanceUsd: 20,
+        },
+        {
+          id: 'synthetic',
+          name: 'Synthetic plan',
+          profile: 'monthly',
+          currency: 'USD',
+          amountMinor: '1000',
+          allowanceUsd: 10,
+        },
+      ],
+    })
+    controls.current.mockResolvedValue(running)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('You can pay for the next period from')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
+
+    controls.current.mockResolvedValue({
+      ...running,
+      paidUntil: new Date(Date.now() + 5 * day).toISOString(),
+      renewalOpensAt: new Date(Date.now() - 2 * day).toISOString(),
+    })
+    controls.purchase.mockResolvedValue({ ...running, purchaseId: 'manual-next', state: 'pending' })
+    await click('Refresh status')
+    expect(wrapper?.text()).toContain('You can pay for the next period now')
+    const actions = wrapper?.findAll('button').map((button) => button.text())
+    expect(actions).toContain('Crypto (test)')
+    expect(actions).not.toContain('Subscribe')
+    await click('Crypto (test)')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      'manual',
+      expect.any(String),
+      expect.any(AbortSignal),
+    )
+    expect(controls.purchase.mock.calls[0]?.[1]).not.toBe(running.purchaseId)
+  })
+
+  it('keeps the running period visible while its advance renewal waits for payment', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const renewal = {
+      purchaseId: 'manual-next',
+      orderId: '5',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'pending',
+      requestKey: 'renewal-request-key-0001',
+      checkoutTransfer: {
+        address: 'syntheticTRONaddressRenewal1',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue({
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 5 * day).toISOString(),
+      renewalOpensAt: null,
+      renewal,
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).toContain('Paid until')
+    expect(wrapper?.text()).toContain('Payment for the next period: Pending payment')
+    expect(wrapper?.text()).toContain('syntheticTRONaddressRenewal1')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
+
+    controls.purchase.mockResolvedValue({ ...renewal, state: 'held' })
+    await click('Recover purchase')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      'manual',
+      renewal.requestKey,
+      expect.any(AbortSignal),
+    )
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).toContain('Payment for the next period: Needs review')
+    expect(wrapper?.text()).not.toContain('syntheticTRONaddressRenewal1')
+  })
+
+  it('stops showing the transfer request once the payment is held for review', async () => {
+    const retained = {
+      purchaseId: 'manual-held',
+      orderId: '3',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'held',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Needs review')
+    expect(wrapper?.text()).toContain('waiting for a manual review')
+    expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    expect(wrapper?.text()).not.toContain('Waiting for payment confirmation')
+    const actions = wrapper?.findAll('button').map((button) => button.text())
+    expect(actions).not.toContain('Crypto (test)')
+  })
+
+  it('lets the payer buy again once an unpaid payment request expired', async () => {
+    const retained = {
+      purchaseId: 'manual-expired',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'expired',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('expired before any payment arrived')
+    expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    expect(wrapper?.text()).not.toContain('manual review')
+  })
 })

@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 336 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -24,6 +24,75 @@
 4. 需要撤销数据库变更的回退必须停止新版本并恢复升级前备份（含对应的 Redis、配置与前端资源）；仅回退二进制或删除迁移记录不会撤销表结构变更。
 
 ## 未发布与近期升级
+
+### 迁移 336：原生一次性周期提前付费
+
+- 变更要点：
+  - `336_gettok_native_advance_renewal.sql` 新增可空列 `gettok_native_purchases.renews_purchase_id`。在付款人当前一次性周期的最后七天内购买的一次性购买记录它续费的购买，其付费周期从当前周期结束时开始，日历月从该续费链的第一个周期起算。
+  - 唯一索引保证每个购买最多只有一个进行中的后继；「每个付款人只有一个进行中购买」的索引改为只覆盖不续费其他购买的购买。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。
+- 回退：
+  1. 先部署旧版本。旧版本不再提供提前付费，并仍拒绝付款人的第二个进行中购买。仍未付款的后继如果之后付款，会从收款时间开始，而不是从前一周期结束时开始；付款人已放弃的后继用 `backend/cmd/native-payments-release` 释放。
+  2. 再恢复表结构。旧索引只允许每个付款人有一个进行中购买，因此下列查询必须没有结果：
+
+     ```sql
+     SELECT user_id FROM gettok_native_purchases
+     WHERE state NOT IN ('canceled', 'rejected', 'expired')
+     GROUP BY user_id HAVING count(*) > 1;
+     ```
+
+     列出的付款人通常有一个正在运行的周期和它已付款的后继。等前一周期结束后，下面的第一条语句会把它标记为 `expired`，与新版本在付款人下次购买时的处理相同。付费周期和授权保持原有区间，只删除购买之间的关联。如果付款人仍有两个进行中购买，创建索引会失败，整个事务回滚。删除该列时，使用它的两个索引一并删除：
+
+     ```sql
+     BEGIN;
+     UPDATE gettok_native_purchases p SET state = 'expired', updated_at = clock_timestamp()
+     WHERE p.state = 'active' AND p.offer->>'profile' = 'one_time'
+     AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
+       WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
+       AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
+       WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held');
+     ALTER TABLE gettok_native_purchases DROP COLUMN renews_purchase_id;
+     CREATE UNIQUE INDEX gettok_native_purchases_one_recurring_payer
+         ON gettok_native_purchases(user_id) WHERE state NOT IN ('canceled','rejected','expired');
+     DELETE FROM schema_migrations WHERE filename = '336_gettok_native_advance_renewal.sql';
+     COMMIT;
+     ```
+
+### 迁移 335：原生加密货币结账记录提供商交易
+
+- 变更要点：
+  - `335_gettok_native_checkout_transaction.sql` 新增可空列 `gettok_native_purchases.checkout_transaction_ref`，并在每个财务范围内对其建立唯一索引。NOWPayments 结账会保存它创建的支付，因此没有完成事实的不利证据（过期、失败或少付）也能找到对应的一次性购买：
+    - 未收到任何款项就过期：购买变为 `expired`，付款人可以重新购买。
+    - 其他情况：购买变为 `held`，由运维人员核对后用 `backend/cmd/native-payments-release` 释放。
+  - 该关联只用于持有和释放，从不授予付费周期。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。升级前已结账的购买保持旧行为：其不利证据被持有，购买状态不变。
+- 升级后一次性检查：升级前结账、没有 `checkout_transaction_ref` 的一次性购买如果被付款人放弃，会一直占用付款人的购买名额，直到人工释放。下列查询列出超过两天仍未付款的此类购买。在提供商后台确认没有收到款项后，逐个用 `native-payments-release` 释放：
+
+  ```sql
+  SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
+  WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL
+    AND p.state IN ('pending', 'unknown', 'held') AND p.created_at < NOW() - INTERVAL '2 days'
+    AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+  ORDER BY p.created_at;
+  ```
+
+- 回退：
+  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。
+  2. 如需同时回退表结构，删除该列（其索引随之删除）：
+
+     ```sql
+     BEGIN;
+     ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+     DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+     COMMIT;
+     ```
+
+### 未发布：支付宿主的 NOWPayments 范围必须声明手续费承担方
+
+1. 支付宿主配置启用 `manual` 块（NOWPayments 沙盒范围）时，必须把 `feePaidByUser` 设为布尔值：`true` 表示 NOWPayments 手续费加在付款人应付金额之上，`false` 表示手续费从到账金额中扣除。缺失或不是布尔值时宿主拒绝启动，错误为「Invalid manual payment fee or collection policy」。手续费承担方决定付款人需要支付的金额，因此不提供默认值。
+2. 只影响配置了 `manual` 块的宿主；Paddle 范围不受影响。升级前在宿主配置文件中补上该字段，可选的 `underpaymentToleranceBps` 见[支付宿主说明](../../integrations/payments-host/README.md)。
+3. 该变更不修改数据库结构。
 
 ### 未发布：原生订阅新结账校验模型输出上限
 

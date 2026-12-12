@@ -36,13 +36,34 @@ AND g.native_paid_cycle_id=c.id AND g.expires_at=c.ends_at AND g.refund_hold_ope
 AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
 WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r.disposition='held')`
 
+	// manualRenewalOpen holds for a one-time purchase q, its paid period c and grant g when the
+	// period may be renewed in advance: the grant keeps its paid end and has no refund hold, no
+	// receipt of the purchase or of its paid transaction waits for review, and no live purchase
+	// follows it yet. Prepare and the purchase view share it, so the view never offers a renewal
+	// that Prepare would refuse.
+	manualRenewalOpen = `q.state='active' AND q.offer->>'profile'='one_time' AND c.provider_subscription_ref IS NULL
+AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL
+AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope=q.financial_scope AND r.disposition='held'
+AND (r.purchase_key=q.request_key OR (r.aggregate_type='transaction' AND r.aggregate_id=c.transaction_ref)))
+AND NOT EXISTS(SELECT 1 FROM gettok_native_purchases f WHERE f.renews_purchase_id=q.id AND f.state NOT IN ('canceled','rejected','expired'))`
+
+	// manualRenewable selects the payer's running one-time period in one scope that may be renewed
+	// in advance now: it ends within the window ($3 seconds). A window of zero selects nothing.
+	manualRenewable = `SELECT q.id AS purchase_id,g.id AS grant_id FROM gettok_native_purchases q
+JOIN gettok_native_paid_cycles c ON c.purchase_id=q.id JOIN user_subscriptions g ON g.id=c.grant_id AND g.native_paid_cycle_id=c.id
+WHERE q.user_id=$1 AND q.financial_scope=$2 AND ` + manualRenewalOpen + `
+AND c.starts_at<=clock_timestamp() AND c.ends_at>clock_timestamp() AND c.ends_at<=clock_timestamp()+make_interval(secs=>$3)`
+
 	// nativePurchaseColumns keeps every native purchase read on the same immutable persisted projection.
 	nativePurchaseColumns = `p.id,p.user_id,p.order_id,p.plan_id,p.request_key,p.scope,p.offer,p.terms,
 p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
 COALESCE(p.sdk_intent_id,''),COALESCE(p.sdk_operation_id,''),COALESCE(p.sdk_binding_id,''),
 COALESCE(p.provider_subscription_ref,''),CASE WHEN ` + manualCycleElapsed + ` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
 p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_transfer,
-(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)`
+(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id),COALESCE(p.checkout_transaction_ref,''),
+(SELECT c.ends_at FROM gettok_native_purchases q JOIN gettok_native_paid_cycles c ON c.purchase_id=q.id
+JOIN user_subscriptions g ON g.id=c.grant_id AND g.native_paid_cycle_id=c.id
+WHERE q.id=p.id AND c.ends_at>clock_timestamp() AND ` + manualRenewalOpen + `)`
 )
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
@@ -100,11 +121,12 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	p := &payment.NativePurchase{}
 	var scope, offer, terms, transfer []byte
 	var daily, weekly sql.NullFloat64
-	var cancellation, paidUntil sql.NullTime
+	var cancellation, paidUntil, renewable sql.NullTime
 	err := row.Scan(&p.ID, &p.UserID, &p.OrderID, &p.Catalog.PlanID, &p.RequestKey, &scope, &offer, &terms,
 		&p.Catalog.ExpectedMinorUnits, &p.Catalog.AllowanceUSD, &daily, &weekly,
 		&p.SDKIntentID, &p.SDKOperationID, &p.SDKBindingID, &p.ProviderSubscriptionRef, &p.State,
-		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil)
+		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil,
+		&p.CheckoutTransactionRef, &renewable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, payment.ErrNativePurchaseNotFound
 	}
@@ -119,6 +141,10 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	}
 	if paidUntil.Valid {
 		p.PaidUntil = &paidUntil.Time
+	}
+	if renewable.Valid {
+		opens := renewable.Time.Add(-payment.NativeManualRenewalWindow)
+		p.RenewalOpensAt = &opens
 	}
 	if daily.Valid {
 		p.Catalog.DailyLimitUSD = &daily.Float64
@@ -144,9 +170,13 @@ func nativeIdentity(prefix string) (string, error) {
 // Prepare commits a payer-serialized order and immutable quote before checkout can begin.
 // An existing request returns its original snapshot. A different live recurring
 // purchase or unexpired paid cycle refuses another collection, including after
-// a future-cancellation request. Order and purchase either both commit or both
-// roll back, so the callback never needs to reconstruct purchased terms from
-// a current catalog or infer an order from only payer and offer identity.
+// a future-cancellation request. The one exception is a one-time offer bought in
+// advance: a running one-time period of the same scope that ends within
+// NativeManualRenewalWindow does not occupy the payer. The new purchase records
+// it as renews_purchase_id, and validateCycle starts the new period where it
+// ends. Order and purchase either both commit or both roll back, so the
+// callback never needs to reconstruct purchased terms from a current catalog
+// or infer an order from only payer and offer identity.
 func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, scope payment.NativePaymentScope, catalog payment.NativeCatalogOffer) (*payment.NativePurchase, error) {
 	if scope != s.scope || !payment.ValidNativeOfferScope(scope, catalog) {
 		return nil, payment.ErrNativePurchaseConflict
@@ -180,9 +210,17 @@ func (s *NativeStore) Prepare(ctx context.Context, userID int64, key string, sco
 WHERE p.user_id=$1 AND `+manualCycleElapsed, userID); err != nil {
 		return nil, err
 	}
+	var renewalWindow float64
+	if catalog.Offer.Profile == "one_time" {
+		renewalWindow = payment.NativeManualRenewalWindow.Seconds()
+	}
 	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired'))
-OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp())`, userID).Scan(&occupied); err != nil {
+	var renews sql.NullString
+	if err := tx.QueryRowContext(ctx, `WITH renewable AS (`+manualRenewable+`)
+SELECT EXISTS(SELECT 1 FROM gettok_native_purchases WHERE user_id=$1 AND state NOT IN ('canceled','rejected','expired') AND id NOT IN (SELECT purchase_id FROM renewable))
+OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND expires_at>clock_timestamp() AND id NOT IN (SELECT grant_id FROM renewable)),
+(SELECT max(purchase_id) FROM renewable)`,
+		userID, payment.NativeFinancialScope(scope), renewalWindow).Scan(&occupied, &renews); err != nil {
 		return nil, err
 	}
 	if occupied {
@@ -216,10 +254,10 @@ OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycl
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO gettok_native_purchases
-(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,daily_limit_usd,weekly_limit_usd)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, userID, orderID, planID, key,
+(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,daily_limit_usd,weekly_limit_usd,renews_purchase_id)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, userID, orderID, planID, key,
 		payment.NativeFinancialScope(scope), scopeJSON, offerJSON, termsJSON, catalog.ExpectedMinorUnits,
-		catalog.AllowanceUSD, catalog.DailyLimitUSD, catalog.WeeklyLimitUSD)
+		catalog.AllowanceUSD, catalog.DailyLimitUSD, catalog.WeeklyLimitUSD, renews)
 	if err != nil {
 		return nil, err
 	}
@@ -259,9 +297,29 @@ func (s *NativeStore) FindRequest(ctx context.Context, userID int64, key string)
 	return scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 AND p.request_key=$2`, userID, key))
 }
 
-// Current returns the latest native purchase while preserving pending and expired history.
+// Current returns the latest native purchase while preserving pending and expired history. An
+// unpaid advance purchase never hides the paid period it renews: Current returns the renewed
+// purchase with its latest unpaid follower attached as Renewal, in whatever state, so the payer
+// sees a payable request, a review or an expiry, and a new attempt gets a new request key. A paid
+// follower is an ordinary latest purchase.
 func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.NativePurchase, error) {
-	return scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
+	current, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1
+AND (p.renews_purchase_id IS NULL OR EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id))
+ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
+	if err != nil || current.Catalog.Offer.Profile != "one_time" {
+		return current, err
+	}
+	renewal, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
+WHERE p.user_id=$1 AND p.renews_purchase_id=$2 AND NOT EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)
+ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID, current.ID))
+	if errors.Is(err, payment.ErrNativePurchaseNotFound) {
+		return current, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	current.Renewal = renewal
+	return current, nil
 }
 
 // PendingCollection returns this scope's waiting one-time purchases created in the last two days.
@@ -301,7 +359,7 @@ WHERE p.user_id=$1 AND (p.order_id=$2 OR EXISTS(SELECT 1 FROM gettok_native_paid
 }
 
 // SaveCheckout atomically retains one SDK dispatch result without replacing a saved payment identity.
-// The update accepts only matching intent, operation, binding, URL, and transfer values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
+// The update accepts only matching intent, operation, binding, URL, transfer and transaction values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
 func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase, value payment.NativeCheckout) error {
 	if p.Scope != s.scope {
 		return payment.ErrNativePurchaseConflict
@@ -337,12 +395,13 @@ func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase
 	result, err := s.db.ExecContext(ctx, `UPDATE gettok_native_purchases SET
 sdk_intent_id=COALESCE(sdk_intent_id,NULLIF($3,'')),sdk_operation_id=COALESCE(sdk_operation_id,NULLIF($4,'')),
 sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($5,'')),checkout_url=COALESCE(NULLIF($6,''),checkout_url),
-checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),
+checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),checkout_transaction_ref=COALESCE(checkout_transaction_ref,NULLIF($9,'')),
 state=CASE WHEN state IN ('pending','unknown') THEN $7 ELSE state END,updated_at=clock_timestamp()
 WHERE id=$1 AND user_id=$2 AND ($3='' OR sdk_intent_id IS NULL OR sdk_intent_id=$3)
 AND ($5='' OR sdk_binding_id IS NULL OR sdk_binding_id=$5)
 AND ($4='' OR sdk_operation_id IS NULL OR sdk_operation_id=$4)
-AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer)
+AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)
+AND ($9='' OR checkout_transaction_ref IS NULL OR checkout_transaction_ref=$9)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer, value.TransactionRef)
 	if err != nil {
 		return err
 	}
