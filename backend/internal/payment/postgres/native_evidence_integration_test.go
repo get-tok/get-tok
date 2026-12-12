@@ -1060,7 +1060,7 @@ func TestNativePaymentsManualRenewalIgnoresUncorrelatedReadOfPaidPayment(t *test
 	// The held receipts query in docs/operations/native_gettok_subscriptions.md leaves it out as well.
 	if got := f.count(t, `SELECT count(*) FROM gettok_native_payment_receipts r WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
   AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
-  AND NOT (r.reason = 'purchase_correlation_unavailable' AND EXISTS (SELECT 1 FROM gettok_native_payment_receipts a
+  AND NOT (r.reason = 'purchase_correlation_unavailable' AND r.purchase_key = '' AND EXISTS (SELECT 1 FROM gettok_native_payment_receipts a
     WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
       AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))
   AND r.aggregate_id IN (SELECT checkout_transaction_ref FROM gettok_native_purchases WHERE user_id = $1)`); got != 0 {

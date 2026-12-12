@@ -115,7 +115,7 @@ LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
  AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
 WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
   AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
-  AND NOT (r.reason = 'purchase_correlation_unavailable' AND EXISTS (
+  AND NOT (r.reason = 'purchase_correlation_unavailable' AND r.purchase_key = '' AND EXISTS (
     SELECT 1 FROM gettok_native_payment_receipts a
     WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
       AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))

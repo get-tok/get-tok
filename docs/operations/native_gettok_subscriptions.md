@@ -727,7 +727,11 @@ review every held payment receipt as well, together with the NOWPayments
 dashboard check in [Collection policy](#native_collection_policy) for deposits
 the provider never reported. Receipts for an expiry with nothing
 received (`adverse_unfunded`) and recurring renewals that wait for their first
-cycle (`awaiting_initial_cycle`) need no action:
+cycle (`awaiting_initial_cycle`) need no action. Neither do keyless reads held
+as `purchase_correlation_unavailable` for a payment whose purchase receipt was
+applied: NOWPayments reports every waiting payment that way right after
+checkout. A keyless read of a payment that was never applied stays listed,
+because it may be the only trace of funds:
 
 ```sql
 SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
@@ -736,7 +740,7 @@ LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
  AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
 WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
   AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
-  AND NOT (r.reason = 'purchase_correlation_unavailable' AND EXISTS (
+  AND NOT (r.reason = 'purchase_correlation_unavailable' AND r.purchase_key = '' AND EXISTS (
     SELECT 1 FROM gettok_native_payment_receipts a
     WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
       AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))
