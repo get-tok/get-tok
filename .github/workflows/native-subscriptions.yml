@@ -27,7 +27,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: 54fc9e9dc29d399b6cd14330b5b9ebce49579612
+  GETTOK_DESKTOP_REVISION: f70efa0b0dd8466e70e3235a6fb4b802eab5d502
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -122,6 +122,16 @@ jobs:
             pnpm test
             pnpm test:packed
           ' 2>&1 | tee "$RUNNER_TEMP/native-payments-qualification.log"
+      - name: Prepare the pinned consumer's test-only denial witness
+        run: |
+          native_fixture_patch=desktop-fixture/scripts/e2e/gettok-native/gettok-denial-witness.patch
+          expected_patch_files="$(printf '%s\n' 'backend/internal/app/native_subscription_scenario_integration_test.go' 'integrations/payments-host/src/test/synthetic-host.ts')"
+          test "$(git apply --numstat "$native_fixture_patch" | cut -f3)" = "$expected_patch_files"
+          git diff --exit-code HEAD -- backend/internal/app/native_subscription_scenario_integration_test.go integrations/payments-host/src/test/synthetic-host.ts
+          git apply --check "$native_fixture_patch"
+          git apply "$native_fixture_patch"
+          sha256sum "$native_fixture_patch" > "$RUNNER_TEMP/native-fixture-patch-source.txt"
+          pnpm --dir integrations/payments-host build
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: integrations/native-client/package.json
