@@ -113,7 +113,7 @@ admissions, is a different, retryable case.
 | Case | Status | `error.code` | `error.type` | Retry |
 | --- | --- | --- | --- | --- |
 | Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic |
-| Any other native admission failure, such as a full outstanding-admission envelope | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | After accepted work settles |
+| Any other locked admission failure: a full outstanding-admission envelope, or a grant, key or request the paid terms do not admit | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | Only the full envelope clears, once accepted work settles; the other causes need a new grant or a changed request |
 
 The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
 The `X-GetTok-Error-Code` header repeats the code.
@@ -143,11 +143,17 @@ The `X-GetTok-Error-Code` header repeats the code.
    `monthly` for the paid period. Some runtimes pass only the message text to
    Desktop, and older Desktop builds match that phrase.
 6. The response has no `Retry-After` header and no numeric identifiers.
-   OpenCode retries errors whose message or body contains `429`, `500`, `502`,
-   `503`, `504` or `524` and honors `Retry-After`, which would turn this
-   terminal refusal into hidden retries.
-7. Fields are only ever added. Ordinary, non-native subscriptions keep their
-   429 `USAGE_LIMIT_EXCEEDED` response.
+   OpenCode 1.19.4 retries errors whose message or body matches its retry
+   phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
+   `server error`, `overloaded`, `timeout`, `try again later`,
+   `resource exhausted` and similar) and honors `Retry-After`, which would turn
+   this terminal refusal into hidden retries. The gateway keeps a copy of that
+   list (`TriggersClientRetry`). Startup refuses a purchasable plan name that
+   matches it, because the refusal repeats the name, and logs a warning for a
+   matching `native_client.origin`, such as one with port `5000`.
+7. Changes to these fields go into the upgrade notes, so Desktop can follow
+   them. Ordinary, non-native subscriptions keep their 429
+   `USAGE_LIMIT_EXCEEDED` response.
 
 ## Backup, restore and rollback
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -67,6 +68,12 @@ func provideNativeGatewayPolicy(client *nativeClientRuntime, funds *billingpostg
 	if cfg.NativeClient.Enabled {
 		registerNativeUsageRecovery(manager, funds, keys, logs, aggregation)
 		policy.upgradeURL = cfg.NativeClient.Origin + nativeUpgradePath
+		// The refusal carries this link, so an origin port such as 5000 makes
+		// OpenCode retry it. Public origins have no port; local and test
+		// deployments may, so this warns instead of refusing to start.
+		if gatewayhttp.TriggersClientRetry(cfg.NativeClient.Origin) {
+			slog.Warn("native client origin matches a client retry phrase; exhausted-allowance refusals will be retried", "origin", cfg.NativeClient.Origin)
+		}
 	}
 	return policy
 }

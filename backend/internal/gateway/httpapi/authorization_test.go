@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"testing"
 	"time"
 
@@ -261,7 +260,7 @@ func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
 // TestNativeAllowanceRefusalPublishesPlanDetails pins the wire contract read by
 // Desktop: code, binding window, refill, period end, plan and plan link. A full
 // paid period wins over a full daily window and has no refill, and no response
-// carries Retry-After or a digit run OpenCode treats as a retryable status.
+// carries Retry-After or any text OpenCode retries automatically.
 func TestNativeAllowanceRefusalPublishesPlanDetails(t *testing.T) {
 	cycle := "paid-cycle"
 	start := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -284,16 +283,20 @@ func TestNativeAllowanceRefusalPublishesPlanDetails(t *testing.T) {
 	}
 	calendar := timezone.NewCalendar(time.UTC)
 	const upgrade = "https://gettok.example/subscriptions?intent=upgrade"
-	retryable := regexp.MustCompile(`(?i)429|500|502|503|504|524`)
 	refuse := func(sub *billing.UserSubscription, cause error) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		AbortNativePaidQuotaError(c, billing.NewNativeAllowanceExhausted(sub, cause, calendar), upgrade)
 		require.Equal(t, http.StatusPaymentRequired, recorder.Code)
 		require.Empty(t, recorder.Header().Get("Retry-After"))
-		require.False(t, retryable.MatchString(recorder.Body.String()), recorder.Body.String())
+		require.False(t, TriggersClientRetry(recorder.Body.String()), recorder.Body.String())
 		return recorder
 	}
+	// The copied OpenCode list must keep catching its documented triggers.
+	for _, text := range []string{"HTTP 503", "Rate limit reached", "Internal server error", "socket hang up", "timeout", "read timed out", "RESOURCE_EXHAUSTED", "Try again later", "currently at capacity"} {
+		require.True(t, TriggersClientRetry(text), text)
+	}
+	require.False(t, TriggersClientRetry("Your Agent Teams Pro Plus plan reached its limit: weekly usage limit exceeded."))
 
 	// The precheck reports the daily sentinel first; the paid period still binds.
 	period6 := refuse(grant(2, 6), billing.ErrDailyLimitExceeded)

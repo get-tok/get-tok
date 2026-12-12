@@ -71,6 +71,16 @@ func TestNativeAllowanceExhaustedNamesBindingWindow(t *testing.T) {
 	require.Equal(t, billing.NativeAllowanceWindowWeekly, final.Window)
 	require.Nil(t, final.ResetsAt, "a weekly refill after the paid period cannot be promised")
 
+	// On the last partial day the weekly window refills before the period ends
+	// but the daily one does not, so the daily window stays closed longest.
+	lastDay := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	tail := grant(2.1, 8, 5, time.Date(2026, 12, 25, 5, 0, 0, 0, time.UTC))
+	tail.DailyWindowStart = &lastDay
+	closing := billing.NewNativeAllowanceExhausted(tail, billing.ErrWeeklyLimitExceeded, calendar)
+	require.Equal(t, billing.NativeAllowanceWindowDaily, closing.Window)
+	require.Nil(t, closing.ResetsAt)
+	require.ErrorIs(t, closing, billing.ErrDailyLimitExceeded)
+
 	require.Nil(t, billing.NewNativeAllowanceExhausted(&billing.UserSubscription{StartsAt: start, ExpiresAt: start.AddDate(0, 1, 0)}, billing.ErrMonthlyLimitExceeded, calendar))
 	require.Nil(t, billing.NewNativeAllowanceExhausted(grant(2.1, 3, 5, week), errors.New("other"), calendar))
 	require.Equal(t, "subscription usage limit exceeded", (&billing.NativeAllowanceExhausted{}).Error())
