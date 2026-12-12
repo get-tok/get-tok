@@ -104,6 +104,67 @@ attempts per record. Unrepaired work remains retained for inspection. A stopped
 worker or exhausted retry count does not erase the obligation or prove zero cost.
 The full native authority must remain enabled until this work has drained.
 
+<a id="native_allowance_refusal"></a>
+## Exhausted allowance refusal
+
+A native Chat request whose daily, weekly or paid-period allowance is used up
+gets one terminal response, both from the HTTP precheck and from the locked
+admission. Desktop reads it to show the plan, when allowance comes back and a
+link to the plan page. Any other locked admission failure gets the separate 429
+response in the second row; whether it clears depends on its cause.
+
+| Case | Status | `error.code` | `error.type` | Retry |
+| --- | --- | --- | --- | --- |
+| Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic |
+| Any other locked admission failure: a full outstanding-admission envelope, a database or central-authority failure, or a grant, key or request the paid terms do not admit | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | A full envelope clears once accepted work settles, and a database or authority failure once that service recovers; the other causes need a new grant or a changed request |
+
+The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
+The `X-GetTok-Error-Code` header repeats the code.
+
+```json
+{"error":{"message":"Your Lite plan reached its limit: monthly usage limit exceeded. The paid period ends at 2027-01-12 10:00 UTC. Manage your plan: https://gettok.example/subscriptions?intent=upgrade",
+  "type":"insufficient_quota","param":null,"code":"native_subscription_allowance_exhausted",
+  "gettok":{"window":"paid_period","resets_at":null,"period_ends_at":"2027-01-12T10:00:00Z",
+    "plan":{"name":"Lite"},
+    "upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"}}}
+```
+
+1. `window` is the binding window: `paid_period`, `weekly` or `daily`, the same
+   names as the native status API. When several windows are full, the one that
+   stays closed longest is reported, so a full paid period wins.
+2. `resets_at` is the refill inside the current paid period. It is `null` for
+   `paid_period`, and for a daily or weekly window whose next refill would
+   fall at or after `period_ends_at`, because only a renewal, which may not
+   follow, adds allowance after that.
+3. `window`, `period_ends_at` and `plan` are `null` together only when the
+   refusal has no grant to describe. `upgrade_url` is `null` when native
+   authority has no configured origin.
+4. `upgrade_url` is the configured `native_client.origin` plus
+   `/subscriptions?intent=upgrade`. It opens the plan page; changing plans
+   inside a paid period is not available yet. Clients open the URL as given.
+5. The message always contains the phrase `<window> usage limit exceeded`, with
+   `monthly` for the paid period. Some runtimes pass only the message text to
+   Desktop, and older Desktop builds match that phrase. A refusal without a
+   known quota cause says `usage limit exceeded`, never the generic
+   `internal error` text.
+6. The response has no `Retry-After` header and no numeric identifiers.
+   OpenCode 1.19.4-1.19.5 retries errors whose message or body matches its
+   retry phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
+   `server error`, `overloaded`, `request timeout`, `try again later`,
+   `resource exhausted` and similar) and honors `Retry-After`. It also
+   compacts the context and sends again when the message looks like a context
+   overflow (`too many tokens`, `token limit exceeded` and similar). Either
+   would turn this terminal refusal into hidden retries. The gateway keeps a
+   copy of both lists (`TriggersClientRetry`). Startup refuses a purchasable
+   plan name that matches them, because the refusal repeats the name, and logs
+   a warning for a matching `native_client.origin`, such as one with port
+   `5000`. Compare the copy with OpenCode's `session/retry.ts` and
+   `llm/provider-error.ts` at the new tag before Desktop moves its OpenCode
+   pin.
+7. Changes to these fields go into the upgrade notes, so Desktop can follow
+   them. Ordinary, non-native subscriptions keep their 429
+   `USAGE_LIMIT_EXCEEDED` response.
+
 ## Backup, restore and rollback
 
 1. Stop new authority, checkout and affected inference before restoring either

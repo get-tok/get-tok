@@ -66,6 +66,9 @@ type ConsumptionFailure struct {
 	// Cause carries a subscription or maintenance error when available. Error
 	// exposes its message and Unwrap allows handlers to inspect the underlying error.
 	Cause error
+	// Subscription is the record whose check failed, after any window
+	// maintenance, so a limit refusal can describe the usage it observed.
+	Subscription *billing.UserSubscription
 }
 
 // ConsumptionInput supplies authenticated key limits and the resolved funding source.
@@ -136,7 +139,7 @@ func CheckConsumption(ctx context.Context, input ConsumptionInput, subscriptions
 			if errors.Is(err, billing.ErrDailyLimitExceeded) || errors.Is(err, billing.ErrWeeklyLimitExceeded) || errors.Is(err, billing.ErrMonthlyLimitExceeded) {
 				kind = SubscriptionLimitExceeded
 			}
-			return nil, &ConsumptionFailure{Kind: kind, Cause: err}
+			return nil, &ConsumptionFailure{Kind: kind, Cause: err, Subscription: subscription}
 		}
 		return subscription, nil
 	}

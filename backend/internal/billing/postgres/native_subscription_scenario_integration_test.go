@@ -45,6 +45,14 @@ type nativeFundsFixture struct {
 // stream so concurrent cases exercise real row serialization without sharing money.
 func seedNativeFunds(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64) nativeFundsFixture {
 	t.Helper()
+	return seedNativeFundsWindows(t, db, start, end, balance, allowance, nil, nil)
+}
+
+// seedNativeFundsWindows adds optional daily and weekly ceilings to the paid
+// grant. Paid limits are immutable after insert, so a case must choose them
+// here; each window with a ceiling starts at the current UTC day.
+func seedNativeFundsWindows(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64, daily, weekly *float64) nativeFundsFixture {
+	t.Helper()
 	ctx := context.Background()
 	id := fmt.Sprintf("native-billing-%d", nativeFixtureSequence.Add(1))
 	f := nativeFundsFixture{db: db, store: NewSettlementStore(db, timezone.NewCalendar(time.UTC), nil), cycle: id + "-cycle", purchase: id, epoch: "synthetic-authority-epoch-0000000001"}
@@ -58,7 +66,15 @@ func seedNativeFunds(t *testing.T, db *sql.DB, start, end time.Time, balance, al
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_purchases(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,state) VALUES($1,$2,$3,$4,$1,'synthetic-scope','{}','{}',$5, '1000',$6,'active')`, id, f.user, order, plan, string(raw), allowance)
 	require.NoError(t, err)
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,monthly_limit_usd,native_paid_cycle_id,funding_policy,paid_terms,source_order_id) VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9) RETURNING id`, f.user, plan, start, end, allowance, f.cycle, billing.NativeSubscriptionOnlyV1, string(raw), order).Scan(&f.grant))
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	var dailyStart, weeklyStart *time.Time
+	if daily != nil {
+		dailyStart = &day
+	}
+	if weekly != nil {
+		weeklyStart = &day
+	}
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,monthly_limit_usd,native_paid_cycle_id,funding_policy,paid_terms,source_order_id,daily_limit_usd,daily_window_start,weekly_limit_usd,weekly_window_start) VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, f.user, plan, start, end, allowance, f.cycle, billing.NativeSubscriptionOnlyV1, string(raw), order, daily, dailyStart, weekly, weeklyStart).Scan(&f.grant))
 	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_paid_cycles(id,purchase_id,financial_scope,provider_subscription_ref,transaction_ref,starts_at,ends_at,grant_id,order_id,minor_units) VALUES($1,$2,'synthetic-scope',$2,$2,$3,$4,$5,$6,'1000')`, f.cycle, id, start, end, f.grant, order)
 	require.NoError(t, err)
 	secret := "sk-gtkn-" + id
@@ -137,6 +153,16 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 				refused, err := f.admit()
 				require.Nil(t, refused)
 				require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
+				// The locked refusal also names the exhausted window, its paid
+				// period end and plan, which Desktop shows beside the plan link.
+				var exhausted *billing.NativeAllowanceExhausted
+				require.ErrorAs(t, err, &exhausted)
+				var periodEnd time.Time
+				require.NoError(t, db.QueryRow(`SELECT expires_at FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&periodEnd))
+				require.Equal(t, billing.NativeAllowanceWindowPaidPeriod, exhausted.Window)
+				require.Nil(t, exhausted.ResetsAt, "a paid period does not refill before it ends")
+				require.True(t, periodEnd.Equal(exhausted.PeriodEndsAt))
+				require.Equal(t, f.purchase, exhausted.PlanName)
 			}
 			var saved, used, actual, covered, operator float64
 			require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, f.user).Scan(&saved))
@@ -148,6 +174,55 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 			var count int
 			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, f.user).Scan(&count))
 			require.Equal(t, 2, count, "refusals must not retain additional accepted work")
+		})
+	}
+}
+
+// TestNativeLockedRefusalNamesBindingWindow refuses a payer at the locked
+// admission with a full daily window, alone, together with a full weekly
+// window, and together with a full paid period. The locked check meets the
+// daily ceiling before the weekly one, but the refusal names the weekly window
+// because it refills later; the paid period wins because it does not refill.
+func TestNativeLockedRefusalNamesBindingWindow(t *testing.T) {
+	db := postgrescontainer.New(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	daily, weekly := 1.0, 3.0
+	for _, tc := range []struct {
+		name       string
+		weeklyUsed float64
+		periodUsed float64
+		window     string
+		sentinel   error
+		anchor     string        // column of the reported window start; empty means no refill
+		refill     time.Duration // refill offset from that stored start
+	}{
+		{"daily", 1, 2, billing.NativeAllowanceWindowDaily, billing.ErrDailyLimitExceeded, "daily_window_start", 24 * time.Hour},
+		{"daily and weekly", 3, 3, billing.NativeAllowanceWindowWeekly, billing.ErrWeeklyLimitExceeded, "weekly_window_start", billing.SubscriptionWeeklyWindow},
+		{"daily and paid period", 1, 20, billing.NativeAllowanceWindowPaidPeriod, billing.ErrMonthlyLimitExceeded, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := seedNativeFundsWindows(t, db, now.Add(-24*time.Hour), now.Add(10*24*time.Hour), 0, 20, &daily, &weekly)
+			_, err := db.Exec(`UPDATE user_subscriptions SET daily_usage_usd=1, weekly_usage_usd=$2, monthly_usage_usd=$3 WHERE id=$1`, f.grant, tc.weeklyUsed, tc.periodUsed)
+			require.NoError(t, err)
+			refused, err := f.admit()
+			require.Nil(t, refused)
+			require.ErrorIs(t, err, tc.sentinel)
+			var exhausted *billing.NativeAllowanceExhausted
+			require.ErrorAs(t, err, &exhausted)
+			require.Equal(t, tc.window, exhausted.Window)
+			if tc.anchor != "" {
+				// The expected refill comes from the stored anchor, so a run that
+				// crosses UTC midnight before seeding does not change the answer.
+				var anchor time.Time
+				require.NoError(t, db.QueryRow(`SELECT `+tc.anchor+` FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&anchor))
+				require.NotNil(t, exhausted.ResetsAt)
+				require.Equal(t, anchor.UTC().Add(tc.refill), exhausted.ResetsAt.UTC())
+			} else {
+				require.Nil(t, exhausted.ResetsAt)
+			}
+			var count int
+			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, f.user).Scan(&count))
+			require.Zero(t, count, "a quota refusal must not retain accepted work")
 		})
 	}
 }
