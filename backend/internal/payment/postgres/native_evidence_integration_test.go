@@ -1220,6 +1220,12 @@ func (f *nativeFinancialFixture) receiveAdverseRead(t *testing.T, transaction st
 	if unfunded {
 		flags = []string{"unfunded_terminal", "unsupported", "pending_adverse"}
 	}
+	return f.receiveRead(t, transaction, revision, flags)
+}
+
+// receiveRead delivers a keyless SDK read of one transaction without a completion, carrying only the given flags.
+func (f *nativeFinancialFixture) receiveRead(t *testing.T, transaction string, revision int64, flags []string) payment.NativeEvidenceReceipt {
+	t.Helper()
 	aggregate := map[string]string{"type": "transaction", "id": transaction}
 	identity, err := json.Marshal([]any{f.producer, f.scope, aggregate, revision})
 	if err != nil {
@@ -1359,6 +1365,46 @@ WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID' AND a.operator=
 	}
 	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
 		t.Fatalf("late deposit granted %d periods", got)
+	}
+}
+
+// TestNativePaymentsManualExpiryHoldsAnyFundedReceipt keeps an unfunded expiry from releasing a
+// one-time purchase whose payment was already seen with funds, whatever that receipt was held for:
+// here a paid fact that does not match the checkout's intent. The expiry holds the purchase for an
+// operator instead. A held read that carries no funds does not stop the release.
+func TestNativePaymentsManualExpiryHoldsAnyFundedReceipt(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	f.receiveHeld(t, f.manualCompletion(t, 0, 1), "paid_profile_mismatch")
+	if state := f.purchaseState(t, f.purchase.ID); state != "pending" {
+		t.Fatalf("mismatched paid fact moved the purchase to %q", state)
+	}
+	if got := f.receiveAdverseRead(t, transaction, 2, true); got.Disposition != "held" {
+		t.Fatalf("expiry after a paid fact: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "held" {
+		t.Fatalf("an expiry after a paid fact left the purchase %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM payment_audit_logs a JOIN gettok_native_purchases p ON a.order_id=p.order_id::text
+WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`); got != 0 {
+		t.Fatalf("an expiry after a paid fact was audited as unpaid: %d", got)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-retry", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("an expiry after a paid fact released the payer slot: %v", err)
+	}
+
+	unfunded := newNativeFinancialProfileFixture(t, "one_time")
+	other := unfunded.manualTransaction(unfunded.purchase)
+	unfunded.checkout(t, unfunded.purchase, other)
+	if got := unfunded.receiveRead(t, other, 1, []string{"unsupported"}); got.Disposition != "held" {
+		t.Fatalf("read without funds: %+v", got)
+	}
+	if got := unfunded.receiveAdverseRead(t, other, 2, true); got.Disposition != "held" {
+		t.Fatalf("expiry after a read without funds: %+v", got)
+	}
+	if state := unfunded.purchaseState(t, unfunded.purchase.ID); state != "expired" {
+		t.Fatalf("a held read without funds kept the purchase %q", state)
 	}
 }
 

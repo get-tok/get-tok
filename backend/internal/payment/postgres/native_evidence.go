@@ -245,10 +245,18 @@ func nativeOneTimeAwaitingPayment(p *payment.NativePurchase, message *payment.Na
 // settleUnpaidOneTime applies adverse evidence to a one-time purchase still waiting for its own payment.
 // Evidence that the provider collected nothing releases it as expired, so the payer can buy again; any
 // other adverse fact holds it for an operator. A purchase with a paid cycle or conflicting evidence keeps
-// its state, and an expiry never releases a purchase whose payment earlier showed received funds: those
-// stay held until an operator settles them. Receipts and transaction holds stay, so a later deposit is
-// still held and never granted.
-func settleUnpaidOneTime(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, unfunded bool) error {
+// its state. An expiry never releases a purchase with an earlier held receipt that may carry collected
+// funds, whatever it was held for: it holds that purchase instead, until an operator settles it.
+// Receipts and transaction holds stay, so a later deposit is still held and never granted.
+func settleUnpaidOneTime(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, message *payment.NativeEvidenceEnvelope) error {
+	unfunded := payment.NativeUnfundedExpiry(message)
+	if unfunded {
+		funded, err := nativePurchaseHeldFunds(ctx, tx, p, message.Scope)
+		if err != nil {
+			return err
+		}
+		unfunded = !funded
+	}
 	target := "held"
 	if unfunded {
 		target = "expired"
@@ -258,7 +266,7 @@ WHERE q.id=$1 AND (q.state IN ('pending','unknown') OR ($3 AND q.state='held'))
 AND NOT EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=q.id)
 AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope=q.financial_scope
 AND (r.purchase_key=q.request_key OR (r.aggregate_type='transaction' AND r.aggregate_id=q.checkout_transaction_ref))
-AND (r.reason IN ('evidence_conflict','native_restore_gap','paid_cycle_conflict') OR ($3 AND r.reason='adverse_evidence')))`, p.ID, target, unfunded)
+AND r.reason IN ('evidence_conflict','native_restore_gap','paid_cycle_conflict'))`, p.ID, target, unfunded)
 	if err != nil || !unfunded {
 		return err
 	}
@@ -309,13 +317,39 @@ func auditNativeEvidence(ctx context.Context, message *payment.NativeEvidenceEnv
 }
 
 // nativeHeldFunds reports whether a held transaction receipt may carry money the provider collected:
-// a paid fact or adverse evidence, except an expiry with nothing received and a renewal that only
-// waits for its initial cycle to be replayed.
+// a paid fact, adverse evidence or a revision this backend cannot read, except an expiry with nothing
+// received and a renewal that only waits for its initial cycle to be replayed.
 func nativeHeldFunds(message *payment.NativeEvidenceEnvelope, reason string) bool {
 	if message.Aggregate.Type != "transaction" || reason == "adverse_unfunded" || reason == "awaiting_initial_cycle" {
 		return false
 	}
-	return message.Completion != nil || nativeAdverse(message)
+	return reason == "unsupported_evidence_revision" || message.Completion != nil || nativeAdverse(message)
+}
+
+// nativePurchaseHeldFunds reports whether a held receipt of a one-time purchase, found by its request
+// key or by the transaction its checkout named, may carry collected funds. Each retained body is judged
+// by nativeHeldFunds, the rule behind the operator warning; a body that no longer decodes counts as funded.
+// The receipt being processed is still "received", so only earlier deliveries are considered.
+func nativePurchaseHeldFunds(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, scope payment.NativePaymentScope) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT producer_namespace,body_digest,body,reason FROM gettok_native_payment_receipts
+WHERE financial_scope=$1 AND disposition='held' AND aggregate_type='transaction'
+AND (purchase_key=$2 OR aggregate_id=NULLIF($3,''))`, payment.NativeFinancialScope(scope), p.RequestKey, p.CheckoutTransactionRef)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var producer, digest, reason string
+		var body []byte
+		if err := rows.Scan(&producer, &digest, &body, &reason); err != nil {
+			return false, err
+		}
+		retained, err := payment.DecodeNativeEvidence(body, digest, scope, producer)
+		if err != nil || nativeHeldFunds(retained, reason) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // evidencePurchase resolves the caller's exact detached request key or an aggregate when no key is available.
@@ -436,7 +470,7 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 			// An expired, failed or short payment can never complete this quote, so the purchase stops
 			// showing its transfer request and leaves the refresh queue: released when nothing was paid,
 			// otherwise held until an operator decides.
-			if err := settleUnpaidOneTime(ctx, tx, p, unfunded); err != nil {
+			if err := settleUnpaidOneTime(ctx, tx, p, message); err != nil {
 				return "", "", err
 			}
 		}
