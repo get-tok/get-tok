@@ -170,7 +170,9 @@ func (b *nativeServiceBridge) respond(w http.ResponseWriter, value any, err erro
 
 // purchase uses the native Go facade against the installed service's real SDK.
 // The native order already exists; withholding SaveCheckout deliberately models
-// loss of the initial response before GetTok learns the generated intent.
+// loss of the initial response before GetTok learns the generated intent. A
+// command with save retains the response as the production host adapter does,
+// including the provider transaction the checkout names.
 func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 	if b.fenced.Load() {
 		http.Error(w, "restore fenced", http.StatusServiceUnavailable)
@@ -178,6 +180,7 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 	}
 	var request struct {
 		HostURL string `json:"hostUrl"`
+		Save    bool   `json:"save"`
 	} // Private loopback host selected by the parent fixture.
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		http.Error(w, "invalid fixture command", http.StatusBadRequest)
@@ -202,6 +205,13 @@ func (b *nativeServiceBridge) purchase(w http.ResponseWriter, r *http.Request) {
 		BuyerID: strconv.FormatInt(f.purchase.UserID, 10),
 		OfferID: f.purchase.Catalog.Offer.OfferID, RequestKey: f.purchase.RequestKey, ExpectedOffer: offer,
 	})
+	if err == nil && request.Save && result.Kind == "succeeded" && result.Value != nil {
+		checkout := payment.NativeCheckout{State: result.Kind, IntentID: result.Value.IntentID, TransactionRef: result.Value.TransactionRef}
+		if transfer := result.Value.Checkout.Transfer; transfer != nil {
+			checkout.Transfer = &payment.NativeTransfer{Address: transfer.Address, Asset: transfer.Asset, Amount: transfer.Amount}
+		}
+		err = f.store.SaveCheckout(r.Context(), *f.purchase, checkout)
+	}
 	b.respond(w, result, err)
 }
 

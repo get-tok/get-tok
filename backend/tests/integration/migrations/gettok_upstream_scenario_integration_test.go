@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -53,7 +54,6 @@ var (
 		"324_gettok_native_client.sql",
 		"325_gettok_native_paid_cycles.sql",
 		"326_gettok_native_manual_cycles.sql",
-		"335_gettok_native_advance_renewal.sql",
 	}
 	// gettokUpstreamMigrations names the upstream SQL absent from product
 	// 9d27e389. Existing upstream migrations through 320 remain in that product
@@ -72,6 +72,13 @@ var (
 		"331_group_anthropic_policy_remove_global_tier_policies.sql",
 		"332_usage_group_model_metrics_hourly.sql",
 		"333_group_anthropic_cache_policy.sql",
+	}
+	// gettokUnpublishedMigrations names product SQL that neither pinned history
+	// contains yet. Both upgrade fixtures omit it, so the merged suffix applies it
+	// on top of the populated native schema.
+	gettokUnpublishedMigrations = []string{
+		"335_gettok_native_checkout_transaction.sql",
+		"336_gettok_native_advance_renewal.sql",
 	}
 )
 
@@ -233,8 +240,8 @@ func TestGetTokUpstreamMigrationHistories(t *testing.T) {
 		omit       []string // migrations not present in that history
 		hasCentral bool     // existing central binding and session tables
 	}{
-		{"gettok", gettokUpstreamMigrations, true},
-		{"upstream", gettokProductMigrations, false},
+		{"gettok", slices.Concat(gettokUpstreamMigrations, gettokUnpublishedMigrations), true},
+		{"upstream", slices.Concat(gettokProductMigrations, gettokUnpublishedMigrations), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newGetTokMigrationDatabase(t)

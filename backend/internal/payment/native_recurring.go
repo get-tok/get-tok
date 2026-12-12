@@ -71,6 +71,7 @@ type NativePurchase struct {
 	SDKOperationID          string             `json:"-"`                                 // original SDK operation
 	SDKBindingID            string             `json:"-"`                                 // stable recurring SDK binding
 	ProviderSubscriptionRef string             `json:"-"`                                 // original provider recurring stream
+	CheckoutTransactionRef  string             `json:"-"`                                 // provider transaction named at checkout
 	State                   string             `json:"state"`                             // authoritative native lifecycle state
 	CheckoutURL             string             `json:"checkoutUrl,omitempty"`             // verified checkout destination
 	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact direct-transfer instruction
@@ -84,13 +85,14 @@ type NativePurchase struct {
 
 // NativeCheckout preserves a provider operation result without asserting payment.
 type NativeCheckout struct {
-	State       string          // succeeded, pending, rejected or unknown
-	IntentID    string          // original SDK purchase intent
-	OperationID string          // durable SDK operation identity
-	BindingID   string          // stable SDK recurring owner
-	CheckoutURL string          // trusted provider checkout URL
-	Transfer    *NativeTransfer // exact direct-transfer instruction
-	EffectiveAt *time.Time      // observed cancellation effective time
+	State          string          // succeeded, pending, rejected or unknown
+	IntentID       string          // original SDK purchase intent
+	OperationID    string          // durable SDK operation identity
+	BindingID      string          // stable SDK recurring owner
+	TransactionRef string          // provider transaction named by the checkout
+	CheckoutURL    string          // trusted provider checkout URL
+	Transfer       *NativeTransfer // exact direct-transfer instruction
+	EffectiveAt    *time.Time      // observed cancellation effective time
 }
 
 // NativePaymentHost owns external mutation dispatch for the bounded native profile.

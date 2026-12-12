@@ -25,29 +25,50 @@
 
 ## 未发布与近期升级
 
-### Migration 335: native one-time periods paid in advance
+### Migration 336: native one-time periods paid in advance
 
-`335_gettok_native_advance_renewal.sql` adds the nullable `gettok_native_purchases.renews_purchase_id`. A one-time purchase bought during the last seven days of the payer's running one-time period names that purchase, and its paid period starts where the running one ends. A unique index allows at most one live follower per purchase, and the one-live-purchase index now covers only purchases that follow none. Existing rows keep `NULL`; no data migration or downtime is required.
+`336_gettok_native_advance_renewal.sql` adds the nullable `gettok_native_purchases.renews_purchase_id`. A one-time purchase bought during the last seven days of the payer's running one-time period names that purchase, and its paid period starts where the running one ends, counting calendar months from the first period of the chain. A unique index allows at most one live follower per purchase, and the one-live-purchase index now covers only purchases that follow none. Existing rows keep `NULL`; no data migration or downtime is required.
 
-Rollback: the previous binary and index allow one live purchase per payer. First make sure no payer has a live advance purchase; this query must return no rows:
+Rollback: deploy the previous binary first. It no longer offers advance purchases and still refuses a second live purchase for a payer. A follower that is still unpaid then starts at its receipt time instead of where the earlier period ends; if the payer abandoned it, release it with `backend/cmd/native-payments-release`. Then restore the schema. The previous index allows one live purchase per payer, so this query must return no rows:
 
 ```sql
-SELECT id FROM gettok_native_purchases
-WHERE renews_purchase_id IS NOT NULL AND state NOT IN ('canceled', 'rejected', 'expired');
+SELECT user_id FROM gettok_native_purchases
+WHERE state NOT IN ('canceled', 'rejected', 'expired')
+GROUP BY user_id HAVING count(*) > 1;
 ```
 
-Then deploy the previous binary and restore the previous schema in one transaction. Paid cycles and grants keep their periods; only the link between the purchases is dropped:
+A payer listed here usually has a running period and its paid follower. Wait until the earlier period ends; the first statement below then marks it expired, as the binary does on the payer's next purchase. Paid cycles and grants keep their periods; only the link between the purchases is dropped. If a payer still has two live purchases, the index creation fails and the whole transaction rolls back:
 
 ```sql
 BEGIN;
+UPDATE gettok_native_purchases p SET state = 'expired', updated_at = clock_timestamp()
+WHERE p.state = 'active' AND p.offer->>'profile' = 'one_time'
+AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
+  WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
+  AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
+AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
+  WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held');
 ALTER TABLE gettok_native_purchases DROP COLUMN renews_purchase_id;
 CREATE UNIQUE INDEX gettok_native_purchases_one_recurring_payer
     ON gettok_native_purchases(user_id) WHERE state NOT IN ('canceled','rejected','expired');
-DELETE FROM schema_migrations WHERE filename = '335_gettok_native_advance_renewal.sql';
+DELETE FROM schema_migrations WHERE filename = '336_gettok_native_advance_renewal.sql';
 COMMIT;
 ```
 
 Dropping the column also drops both indexes that use it.
+
+### Migration 335: provider transaction named by a native crypto checkout
+
+`335_gettok_native_checkout_transaction.sql` adds the nullable `gettok_native_purchases.checkout_transaction_ref` and a unique index on it per financial scope. A NOWPayments checkout stores the payment it created, so adverse evidence without a completion (an expired, failed or short payment) finds its one-time purchase: an expiry with nothing received moves the purchase to `expired` and the payer can buy again, anything else moves it to `held` for an operator, who releases it with `backend/cmd/native-payments-release`. The link never grants a period. Existing rows keep `NULL`; no data migration or downtime is required. A purchase checked out before the upgrade keeps the previous behavior: its adverse evidence is held without changing the purchase.
+
+Rollback: the previous binary does not read the column, so deploy it first. Purchases this version expired or an operator released stay `expired`, which the previous binary also treats as finished. Then, if the schema must go too, drop the column, which also drops its index:
+
+```sql
+BEGIN;
+ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+COMMIT;
+```
 
 ### 未发布：插件调用方用量票据的签发范围
 

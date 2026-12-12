@@ -54,7 +54,7 @@ p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
 COALESCE(p.sdk_intent_id,''),COALESCE(p.sdk_operation_id,''),COALESCE(p.sdk_binding_id,''),
 COALESCE(p.provider_subscription_ref,''),CASE WHEN ` + manualCycleElapsed + ` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
 p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_transfer,
-(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)`
+(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id),COALESCE(p.checkout_transaction_ref,'')`
 )
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
@@ -116,7 +116,8 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	err := row.Scan(&p.ID, &p.UserID, &p.OrderID, &p.Catalog.PlanID, &p.RequestKey, &scope, &offer, &terms,
 		&p.Catalog.ExpectedMinorUnits, &p.Catalog.AllowanceUSD, &daily, &weekly,
 		&p.SDKIntentID, &p.SDKOperationID, &p.SDKBindingID, &p.ProviderSubscriptionRef, &p.State,
-		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil)
+		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil,
+		&p.CheckoutTransactionRef)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, payment.ErrNativePurchaseNotFound
 	}
@@ -329,7 +330,7 @@ WHERE p.user_id=$1 AND (p.order_id=$2 OR EXISTS(SELECT 1 FROM gettok_native_paid
 }
 
 // SaveCheckout atomically retains one SDK dispatch result without replacing a saved payment identity.
-// The update accepts only matching intent, operation, binding, URL, and transfer values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
+// The update accepts only matching intent, operation, binding, URL, transfer and transaction values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
 func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase, value payment.NativeCheckout) error {
 	if p.Scope != s.scope {
 		return payment.ErrNativePurchaseConflict
@@ -365,12 +366,13 @@ func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase
 	result, err := s.db.ExecContext(ctx, `UPDATE gettok_native_purchases SET
 sdk_intent_id=COALESCE(sdk_intent_id,NULLIF($3,'')),sdk_operation_id=COALESCE(sdk_operation_id,NULLIF($4,'')),
 sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($5,'')),checkout_url=COALESCE(NULLIF($6,''),checkout_url),
-checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),
+checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),checkout_transaction_ref=COALESCE(checkout_transaction_ref,NULLIF($9,'')),
 state=CASE WHEN state IN ('pending','unknown') THEN $7 ELSE state END,updated_at=clock_timestamp()
 WHERE id=$1 AND user_id=$2 AND ($3='' OR sdk_intent_id IS NULL OR sdk_intent_id=$3)
 AND ($5='' OR sdk_binding_id IS NULL OR sdk_binding_id=$5)
 AND ($4='' OR sdk_operation_id IS NULL OR sdk_operation_id=$4)
-AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer)
+AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)
+AND ($9='' OR checkout_transaction_ref IS NULL OR checkout_transaction_ref=$9)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer, value.TransactionRef)
 	if err != nil {
 		return err
 	}
