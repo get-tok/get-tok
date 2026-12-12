@@ -411,6 +411,42 @@ func TestNativePaymentsRejectUnqualifiedFacts(t *testing.T) {
 	}
 }
 
+// TestNativePaymentsTaxOnTopGrantsOnce pays the 10.00 plan with 2.00 tax added on top.
+// The webhook grants one cycle with the plan's fixed allowance and records the 12.00
+// collected; the same transaction recovered through the API later changes nothing.
+func TestNativePaymentsTaxOnTopGrantsOnce(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	taxOnTop := func(revision int64) *payment.NativeEvidenceEnvelope {
+		message := f.complete(t, 0, revision)
+		paid := payment.NativeMoney{Currency: "USD", MinorUnits: "1200"}
+		message.Completion.Total, message.Completion.Lines[0].Amount = paid, paid
+		message.Completion.Lines[0].Breakdown = &payment.NativeLineBreakdown{
+			Subtotal: payment.NativeMoney{Currency: "USD", MinorUnits: "1000"},
+			Discount: payment.NativeMoney{Currency: "USD", MinorUnits: "0"},
+			Tax:      payment.NativeMoney{Currency: "USD", MinorUnits: "200"},
+		}
+		return message
+	}
+	if receipt := f.receive(t, taxOnTop(1)); receipt.Disposition != "applied" {
+		t.Fatalf("tax on top was not granted: %#v", receipt)
+	}
+	recovered := taxOnTop(2)
+	recovered.Completion.Source.Kind = "authenticated_api"
+	if receipt := f.receive(t, recovered); receipt.Disposition != "applied" {
+		t.Fatalf("recovered receipt changed the outcome: %#v", receipt)
+	}
+	var allowance float64
+	var collected string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT s.monthly_limit_usd,c.minor_units FROM user_subscriptions s
+JOIN gettok_native_paid_cycles c ON c.id=s.native_paid_cycle_id WHERE s.user_id=$1`, f.purchase.UserID).Scan(&allowance, &collected); err != nil {
+		t.Fatal(err)
+	}
+	if allowance != 10 || collected != "1200" || f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1`) != 1 ||
+		f.count(t, `SELECT COUNT(*) FROM payment_orders WHERE user_id=$1`) != 1 {
+		t.Fatal("tax changed the allowance or issued a second grant")
+	}
+}
+
 // TestNativePaymentsImmutableGrantAndOverlap attempts to rewrite purchased terms
 // and deliver overlapping paid periods. Database protection keeps the original
 // quota and dates, while ambiguous overlapping payment remains durable held work.

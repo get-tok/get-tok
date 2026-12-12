@@ -40,7 +40,7 @@ type NativeCatalogOffer struct {
 	PlanID             int64                   `json:"planId"`                   // existing native plan
 	Offer              NativeOffer             `json:"offer"`                    // immutable SDK offer
 	Terms              billing.NativePaidTerms `json:"terms"`                    // purchased inference profile
-	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact inclusive checkout total
+	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact plan price before tax on top
 	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
 	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
 	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap

@@ -87,13 +87,23 @@ type NativePaidInterval struct {
 	EndsAt   string `json:"endsAt"`   // exclusive RFC3339 instant
 }
 
+// NativeLineBreakdown is the provider's split of one paid line, in the line currency.
+// Paddle's subtotal is before discount and tax; for a tax-inclusive price it already
+// excludes the included tax, so the plan price is the subtotal plus that tax.
+type NativeLineBreakdown struct {
+	Subtotal NativeMoney `json:"subtotal"` // line amount before discount and tax
+	Discount NativeMoney `json:"discount"` // discount applied to the line
+	Tax      NativeMoney `json:"tax"`      // tax added on top of or contained in the price
+}
+
 // NativeCompletionLine identifies the allowance line and its exact paid period.
 type NativeCompletionLine struct {
-	ProviderLineRef string              `json:"providerLineRef"` // original transaction line
-	BenefitSlotID   string              `json:"benefitSlotId"`   // purchased allowance slot
-	Amount          NativeMoney         `json:"amount"`          // exact paid line amount
-	Quantity        int                 `json:"quantity"`        // supported quantity one
-	Period          *NativePaidInterval `json:"period"`          // required paid interval
+	ProviderLineRef string               `json:"providerLineRef"`     // original transaction line
+	BenefitSlotID   string               `json:"benefitSlotId"`       // purchased allowance slot
+	Amount          NativeMoney          `json:"amount"`              // exact paid line amount
+	Breakdown       *NativeLineBreakdown `json:"breakdown,omitempty"` // provider tax split; absent when unreported
+	Quantity        int                  `json:"quantity"`            // supported quantity one
+	Period          *NativePaidInterval  `json:"period"`              // required paid interval
 }
 
 // NativeEvidenceSource identifies the SDK's verified provider observation provenance.
@@ -146,7 +156,7 @@ type NativeEvidenceEnvelope struct {
 type NativePaymentExpectation struct {
 	UserID                  int64       // authorized paying user
 	Offer                   NativeOffer // purchased exact offer
-	ExpectedMinorUnits      string      // exact inclusive price total
+	ExpectedMinorUnits      string      // exact plan price, before any tax added on top
 	SDKIntentID             string      // retained initial SDK intent
 	SDKBindingID            string      // retained recurring owner binding
 	ProviderSubscriptionRef string      // pinned external recurring stream
@@ -244,10 +254,10 @@ func nativeCompletionFor(message *NativeEvidenceEnvelope, expected NativePayment
 // Missing, conflicting or adverse evidence remains held. A current subscription
 // interval or floating-point tolerance cannot replace the paid commercial line.
 //
-// This first profile has one USD inclusive-price line without discounts, trials
-// or proration, whose final total equals the native snapshot. The comparison
-// qualifies this bounded representation only; arbitrary tax calculations require
-// additional evidence and separate provider qualification before activation.
+// This first profile has one USD line without discounts, trials or proration.
+// The line must buy exactly the plan price before tax (nativeLinePaysPrice), so a
+// price with tax on top and a tax-inclusive price both qualify, while the cycle
+// keeps the exact collected total. Webhook and recovered API evidence share this check.
 func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeValidatedCycle, error) {
 	fact, ok := nativeCompletionFor(message, expected)
 	if !ok || expected.Offer.Profile != "monthly" {
@@ -260,12 +270,12 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 		return nil, ErrNativeEvidenceHeld
 	}
 	if len(fact.Lines) != 1 || !nativeMoneyPattern.MatchString(expected.ExpectedMinorUnits) || expected.ExpectedMinorUnits == "0" ||
-		fact.Total.Currency != "USD" || fact.Total.MinorUnits != expected.ExpectedMinorUnits {
+		fact.Total.Currency != "USD" || !nativeMoneyPattern.MatchString(fact.Total.MinorUnits) {
 		return nil, ErrNativeEvidenceHeld
 	}
 	line := fact.Lines[0]
 	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != expected.Offer.Lines[0].BenefitSlotID ||
-		line.Amount != fact.Total || line.Period == nil ||
+		line.Amount != fact.Total || !nativeLinePaysPrice(line, expected.ExpectedMinorUnits) || line.Period == nil ||
 		(fact.Source.Kind != "verified_webhook" && fact.Source.Kind != "authenticated_api") {
 		return nil, ErrNativeEvidenceHeld
 	}
@@ -289,6 +299,35 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 		CycleID: hex.EncodeToString(hash[:]), TransactionRef: fact.TransactionRef, SDKIntentID: fact.IntentID,
 		BindingID: fact.SubscriptionBasisID, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(), MinorUnits: fact.Total.MinorUnits,
 	}, nil
+}
+
+// nativeLinePaysPrice reports whether one paid line bought exactly the plan price before tax.
+// Paddle's subtotal is before discount and tax. With tax on top the subtotal is the price and
+// the buyer pays it plus tax; with tax included the price is the paid total, subtotal plus tax.
+// Any discount, another price or a short payment fails both. Tax never adds allowance: a cycle
+// grants the plan's fixed terms. Without a reported split only the exact price qualifies.
+func nativeLinePaysPrice(line NativeCompletionLine, price string) bool {
+	split := line.Breakdown
+	if split == nil {
+		return line.Amount.MinorUnits == price
+	}
+	var units [2]uint64
+	for i, part := range []NativeMoney{split.Subtotal, split.Tax} {
+		if part.Currency != line.Amount.Currency || !nativeMoneyPattern.MatchString(part.MinorUnits) {
+			return false
+		}
+		value, err := strconv.ParseUint(part.MinorUnits, 10, 64)
+		if err != nil {
+			return false
+		}
+		units[i] = value
+	}
+	// Both operands have at most 18 digits, so their sum cannot overflow.
+	if split.Discount != (NativeMoney{Currency: line.Amount.Currency, MinorUnits: "0"}) ||
+		strconv.FormatUint(units[0]+units[1], 10) != line.Amount.MinorUnits {
+		return false
+	}
+	return split.Subtotal.MinorUnits == price || line.Amount.MinorUnits == price
 }
 
 // ValidateNativeOneTimeCycle checks an authenticated one-time completion against its retained native purchase.
