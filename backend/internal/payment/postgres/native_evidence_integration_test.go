@@ -1000,6 +1000,31 @@ func (f *nativeFinancialFixture) checkout(t *testing.T, purchase *payment.Native
 	}
 }
 
+// checkoutCompletion is the clean paid fact for a purchase saved by checkout: it carries the SDK
+// intent the checkout retained, so only the guard under test can hold it, never an identity mismatch.
+func (f *nativeFinancialFixture) checkoutCompletion(t *testing.T, purchase *payment.NativePurchase, index int, revision int64) *payment.NativeEvidenceEnvelope {
+	t.Helper()
+	message := f.manualCompletion(t, index, revision)
+	message.Completion.IntentID = "intent-" + purchase.ID
+	return message
+}
+
+// receiveHeld delivers a message that must be held for exactly the given receipt reason.
+func (f *nativeFinancialFixture) receiveHeld(t *testing.T, message *payment.NativeEvidenceEnvelope, reason string) {
+	t.Helper()
+	if got := f.receive(t, message); got.Disposition != "held" {
+		t.Fatalf("message %s was not held: %+v", message.MessageID, got)
+	}
+	var stored string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`,
+		f.producer, message.MessageID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != reason {
+		t.Fatalf("message %s held for %q, want %q", message.MessageID, stored, reason)
+	}
+}
+
 // receiveAdverseRead delivers the message the SDK publishes for adverse evidence that has no completion,
 // such as an expired or short payment: kind complete with flags only, and therefore no purchase key from
 // the host. unfunded adds the SDK mark of a payment that expired with nothing received.
@@ -1072,11 +1097,17 @@ func TestNativePaymentsManualAdverseHoldsPurchase(t *testing.T) {
 			t.Fatal("held purchase stayed in the refresh queue")
 		}
 	}
-	if got := f.receive(t, f.manualCompletion(t, 0, 2)); got.Disposition != "held" {
-		t.Fatalf("clean read after adverse evidence: %+v", got)
-	}
+	// A clean read for the same payment is held by the earlier adverse evidence.
+	f.receiveHeld(t, f.checkoutCompletion(t, f.purchase, 0, 2), "adverse_evidence")
 	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
 		t.Fatalf("held one-time purchase granted %d periods", got)
+	}
+	// A later expiry of the same payment does not release funds that arrived short.
+	if got := f.receiveAdverseRead(t, transaction, 3, true); got.Disposition != "held" {
+		t.Fatalf("expiry after a short payment: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "held" {
+		t.Fatalf("an expiry released a purchase that received funds: %q", state)
 	}
 	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-retry", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
 		t.Fatalf("held purchase released the payer slot without review: %v", err)
@@ -1128,12 +1159,15 @@ WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID' AND a.operator=
 	}
 
 	// A late deposit to the old address: funded adverse evidence, then even a clean completion.
+	// Neither changes the expired purchase, so the warning is the operator's only signal.
+	audit.Reset()
 	if got := f.receiveAdverseRead(t, transaction, 2, false); got.Disposition != "held" {
 		t.Fatalf("late funded evidence: %+v", got)
 	}
-	if got := f.receive(t, f.manualCompletion(t, 0, 3)); got.Disposition != "held" {
-		t.Fatalf("late completion for the released purchase: %+v", got)
+	if !strings.Contains(audit.String(), "possibly collected funds") || !strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("late deposit left no operator signal: %s", audit.String())
 	}
+	f.receiveHeld(t, f.checkoutCompletion(t, f.purchase, 0, 3), "adverse_evidence")
 	if state := f.purchaseState(t, f.purchase.ID); state != "expired" {
 		t.Fatalf("late deposit moved the released purchase to %q", state)
 	}

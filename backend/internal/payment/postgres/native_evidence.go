@@ -223,7 +223,7 @@ WHERE producer_namespace=$1 AND message_id=$2`, s.producer, message.MessageID, d
 	if err := tx.Commit(); err != nil {
 		return payment.NativeEvidenceReceipt{}, err
 	}
-	auditNativeEvidence(ctx, message, purchase, disposition, settled)
+	auditNativeEvidence(ctx, message, purchase, disposition, reason, settled)
 	result := payment.NativeEvidenceReceipt{MessageID: message.MessageID, BodyDigest: digest, Disposition: disposition}
 	if purchase != nil {
 		result.UserID = purchase.UserID
@@ -245,7 +245,9 @@ func nativeOneTimeAwaitingPayment(p *payment.NativePurchase, message *payment.Na
 // settleUnpaidOneTime applies adverse evidence to a one-time purchase still waiting for its own payment.
 // Evidence that the provider collected nothing releases it as expired, so the payer can buy again; any
 // other adverse fact holds it for an operator. A purchase with a paid cycle or conflicting evidence keeps
-// its state. Receipts and transaction holds stay, so a later deposit is still held and never granted.
+// its state, and an expiry never releases a purchase whose payment earlier showed received funds: those
+// stay held until an operator settles them. Receipts and transaction holds stay, so a later deposit is
+// still held and never granted.
 func settleUnpaidOneTime(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, unfunded bool) error {
 	target := "held"
 	if unfunded {
@@ -256,7 +258,7 @@ WHERE q.id=$1 AND (q.state IN ('pending','unknown') OR ($3 AND q.state='held'))
 AND NOT EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=q.id)
 AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope=q.financial_scope
 AND (r.purchase_key=q.request_key OR (r.aggregate_type='transaction' AND r.aggregate_id=q.checkout_transaction_ref))
-AND r.reason IN ('evidence_conflict','native_restore_gap','paid_cycle_conflict'))`, p.ID, target, unfunded)
+AND (r.reason IN ('evidence_conflict','native_restore_gap','paid_cycle_conflict') OR ($3 AND r.reason='adverse_evidence')))`, p.ID, target, unfunded)
 	if err != nil || !unfunded {
 		return err
 	}
@@ -273,16 +275,19 @@ ON CONFLICT (order_id,action) DO NOTHING`, strconv.FormatInt(p.OrderID, 10), str
 }
 
 // auditNativeEvidence leaves one warning for each committed outcome an operator must review:
-// a grant no crypto paid for, a grant with a surplus or tolerated shortfall, and a one-time
-// purchase that adverse evidence moved to held or expired. Log lines carry identifiers only, never amounts or bodies.
-func auditNativeEvidence(ctx context.Context, message *payment.NativeEvidenceEnvelope, purchase *payment.NativePurchase, disposition, settled string) {
-	if purchase == nil {
-		return
-	}
+// a grant no crypto paid for, a grant with a surplus or tolerated shortfall, a one-time purchase
+// that adverse evidence moved to held or expired, and any other held receipt that may carry money
+// the provider collected. A late deposit onto an expired or released purchase changes no state, so
+// that last line is its only signal. Log lines carry identifiers only, never amounts or bodies.
+func auditNativeEvidence(ctx context.Context, message *payment.NativeEvidenceEnvelope, purchase *payment.NativePurchase, disposition, reason, settled string) {
 	attributes := []any{
-		"component", "repository.native_payments", "purchase_id", purchase.ID,
+		"component", "repository.native_payments",
 		"transaction_ref", message.Aggregate.ID, "message_id", message.MessageID, "environment", message.Scope.Environment,
 	}
+	if purchase != nil {
+		attributes = append(attributes, "purchase_id", purchase.ID)
+	}
+	moved := purchase != nil && settled != "" && settled != purchase.State
 	switch {
 	case disposition == "applied" && message.Completion != nil && payment.NativeSimulatedCollection(message.Completion.Source):
 		// Audit every grant that no crypto paid for, so a sandbox flag left on is visible.
@@ -292,13 +297,25 @@ func auditNativeEvidence(ctx context.Context, message *payment.NativeEvidenceEnv
 		slog.WarnContext(ctx, "native payment granted a collection that needs review",
 			append(attributes, "review", payment.NativeCollectionReview(message.Completion.Source),
 				"api_profile", message.Completion.Source.APIProfile)...)
-	case settled == purchase.State:
-		// This evidence did not move the purchase, so an earlier receipt already logged its state.
-	case settled == "held":
+	case moved && settled == "held":
 		slog.WarnContext(ctx, "native purchase held for operator review", append(attributes, "profile", purchase.Catalog.Offer.Profile)...)
-	case settled == "expired":
+	case moved && settled == "expired":
 		slog.WarnContext(ctx, "native one-time purchase expired without payment", attributes...)
+	case disposition == "held" && nativeHeldFunds(message, reason):
+		slog.WarnContext(ctx, "native payment held for review with possibly collected funds", append(attributes, "reason", reason)...)
+	case disposition == "held" && purchase == nil && message.Aggregate.Type == "transaction":
+		slog.WarnContext(ctx, "native payment evidence held without a matching purchase", append(attributes, "reason", reason)...)
 	}
+}
+
+// nativeHeldFunds reports whether a held transaction receipt may carry money the provider collected:
+// a paid fact or adverse evidence, except an expiry with nothing received and a renewal that only
+// waits for its initial cycle to be replayed.
+func nativeHeldFunds(message *payment.NativeEvidenceEnvelope, reason string) bool {
+	if message.Aggregate.Type != "transaction" || reason == "adverse_unfunded" || reason == "awaiting_initial_cycle" {
+		return false
+	}
+	return message.Completion != nil || nativeAdverse(message)
 }
 
 // evidencePurchase resolves the caller's exact detached request key or an aggregate when no key is available.

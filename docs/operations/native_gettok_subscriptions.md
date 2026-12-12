@@ -589,8 +589,9 @@ reports it as 0, so the SDK proves the fixed USD quote from the fixed-rate
 payment itself: the read must report the quoted `price_amount` in USD,
 `usdttrc20`, the same order and payment, and `actually_paid` of at least
 `pay_amount` less the host's `underpaymentToleranceBps` (default 0, at most
-500). The host's `feePaidByUser` defaults to `true`, so the buyer pays the
-NOWPayments fee on top of the quote.
+500). The host's `feePaidByUser` is required in the `manual` block: `true`
+makes the buyer pay the NOWPayments fee on top of the quote, `false` takes the
+fee out of the merchant's payout.
 
 | Collection | GetTok outcome | Operator signal | Operator action |
 | --- | --- | --- | --- |
@@ -599,6 +600,8 @@ NOWPayments fee on top of the quote.
 | Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
 | Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
 | Short beyond the tolerance, failed, refunded, or expired after funds arrived | Receipt held as `adverse_evidence`; the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
+| Late deposit to an expired or released purchase, or any other held paid fact | Receipt held (for example `adverse_evidence` or `late_one_time_payment`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
+| Evidence for a payment no checkout named | Receipt held; no purchase changes | `native payment evidence held without a matching purchase` | Look the payment up in the NOWPayments dashboard |
 | Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection`; receipt reason `collection_simulated` | `native payment granted a sandbox-simulated collection` | Sandbox only |
 
 Adverse evidence without a completion, such as an expired or short payment,
@@ -626,7 +629,25 @@ GROUP BY p.id;
 ```
 
 Drop the `p.user_id` condition to list every payer; `r.reason` and
-`r.aggregate_id` give the reason and the provider transaction. Granted
+`r.aggregate_id` give the reason and the provider transaction.
+
+That query only finds purchases that are still `held`. A deposit that arrives
+after the purchase expired or was released leaves the purchase as it is, so
+review every held payment receipt as well. Receipts for an expiry with nothing
+received (`adverse_unfunded`) and recurring renewals that wait for their first
+cycle (`awaiting_initial_cycle`) need no action:
+
+```sql
+SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
+FROM gettok_native_payment_receipts r
+LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
+  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
+ORDER BY r.created_at DESC;
+```
+
+Granted
 collections that need a look carry a receipt reason starting with
 `collection_`:
 
