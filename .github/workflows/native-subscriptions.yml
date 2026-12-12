@@ -159,8 +159,8 @@ jobs:
         working-directory: desktop-fixture
         run: |
           node scripts/ci/install-dependencies-with-retry.mjs
-          node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
           pnpm typecheck:workspace
+          node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
           pnpm build
       - name: Prepare browser inputs and source evidence
         run: |
