@@ -107,26 +107,30 @@ func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
 	if cycle, err := ValidateNativeCycle(recovered, expected); err != nil || cycle.CycleID != cycleID {
 		t.Fatalf("recovered receipt did not name the same cycle: %+v %v", cycle, err)
 	}
+	euro := func(m *NativeEvidenceEnvelope) {
+		m.Completion.Total.Currency = "EUR"
+		m.Completion.Lines[0].Amount.Currency = "EUR"
+	}
+	// missing marks the vectors held as a missing split; every other one is an ordinary hold.
 	for name, vector := range map[string]struct {
-		split  *NativeLineBreakdown
-		paid   string
-		change func(*NativeEvidenceEnvelope)
+		split   *NativeLineBreakdown
+		paid    string
+		change  func(*NativeEvidenceEnvelope)
+		missing bool
 	}{
-		"short inclusive payment":        {split: split("499", "0", "100"), paid: "599"},
-		"cheaper price with tax on top":  {split: split("550", "0", "110"), paid: "660"},
-		"dearer price":                   {split: split("700", "0", "0"), paid: "700"},
-		"split missing from decoder 4":   {split: nil, paid: "600"},
-		"split missing, unknown decoder": {split: nil, paid: "600", change: decoder("synthetic-1")},
-		"legacy decoder with tax":        {split: nil, paid: "720", change: decoder("paddle-supported-profile/3")},
-		"discount below the price":       {split: split("600", "100", "100"), paid: "600"},
-		"discount hidden by tax":         {split: split("700", "100", "120"), paid: "720"},
-		"discount beside a full price":   {split: split("600", "100", "120"), paid: "720"},
-		"split not adding up":            {split: split("600", "0", "120"), paid: "700"},
-		"split in another currency":      {split: &NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: NativeMoney{Currency: "EUR", MinorUnits: "120"}}, paid: "720"},
-		"another currency": {split: split("600", "0", "120"), paid: "720", change: func(m *NativeEvidenceEnvelope) {
-			m.Completion.Total.Currency = "EUR"
-			m.Completion.Lines[0].Amount.Currency = "EUR"
-		}},
+		"short inclusive payment":           {split: split("499", "0", "100"), paid: "599"},
+		"cheaper price with tax on top":     {split: split("550", "0", "110"), paid: "660"},
+		"dearer price":                      {split: split("700", "0", "0"), paid: "700"},
+		"split missing from decoder 4":      {split: nil, paid: "600", missing: true},
+		"split missing, unknown decoder":    {split: nil, paid: "600", change: decoder("synthetic-1"), missing: true},
+		"split missing in another currency": {split: nil, paid: "600", change: euro},
+		"legacy decoder with tax":           {split: nil, paid: "720", change: decoder("paddle-supported-profile/3")},
+		"discount below the price":          {split: split("600", "100", "100"), paid: "600"},
+		"discount hidden by tax":            {split: split("700", "100", "120"), paid: "720"},
+		"discount beside a full price":      {split: split("600", "100", "120"), paid: "720"},
+		"split not adding up":               {split: split("600", "0", "120"), paid: "700"},
+		"split in another currency":         {split: &NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: NativeMoney{Currency: "EUR", MinorUnits: "120"}}, paid: "720"},
+		"another currency":                  {split: split("600", "0", "120"), paid: "720", change: euro},
 		"another price": {split: split("600", "0", "120"), paid: "720", change: func(m *NativeEvidenceEnvelope) {
 			m.Completion.Offer.Lines = []NativeOfferLine{{ProviderPriceRef: "pri_01j00000000000000000000002", BenefitSlotID: "native_allowance", Quantity: 1}}
 		}},
@@ -142,10 +146,8 @@ func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
 		if !errors.Is(err, ErrNativeEvidenceHeld) {
 			t.Fatalf("%s: mismatched money was granted: %v", name, err)
 		}
-		// Only a split absent where the decoder reports one gets the distinct reason.
-		missing := vector.split == nil && !nativeSplitlessPaddleDecoders[message.Completion.Source.DecoderVersion]
-		if errors.Is(err, ErrNativeEvidenceSplitMissing) != missing {
-			t.Fatalf("%s: held as %v, split missing %t", name, err, missing)
+		if errors.Is(err, ErrNativeEvidenceSplitMissing) != vector.missing {
+			t.Fatalf("%s: held as %v, want split missing %t", name, err, vector.missing)
 		}
 	}
 }

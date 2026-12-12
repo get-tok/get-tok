@@ -423,10 +423,11 @@ func TestNativePaymentsRejectUnqualifiedFacts(t *testing.T) {
 }
 
 // TestNativePaymentsTaxOnTopGrantsOnce pays the 10.00 plan with 2.00 tax added on top.
-// A first revision whose line lost its tax split is held as paid_split_missing and does
-// not block the next one. The webhook with the split grants one cycle with the plan's
-// fixed allowance and records the 12.00 collected; the same transaction recovered
-// through the API later changes nothing.
+// The store holds a revision whose line has no tax split as paid_split_missing without
+// blocking a later revision of the same transaction (the real SDK never adds a split to a
+// retained completion; this pins the store's behavior). The webhook with the split then
+// grants one cycle with the plan's fixed allowance and records the 12.00 collected; the
+// same transaction recovered through the API later changes nothing.
 func TestNativePaymentsTaxOnTopGrantsOnce(t *testing.T) {
 	f := newNativeFinancialFixture(t)
 	splitless := f.complete(t, 0, 1)

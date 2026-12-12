@@ -2,7 +2,9 @@
 
 Status: in progress, updated 12 December 2026 with real sandbox results and review fixes. Baselines: GetTok `5bc50e618e274da63540fa6d56bf1cdb672984ad`,
 Desktop `feat/provider-migration-stage-1` at `bc1554bc7e5fbe3dc6eb6ea5c5d5a9d15ce793fc`,
-pinned Payments SDK `c69b004d5822c34c4ce11966333745eeddb24b45`.
+pinned Payments SDK `c69b004d5822c34c4ce11966333745eeddb24b45`. On 13 December 2026 the
+payments host moved to the released Payments SDK 0.7.0 (`b6eb7318fe`); see the update note in
+section 3. The rest of this plan records the 12 December state.
 
 This plan covers the three Paddle items that are still open after the merchant 47300
 sandbox evaluation. NOWPayments and the Desktop binding-restore defect are tracked
@@ -12,7 +14,7 @@ separately and are out of scope here.
 | --- | --- | --- |
 | 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both are merged since, and their later review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
 | 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 merged in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
-| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is still an unreleased candidate | No SDK release to pin; needs a reviewed production profile and live merchant inputs from the owner |
+| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin was an unreleased candidate until the 0.7.0 pin on 13 December | SDK release pinned since 13 December; needs a reviewed production profile and live merchant inputs from the owner |
 
 ## 1. Actual monthly renewal
 
