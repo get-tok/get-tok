@@ -83,8 +83,9 @@ Run this before issuing any refund:
 1. Disable the GetTok account in the admin console. Native admission requires an
    active account, so this stops new requests at once; cancelling the
    subscription does not, because a cancelled subscription keeps its paid period.
-   Wait until the account has no native admission left in state `accepted` in
-   `gettok_native_admissions`, so the usage below is final.
+   Wait until the account has no native admission left in state `accepted` or
+   `held` in `gettok_native_admissions`, since both can still settle, so the
+   usage below is final.
 2. Find the transaction (`txn_...`) and its paid cycle. The grant of that cycle
    has `monthly_usage_usd` and `monthly_limit_usd` in `user_subscriptions`,
    linked through `gettok_native_paid_cycles.grant_id`. Refuse when usage is above

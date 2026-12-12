@@ -133,11 +133,10 @@ These are decisions or account actions; this change does not make them.
    more than the catalog amount and get a held cycle. Before opening checkout,
    set the five prices to "Includes tax" and confirm `tax_mode: "internal"` on
    each price through the Paddle API; GetTok cannot read the setting itself.
-   Selling with tax on top needs the
-   Payments SDK to publish the pre-tax subtotal in its evidence and the validator
-   to compare that subtotal; until then keep `internal`. Changing the tax mode of
-   a price that has subscribers changes their renewal totals, so do it only with
-   a new price and offer version.
+   Selling with tax on top needs the Payments SDK to publish the pre-tax subtotal
+   in its evidence and the validator to compare that subtotal; until then keep
+   `internal`. Changing the tax mode of a price that has subscribers changes their
+   renewal totals, so do it only with a new price and offer version.
 2. **Deployment bindings.** `planId` (a `subscription_plans` row with
    `for_sale=true`), the DeepInfra routing group in `groupIds` and
    `groupRates: {"<group>": 1}` for each plan. The group's channels must send the

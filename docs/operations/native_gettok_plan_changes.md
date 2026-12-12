@@ -30,8 +30,9 @@ added.
   was sold. `TestNativeLivePlanTermsMatchTheTariff` fails when a price rise eats
   that headroom. Requests whose guarded cost passes a subscriber's saved ceiling
   are refused for that subscriber, and since existing subscribers cannot be moved
-  yet, a rise above 50% on a model takes that model away from them until they
-  buy the new version.
+  yet, a rise that pushes a model's guarded cost past that ceiling (about 50%
+  on the dearest model, more on cheaper ones) takes the model away from them
+  until they buy the new version.
 - **Timing of a tariff edit.** Native pricing assumes the tariff stays put while
   accepted requests finish. A request that completes under the new tariff and
   costs more than the ceiling it was admitted with puts the purchase on hold, so
