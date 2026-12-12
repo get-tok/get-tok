@@ -109,6 +109,7 @@ func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
 		"unreported split with tax":     {split: nil, paid: "720"},
 		"discount below the price":      {split: split("600", "100", "100"), paid: "600"},
 		"discount hidden by tax":        {split: split("700", "100", "120"), paid: "720"},
+		"discount beside a full price":  {split: split("600", "100", "120"), paid: "720"},
 		"split not adding up":           {split: split("600", "0", "120"), paid: "700"},
 		"split in another currency":     {split: &NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: NativeMoney{Currency: "EUR", MinorUnits: "120"}}, paid: "720"},
 		"another currency": {split: split("600", "0", "120"), paid: "720", change: func(m *NativeEvidenceEnvelope) {
