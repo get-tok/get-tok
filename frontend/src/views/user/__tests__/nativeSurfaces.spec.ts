@@ -260,8 +260,10 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).toContain('Sandbox test only — do not send real funds.')
     expect(wrapper?.text()).not.toContain('Synthetic test only')
     expect(wrapper?.text()).toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
-    // The payer learns the fixed-rate quote window and that a second transfer is not added.
-    expect(wrapper?.text()).toContain('in one transfer within 10 minutes of starting the purchase')
+    // The payer learns the approximate fixed-rate window and that a second transfer is not added.
+    expect(wrapper?.text()).toContain(
+      'in one transfer, within about 10 minutes of starting the purchase',
+    )
     expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
     controls.current.mockResolvedValue({
       ...retained,
@@ -315,7 +317,9 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).toContain('Pay with USDT on the TRON network (TRC20) only.')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
     expect(wrapper?.text()).toContain('16.000000 usdttrc20')
-    expect(wrapper?.text()).toContain('in one transfer within 10 minutes of starting the purchase')
+    expect(wrapper?.text()).toContain(
+      'in one transfer, within about 10 minutes of starting the purchase',
+    )
     expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
   })
 

@@ -293,7 +293,8 @@ ON CONFLICT (order_id,action) DO NOTHING`, strconv.FormatInt(p.OrderID, 10), str
 // that adverse evidence moved to held or expired, and any other held receipt that may carry money
 // the provider collected. A late deposit onto an expired or released purchase changes no state, so
 // that last line is its only signal in GetTok, and only when the provider reports the deposit at all:
-// NOWPayments sends no IPN after a payment expires. Log lines carry identifiers only, never amounts or bodies.
+// NOWPayments notifies the expiry itself, but nothing shows it notifies a deposit that arrives later.
+// Log lines carry identifiers only, never amounts or bodies.
 func auditNativeEvidence(ctx context.Context, message *payment.NativeEvidenceEnvelope, purchase *payment.NativePurchase, disposition, reason, settled string) {
 	attributes := []any{
 		"component", "repository.native_payments",

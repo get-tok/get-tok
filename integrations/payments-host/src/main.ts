@@ -88,8 +88,10 @@ export class ProviderUnavailableError extends Error {
 
 /** readManualConfig validates the optional NOWPayments block before any provider or listener exists.
  * A production block is read and checked like a sandbox one, then refused with ProviderUnavailableError:
- * the Payments SDK has no qualified production NOWPayments provider, and the sandbox provider must never
- * serve a production scope. Both `serve` and `migrate` read the configuration first, so neither starts.
+ * the pinned SDK exports `createNowPaymentsProductionProvider`, but it stays unqualified until one small
+ * real payment confirms the `actually_paid` rule, so this host does not compose it, and the sandbox
+ * provider must never serve a production scope. Both `serve` and `migrate` read the configuration
+ * first, so neither starts.
  */
 function readManualConfig(value: unknown, applicationId: string): ManualHostConfig {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid manual payment configuration');

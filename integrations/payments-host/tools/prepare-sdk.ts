@@ -5,12 +5,13 @@ import { join, resolve } from 'node:path';
 
 // prepare-sdk.ts builds the three public Payments SDK archives and the private
 // NOWPayments candidate from one reviewed immutable source revision. The host
-// consumes public package exports only; the candidate remains sandbox-only.
+// consumes public package exports only and composes just the candidate's sandbox
+// provider; its production factory stays unused until a real payment qualifies it.
 // Source and artifact hashes remain available for independent review.
 
 /** sdkRevision, sdkVersion and packageNames identify the reviewed SDK source and exact host package boundary. */
-const sdkRevision = 'dbe8fcc8e3017afa54bc163b22d86f333a1c74e2';
-const sdkVersion = '0.5.1';
+const sdkRevision = 'ebf33e560b8ce842d1b2a533ca58f097ebf3a536';
+const sdkVersion = '0.6.0';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
 /** command invokes one native build tool with the supplied directory and environment, returning bounded standard output. It propagates process failures so an unsuccessful build cannot produce package archives. */

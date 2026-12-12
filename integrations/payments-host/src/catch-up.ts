@@ -37,7 +37,7 @@ export const catchUpEpoch = 'periodic-catch-up-v2';
 export const catchUpEventTypes = ['transaction.completed', 'adjustment.created', 'adjustment.updated'] as const;
 
 /** catchUpMaxOverlap bounds how many windows observe one event. Payments SDK 0.5.1
- * publishes a new evidence revision, and GetTok retains a receipt, for every scan
+ * and the pinned 0.6.0 publish a new evidence revision, and GetTok retains a receipt, for every scan
  * observation even when nothing changed, so each extra overlap multiplies callbacks.
  */
 export const catchUpMaxOverlap = 4;
