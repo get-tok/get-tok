@@ -530,10 +530,11 @@ func (s *SubscriptionExpiryService) sendExpiryReminderIfDue(parent context.Conte
 	}
 }
 
-// continuedAfter reports whether another usable grant of the same payer starts
-// no later than sub expires and runs past it, such as a period paid in advance.
-// A failed read keeps the reminder: a redundant reminder costs less than a
-// missed one.
+// continuedAfter reports whether another usable grant of the same payer and
+// plan starts no later than sub expires and runs past it, such as a period paid
+// in advance. A grant of another plan does not continue this one, so its payer
+// still hears that this plan ends. A failed read keeps the reminder: a
+// redundant reminder costs less than a missed one.
 func (s *SubscriptionExpiryService) continuedAfter(ctx context.Context, sub *UserSubscription) bool {
 	grants, err := s.userSubRepo.ListByUserID(ctx, sub.UserID)
 	if err != nil {
@@ -542,7 +543,7 @@ func (s *SubscriptionExpiryService) continuedAfter(ctx context.Context, sub *Use
 	}
 	for i := range grants {
 		next := &grants[i]
-		if next.ID != sub.ID && next.DeletedAt == nil && next.RefundHoldOperationID == nil &&
+		if next.ID != sub.ID && next.PlanID == sub.PlanID && next.DeletedAt == nil && next.RefundHoldOperationID == nil &&
 			(next.Status == SubscriptionStatusActive || next.Status == SubscriptionStatusPending) &&
 			!next.StartsAt.After(sub.ExpiresAt) && next.ExpiresAt.After(sub.ExpiresAt) {
 			return true

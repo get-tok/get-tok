@@ -336,9 +336,11 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 
 // ValidateNativeOneTimeCycle checks an authenticated one-time completion against its retained native purchase.
 // The sandbox-only profile has no recurring stream, external price line or provider-reported paid period.
-// The caller supplies the first committed qualifying receipt's time, or the already retained cycle start.
-// A repeated receipt cannot move the interval: its identity belongs to the original local purchase and slot.
-func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt time.Time) (*NativeValidatedCycle, error) {
+// The caller supplies the first committed qualifying receipt's time, or the already retained cycle start,
+// and the start of the first period in the unbroken chain of advance renewals that ends there; a zero
+// anchor means the period starts its own chain. A repeated receipt cannot move the interval: its identity
+// belongs to the original local purchase and slot.
+func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt, anchor time.Time) (*NativeValidatedCycle, error) {
 	fact, ok := nativeCompletionFor(message, expected)
 	if !ok || message.Scope.Environment != "sandbox" || expected.Offer.Profile != "one_time" || purchaseID == "" || acceptedAt.IsZero() {
 		return nil, ErrNativeEvidenceHeld
@@ -352,7 +354,7 @@ func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected Native
 		return nil, ErrNativeEvidenceHeld
 	}
 	start := acceptedAt.UTC().Truncate(time.Microsecond)
-	end := nativeNextPaidMonth(start)
+	end := nativePaidMonthAfter(anchor.UTC().Truncate(time.Microsecond), start)
 	// Unlike a recurring provider stream, the native purchase and benefit slot are the only grant identity.
 	identity, err := json.Marshal([]string{"one_time", NativeFinancialScope(message.Scope), purchaseID, expected.Offer.FixedQuote.BenefitSlotID})
 	if err != nil {
@@ -365,12 +367,30 @@ func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected Native
 	}, nil
 }
 
-// nativeNextPaidMonth preserves the UTC time of day and clamps month-end dates.
-// The synthetic manual profile grants one calendar month, not an elapsed thirty-day reset.
-func nativeNextPaidMonth(start time.Time) time.Time {
-	lastDay := time.Date(start.Year(), start.Month()+2, 0, 0, 0, 0, 0, time.UTC).Day()
-	day := min(start.Day(), lastDay)
-	return time.Date(start.Year(), start.Month()+1, day, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), time.UTC)
+// nativePaidMonthAfter ends a one-time period one calendar month after start, keeping the UTC
+// time of day and clamping to the last day of a shorter month. A period that continues a chain of
+// advance renewals ends on the chain anchor's day when that falls later in the same month, so a
+// chain that starts on January 31 runs to February 28, then March 31, instead of drifting to the
+// 28th with every renewal. The anchor never shortens a period, and a zero anchor is ignored. The
+// manual profile grants calendar months, not an elapsed thirty-day reset.
+func nativePaidMonthAfter(anchor, start time.Time) time.Time {
+	end := nativeAddPaidMonths(start, 1)
+	if anchor.IsZero() || !anchor.Before(start) {
+		return end
+	}
+	months := (end.Year()-anchor.Year())*12 + int(end.Month()) - int(anchor.Month())
+	if aligned := nativeAddPaidMonths(anchor, months); aligned.After(end) {
+		return aligned
+	}
+	return end
+}
+
+// nativeAddPaidMonths moves anchor by whole calendar months, keeping its UTC time of day and
+// clamping its day to the target month's last day.
+func nativeAddPaidMonths(anchor time.Time, months int) time.Time {
+	month := anchor.Month() + time.Month(months)
+	lastDay := time.Date(anchor.Year(), month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	return time.Date(anchor.Year(), month, min(anchor.Day(), lastDay), anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), time.UTC)
 }
 
 // NativeFinancialScope identifies money independently from application aliases and SDK storage.

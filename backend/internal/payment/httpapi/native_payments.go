@@ -107,25 +107,41 @@ func nativePaymentFailure(c *gin.Context, err error) {
 	}
 }
 
-// writeNativePurchase exposes the payer's exact retained browser intention for recovery.
-// Decimal order IDs remain strings across JavaScript. Malformed owner prefixes
+// writeNativePurchase exposes the payer's exact retained browser intention for recovery,
+// and the same view of an unpaid advance purchase attached as renewal. Decimal order IDs
+// remain strings across JavaScript. Malformed owner prefixes or a renewal of another payer
 // fail instead of publishing a replacement request key or another payer's key.
 func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
-	if p == nil || p.UserID <= 0 {
+	view, ok := nativePurchaseView(p)
+	if ok && p.Renewal != nil {
+		var renewal gin.H
+		renewal, ok = nativePurchaseView(p.Renewal)
+		ok = ok && p.Renewal.UserID == p.UserID
+		view["renewal"] = renewal
+	}
+	if !ok {
 		nativePaymentFailure(c, payment.ErrNativePurchaseConflict)
 		return
+	}
+	httpx.Success(c, view)
+}
+
+// nativePurchaseView builds one purchase's response fields. It reports false for a purchase
+// without a payer or whose request key does not carry that payer's owner prefix.
+func nativePurchaseView(p *payment.NativePurchase) (gin.H, bool) {
+	if p == nil || p.UserID <= 0 {
+		return nil, false
 	}
 	key, owned := strings.CutPrefix(p.RequestKey, "native:"+strconv.FormatInt(p.UserID, 10)+":")
 	if !owned || len(key) < 16 || len(key) > 128 || strings.ContainsFunc(key, func(r rune) bool { return r <= 32 || r == 127 }) {
-		nativePaymentFailure(c, payment.ErrNativePurchaseConflict)
-		return
+		return nil, false
 	}
-	httpx.Success(c, gin.H{
+	return gin.H{
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
 		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
 		"renewalOpensAt": p.RenewalOpensAt,
-	})
+	}, true
 }
 
 // offers presents server-owned commercial choices without accepting a caller-supplied quote.

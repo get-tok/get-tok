@@ -148,8 +148,9 @@ func TestSubscriptionExpiryReminderSendTimeoutDoesNotPoisonNextPageList(t *testi
 }
 
 // TestSubscriptionExpiryReminderSkipsGrantContinuedByAnother keeps a payer who already
-// paid the next period from being told the current one expires. Only a usable grant that
-// starts by the expiry and runs past it suppresses the reminder; a gap or a held grant does not.
+// paid the next period from being told the current one expires. Only a usable grant of the
+// same plan that starts by the expiry and runs past it suppresses the reminder; a gap, a held
+// grant or another plan does not.
 func TestSubscriptionExpiryReminderSkipsGrantContinuedByAnother(t *testing.T) {
 	now := time.Now()
 	due := func(id, user int64) UserSubscription {
@@ -161,16 +162,19 @@ func TestSubscriptionExpiryReminderSkipsGrantContinuedByAnother(t *testing.T) {
 	next := func(id, user int64, start time.Time) UserSubscription {
 		return UserSubscription{ID: id, UserID: user, PlanID: 100, StartsAt: start, ExpiresAt: start.AddDate(0, 1, 0), Status: SubscriptionStatusActive}
 	}
-	continued, gap, held := due(1, 10), due(2, 20), due(3, 30)
+	continued, gap, held, other := due(1, 10), due(2, 20), due(3, 30), due(4, 40)
 	heldNext := next(31, 30, held.ExpiresAt)
+	otherPlan := next(41, 40, other.ExpiresAt)
+	otherPlan.PlanID = 200
 	operation := "refund-1"
 	heldNext.RefundHoldOperationID = &operation
 	repo := &subscriptionExpiryRepoStub{
-		pages: [][]UserSubscription{{continued, gap, held}},
+		pages: [][]UserSubscription{{continued, gap, held, other}},
 		timelines: map[int64][]UserSubscription{
 			10: {continued, next(11, 10, continued.ExpiresAt)},
 			20: {gap, next(21, 20, gap.ExpiresAt.Add(time.Hour))},
 			30: {held, heldNext},
+			40: {other, otherPlan},
 		},
 	}
 	sender := &subscriptionExpiryRecordingSender{}
@@ -178,7 +182,7 @@ func TestSubscriptionExpiryReminderSkipsGrantContinuedByAnother(t *testing.T) {
 
 	svc.sendExpiryReminders(context.Background())
 
-	require.Equal(t, []int64{2, 3}, sender.sent)
+	require.Equal(t, []int64{2, 3, 4}, sender.sent)
 }
 
 // TestSubscriptionExpiryService_ExpiryReminderEnabledDefaultsToTrue supplies

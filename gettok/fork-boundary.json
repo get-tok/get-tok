@@ -217,6 +217,7 @@
     "backend/internal/payment/checkout.go": "M",
     "backend/internal/payment/checkout_test.go": "M",
     "backend/internal/payment/httpapi/native_payments.go": "A",
+    "backend/internal/payment/httpapi/native_payments_test.go": "A",
     "backend/internal/payment/httpapi/routes_test.go": "M",
     "backend/internal/payment/native_evidence.go": "A",
     "backend/internal/payment/native_evidence_test.go": "A",

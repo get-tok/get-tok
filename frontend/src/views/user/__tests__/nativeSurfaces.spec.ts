@@ -328,6 +328,52 @@ describe('native browser surfaces', () => {
     expect(controls.purchase.mock.calls[0]?.[1]).not.toBe(running.purchaseId)
   })
 
+  it('keeps the running period visible while its advance renewal waits for payment', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const renewal = {
+      purchaseId: 'manual-next',
+      orderId: '5',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'pending',
+      requestKey: 'renewal-request-key-0001',
+      checkoutTransfer: {
+        address: 'syntheticTRONaddressRenewal1',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue({
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 5 * day).toISOString(),
+      renewalOpensAt: null,
+      renewal,
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).toContain('Paid until')
+    expect(wrapper?.text()).toContain('Payment for the next period: Pending payment')
+    expect(wrapper?.text()).toContain('syntheticTRONaddressRenewal1')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
+
+    controls.purchase.mockResolvedValue({ ...renewal, state: 'held' })
+    await click('Recover purchase')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      'manual',
+      renewal.requestKey,
+      expect.any(AbortSignal),
+    )
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).toContain('Payment for the next period: Needs review')
+    expect(wrapper?.text()).not.toContain('syntheticTRONaddressRenewal1')
+  })
+
   it('stops showing the transfer request once the payment is held for review', async () => {
     const retained = {
       purchaseId: 'manual-held',

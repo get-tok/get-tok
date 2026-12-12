@@ -537,7 +537,9 @@ updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.Bindin
 // validateCycle keeps period authority in the native receipt transaction.
 // Recurring evidence uses the provider's observed paid line; the manual sandbox profile uses the first retained receipt time.
 // A purchase bought in advance starts where the period it renews ends, or at the receipt time when that period
-// already ended, so paying early neither shortens the running period nor leaves a gap.
+// already ended, so paying early neither shortens the running period nor leaves a gap. Its months count from
+// the first period of the unbroken chain, found by walking renews_purchase_id while each period starts exactly
+// where its predecessor ends, so month-end clamping does not drift. The walk is bounded at 120 periods.
 // A later revision or restored producer reuses the existing paid cycle start, never the current clock.
 func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (*payment.NativeValidatedCycle, error) {
 	expected := payment.NativePaymentExpectation{
@@ -557,7 +559,17 @@ FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$2 AND r.messag
 		p.ID, s.producer, message.MessageID).Scan(&start); err != nil {
 		return nil, err
 	}
-	return payment.ValidateNativeOneTimeCycle(message, expected, p.ID, start)
+	var anchor time.Time
+	if err := tx.QueryRowContext(ctx, `WITH RECURSIVE chain(renews,starts_at,depth) AS (
+SELECT q.renews_purchase_id,$2::timestamptz,0 FROM gettok_native_purchases q WHERE q.id=$1
+UNION ALL
+SELECT q.renews_purchase_id,c.starts_at,chain.depth+1 FROM chain JOIN gettok_native_purchases q ON q.id=chain.renews
+JOIN gettok_native_paid_cycles c ON c.purchase_id=q.id AND c.provider_subscription_ref IS NULL
+WHERE c.ends_at=chain.starts_at AND chain.depth<120)
+SELECT starts_at FROM chain ORDER BY depth DESC LIMIT 1`, p.ID, start).Scan(&anchor); err != nil {
+		return nil, err
+	}
+	return payment.ValidateNativeOneTimeCycle(message, expected, p.ID, start, anchor)
 }
 
 // ReplayHeld revisits bounded renewals that arrived before their original paid binding.

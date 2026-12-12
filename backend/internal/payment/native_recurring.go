@@ -77,6 +77,7 @@ type NativePurchase struct {
 	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact direct-transfer instruction
 	PaidUntil               *time.Time         `json:"paidUntil,omitempty"`               // retained paid interval end
 	RenewalOpensAt          *time.Time         `json:"renewalOpensAt,omitempty"`          // earliest advance payment of the next one-time period
+	Renewal                 *NativePurchase    `json:"renewal,omitempty"`                 // latest unpaid advance purchase of the next period
 	CancellationEffectiveAt *time.Time         `json:"cancellationEffectiveAt,omitempty"` // scheduled collection end
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
 	SubscriptionVersion     string             `json:"-"`                                 // original provider lifecycle version

@@ -812,6 +812,107 @@ WHERE a.user_id=$1 AND a.starts_at<b.expires_at AND b.starts_at<a.expires_at`); 
 	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-after", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
 		t.Fatalf("a paid advance period left the payer open for a third: %v", err)
 	}
+	if current, err := f.store.Current(f.ctx, f.purchase.UserID); err != nil || current.ID != next.ID || current.Renewal != nil {
+		t.Fatalf("a paid advance period is not the current purchase: %+v %v", current, err)
+	}
+}
+
+// TestNativePaymentsManualAbandonedAdvanceRenewal keeps an unpaid advance purchase from hiding the
+// running period or holding the payer forever. The view shows the running period with its latest
+// unpaid follower attached. A follower that expires unpaid, or that an operator releases, reopens
+// the renewal; after the running period ends the payer can buy again; and a late deposit for the
+// abandoned follower stays held and never grants.
+func TestNativePaymentsManualAbandonedAdvanceRenewal(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("manual first payment: %+v", got)
+	}
+	endManualCycleForTest(t, f, time.Now().UTC().Add(3*24*time.Hour).Truncate(time.Microsecond))
+	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog)
+	if err != nil || next.State != "pending" {
+		t.Fatalf("advance renewal: %+v %v", next, err)
+	}
+	// The follower pays with the fixture's second transaction, so a later completion can reuse it.
+	nextTransaction := fmt.Sprintf("txn_%026d", f.purchase.UserID*100+2)
+	f.checkout(t, next, nextTransaction)
+	current, err := f.store.Current(f.ctx, f.purchase.UserID)
+	if err != nil || current.ID != f.purchase.ID || current.State != "active" || current.PaidUntil == nil || current.RenewalOpensAt != nil ||
+		current.Renewal == nil || current.Renewal.ID != next.ID || current.Renewal.CheckoutTransfer == nil {
+		t.Fatalf("an unpaid follower hid the running period: %+v %v", current, err)
+	}
+
+	if got := f.receiveAdverseRead(t, nextTransaction, 1, true); got.Disposition != "held" {
+		t.Fatalf("unpaid expiry of the follower: %+v", got)
+	}
+	if state := f.purchaseState(t, next.ID); state != "expired" {
+		t.Fatalf("abandoned follower state %q", state)
+	}
+	current, err = f.store.Current(f.ctx, f.purchase.UserID)
+	if err != nil || current.ID != f.purchase.ID || current.RenewalOpensAt == nil ||
+		current.Renewal == nil || current.Renewal.ID != next.ID || current.Renewal.State != "expired" {
+		t.Fatalf("an expired follower kept the renewal closed: %+v %v", current, err)
+	}
+
+	// A second follower that never hears from the provider is released by an operator.
+	stuck, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-stuck", f.scope, f.purchase.Catalog)
+	if err != nil || stuck.State != "pending" {
+		t.Fatalf("renewal after an expired follower: %+v %v", stuck, err)
+	}
+	if previous, err := ReleaseNativeOneTime(f.ctx, f.db, stuck.ID, "ops", "buyer abandoned the renewal"); err != nil || previous != "pending" {
+		t.Fatalf("release of a stuck follower: %q %v", previous, err)
+	}
+	if current, err = f.store.Current(f.ctx, f.purchase.UserID); err != nil || current.ID != f.purchase.ID || current.RenewalOpensAt == nil ||
+		current.Renewal == nil || current.Renewal.ID != stuck.ID || current.Renewal.State != "expired" {
+		t.Fatalf("a released follower kept the renewal closed: %+v %v", current, err)
+	}
+
+	// The running period ends and the payer buys again.
+	expireManualCycleForTest(t, f)
+	again, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-again", f.scope, f.purchase.Catalog)
+	if err != nil || again.State != "pending" {
+		t.Fatalf("payer cannot buy after the running period ended: %+v %v", again, err)
+	}
+
+	// A late deposit for the abandoned follower: funded adverse evidence, then a clean completion.
+	if got := f.receiveAdverseRead(t, nextTransaction, 2, false); got.Disposition != "held" {
+		t.Fatalf("late deposit for the abandoned follower: %+v", got)
+	}
+	nextFixture := *f
+	nextFixture.purchase = next
+	late := nextFixture.manualCompletion(t, 1, 3)
+	late.Completion.IntentID = "intent-" + next.ID
+	if got := nextFixture.receive(t, late); got.Disposition != "held" {
+		t.Fatalf("late completion for the abandoned follower: %+v", got)
+	}
+	if state := f.purchaseState(t, next.ID); state != "expired" {
+		t.Fatalf("late deposit moved the abandoned follower to %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 1 {
+		t.Fatalf("late deposit granted: %d paid grants", got)
+	}
+}
+
+// TestNativePaymentsManualRenewalClosedUnderReview offers no advance renewal for a running period
+// whose payment received adverse evidence. The keyless receipt and the grant's refund hold close
+// the renewal in both the purchase view and Prepare.
+func TestNativePaymentsManualRenewalClosedUnderReview(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("manual first payment: %+v", got)
+	}
+	endManualCycleForTest(t, f, time.Now().UTC().Add(3*24*time.Hour).Truncate(time.Microsecond))
+	if running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey); err != nil || running.RenewalOpensAt == nil {
+		t.Fatalf("renewal closed before any review: %+v %v", running, err)
+	}
+	if got := f.receiveAdverseRead(t, f.manualTransaction(f.purchase), 2, false); got.Disposition != "held" {
+		t.Fatalf("adverse evidence for the paid period: %+v", got)
+	}
+	if running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey); err != nil || running.RenewalOpensAt != nil {
+		t.Fatalf("renewal offered under review: %+v %v", running, err)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("advance renewal admitted under review: %v", err)
+	}
 }
 
 // manualTransaction names the provider transaction of the fixture's first one-time payment.

@@ -29,6 +29,7 @@ export interface NativePurchaseView {
   checkoutTransfer?: { address: string; asset: string; amount: string } | null
   paidUntil?: string | null
   renewalOpensAt?: string | null // Earliest advance payment of the next one-time period.
+  renewal?: NativePurchaseView | null // Latest unpaid advance purchase of the next period.
   orderId: string // Existing native order identity.
   offerId: string // Original offer identity.
   requestKey?: string // Original payer-scoped browser intent for explicit recovery.

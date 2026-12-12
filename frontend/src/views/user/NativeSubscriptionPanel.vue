@@ -17,6 +17,9 @@
         {{ t('paidUntil', { date: formatDateTime(purchase.paidUntil) }) }}
       </p>
       <p v-if="renewalNote" class="text-sm">{{ renewalNote }}</p>
+      <p v-if="purchase.renewal" class="text-sm">{{
+        t('nextPeriod', { state: stateText(purchase.renewal.state) })
+      }}</p>
       <div v-if="transferInstruction" class="space-y-2 rounded-control border p-3 text-sm">
         <p class="font-semibold">{{
           t(transferInstruction.synthetic ? 'syntheticWarning' : 'sandboxWarning')
@@ -158,6 +161,7 @@ const { t } = useI18n({
       renewNow:
         'You can pay for the next period now. It starts on {date}, when the current one ends.',
       renewFrom: 'You can pay for the next period from {date}.',
+      nextPeriod: 'Payment for the next period: {state}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
       sandboxWarning: 'Sandbox test only — do not send real funds.',
       expired: 'Expired',
@@ -197,6 +201,7 @@ const { t } = useI18n({
       paidUntil: '已付费至 {date}',
       renewNow: '现在即可支付下一个周期。它将于 {date} 当前周期结束时开始。',
       renewFrom: '你可以从 {date} 起支付下一个周期。',
+      nextPeriod: '下一个周期的付款：{state}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
       sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
       expired: '已过期',
@@ -236,10 +241,18 @@ const renewalOpen = computed(() => {
   const opens = retained?.renewalOpensAt ? Date.parse(retained.renewalOpensAt) : Number.NaN
   return retained?.profile === 'one_time' && retained.state === 'active' && opens <= Date.now()
 })
+// payable is the purchase whose payment the panel follows: the latest unpaid advance renewal of
+// the running period, or the purchase itself.
+const payable = computed(() => purchase.value?.renewal ?? purchase.value)
+// liveRenewal is an advance renewal that can still be paid or waits for review; it occupies the payer.
+const liveRenewal = computed(() => {
+  const renewal = purchase.value?.renewal
+  return !!renewal && ['pending', 'unknown', 'held'].includes(renewal.state)
+})
 const canPurchase = computed(
   () =>
     !purchase.value ||
-    ['canceled', 'rejected', 'expired'].includes(purchase.value.state) ||
+    (['canceled', 'rejected', 'expired'].includes(purchase.value.state) && !liveRenewal.value) ||
     renewalOpen.value,
 )
 // purchasableOffers limits an advance renewal to one-time offers, the only kind it can follow.
@@ -257,7 +270,7 @@ const renewalNote = computed(() => {
   return ''
 })
 const canRecoverPurchase = computed(() => {
-  const retained = purchase.value
+  const retained = payable.value
   const key = retained?.requestKey
   return (
     !!retained &&
@@ -270,21 +283,22 @@ const canRecoverPurchase = computed(() => {
 // statusNote explains an unsettled purchase; a held one-time payment must not read as still payable,
 // and a one-time request that expired unpaid says the payer can simply buy again.
 const statusNote = computed(() => {
-  const retained = purchase.value
+  const retained = payable.value
   if (retained?.profile === 'one_time' && retained.state === 'expired' && !retained.paidUntil)
     return t('expiredUnpaidNote')
   if (!retained || !['pending', 'unknown', 'held'].includes(retained.state)) return ''
   return t(retained.state === 'held' && retained.profile === 'one_time' ? 'heldNote' : 'pending')
 })
-const stateLabel = computed(() => {
-  const state = purchase.value?.state ?? 'unknown'
+// stateText names a purchase state without reusing the separate allowance labels.
+function stateText(state: string): string {
   return t(state === 'pending' ? 'pendingState' : state === 'unknown' ? 'unknownState' : state)
-})
+}
+const stateLabel = computed(() => stateText(purchase.value?.state ?? 'unknown'))
 // transferInstruction shows a retained sandbox-only direct-transfer request. The
 // server admits either a synthetic fixture destination or, for the explicit
 // NOWPayments sandbox evaluation, a checksum-verified TRON address.
 const transferInstruction = computed(() => {
-  const retained = purchase.value
+  const retained = payable.value
   const transfer = retained?.checkoutTransfer
   if (
     retained?.profile !== 'one_time' ||
@@ -385,10 +399,12 @@ async function purchaseOffer(offer: NativeOffer) {
   submitting.value = true
   error.value = ''
   try {
-    const key = requestKey('purchase', `${purchase.value?.purchaseId ?? 'first'}:${offer.id}`)
+    // A renewal attempt after an abandoned one is scoped by that renewal, so it gets a new key.
+    const renewing = renewalOpen.value ? purchase.value : null
+    const key = requestKey('purchase', `${payable.value?.purchaseId ?? 'first'}:${offer.id}`)
     const result = await purchaseNativeSubscription(offer.id, key, current.signal)
     if (!disposed && !current.signal.aborted) {
-      purchase.value = result
+      purchase.value = renewing ? { ...renewing, renewalOpensAt: null, renewal: result } : result
       emit('observed')
     }
   } catch {
@@ -407,7 +423,8 @@ async function purchaseOffer(offer: NativeOffer) {
 // original purchase available for another explicit recovery.
 async function recoverPurchase() {
   const current = controller
-  const retained = purchase.value
+  const outer = purchase.value
+  const retained = payable.value
   if (
     !current ||
     !retained ||
@@ -425,8 +442,12 @@ async function recoverPurchase() {
       retained.requestKey,
       current.signal,
     )
-    if (!disposed && !current.signal.aborted && purchase.value === retained) {
-      purchase.value = result
+    if (!disposed && !current.signal.aborted && purchase.value === outer) {
+      // A recovered renewal stays attached to the running period until it is paid.
+      purchase.value =
+        outer && outer !== retained && result.state !== 'active'
+          ? { ...outer, renewal: result }
+          : result
       emit('observed')
     }
   } catch {

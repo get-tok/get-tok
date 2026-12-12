@@ -526,14 +526,26 @@ payer can then start one more one-time purchase in the same scope, and that
 purchase records the running one in `renews_purchase_id` (migration 336). When
 its payment is accepted while the running period still lasts, the new period
 starts exactly where the running one ends, so paying early neither shortens it
-nor leaves a gap. Paid after the running period ended, it starts at the
-accepted receipt time as before. Only one advance purchase can wait for a
-running purchase, and a running period with a refund hold or a held receipt
-cannot be renewed early.
+nor leaves a gap. Calendar months count from the first period of an unbroken
+chain, so a chain that starts on January 31 runs to February 28 and then
+March 31 instead of drifting to the 28th. Paid after the running period ended,
+it starts at the accepted receipt time as before. Only one advance purchase can
+wait for a running purchase, and a running period with a refund hold or a held
+receipt (including keyless adverse evidence for its paid transaction) cannot be
+renewed early; the panel then shows no renewal either.
+
+Until the advance purchase is paid, the purchase view keeps showing the running
+period and attaches the advance purchase as `renewal`, with its transfer request
+or review state. An advance purchase that expires with nothing received is
+released automatically, and a stuck one can be released with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md);
+either way the renewal reopens, and once the running period ends the payer can
+buy again. A late deposit for an abandoned advance purchase is held and never
+granted.
 
 GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. A
-grant whose access continues into another usable grant of the same payer, such
-as a period paid in advance, gets no expiry email.
+grant whose access continues into another usable grant of the same payer and
+plan, such as a period paid in advance, gets no expiry email.
 
 ### Paid value and review
 
