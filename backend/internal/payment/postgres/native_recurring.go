@@ -40,11 +40,12 @@ WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r
 	// manualRenewalOpen holds for a one-time purchase q, its paid period c and grant g when the
 	// period may be renewed in advance: the grant keeps its paid end and has no refund hold, no
 	// receipt of the purchase or of its paid transaction waits for review, and nothing else
-	// occupies the payer. A keyless receipt of the paid transaction held only because it named no
-	// purchase (purchase_correlation_unavailable) needs no review once q's own receipt for that
-	// transaction is applied: the provider's reads of a waiting payment arrive that way right after
-	// checkout, and they carry no adverse fact, because adverse evidence is held for its own reason. Any other live purchase occupies the payer, including a follower of
-	// q or an earlier purchase kept active by a refund hold after its period ended. The one
+	// occupies the payer. A keyless receipt of the paid transaction held as
+	// purchase_correlation_unavailable needs no review once q's own receipt for that transaction is
+	// applied: applyEvidence gives that reason only to evidence with neither a paid fact nor an adverse
+	// one, such as the provider's read of a payment still waiting for funds. Any other live purchase
+	// occupies the payer, including a follower of q or an earlier purchase kept active by a refund
+	// hold after its period ended. The one
 	// exception is a one-time purchase whose period elapsed, which Prepare retires before
 	// admission and the view already reports as expired; its subquery names that purchase p
 	// because manualCycleElapsed reads that alias. Any other unexpired native grant occupies the

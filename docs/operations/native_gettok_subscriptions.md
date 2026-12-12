@@ -601,10 +601,12 @@ it starts at the accepted receipt time as before.
 The renewal stays closed while any of the following is true:
 
 - the running period has a refund hold or a held receipt, including keyless
-  adverse evidence for its paid transaction. A keyless receipt held only as
+  adverse evidence for its paid transaction. A keyless receipt held as
   `purchase_correlation_unavailable` does not count once the purchase's own
-  receipt for the same transaction is applied: NOWPayments reports the waiting
-  payment that way right after checkout;
+  receipt for the same transaction is applied. That reason only marks evidence
+  with neither a paid fact nor an adverse one, such as the read of a waiting
+  payment that NOWPayments reports right after checkout. A paid fact without a
+  key is held as `uncorrelated_paid_evidence` and keeps the renewal closed;
 - another purchase of the payer is live, such as an advance purchase already
   waiting for the running one, or an earlier purchase that a refund hold keeps
   active after its period ended;
@@ -729,9 +731,10 @@ the provider never reported. Receipts for an expiry with nothing
 received (`adverse_unfunded`) and recurring renewals that wait for their first
 cycle (`awaiting_initial_cycle`) need no action. Neither do keyless reads held
 as `purchase_correlation_unavailable` for a payment whose purchase receipt was
-applied: NOWPayments reports every waiting payment that way right after
-checkout. A keyless read of a payment that was never applied stays listed,
-because it may be the only trace of funds:
+applied: they carry neither a paid fact nor an adverse one, like the read of a
+waiting payment right after checkout. A keyless read of a payment that was
+never applied stays listed, because it may be the only trace of funds, and so
+does a paid fact without a key (`uncorrelated_paid_evidence`):
 
 ```sql
 SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at

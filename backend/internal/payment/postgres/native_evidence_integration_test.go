@@ -1029,23 +1029,51 @@ func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
 	}
 }
 
+// heldReceiptsListed counts the rows that the held receipts query in
+// docs/operations/native_gettok_subscriptions.md lists for one provider transaction. The query text
+// is copied from the runbook unchanged.
+func heldReceiptsListed(t *testing.T, f *nativeFinancialFixture, transaction string) int {
+	t.Helper()
+	var listed int
+	if err := f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM (
+SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
+FROM gettok_native_payment_receipts r
+LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
+  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
+  AND NOT (r.reason = 'purchase_correlation_unavailable' AND r.purchase_key = '' AND EXISTS (
+    SELECT 1 FROM gettok_native_payment_receipts a
+    WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
+      AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))
+ORDER BY r.created_at DESC) q WHERE q.transaction_ref = $1`, transaction).Scan(&listed); err != nil {
+		t.Fatal(err)
+	}
+	return listed
+}
+
 // TestNativePaymentsManualRenewalIgnoresUncorrelatedReadOfPaidPayment follows the NOWPayments sandbox
 // run: right after checkout the provider's read of the waiting payment reaches GetTok without a purchase
-// key and is held as purchase_correlation_unavailable. After the keyed completion of the same payment is
-// applied, that receipt holds nothing to review, so the running period must still offer its advance
-// renewal in the view and in Prepare. Keyless adverse evidence for the payment keeps closing it
-// (TestNativePaymentsManualRenewalClosedUnderReview).
+// key, because the payment host attaches the key only to paid facts, and is held as
+// purchase_correlation_unavailable. Until the payment is applied the operator query lists that read as
+// the only trace of the payment. After the keyed completion of the same payment is applied, the read
+// holds nothing to review, so the running period must offer its advance renewal in the view and in
+// Prepare and the operator query must leave it out. Keyless adverse evidence for the payment keeps the
+// renewal closed (TestNativePaymentsManualRenewalClosedUnderReview), and so does a paid fact without a key.
 func TestNativePaymentsManualRenewalIgnoresUncorrelatedReadOfPaidPayment(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	transaction := f.manualTransaction(f.purchase)
 	f.checkout(t, f.purchase, transaction)
-	if got := f.receiveRead(t, transaction, 1, []string{}); got.Disposition != "held" {
+	if got := f.receiveRead(t, transaction, 1, []string{"unsupported"}); got.Disposition != "held" {
 		t.Fatalf("keyless read of the waiting payment: %+v", got)
 	}
 	var reason string
 	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE aggregate_id=$1`, transaction).Scan(&reason); err != nil ||
 		reason != "purchase_correlation_unavailable" {
 		t.Fatalf("keyless read held for %q %v", reason, err)
+	}
+	if got := heldReceiptsListed(t, f, transaction); got != 1 {
+		t.Fatalf("held receipts query lists %d receipts of a payment that was never applied", got)
 	}
 	if got := f.receive(t, f.checkoutCompletion(t, f.purchase, 0, 2)); got.Disposition != "applied" {
 		t.Fatalf("keyed payment: %+v", got)
@@ -1057,18 +1085,35 @@ func TestNativePaymentsManualRenewalIgnoresUncorrelatedReadOfPaidPayment(t *test
 		!current.RenewalOpensAt.Equal(end.Add(-payment.NativeManualRenewalWindow)) {
 		t.Fatalf("an uncorrelated read of the paid payment closed the renewal: %+v %v", current, err)
 	}
-	// The held receipts query in docs/operations/native_gettok_subscriptions.md leaves it out as well.
-	if got := f.count(t, `SELECT count(*) FROM gettok_native_payment_receipts r WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
-  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
-  AND NOT (r.reason = 'purchase_correlation_unavailable' AND r.purchase_key = '' AND EXISTS (SELECT 1 FROM gettok_native_payment_receipts a
-    WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
-      AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))
-  AND r.aggregate_id IN (SELECT checkout_transaction_ref FROM gettok_native_purchases WHERE user_id = $1)`); got != 0 {
+	if got := heldReceiptsListed(t, f, transaction); got != 0 {
 		t.Fatalf("held receipts query lists %d receipts of a paid payment", got)
 	}
 	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog)
 	if err != nil || next.State != "pending" {
 		t.Fatalf("advance renewal refused: %+v %v", next, err)
+	}
+
+	// A paid fact for the same payment that arrives without the purchase key is not a routine read.
+	keyless := newNativeFinancialProfileFixture(t, "one_time")
+	paid := keyless.manualTransaction(keyless.purchase)
+	keyless.checkout(t, keyless.purchase, paid)
+	if got := keyless.receive(t, keyless.checkoutCompletion(t, keyless.purchase, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("keyed payment: %+v", got)
+	}
+	raw, digest := evidenceBytes(t, keyless.checkoutCompletion(t, keyless.purchase, 0, 2))
+	if got, err := keyless.store.Receive(keyless.ctx, raw, digest, ""); err != nil || got.Disposition != "held" {
+		t.Fatalf("keyless paid fact: %+v %v", got, err)
+	}
+	if err := keyless.db.QueryRowContext(keyless.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE aggregate_id=$1 AND revision=2`, paid).Scan(&reason); err != nil ||
+		reason != "uncorrelated_paid_evidence" {
+		t.Fatalf("keyless paid fact held for %q %v", reason, err)
+	}
+	endManualCycleForTest(t, keyless, end)
+	if current, err := keyless.store.Current(keyless.ctx, keyless.purchase.UserID); err != nil || current.RenewalOpensAt != nil {
+		t.Fatalf("a keyless paid fact left the renewal open: %+v %v", current, err)
+	}
+	if got := heldReceiptsListed(t, keyless, paid); got != 1 {
+		t.Fatalf("held receipts query lists %d keyless paid facts", got)
 	}
 }
 
