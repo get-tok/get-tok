@@ -91,17 +91,24 @@ const (
 }`
 )
 
+// nativeJoinedProfile carries a named, authorized group for the same synthetic model.
+type nativeJoinedProfile struct {
+	GroupID   string `json:"groupId"`   // Exact native routing group identity.
+	GroupName string `json:"groupName"` // Backend-owned display name to observe in Desktop.
+}
+
 // nativeJoinedFixture gives the browser and Desktop synthetic user inputs only.
 type nativeJoinedFixture struct {
-	Origin         string `json:"origin"`         // canonical application loopback origin
-	Email          string `json:"email"`          // synthetic invalid-domain login identity
-	Password       string `json:"password"`       // ordinary synthetic password credential
-	UserID         string `json:"userId"`         // decimal native account identity
-	ModelID        string `json:"modelId"`        // fixed qualified synthetic model
-	GroupID        string `json:"groupId"`        // decimal native routing group
-	SubscriptionID string `json:"subscriptionId"` // evidence-issued paid grant identity
-	CheckoutOrigin string `json:"checkoutOrigin"` // exact synthetic HTTPS origin
-	MeteredCost    bool   `json:"meteredCost"`    // actual native settlement witness
+	Origin         string                `json:"origin"`         // canonical application loopback origin
+	Email          string                `json:"email"`          // synthetic invalid-domain login identity
+	Password       string                `json:"password"`       // ordinary synthetic password credential
+	UserID         string                `json:"userId"`         // decimal native account identity
+	ModelID        string                `json:"modelId"`        // fixed qualified synthetic model
+	GroupID        string                `json:"groupId"`        // decimal native routing group
+	Profiles       []nativeJoinedProfile `json:"profiles"`       // ordered Economy and Standard fixture groups
+	SubscriptionID string                `json:"subscriptionId"` // evidence-issued paid grant identity
+	CheckoutOrigin string                `json:"checkoutOrigin"` // exact synthetic HTTPS origin
+	MeteredCost    bool                  `json:"meteredCost"`    // actual native settlement witness
 }
 
 // nativeJoinedPayment describes one privately started synthetic SDK payment host.
@@ -282,11 +289,33 @@ func TestNativeJoinedInputObserver(t *testing.T) {
 	}
 }
 
+// TestNativeSubscriptionProfilePurchase verifies both profiles through the real
+// rendered checkout and SDK evidence. It stops after paid-term qualification
+// and host drain, without claiming Desktop execution or inferred financial usage.
+func TestNativeSubscriptionProfilePurchase(t *testing.T) {
+	nativeJoinedJourney(t, false)
+}
+
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
 // application, then drains the payment SDK before actual Desktop executes its
 // recipients. Native SQL observations verify fulfillment, settlement and final
 // withdrawal while paid usage remains independent of payment-host availability.
 func TestNativeSubscriptionDesktopJourney(t *testing.T) {
+	nativeJoinedJourney(t, true)
+}
+
+// nativeJoinedJourney shares the real purchase boundary between local checkout
+// qualification and the complete Desktop journey. Both entrypoints start the
+// same application, SDK host and browser against isolated durable databases.
+// Seeded records contain only ordinary account, provider and plan configuration;
+// the rendered purchase must obtain its paid terms through verified SDK evidence.
+//
+// Purchase-only qualification exits after both profiles' original terms are
+// checked and the payment host has drained. The complete Desktop test always
+// enables the remaining execution and financial witnesses. Its original cleanup
+// owns shutdown in either path, including failures before a paid grant exists.
+func nativeJoinedJourney(t *testing.T, withDesktop bool) {
+	t.Helper()
 	require.Equal(t, "true", os.Getenv("GETTOK_NATIVE_SUBSCRIPTIONS_E2E"), "explicit synthetic qualification enablement is required")
 	require.True(t, web.HasEmbeddedFrontend(), "build the real frontend before qualification")
 	adminURL, err := url.Parse(os.Getenv("GETTOK_NATIVE_DATABASE_URL"))
@@ -306,6 +335,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	require.NoError(t, err)
 	port := freeServerPort(t)
 	fixture, plan := nativeJoinedSeed(t, db)
+	require.Len(t, fixture.Profiles, 2)
 	fixture.Origin = fmt.Sprintf("http://127.0.0.1:%d", port)
 	readyFile := filepath.Join(directory, "payment-ready.json")
 	host := startTestProcess(t, node, directory, []string{
@@ -313,6 +343,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 		"GETTOK_PAYMENTS_TEST_DATABASE_URL=" + paymentURL.String(),
 		"GETTOK_NATIVE_E2E_CALLBACK_ORIGIN=" + fixture.Origin,
 		"GETTOK_NATIVE_E2E_GROUP_ID=" + fixture.GroupID,
+		"GETTOK_NATIVE_E2E_SECONDARY_GROUP_ID=" + fixture.Profiles[1].GroupID,
 		"GETTOK_NATIVE_E2E_PLAN_ID=" + plan,
 		"GETTOK_NATIVE_E2E_PAYMENT_READY_FILE=" + readyFile,
 	}, "--", filepath.Join(root, "integrations/payments-host/dist/test/synthetic-host.js"))
@@ -372,6 +403,10 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 		t.Fatal("payment host must finish draining before Desktop qualification")
 	}
 	t.Log(`{"nativePaymentHost":"stopped","phase":"before-desktop"}`)
+	if !withDesktop {
+		t.Log(`{"nativeProfilePurchase":"passed","profiles":2,"payment":"sdk-evidence","desktop":"not-run"}`)
+		return
+	}
 	fixtureFile = filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
@@ -478,11 +513,13 @@ func nativeJoinedSeed(t *testing.T, db *sql.DB) (nativeJoinedFixture, string) {
 	require.NoError(t, account.SetPassword(password))
 	user, err := client.User.Create().SetEmail("native-joined@example.invalid").SetPasswordHash(account.PasswordHash).SetRole("user").SetStatus("active").SetBalance(100).SetConcurrency(8).Save(t.Context())
 	require.NoError(t, err)
-	group, err := client.Group.Create().SetName("Native joined synthetic").SetStatus("active").SetRateMultiplier(1).SetAllowedProtocols([]protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions}).Save(t.Context())
+	group, err := client.Group.Create().SetName("Economy").SetStatus("active").SetRateMultiplier(1).SetAllowedProtocols([]protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions}).Save(t.Context())
+	require.NoError(t, err)
+	standard, err := client.Group.Create().SetName("Standard").SetStatus("active").SetRateMultiplier(1).SetAllowedProtocols([]protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions}).Save(t.Context())
 	require.NoError(t, err)
 	plan, err := client.SubscriptionPlan.Create().SetName("Native synthetic monthly").SetPrice(10).SetMonthlyLimitUsd(10).SetCurrency("USD").Save(t.Context())
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO subscription_plan_groups(plan_id,group_id,rate_multiplier) VALUES($1,$2,1)`, plan.ID, group.ID)
+	_, err = db.Exec(`INSERT INTO subscription_plan_groups(plan_id,group_id,rate_multiplier) VALUES($1,$2,1),($1,$3,1)`, plan.ID, group.ID, standard.ID)
 	require.NoError(t, err)
 	upstream, err := client.Provider.Create().SetName("Native bounded synthetic route").SetPlatform("openai").SetType("apikey").SetStatus("active").SetSchedulable(true).SetConcurrency(8).SetPriority(1).SetCredentials(map[string]any{
 		"api_key": "synthetic-upstream-never-valid", "base_url": "http://127.0.0.1:18423",
@@ -490,8 +527,10 @@ func nativeJoinedSeed(t *testing.T, db *sql.DB) (nativeJoinedFixture, string) {
 		"model_mapping":      map[string]any{"gpt-5.1": "gpt-5.1"},
 	}).Save(t.Context())
 	require.NoError(t, err)
-	_, err = client.ProviderGroup.Create().SetProviderID(upstream.ID).SetGroupID(group.ID).Save(t.Context())
-	require.NoError(t, err)
+	for _, profile := range []*ent.Group{group, standard} {
+		_, err = client.ProviderGroup.Create().SetProviderID(upstream.ID).SetGroupID(profile.ID).Save(t.Context())
+		require.NoError(t, err)
+	}
 	for key, value := range map[string]string{
 		"registration_enabled": "false", "email_verify_enabled": "false", "login_agreement_enabled": "false",
 		"turnstile_enabled": "false", "tencent_captcha_enabled": "false", "aliyun_captcha_enabled": "false",
@@ -500,7 +539,7 @@ func nativeJoinedSeed(t *testing.T, db *sql.DB) (nativeJoinedFixture, string) {
 		_, err = db.Exec(`INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, key, value)
 		require.NoError(t, err)
 	}
-	return nativeJoinedFixture{Email: user.Email, Password: password, UserID: strconv.FormatInt(user.ID, 10), ModelID: "gpt-5.1", GroupID: strconv.FormatInt(group.ID, 10), MeteredCost: true}, strconv.FormatInt(plan.ID, 10)
+	return nativeJoinedFixture{Email: user.Email, Password: password, UserID: strconv.FormatInt(user.ID, 10), ModelID: "gpt-5.1", GroupID: strconv.FormatInt(group.ID, 10), Profiles: []nativeJoinedProfile{{GroupID: strconv.FormatInt(group.ID, 10), GroupName: group.Name}, {GroupID: strconv.FormatInt(standard.ID, 10), GroupName: standard.Name}}, MeteredCost: true}, strconv.FormatInt(plan.ID, 10)
 }
 
 // nativeJoinedWrite preserves synthetic credentials in one exclusive private file.
@@ -596,6 +635,9 @@ func nativeJoinedPriceResolver(t *testing.T, cfg *config.Config) *billing.PriceR
 // nativeJoinedPaidTariff checks the original paid terms before Desktop launches.
 // The snapshot comes from the SDK-created purchase and grant, so this check
 // cannot replace purchased limits or consume an admission while diagnosing prices.
+// Both named profiles must retain exactly the purchased group set and unit rates.
+// Reusing the production resolver for each group preserves the existing synthetic
+// cost witnesses while the Desktop journey changes which exact group it binds.
 func nativeJoinedPaidTariff(t *testing.T, cfg *config.Config, fixture nativeJoinedFixture, paidIdentity string) {
 	t.Helper()
 	var paid struct {
@@ -603,12 +645,22 @@ func nativeJoinedPaidTariff(t *testing.T, cfg *config.Config, fixture nativeJoin
 	}
 	require.NoError(t, json.Unmarshal([]byte(paidIdentity), &paid))
 	require.NoError(t, paid.Terms.Validate())
-	groupID, err := strconv.ParseInt(fixture.GroupID, 10, 64)
-	require.NoError(t, err)
-	require.Contains(t, paid.Terms.GroupIDs, groupID)
+	require.Len(t, fixture.Profiles, 2)
+	require.Equal(t, fixture.GroupID, fixture.Profiles[0].GroupID)
 	require.Contains(t, paid.Terms.Models, fixture.ModelID)
-	resolved := nativeJoinedPriceResolver(t, cfg).Resolve(t.Context(), billing.PricingInput{Model: fixture.ModelID, GroupID: &groupID})
-	nativeJoinedAssertTariff(t, resolved, paid.Terms, groupID)
+	resolver := nativeJoinedPriceResolver(t, cfg)
+	var groups []int64
+	rates := make(map[int64]float64)
+	for _, profile := range fixture.Profiles {
+		groupID, err := strconv.ParseInt(profile.GroupID, 10, 64)
+		require.NoError(t, err)
+		groups = append(groups, groupID)
+		rates[groupID] = 1
+		resolved := resolver.Resolve(t.Context(), billing.PricingInput{Model: fixture.ModelID, GroupID: &groupID})
+		nativeJoinedAssertTariff(t, resolved, paid.Terms, groupID)
+	}
+	require.ElementsMatch(t, groups, paid.Terms.GroupIDs)
+	require.Equal(t, rates, paid.Terms.GroupRates)
 	t.Log(`{"nativeSyntheticTariff":"passed","catalog":"local-v2","terms":"original-paid-grant"}`)
 }
 
@@ -698,8 +750,13 @@ WHERE p.user_id=$1 AND s.user_id=$1 AND s.id=$2 AND p.sdk_intent_id IS NOT NULL`
 // exactly the purchased allowance. Exhaustion creates no new purchase or paid
 // cycle. A canceled dispatched request may retain uncertain admission custody;
 // final withdrawal denies every app grant without erasing that responsibility.
+// Both authorized groups must have positive settled work on this same grant;
+// every admission outside their exact set or original paid period remains a failure.
 func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoinedFixture, paidIdentity string) {
 	t.Helper()
+	require.Len(t, fixture.Profiles, 2)
+	require.Equal(t, fixture.GroupID, fixture.Profiles[0].GroupID)
+	require.NotEqual(t, fixture.GroupID, fixture.Profiles[1].GroupID)
 	require.Equal(t, paidIdentity, nativeJoinedPaidIdentity(t, db, fixture), "inference and exhaustion retain original paid identity and terms")
 	var balance, usage, actual, covered, operator string
 	require.NoError(t, db.QueryRow(`SELECT balance::text FROM users WHERE id=$1`, fixture.UserID).Scan(&balance))
@@ -716,7 +773,7 @@ func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoined
 	var applied, active int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM gettok_native_payment_receipts WHERE disposition='applied'`).Scan(&applied))
 	require.Positive(t, applied)
-	var purchases, orders, cycles, grants, transactions, keys, foreign int
+	var purchases, orders, cycles, grants, transactions, keys, groups, foreign int
 	require.NoError(t, db.QueryRow(`SELECT
 (SELECT count(*) FROM gettok_native_purchases WHERE user_id=$1),
 (SELECT count(*) FROM payment_orders WHERE user_id=$1),
@@ -724,8 +781,9 @@ func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoined
 (SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL),
 (SELECT count(DISTINCT r.aggregate_id) FROM gettok_native_payment_receipts r JOIN gettok_native_purchases p ON p.request_key=r.purchase_key WHERE p.user_id=$1 AND r.aggregate_type='transaction'),
 (SELECT count(DISTINCT api_key_id) FROM gettok_native_admissions WHERE user_id=$1 AND grant_id=$2 AND state='settled' AND actual_cost_usd>0),
+(SELECT count(DISTINCT group_id) FROM gettok_native_admissions WHERE user_id=$1 AND grant_id=$2 AND state='settled' AND actual_cost_usd>0),
 (SELECT count(*) FROM gettok_native_admissions WHERE user_id=$1 AND
-(grant_id<>$2 OR group_id<>$3 OR cycle_id<>(SELECT native_paid_cycle_id FROM user_subscriptions WHERE id=$2 AND user_id=$1)))`, fixture.UserID, fixture.SubscriptionID, fixture.GroupID).Scan(&purchases, &orders, &cycles, &grants, &transactions, &keys, &foreign))
+(grant_id<>$2 OR group_id NOT IN ($3,$4) OR cycle_id<>(SELECT native_paid_cycle_id FROM user_subscriptions WHERE id=$2 AND user_id=$1)))`, fixture.UserID, fixture.SubscriptionID, fixture.GroupID, fixture.Profiles[1].GroupID).Scan(&purchases, &orders, &cycles, &grants, &transactions, &keys, &groups, &foreign))
 	for _, item := range []struct {
 		name string
 		got  int
@@ -737,6 +795,7 @@ func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoined
 		{"paid grant", grants, 1},
 		{"provider transaction", transactions, 1},
 		{"measured recipient keys", keys, 2},
+		{"measured native profiles", groups, 2},
 		{"foreign period or group admissions", foreign, 0},
 	} {
 		require.Equal(t, item.want, item.got, item.name)

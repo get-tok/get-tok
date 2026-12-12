@@ -48,8 +48,11 @@ assert.equal(callbackOrigin.pathname, '/');
 const readyFile = required('GETTOK_NATIVE_E2E_PAYMENT_READY_FILE');
 assert.ok(isAbsolute(readyFile));
 const groupId = Number(required('GETTOK_NATIVE_E2E_GROUP_ID'));
+// secondaryGroupId adds a second route to the same normally purchased allowance.
+const secondaryGroupId = Number(required('GETTOK_NATIVE_E2E_SECONDARY_GROUP_ID'));
 const planId = Number(required('GETTOK_NATIVE_E2E_PLAN_ID'));
 assert.ok(Number.isSafeInteger(groupId) && groupId > 0 && Number.isSafeInteger(planId) && planId > 0);
+assert.ok(Number.isSafeInteger(secondaryGroupId) && secondaryGroupId > 0 && secondaryGroupId !== groupId);
 const directory = await mkdtemp(join(dirname(readyFile), 'native-payment-fixture-'));
 const serviceSecret = randomBytes(32).toString('base64url');
 const callbackSecret = randomBytes(32).toString('base64url');
@@ -198,7 +201,8 @@ async function main(): Promise<void> {
   const model = process.env['GETTOK_NATIVE_E2E_MODEL_ID'] ?? 'gpt-5.1';
   await writeFile(catalogFile, JSON.stringify([{ planId, offer, expectedMinorUnits: '1000', allowanceUsd: 10, terms: {
     planName: 'Native synthetic monthly', offerId: offer.offerId, offerVersion: offer.version, policyVersion: offer.policyVersion,
-    groupIds: [groupId], groupRates: { [String(groupId)]: 1 }, models: [model],
+    // Both UI profiles spend this one paid allowance at the same synthetic tariff.
+    groupIds: [groupId, secondaryGroupId], groupRates: { [String(groupId)]: 1, [String(secondaryGroupId)]: 1 }, models: [model],
     // Working turns retain MCP tool schemas and prior conversation after restart.
     // Match the full synthetic Desktop qualification ceiling without changing production terms.
     maxInputBytes: 262144, maxOutputTokens: 32000, maxAccepted: 2, maxRequestCostUsd: 263,
