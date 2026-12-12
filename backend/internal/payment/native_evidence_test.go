@@ -67,7 +67,8 @@ func TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn(t *testing.T) {
 }
 
 // TestNativePaidMonthAfterKeepsTheChainAnchor walks a chain of advance renewals that starts on
-// January 31. Each period ends on the 31st or the month's last day, never drifting to the 28th.
+// January 31. Each period ends on the 31st or the month's last day, never drifting to the 28th,
+// and an anchor that the period's start does not follow neither shortens nor stretches it.
 func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
 	anchor := time.Date(2027, time.January, 31, 10, 30, 0, 0, time.UTC)
 	start := anchor
@@ -93,5 +94,9 @@ func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
 	// An anchor that does not fit the period never shortens it below one calendar month.
 	if end := nativePaidMonthAfter(time.Date(2027, time.March, 3, 0, 0, 0, 0, time.UTC), time.Date(2027, time.March, 31, 0, 0, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.April, 30, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("misaligned anchor period ends %s", end)
+	}
+	// Nor does it lengthen one: a start off the anchor's monthly schedule pays one month from that start.
+	if end := nativePaidMonthAfter(anchor, time.Date(2027, time.March, 15, 10, 30, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.April, 15, 10, 30, 0, 0, time.UTC)) {
+		t.Fatalf("off-schedule start stretched the period to %s", end)
 	}
 }

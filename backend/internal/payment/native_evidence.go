@@ -371,14 +371,20 @@ func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected Native
 // time of day and clamping to the last day of a shorter month. A period that continues a chain of
 // advance renewals ends on the chain anchor's day when that falls later in the same month, so a
 // chain that starts on January 31 runs to February 28, then March 31, instead of drifting to the
-// 28th with every renewal. The anchor never shortens a period, and a zero anchor is ignored. The
-// manual profile grants calendar months, not an elapsed thirty-day reset.
+// 28th with every renewal. The anchor never shortens a period, and a zero anchor is ignored. An
+// anchor whose monthly schedule does not land exactly on start is ignored too, because following
+// it could stretch the period by almost a month: an anchor on January 31 and a start on March 1
+// would end the period on April 30. The manual profile grants calendar months, not an elapsed
+// thirty-day reset.
 func nativePaidMonthAfter(anchor, start time.Time) time.Time {
 	end := nativeAddPaidMonths(start, 1)
 	if anchor.IsZero() || !anchor.Before(start) {
 		return end
 	}
 	months := (end.Year()-anchor.Year())*12 + int(end.Month()) - int(anchor.Month())
+	if !nativeAddPaidMonths(anchor, months-1).Equal(start) {
+		return end
+	}
 	if aligned := nativeAddPaidMonths(anchor, months); aligned.After(end) {
 		return aligned
 	}
