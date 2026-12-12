@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readConfig } from '../main.js';
+import { manualProviderOptions, readConfig } from '../main.js';
 import { validateManualNamespace } from '../runtime.js';
 import type { HostNamespace } from '../runtime.js';
 
@@ -72,6 +72,22 @@ await test('NOWPayments manual scope is admitted only as an explicit separate sa
   ]) {
     await assert.rejects(load({ ...recurring, manual: broken }));
   }
+});
+
+await test('the NOWPayments provider is built with the collection policy the host resolved', async () => {
+  const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
+  const withoutPolicy: Record<string, unknown> = { ...manual };
+  delete withoutPolicy['feePaidByUser'];
+  const defaults = (await load({ ...recurring, manual: withoutPolicy })).manual!;
+  const options = manualProviderOptions(defaults, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789');
+  assert.equal(options.feePaidByUser, true);
+  assert.equal(options.underpaymentToleranceBps, 100);
+  assert.doesNotThrow(() => createNowPaymentsSandboxProvider(options));
+  // The host reads any non-negative integer; the SDK factory refuses a tolerance above its 5% ceiling
+  // before the provider exists, so serve fails at startup instead of accepting larger shortfalls.
+  const tooLoose = (await load({ ...recurring, manual: { ...manual, underpaymentToleranceBps: 501 } })).manual!;
+  assert.throws(() => createNowPaymentsSandboxProvider(manualProviderOptions(tooLoose, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789')),
+    /Invalid NOWPayments collection policy/u);
 });
 
 await test('migration refuses a manual scope that shares custody with the primary scope', async () => {

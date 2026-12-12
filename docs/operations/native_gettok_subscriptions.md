@@ -678,7 +678,7 @@ payment itself: the read must report the quoted `price_amount` in USD,
 | Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
 | Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
 | Short beyond the tolerance, failed, refunded, or expired after an earlier held receipt of the purchase showed funds (whatever it was held for) | Receipt held as `adverse_evidence` (`adverse_unfunded` for the expiry); the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
-| Late deposit to an expired or released purchase, or any other held paid fact | Receipt held (for example `adverse_evidence` or `late_one_time_payment`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
+| Late deposit to an expired or released purchase, a paid transaction the checkout did not name, or any other held paid fact | Receipt held (for example `adverse_evidence`, `late_one_time_payment` or `checkout_transaction_mismatch`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
 | Evidence for a payment no checkout named | Receipt held; no purchase changes | `native payment evidence held without a matching purchase` | Look the payment up in the NOWPayments dashboard |
 | Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection`; receipt reason `collection_simulated` | `native payment granted a sandbox-simulated collection` | Sandbox only |
 
@@ -686,7 +686,13 @@ Adverse evidence without a completion, such as an expired or short payment,
 reaches GetTok without a purchase key. The provider transaction the checkout
 named (`checkout_transaction_ref`, migration 335) is how it finds the purchase.
 That link can only hold or release the purchase; a grant still needs the
-purchase key and a qualifying completion.
+purchase key and a qualifying completion. Evidence can arrive before the
+checkout saved its transaction, for example when the start response was lost
+and the quote expired before the payer recovered the purchase. It is held
+without a purchase at first, and saving the checkout applies it with the same
+rules, so the recovered purchase is released or held instead of showing the
+expired quote. Once the checkout saved its transaction, a paid fact for a
+different transaction never grants the one-time purchase, even with its key.
 
 A held or expired one-time purchase no longer shows its transfer request,
 leaves the refresh queue, and cannot be granted by a later clean read or a late
@@ -701,7 +707,8 @@ query:
 SELECT p.id
 FROM gettok_native_purchases p
 JOIN gettok_native_payment_receipts r ON r.financial_scope = p.financial_scope
- AND r.aggregate_type = 'transaction' AND r.aggregate_id = p.checkout_transaction_ref
+ AND r.aggregate_type = 'transaction'
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
 WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held' AND p.user_id = $1
 GROUP BY p.id;
 ```

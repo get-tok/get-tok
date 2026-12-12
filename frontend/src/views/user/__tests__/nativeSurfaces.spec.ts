@@ -406,7 +406,9 @@ describe('native browser surfaces', () => {
     controls.current.mockResolvedValue(retained)
     await render(NativeSubscriptionPanel)
     expect(wrapper?.text()).toContain('Needs review')
-    expect(wrapper?.text()).toContain('waiting for a manual review')
+    expect(wrapper?.text()).toContain(
+      'This payment needs a manual review before anything else happens',
+    )
     expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
     expect(wrapper?.text()).not.toContain('Waiting for payment confirmation')
     const actions = wrapper?.findAll('button').map((button) => button.text())
@@ -429,7 +431,9 @@ describe('native browser surfaces', () => {
     }
     controls.current.mockResolvedValue(retained)
     await render(NativeSubscriptionPanel)
-    expect(wrapper?.text()).toContain('expired before any payment arrived')
+    expect(wrapper?.text()).toContain(
+      'This payment request is closed. Funds sent to it now are not credited automatically.',
+    )
     expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
     expect(wrapper?.text()).not.toContain('manual review')
   })

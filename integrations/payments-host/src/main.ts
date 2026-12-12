@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { assertIdentifier, assertScope } from '@agent-teams/payments-core';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
+// Type only, erased from the build, so a Paddle-only host still never loads the NOWPayments adapter.
+import type { NowPaymentsSandboxOptions } from '@agent-teams/payments-nowpayments';
 import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
 import { startCatchUpScans, validateCatchUpConfig } from './catch-up.js';
 import type { CatchUpScanConfig } from './catch-up.js';
@@ -159,16 +161,25 @@ async function manualScope(config: ManualHostConfig, namespace: HostNamespace): 
   const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
   const serviceSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET');
   const callbackSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET');
-  const provider = createNowPaymentsSandboxProvider({
+  const provider = createNowPaymentsSandboxProvider(manualProviderOptions(config,
+    requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'), requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET')));
+  return { ...namespace, offers: config.offers, serviceSecret, callbackSecret, callbackUrl: config.callbackUrl, provider };
+}
+
+/** manualProviderOptions maps the read manual block onto the NOWPayments provider options. It is the
+ * only place the fee payer and the shortfall tolerance reach the SDK, so a test can prove the resolved
+ * collection policy is what the provider charges with; the SDK factory still enforces its ceiling.
+ */
+export function manualProviderOptions(config: ManualHostConfig, apiKey: string, ipnSecret: string): NowPaymentsSandboxOptions {
+  return {
     scope: config.scope,
-    apiKey: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'),
+    apiKey,
     ipnCallbackUrl: config.ipnCallbackUrl,
     feePaidByUser: config.feePaidByUser,
     underpaymentToleranceBps: config.underpaymentToleranceBps,
     ...(config.simulatedSandboxCollection === undefined ? {} : { simulatedSandboxCollection: config.simulatedSandboxCollection }),
-    webhook: { endpointId: config.webhookEndpointId, secret: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET') },
-  });
-  return { ...namespace, offers: config.offers, serviceSecret, callbackSecret, callbackUrl: config.callbackUrl, provider };
+    webhook: { endpointId: config.webhookEndpointId, secret: ipnSecret },
+  };
 }
 
 /** main runs explicit migrations or owns one enabled payment process until its resources drain.

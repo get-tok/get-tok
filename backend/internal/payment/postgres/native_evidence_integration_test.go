@@ -1347,6 +1347,17 @@ func (f *nativeFinancialFixture) receiveAdverseRead(t *testing.T, transaction st
 // receiveRead delivers a keyless SDK read of one transaction without a completion, carrying only the given flags.
 func (f *nativeFinancialFixture) receiveRead(t *testing.T, transaction string, revision int64, flags []string) payment.NativeEvidenceReceipt {
 	t.Helper()
+	receipt, err := f.deliverRead(t, transaction, revision, flags, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+// deliverRead sends one SDK read of a transaction without a completion under the given purchase key and
+// returns the store's answer, so a test can also check a refused delivery.
+func (f *nativeFinancialFixture) deliverRead(t *testing.T, transaction string, revision int64, flags []string, key string) (payment.NativeEvidenceReceipt, error) {
+	t.Helper()
 	aggregate := map[string]string{"type": "transaction", "id": transaction}
 	identity, err := json.Marshal([]any{f.producer, f.scope, aggregate, revision})
 	if err != nil {
@@ -1362,11 +1373,7 @@ func (f *nativeFinancialFixture) receiveRead(t *testing.T, transaction string, r
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(raw)
-	receipt, err := f.store.Receive(f.ctx, raw, hex.EncodeToString(digest[:]), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return receipt
+	return f.store.Receive(f.ctx, raw, hex.EncodeToString(digest[:]), key)
 }
 
 // purchaseState reads the persisted state of one native purchase.
@@ -1430,7 +1437,8 @@ func TestNativePaymentsManualAdverseHoldsPurchase(t *testing.T) {
 	if err := f.db.QueryRowContext(f.ctx, `SELECT p.id
 FROM gettok_native_purchases p
 JOIN gettok_native_payment_receipts r ON r.financial_scope = p.financial_scope
- AND r.aggregate_type = 'transaction' AND r.aggregate_id = p.checkout_transaction_ref
+ AND r.aggregate_type = 'transaction'
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
 WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held' AND p.user_id = $1
 GROUP BY p.id`, f.purchase.UserID).Scan(&listed); err != nil || listed != f.purchase.ID {
 		t.Fatalf("runbook query missed the held purchase: %q %v", listed, err)
@@ -1526,6 +1534,151 @@ WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`); got != 0 {
 	}
 	if state := unfunded.purchaseState(t, unfunded.purchase.ID); state != "expired" {
 		t.Fatalf("a held read without funds kept the purchase %q", state)
+	}
+}
+
+// TestNativePaymentsManualExpiryBeforeCheckoutSettlesPurchase covers a quote that expired before the
+// checkout named its transaction, for example when the start response was lost and the payer recovered
+// the purchase later. The keyless expiry finds no purchase and is only held, so saving the checkout must
+// settle it: released when nothing was received, held when funds arrived. Otherwise the purchase would
+// stay pending, keep showing the expired quote's address and stay in the refresh queue.
+func TestNativePaymentsManualExpiryBeforeCheckoutSettlesPurchase(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		unfunded []bool // one keyless adverse read per revision, true for an expiry with nothing received
+		want     string
+	}{
+		{"unpaid expiry releases", []bool{true}, "expired"},
+		{"short payment holds", []bool{false}, "held"},
+		{"short payment then expiry holds", []bool{false, true}, "held"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeFinancialProfileFixture(t, "one_time")
+			transaction := f.manualTransaction(f.purchase)
+			before := f.purchaseState(t, f.purchase.ID)
+			for index, unfunded := range tc.unfunded {
+				if got := f.receiveAdverseRead(t, transaction, int64(index+1), unfunded); got.Disposition != "held" || got.UserID != 0 {
+					t.Fatalf("adverse read %d before checkout: %+v", index+1, got)
+				}
+			}
+			if state := f.purchaseState(t, f.purchase.ID); state != before {
+				t.Fatalf("keyless evidence without a checkout moved the purchase to %q", state)
+			}
+			f.checkout(t, f.purchase, transaction)
+			if state := f.purchaseState(t, f.purchase.ID); state != tc.want {
+				t.Fatalf("checkout after the adverse read left the purchase %q, want %q", state, tc.want)
+			}
+			pending, err := f.store.PendingCollection(f.ctx, "", 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, purchase := range pending {
+				if purchase.ID == f.purchase.ID {
+					t.Fatal("settled purchase stayed in the refresh queue")
+				}
+			}
+			released := f.count(t, `SELECT count(*) FROM payment_audit_logs a JOIN gettok_native_purchases p ON a.order_id=p.order_id::text
+WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`)
+			if (released == 1) != (tc.want == "expired") || released > 1 {
+				t.Fatalf("unpaid release audit rows: %d", released)
+			}
+			// Saving the same checkout again is idempotent and changes nothing.
+			f.checkout(t, f.purchase, transaction)
+			if state := f.purchaseState(t, f.purchase.ID); state != tc.want {
+				t.Fatalf("repeated checkout moved the purchase to %q", state)
+			}
+			_, err = f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-again", f.scope, f.purchase.Catalog)
+			if tc.want == "expired" && err != nil {
+				t.Fatalf("payer cannot buy again after an unpaid expiry: %v", err)
+			}
+			if tc.want == "held" && !errors.Is(err, payment.ErrNativePurchaseExists) {
+				t.Fatalf("a short payment released the payer slot: %v", err)
+			}
+		})
+	}
+}
+
+// TestNativePaymentsConflictKeepsReleasedPurchaseReleased sends a conflicting copy of the expiry that
+// released a purchase after the payer started a new one. The conflict is retained and refused, but the
+// released purchase is not revived: holding it next to the live purchase would break the one-live-purchase
+// index, roll the whole delivery back and leave the SDK retrying it forever.
+func TestNativePaymentsConflictKeepsReleasedPurchaseReleased(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	unfunded := []string{"unfunded_terminal", "unsupported", "pending_adverse"}
+	if got, err := f.deliverRead(t, transaction, 1, unfunded, f.purchase.RequestKey); err != nil || got.Disposition != "held" {
+		t.Fatalf("keyed unpaid expiry: %+v %v", got, err)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "expired" {
+		t.Fatalf("unpaid expiry left the purchase %q", state)
+	}
+	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.deliverRead(t, transaction, 1, []string{"unsupported", "pending_adverse"}, f.purchase.RequestKey); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+		t.Fatalf("conflicting copy of the expiry: %v", err)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "expired" {
+		t.Fatalf("a conflict revived the released purchase as %q", state)
+	}
+	if state := f.purchaseState(t, next.ID); state != "pending" {
+		t.Fatalf("a conflict moved the payer's new purchase to %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM gettok_native_payment_conflicts c JOIN gettok_native_purchases p ON c.purchase_key=p.request_key WHERE p.user_id=$1`); got != 1 {
+		t.Fatalf("retained conflicts: %d", got)
+	}
+}
+
+// TestNativePaymentsCanceledSubscriptionHoldRestrictsGrant sends adverse subscription evidence after the
+// payer canceled. The canceled purchase keeps its state, so it cannot collide with a newer live purchase,
+// but its paid grant is restricted exactly as holding a live purchase would stop it funding usage.
+func TestNativePaymentsCanceledSubscriptionHoldRestrictsGrant(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	if got := f.receive(t, f.complete(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("initial paid fact: %+v", got)
+	}
+	f.receive(t, f.lifecycle(t, 1, "2026-10-15T00:00:00.123456Z", "canceled", false))
+	if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
+		t.Fatalf("cancellation left the purchase %q", state)
+	}
+	adverse := f.lifecycle(t, 2, "2026-10-16T00:00:00.123456Z", "canceled", false)
+	adverse.Flags = []string{"conflict"}
+	if got := f.receive(t, adverse); got.Disposition != "held" {
+		t.Fatalf("adverse subscription evidence: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
+		t.Fatalf("a hold revived the canceled purchase as %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND refund_hold_operation_id IS NULL`); got != 0 {
+		t.Fatalf("adverse evidence left %d grants of the canceled purchase funding usage", got)
+	}
+}
+
+// TestNativePaymentsManualOtherTransactionNeverGrants holds a keyed paid fact for a transaction other
+// than the one the checkout named, such as a repeated deposit reported as its own payment. The purchase
+// keeps waiting for its own payment, which still grants exactly one period.
+func TestNativePaymentsManualOtherTransactionNeverGrants(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	other := f.checkoutCompletion(t, f.purchase, 1, 1)
+	if other.Aggregate.ID == transaction {
+		t.Fatal("fixture reused the checkout transaction")
+	}
+	f.receiveHeld(t, other, "checkout_transaction_mismatch")
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
+		t.Fatalf("another transaction granted %d periods", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "pending" {
+		t.Fatalf("another transaction moved the purchase to %q", state)
+	}
+	if got := f.receive(t, f.checkoutCompletion(t, f.purchase, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("the checkout's own payment: %+v", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 1 {
+		t.Fatalf("own payment granted %d periods", got)
 	}
 }
 

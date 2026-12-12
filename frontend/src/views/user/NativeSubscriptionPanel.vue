@@ -182,9 +182,9 @@ const { t } = useI18n({
       canceled: 'Canceled',
       held: 'Needs review',
       heldNote:
-        'A payment arrived that does not match this order, for example a partial amount, so it is waiting for a manual review. Do not send more funds to the old payment address; contact support.',
-      expiredUnpaidNote:
-        'This payment request expired before any payment arrived. You can start a new purchase.',
+        'This payment needs a manual review before anything else happens, for example because a partial amount arrived or the provider reported a problem. Do not send more funds to the old payment address; contact support.',
+      closedRequestNote:
+        'This payment request is closed. Funds sent to it now are not credited automatically. You can start a new purchase; if you already sent funds, contact support.',
       pendingState: 'Pending payment',
       unknownState: 'Unknown',
       rejected: 'Not completed',
@@ -223,8 +223,9 @@ const { t } = useI18n({
       canceled: '已取消',
       held: '需要审核',
       heldNote:
-        '收到的付款与该订单不符（例如金额不足），正在等待人工审核。请勿再向原付款地址转账，请联系客服。',
-      expiredUnpaidNote: '该付款请求在收到付款前已过期。你可以重新购买。',
+        '该付款需要人工审核后才能继续处理，例如收到的金额不足或支付服务商报告了问题。请勿再向原付款地址转账，请联系客服。',
+      closedRequestNote:
+        '该付款请求已关闭，现在向它转账不会自动入账。你可以重新购买；如果你已经转账，请联系客服。',
       pendingState: '等待付款',
       unknownState: '未知',
       rejected: '未完成',
@@ -293,12 +294,13 @@ const canRecoverPurchase = computed(() => {
     key.length <= 128
   )
 })
-// statusNote explains an unsettled purchase; a held one-time payment must not read as still payable,
-// and a one-time request that expired unpaid says the payer can simply buy again.
+// statusNote explains an unsettled purchase; a held one-time payment must not read as still payable.
+// An unpaid one-time request reaches expired when the provider expired it with nothing received or when
+// an operator released it, possibly after a refund, so its note claims neither and points to support.
 const statusNote = computed(() => {
   const retained = payable.value
   if (retained?.profile === 'one_time' && retained.state === 'expired' && !retained.paidUntil)
-    return t('expiredUnpaidNote')
+    return t('closedRequestNote')
   if (!retained || !['pending', 'unknown', 'held'].includes(retained.state)) return ''
   return t(retained.state === 'held' && retained.profile === 'one_time' ? 'heldNote' : 'pending')
 })
