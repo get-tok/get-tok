@@ -107,3 +107,45 @@ func TestNativePaymentsEarlyRenewalRefundReopensPredecessor(t *testing.T) {
 		t.Fatalf("admission used grant %d, want the restored grant %d", admitted.GrantID, predecessor)
 	}
 }
+
+// TestNativePaymentsEarlyRenewalRefundKeepsElapsedPredecessorExpired refunds an
+// early renewal after the predecessor's own paid period has also ended. The
+// predecessor gets its paid end back, but that end is in the past, so the grant
+// must stay expired instead of becoming usable again.
+func TestNativePaymentsEarlyRenewalRefundKeepsElapsedPredecessorExpired(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	start := now.AddDate(0, -1, -10)
+	renewed := start.Add(15 * 24 * time.Hour)
+	period := func(from time.Time) *payment.NativePaidInterval {
+		return &payment.NativePaidInterval{StartsAt: from.Format(time.RFC3339Nano), EndsAt: from.AddDate(0, 1, 0).Format(time.RFC3339Nano)}
+	}
+	initial := f.complete(t, 0, 1)
+	initial.Completion.Lines[0].Period = period(start)
+	if receipt := f.receive(t, initial); receipt.Disposition != "applied" {
+		t.Fatalf("initial disposition %q", receipt.Disposition)
+	}
+	renewal := f.complete(t, 1, 1)
+	renewal.Completion.Lines[0].Period = period(renewed)
+	if receipt := f.receive(t, renewal); receipt.Disposition != "applied" {
+		t.Fatalf("early renewal disposition %q", receipt.Disposition)
+	}
+	subscriptions := billingpostgres.NewUserSubscriptionRepository(dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, f.db))))
+	if _, err := subscriptions.BatchUpdateExpiredStatus(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	refund := f.complete(t, 1, 2)
+	refund.Completion.Lines[0].Period = period(renewed)
+	refund.Adjustments = []json.RawMessage{json.RawMessage(`{"action":"refund","status":"approved"}`)}
+	if receipt := f.receive(t, refund); receipt.Disposition != "held" {
+		t.Fatalf("refund disposition %q", receipt.Disposition)
+	}
+	var end time.Time
+	var status string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT expires_at,status FROM user_subscriptions WHERE user_id=$1 AND starts_at=$2`, f.purchase.UserID, start).Scan(&end, &status); err != nil {
+		t.Fatal(err)
+	}
+	if !end.Equal(start.AddDate(0, 1, 0)) || status != billing.SubscriptionStatusExpired {
+		t.Fatalf("elapsed predecessor restored to %s with status %q", end, status)
+	}
+}

@@ -189,8 +189,9 @@ func TestNativeLateCompletionAndImmutablePeriod(t *testing.T) {
 
 // renewEarly applies an early renewal the way the native evidence transaction
 // does: the successor paid cycle is stored first, the current grant then ends
-// at the renewal start under the transaction-local guard marker, and the
-// successor grant covers the new provider period. It returns the new grant.
+// at the renewal start under the transaction-local guard marker, with the same
+// status rule as production (an end already reached expires the grant), and
+// the successor grant covers the new provider period. It returns the new grant.
 func (f nativeFundsFixture) renewEarly(t *testing.T, start, end time.Time) int64 {
 	t.Helper()
 	ctx := context.Background()
@@ -204,7 +205,9 @@ func (f nativeFundsFixture) renewEarly(t *testing.T, start, end time.Time) int64
 	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, `SELECT set_config('gettok.native_grant_end_cycle',$1,true)`, f.cycle)
 	require.NoError(t, err)
-	_, err = tx.ExecContext(ctx, `UPDATE user_subscriptions SET expires_at=$2 WHERE id=$1`, f.grant, start)
+	_, err = tx.ExecContext(ctx, `UPDATE user_subscriptions SET expires_at=$2,
+ status=CASE WHEN status IN ($3::text,$4::text) AND $2<=clock_timestamp() THEN $5::text ELSE status END WHERE id=$1`,
+		f.grant, start, billing.SubscriptionStatusActive, billing.SubscriptionStatusPending, billing.SubscriptionStatusExpired)
 	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, `SELECT set_config('gettok.native_grant_end_cycle','',true)`)
 	require.NoError(t, err)
@@ -237,8 +240,11 @@ func TestNativeEarlyRenewalSettlesDelayedWork(t *testing.T) {
 	}
 	next := f.renewEarly(t, renewalStart, renewalStart.Add(30*24*time.Hour))
 	var ends time.Time
-	require.NoError(t, db.QueryRow(`SELECT expires_at FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&ends))
+	var status string
+	require.NoError(t, db.QueryRow(`SELECT expires_at,status FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&ends, &status))
 	require.True(t, ends.Equal(renewalStart), "early renewal must end the current grant at the renewal start")
+	// Settlement reads the paid cycle, so an expired status does not block it.
+	require.Equal(t, billing.SubscriptionStatusExpired, status)
 	for _, native := range delayed {
 		command := f.command(native, 1)
 		result, err := f.store.Apply(ctx, command)
