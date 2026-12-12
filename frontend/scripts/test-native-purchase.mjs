@@ -45,7 +45,10 @@ assert.ok(['purchase', 'upgrade'].includes(step), 'Unknown browser step')
 const screenshot = process.env.GETTOK_NATIVE_E2E_SCREENSHOT
 assert.ok(!screenshot || isAbsolute(screenshot), 'Screenshot path must be absolute')
 const upgradeUrl = step === 'upgrade' ? new URL(process.env.GETTOK_NATIVE_E2E_UPGRADE_URL) : null
-assert.ok(!upgradeUrl || upgradeUrl.origin === origin.origin, 'The upgrade link must stay on GetTok')
+assert.ok(
+  !upgradeUrl || upgradeUrl.origin === origin.origin,
+  'The upgrade link must stay on GetTok',
+)
 
 // The phase and bounded confirmation status are the only retained failure details.
 // This process closes its browser on completion, error, or parent cancellation.
