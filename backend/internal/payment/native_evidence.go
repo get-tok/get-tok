@@ -201,6 +201,27 @@ func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, p
 	return &message, nil
 }
 
+// nativeCompletionFor applies the checks every paid profile shares: one version-one
+// transaction completion without flags or adjustments, for this payer, intent and
+// immutable offer, from an identified provider receipt. Profile rules stay with
+// each validator; this only removes the duplicated envelope and identity checks.
+func nativeCompletionFor(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeCompletion, bool) {
+	if message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
+		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
+		message.Adjustments == nil || len(message.Adjustments) != 0 {
+		return nil, false
+	}
+	fact := message.Completion
+	if fact.Scope != message.Scope || fact.TransactionRef != message.Aggregate.ID || fact.FactID == "" ||
+		fact.BuyerID != strconv.FormatInt(expected.UserID, 10) || fact.IntentID == "" ||
+		(expected.SDKIntentID != "" && fact.IntentID != expected.SDKIntentID) || !sameNativeOffer(fact.Offer, expected.Offer) ||
+		fact.Source.ReceiptID == "" || !nativeDigestPattern.MatchString(fact.Source.RepresentationDigest) ||
+		fact.Source.DecoderVersion == "" || fact.Source.APIProfile == "" {
+		return nil, false
+	}
+	return fact, true
+}
+
 // ValidateNativeCycle admits one recurring payment for the retained purchase terms.
 // Missing, conflicting or adverse evidence remains held. A current subscription
 // interval or floating-point tolerance cannot replace the paid commercial line.
@@ -210,30 +231,23 @@ func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, p
 // qualifies this bounded representation only; arbitrary tax calculations require
 // additional evidence and separate provider qualification before activation.
 func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeValidatedCycle, error) {
-	if expected.Offer.Profile != "monthly" || message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
-		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
-		message.Adjustments == nil || len(message.Adjustments) != 0 {
+	fact, ok := nativeCompletionFor(message, expected)
+	if !ok || expected.Offer.Profile != "monthly" {
 		return nil, ErrNativeEvidenceHeld
 	}
-	fact := message.Completion
-	if fact.Scope != message.Scope || fact.TransactionRef != message.Aggregate.ID || fact.FactID == "" ||
-		fact.BuyerID != strconv.FormatInt(expected.UserID, 10) || fact.IntentID == "" ||
-		(expected.SDKIntentID != "" && fact.IntentID != expected.SDKIntentID) || fact.SubscriptionBasisID == "" ||
-		(expected.SDKBindingID != "" && fact.SubscriptionBasisID != expected.SDKBindingID) ||
+	if fact.SubscriptionBasisID == "" || (expected.SDKBindingID != "" && fact.SubscriptionBasisID != expected.SDKBindingID) ||
 		fact.ProviderSubscriptionRef == "" || (expected.ProviderSubscriptionRef != "" && fact.ProviderSubscriptionRef != expected.ProviderSubscriptionRef) ||
 		(fact.Classification != "initial" && fact.Classification != "renewal") ||
 		(fact.Classification == "renewal" && expected.ProviderSubscriptionRef == "") {
 		return nil, ErrNativeEvidenceHeld
 	}
-	if !sameNativeOffer(fact.Offer, expected.Offer) || len(fact.Lines) != 1 ||
-		!nativeMoneyPattern.MatchString(expected.ExpectedMinorUnits) || expected.ExpectedMinorUnits == "0" ||
+	if len(fact.Lines) != 1 || !nativeMoneyPattern.MatchString(expected.ExpectedMinorUnits) || expected.ExpectedMinorUnits == "0" ||
 		fact.Total.Currency != "USD" || fact.Total.MinorUnits != expected.ExpectedMinorUnits {
 		return nil, ErrNativeEvidenceHeld
 	}
 	line := fact.Lines[0]
 	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != expected.Offer.Lines[0].BenefitSlotID ||
-		line.Amount != fact.Total || line.Period == nil || fact.Source.ReceiptID == "" || !nativeDigestPattern.MatchString(fact.Source.RepresentationDigest) ||
-		fact.Source.DecoderVersion == "" || fact.Source.APIProfile == "" ||
+		line.Amount != fact.Total || line.Period == nil ||
 		(fact.Source.Kind != "verified_webhook" && fact.Source.Kind != "authenticated_api") {
 		return nil, ErrNativeEvidenceHeld
 	}
@@ -264,24 +278,16 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 // The caller supplies the first committed qualifying receipt's time, or the already retained cycle start.
 // A repeated receipt cannot move the interval: its identity belongs to the original local purchase and slot.
 func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt time.Time) (*NativeValidatedCycle, error) {
-	if message == nil || message.Scope.Environment != "sandbox" || expected.Offer.Profile != "one_time" ||
-		message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
-		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
-		message.Adjustments == nil || len(message.Adjustments) != 0 || purchaseID == "" || acceptedAt.IsZero() {
+	fact, ok := nativeCompletionFor(message, expected)
+	if !ok || message.Scope.Environment != "sandbox" || expected.Offer.Profile != "one_time" || purchaseID == "" || acceptedAt.IsZero() {
 		return nil, ErrNativeEvidenceHeld
 	}
-	fact := message.Completion
-	if fact.Scope != message.Scope || fact.TransactionRef != message.Aggregate.ID || fact.FactID == "" ||
-		fact.BuyerID != strconv.FormatInt(expected.UserID, 10) || fact.IntentID == "" ||
-		(expected.SDKIntentID != "" && fact.IntentID != expected.SDKIntentID) || expected.SDKBindingID != "" ||
-		expected.ProviderSubscriptionRef != "" || fact.SubscriptionBasisID != "" || fact.ProviderSubscriptionRef != "" ||
+	if expected.SDKBindingID != "" || expected.ProviderSubscriptionRef != "" || fact.SubscriptionBasisID != "" || fact.ProviderSubscriptionRef != "" ||
 		fact.Classification != "one_time" || fact.Lines == nil || len(fact.Lines) != 0 {
 		return nil, ErrNativeEvidenceHeld
 	}
-	if !sameNativeOffer(fact.Offer, expected.Offer) || expected.Offer.FixedQuote == nil ||
-		fact.Total != expected.Offer.FixedQuote.Amount || fact.Total.MinorUnits != expected.ExpectedMinorUnits ||
-		fact.Source.Kind != "authenticated_api" || fact.Source.ReceiptID == "" ||
-		!nativeDigestPattern.MatchString(fact.Source.RepresentationDigest) || fact.Source.DecoderVersion == "" || fact.Source.APIProfile == "" {
+	if expected.Offer.FixedQuote == nil || fact.Total != expected.Offer.FixedQuote.Amount || fact.Total.MinorUnits != expected.ExpectedMinorUnits ||
+		fact.Source.Kind != "authenticated_api" {
 		return nil, ErrNativeEvidenceHeld
 	}
 	start := acceptedAt.UTC().Truncate(time.Microsecond)

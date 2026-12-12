@@ -16,10 +16,12 @@
       <p v-if="purchase.paidUntil && purchase.profile === 'one_time'" class="text-sm">
         {{ t('paidUntil', { date: formatDateTime(purchase.paidUntil) }) }}
       </p>
-      <div v-if="syntheticTransfer" class="space-y-2 rounded-control border p-3 text-sm">
-        <p class="font-semibold">{{ t('syntheticWarning') }}</p>
-        <p>{{ syntheticTransfer.amount }} {{ syntheticTransfer.asset }}</p>
-        <p class="break-all">{{ syntheticTransfer.address }}</p>
+      <div v-if="transferInstruction" class="space-y-2 rounded-control border p-3 text-sm">
+        <p class="font-semibold">{{
+          t(transferInstruction.synthetic ? 'syntheticWarning' : 'sandboxWarning')
+        }}</p>
+        <p>{{ transferInstruction.amount }} {{ transferInstruction.asset }}</p>
+        <p class="break-all">{{ transferInstruction.address }}</p>
       </div>
       <p v-if="purchase.cancellationEffectiveAt" class="text-sm">{{
         t('ends', { date: formatDateTime(purchase.cancellationEffectiveAt) })
@@ -153,10 +155,11 @@ const { t } = useI18n({
       daily: 'Daily limit: {value} USD',
       weekly: 'Weekly limit: {value} USD',
       purchase: 'Subscribe',
-      cryptoPurchase: 'Crypto (synthetic)',
+      cryptoPurchase: 'Crypto (test)',
       manualRenewal: 'Manual renewal — one paid period',
       paidUntil: 'Paid until {date}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
+      sandboxWarning: 'Sandbox test only — do not send real funds.',
       expired: 'Expired',
       continue: 'Continue to secure payment',
       authority:
@@ -185,10 +188,11 @@ const { t } = useI18n({
       daily: '每日限制：{value} USD',
       weekly: '每周限制：{value} USD',
       purchase: '订阅',
-      cryptoPurchase: '加密货币（模拟）',
+      cryptoPurchase: '加密货币（测试）',
       manualRenewal: '手动续订 — 单个付费周期',
       paidUntil: '已付费至 {date}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
+      sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
       expired: '已过期',
       continue: '继续安全付款',
       authority: 'GetTok 管理订阅、付费周期和共享额度。返回此页面不代表付款成功。',
@@ -234,20 +238,24 @@ const stateLabel = computed(() => {
   const state = purchase.value?.state ?? 'unknown'
   return t(state === 'pending' ? 'pendingState' : state === 'unknown' ? 'unknownState' : state)
 })
-const syntheticTransfer = computed(() => {
+// transferInstruction shows a retained sandbox-only direct-transfer request. The
+// server admits either a synthetic fixture destination or, for the explicit
+// NOWPayments sandbox evaluation, a checksum-verified TRON address.
+const transferInstruction = computed(() => {
   const retained = purchase.value
   const transfer = retained?.checkoutTransfer
   if (
     retained?.profile !== 'one_time' ||
     !['pending', 'unknown'].includes(retained.state) ||
     !transfer ||
-    !/^synthetic[A-Za-z0-9]{1,247}$/.test(transfer.address) ||
     transfer.asset !== 'usdttrc20' ||
     !/^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$/.test(transfer.amount) ||
     !/[1-9]/.test(transfer.amount)
   )
     return null
-  return transfer
+  const synthetic = /^synthetic[A-Za-z0-9]{1,247}$/.test(transfer.address)
+  if (!synthetic && !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(transfer.address)) return null
+  return { ...transfer, synthetic }
 })
 const checkoutUrl = computed(() => {
   if (purchase.value?.profile === 'one_time') return ''

@@ -347,6 +347,69 @@ price `pri_01m95qv6h547q1vs490m27b65x`, USD 20 per month inclusive, quantity one
 no trial or discount, and USD 20 native test allowance with no automatic wallet
 overage. Bind those terms in the reviewed native catalog and matching host offer;
 the profile name alone does not validate the catalog or provider evidence.
+
+| Offer version | Request terms | Status |
+| --- | --- | --- |
+| 1 | `gpt-4o-mini`, 65,536 input bytes, 1,024 output tokens, USD 0.10 per request | Replaced by version 2 in both catalogs; existing purchases keep these saved terms and refuse every Desktop OpenCode request |
+| 2 | `gpt-4o-mini`, 262,144 input bytes, 16,384 output tokens, four outstanding admissions, USD 0.10 per request | Reviewed example for new purchases |
+
+Desktop OpenCode requested up to 149,812 bytes and sent output caps of 8,192
+and 32,000 tokens in the joined journey. Admission refuses a larger cap instead
+of lowering it. Version 2 admits any cap up to 16,384, the `gpt-4o-mini` output
+limit in the model catalog. A purchased maximum above the model limit would sell
+requests the upstream rejects, or that a provider rule strips and dispatch then
+refuses. Requests with the 32,000 cap therefore stay refused on `gpt-4o-mini`
+until Desktop sends at most 16,384 for that model, for example by declaring the
+model output limit in its GetTok provider configuration. A model with a larger
+output limit, such as `gpt-4.1-nano` (32,768), would need its own reviewed
+revision and tariff.
+
+With checkout enabled, startup checks every purchasable offer against the loaded
+model catalog. It refuses to start when an offer's `maxOutputTokens` exceeds a
+model's output limit or a model has no known limit. Disabled checkout skips the
+check, so retained purchases and evidence custody do not depend on it.
+
+The [example catalog](../../deploy/native-payments/paddle-sandbox-47300-v2.catalog.example.json)
+and [host offers](../../deploy/native-payments/paddle-sandbox-47300-v2.host-offers.example.json)
+use placeholder plan and group IDs; replace them with the deployment's records.
+
+Both the native catalog and the host `offers` list hold one revision per offer
+ID, and each refuses a repeated ID at startup. Version 2 therefore replaces
+version 1 instead of being added beside it:
+
+1. Keep `checkout_enabled:false` while the deployment changes.
+2. Replace the version 1 entry with the version 2 entry in the native catalog
+   and in the host `offers`, with the same offer ID, plan and provider price.
+3. Restart the host and the native service, then enable checkout again.
+
+Existing purchases do not read today's catalog. Each order keeps the offer and
+terms snapshot saved when it was prepared. A retried purchase request repeats
+the original SDK intent with that saved offer, and the host resolves a retained
+request from its intent rather than from the catalog. Paid evidence, renewals,
+the current subscription view and cancellation keep using the saved version 1
+terms. `TestNativePaymentsOfferReplacementKeepsSavedTerms` follows these steps
+in PostgreSQL, and the installed service qualification reopens the host with
+only version 2 and replays a retained intent without another provider mutation.
+
+There is no automatic move from version 1 to version 2. A version 1 subscriber
+keeps version 1 terms on every renewal. A new purchase is refused while the
+payer has a live purchase or an unexpired paid period. To move, the subscriber
+cancels at period end, and buys version 2 after the paid period ends; the
+cancellation grants and refunds nothing.
+
+The version 2 ceiling assumes a qualified fixed tariff of USD 0.15 input, 0.075
+cache read and 0.60 output per million tokens, giving a worst case of USD 0.0492
+per request: 262,144 input tokens and 16,384 output tokens. It also assumes
+`groupRates` `{"1": 1}`, a group multiplier of one, so the allowance is charged
+at the upstream tariff with no markup. With a USD 20 price and a USD 20
+allowance, a payer who uses the whole allowance costs as much as the price, so
+payment fees and taxes make that period a loss; only unused allowance leaves a
+margin. A deployment that needs a margin must set a larger group rate or a
+smaller allowance in a reviewed revision. The embedded commercial catalog
+entry for `gpt-4o-mini` carries a priority service-tier multiplier, so the
+exposure guard refuses it. The qualified route must supply a fixed tariff without
+service-tier prices.
+
 Do not label external evaluation as synthetic. Public SDK host evaluation can
 establish a narrower provider boundary, but cannot qualify joined native checkout.
 The loopback-only joined fixture above must not receive external credentials.
@@ -485,3 +548,12 @@ composes Paddle only; it does not deploy this manual provider scope. Keep manual
 checkout disabled. External NOWPayments A0 sandbox and production qualification
 remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
 merchant, network, fee or finality behavior.
+
+| Manual profile | Retained transfer destination | Meaning |
+| --- | --- | --- |
+| `synthetic_crypto_usd_v1` | Only `synthetic...` fixture addresses | Controlled fixture qualification |
+| `nowpayments_sandbox_evaluation_v1` | A provider-issued TRON address with a valid Base58Check checksum | Bounded NOWPayments sandbox evaluation; requires the payment host to compose the sandbox provider |
+
+Both profiles are sandbox only and the purchase page labels the instruction as a
+test that must not receive real funds. The evaluation profile does not qualify
+the provider or permit production checkout.

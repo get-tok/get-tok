@@ -1,0 +1,36 @@
+[
+  {
+    "planId": 1,
+    "offer": {
+      "applicationId": "gettok",
+      "offerId": "gettok-sandbox-monthly-usd20",
+      "version": "2",
+      "policyVersion": "gettok-sandbox-desktop-text-v2",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m95qv6h547q1vs490m27b65x",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ]
+    },
+    "terms": {
+      "planName": "GetTok Plus (Sandbox)",
+      "offerId": "gettok-sandbox-monthly-usd20",
+      "offerVersion": "2",
+      "policyVersion": "gettok-sandbox-desktop-text-v2",
+      "groupIds": [1],
+      "groupRates": {"1": 1},
+      "models": ["gpt-4o-mini"],
+      "maxInputBytes": 262144,
+      "maxOutputTokens": 16384,
+      "maxAccepted": 4,
+      "maxRequestCostUsd": 0.1
+    },
+    "expectedMinorUnits": "2000",
+    "allowanceUsd": 20
+  }
+]

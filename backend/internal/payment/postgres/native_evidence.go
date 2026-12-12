@@ -328,6 +328,11 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		return "held", "unresolved_provider_evidence", nil
 	}
 	fact := message.Completion
+	// A renewal fact can only follow a recurring purchase. On a one-time purchase it is a
+	// terminal mismatch, not a renewal waiting for its initial cycle to be replayed later.
+	if fact.Classification == "renewal" && p.Catalog.Offer.Profile != "monthly" {
+		return "held", "paid_profile_mismatch", nil
+	}
 	if fact.Classification == "renewal" && p.ProviderSubscriptionRef == "" {
 		return "held", "awaiting_initial_cycle", nil
 	}
