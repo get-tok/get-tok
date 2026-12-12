@@ -39,9 +39,9 @@ terms that buyers already purchased.
 | [host image](../../integrations/payments-host/Dockerfile) | Builds the payment host from the locked graph and vendored SDK archives |
 
 `checkout_enabled: ${GETTOK_NATIVE_CHECKOUT_ENABLED:-false}` keeps checkout closed
-when the variable is unset, empty, `false` or `0`; set exactly `true` to open it.
-Other values such as `yes` or `on` fail configuration loading, and GetTok does not
-start. `enabled: true` keeps evidence custody and recovery running while checkout
+when the variable is unset, empty, `false` or `0`; set `true` to open it (`1`, `t`
+and `TRUE` also open it). A value such as `yes` or `on` fails configuration loading,
+and GetTok does not start. `enabled: true` keeps evidence custody and recovery running while checkout
 is closed. The switch opens checkout for every signed-in user at once; there is no
 allowlist. The `paddle_production_285500_v1` profile is the
 only production checkout profile; it requires application `gettok`, merchant
