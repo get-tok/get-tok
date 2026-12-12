@@ -1231,8 +1231,9 @@ func TestNativePaymentsManualRenewalOccupiedByHeldPredecessor(t *testing.T) {
 
 // TestNativePaymentsManualRenewalKeepsChainMonthEnd pays a third period in advance after the
 // chain [Dec 31, Jan 31) and [Jan 31, Feb 28). The third period must end on March 31 at the
-// chain's time of day. Only the first period's start gives that end: anchoring on the second
-// period's start, the latest link of the chain, would end it on March 28.
+// chain's time of day. Anchoring on the third period's own start would end it on March 28.
+// Before that, the view must offer the second link its renewal although the first purchase still
+// reads active in the database after its period ended, exactly as Prepare admits it.
 func TestNativePaymentsManualRenewalKeepsChainMonthEnd(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
@@ -1244,6 +1245,9 @@ func TestNativePaymentsManualRenewalKeepsChainMonthEnd(t *testing.T) {
 	// The second period must be running and end soon before the third can be bought.
 	placeManualCycleForTest(t, f, second.ID, end.AddDate(0, -1, 0), end)
 	placeManualCycleForTest(t, f, f.purchase.ID, end.AddDate(0, -2, 0), end.AddDate(0, -1, 0))
+	if current, err := f.store.Current(f.ctx, f.purchase.UserID); err != nil || current.ID != second.ID || current.RenewalOpensAt == nil {
+		t.Fatalf("view did not offer the second link its renewal: %+v %v", current, err)
+	}
 	third, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-third", f.scope, f.purchase.Catalog)
 	if err != nil || third.State != "pending" {
 		t.Fatalf("advance renewal of the second period: %+v %v", third, err)
