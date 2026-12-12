@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
@@ -42,7 +46,7 @@ func TestNativePaymentsReleaseHeldOneTime(t *testing.T) {
 WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_RELEASED' AND a.operator='ops-anna' AND a.detail LIKE '%refunded the short payment%'`); got != 1 {
 		t.Fatalf("release audit rows: %d", got)
 	}
-	if _, err := ReleaseNativeOneTime(f.ctx, f.db, f.purchase.ID, "ops", "again"); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+	if _, err := ReleaseNativeOneTime(f.ctx, f.db, f.purchase.ID, "ops", "again"); !errors.Is(err, payment.ErrNativePurchaseConflict) || !strings.Contains(err.Error(), "already expired") {
 		t.Fatalf("second release: %v", err)
 	}
 	// The short payment's adverse evidence still holds a clean read of the same payment.
@@ -56,7 +60,7 @@ WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_RELEASED' AND a.operator='ops-a
 	if got := paid.receive(t, paid.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
 		t.Fatalf("paid one-time purchase: %+v", got)
 	}
-	if _, err := ReleaseNativeOneTime(paid.ctx, paid.db, paid.purchase.ID, "ops", "mistake"); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+	if _, err := ReleaseNativeOneTime(paid.ctx, paid.db, paid.purchase.ID, "ops", "mistake"); !errors.Is(err, payment.ErrNativePurchaseConflict) || !strings.Contains(err.Error(), "paid period") {
 		t.Fatalf("release of a paid purchase: %v", err)
 	}
 	recurring := newNativeFinancialFixture(t)
@@ -123,5 +127,48 @@ ORDER BY r.created_at DESC) q WHERE q.purchase_id = $1`, f.purchase.ID).Scan(&re
 	}
 	if !strings.Contains(audit.String(), "without a matching purchase") {
 		t.Fatalf("evidence without a purchase left no log: %s", audit.String())
+	}
+}
+
+// TestNativePaymentsReleaseRequiresSchema accepts the migrated database and refuses one that lacks
+// the release migration. A private schema with its own schema_migrations table stands in for an older
+// deployment on one pinned connection, so the shared test database is never changed.
+func TestNativePaymentsReleaseRequiresSchema(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	if err := RequireNativeReleaseSchema(f.ctx, f.db); err != nil {
+		t.Fatalf("migrated database refused: %v", err)
+	}
+	older, err := postgresinfra.Open(os.Getenv("GETTOK_NATIVE_DATABASE_URL"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older.SetMaxOpenConns(1)
+	schema := "release_check_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	t.Cleanup(func() {
+		if err := older.Close(); err != nil {
+			t.Errorf("close older database: %v", err)
+		}
+		if _, err := f.db.ExecContext(f.ctx, `DROP SCHEMA IF EXISTS `+schema+` CASCADE`); err != nil {
+			t.Errorf("drop %s: %v", schema, err)
+		}
+	})
+	for _, statement := range []string{
+		`CREATE SCHEMA ` + schema,
+		`CREATE TABLE ` + schema + `.schema_migrations(filename TEXT PRIMARY KEY)`,
+		`INSERT INTO ` + schema + `.schema_migrations(filename) VALUES('334_gettok_native_early_renewal.sql')`,
+		`SET search_path TO ` + schema,
+	} {
+		if _, err := older.ExecContext(f.ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RequireNativeReleaseSchema(f.ctx, older); err == nil || !strings.Contains(err.Error(), NativeReleaseMigration) {
+		t.Fatalf("database without %s was accepted: %v", NativeReleaseMigration, err)
+	}
+	if _, err := older.ExecContext(f.ctx, `INSERT INTO schema_migrations(filename) VALUES($1)`, NativeReleaseMigration); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequireNativeReleaseSchema(f.ctx, older); err != nil {
+		t.Fatalf("database with %s refused: %v", NativeReleaseMigration, err)
 	}
 }

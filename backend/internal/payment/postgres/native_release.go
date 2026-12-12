@@ -37,13 +37,14 @@ func RequireNativeReleaseSchema(ctx context.Context, db *sql.DB) error {
 // ReleaseNativeOneTime moves one pending, unknown or held one-time purchase without a paid cycle
 // to expired and records the operator and reason in payment_audit_logs in the same transaction.
 // It returns the previous state. The payer row is locked first, like every other native writer.
-// An unknown purchase returns ErrNativePurchaseNotFound; a recurring, paid or settled purchase,
-// a blank or oversized operator (100 runes) or reason (500 runes), or a purchase whose order
-// already has a release audit row returns ErrNativePurchaseConflict and changes nothing.
+// An unknown purchase returns ErrNativePurchaseNotFound; a recurring, paid, already expired or
+// otherwise settled purchase, a blank or oversized operator (100 runes) or reason (500 runes), or a
+// purchase whose order already has a release audit row returns an error wrapping
+// ErrNativePurchaseConflict that names the refusal, and changes nothing.
 func ReleaseNativeOneTime(ctx context.Context, db *sql.DB, purchaseID, operator, reason string) (string, error) {
 	operator, reason = strings.TrimSpace(operator), strings.TrimSpace(reason)
 	if db == nil || purchaseID == "" || operator == "" || len([]rune(operator)) > 100 || reason == "" || len([]rune(reason)) > 500 {
-		return "", payment.ErrNativePurchaseConflict
+		return "", fmt.Errorf("%w: a purchase id, an operator of at most 100 characters and a reason of at most 500 are required", payment.ErrNativePurchaseConflict)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -67,8 +68,15 @@ EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)
 FROM gettok_native_purchases p WHERE p.id=$1 FOR UPDATE`, purchaseID).Scan(&orderID, &state, &profile, &paid); err != nil {
 		return "", err
 	}
-	if profile != "one_time" || paid || (state != "pending" && state != "unknown" && state != "held") {
-		return "", payment.ErrNativePurchaseConflict
+	switch {
+	case profile != "one_time":
+		return "", fmt.Errorf("%w: purchase %s is not a one-time purchase", payment.ErrNativePurchaseConflict, purchaseID)
+	case paid:
+		return "", fmt.Errorf("%w: purchase %s already has a paid period", payment.ErrNativePurchaseConflict, purchaseID)
+	case state == "expired":
+		return "", fmt.Errorf("%w: purchase %s is already expired, released by an operator or expired unpaid by the provider; review its payment_audit_logs rows", payment.ErrNativePurchaseConflict, purchaseID)
+	case state != "pending" && state != "unknown" && state != "held":
+		return "", fmt.Errorf("%w: purchase %s is %s, only a pending, unknown or held purchase can be released", payment.ErrNativePurchaseConflict, purchaseID, state)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='expired',updated_at=clock_timestamp() WHERE id=$1`, purchaseID); err != nil {
 		return "", err

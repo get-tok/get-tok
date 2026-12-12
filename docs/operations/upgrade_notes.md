@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 335 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -53,6 +53,12 @@
      DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
      COMMIT;
      ```
+
+### 未发布：支付宿主的 NOWPayments 范围必须声明手续费承担方
+
+1. 支付宿主配置启用 `manual` 块（NOWPayments 沙盒范围）时，必须把 `feePaidByUser` 设为布尔值：`true` 表示 NOWPayments 手续费加在付款人应付金额之上，`false` 表示手续费从到账金额中扣除。缺失或不是布尔值时宿主拒绝启动，错误为「Invalid manual payment fee or collection policy」。手续费承担方决定付款人需要支付的金额，因此不提供默认值。
+2. 只影响配置了 `manual` 块的宿主；Paddle 范围不受影响。升级前在宿主配置文件中补上该字段，可选的 `underpaymentToleranceBps` 见[支付宿主说明](../../integrations/payments-host/README.md)。
+3. 该变更不修改数据库结构。
 
 ### 未发布：原生订阅新结账校验模型输出上限
 
