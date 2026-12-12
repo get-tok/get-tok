@@ -61,20 +61,8 @@ func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 // newNativeFinancialProfileFixture retains a distinct payer and one selected sandbox catalog profile.
 func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinancialFixture {
 	t.Helper()
-	dsn := os.Getenv("GETTOK_NATIVE_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("run the native PostgreSQL qualification launcher")
-	}
-	db, err := postgresinfra.Open(dsn, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openNativeTestDatabase(t)
 	db.SetMaxOpenConns(6)
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close native financial fixture: %v", err)
-		}
-	})
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	t.Cleanup(cancel)
 	identity := uuid.NewString()
@@ -115,6 +103,26 @@ func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinan
 		t.Fatal(err)
 	}
 	return &nativeFinancialFixture{db: db, store: store, purchase: purchase, scope: scope, producer: producer, ctx: ctx}
+}
+
+// openNativeTestDatabase opens a pool on the migrated qualification database, closed when the test ends.
+// It skips outside the native PostgreSQL launcher.
+func openNativeTestDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("GETTOK_NATIVE_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("run the native PostgreSQL qualification launcher")
+	}
+	db, err := postgresinfra.Open(dsn, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close native test database: %v", err)
+		}
+	})
+	return db
 }
 
 // complete builds an independent synthetic paid fact with exact calendar-month boundaries.
