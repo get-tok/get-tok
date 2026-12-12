@@ -13,10 +13,14 @@ unavailable and tells a renewing payer to cancel the renewal to switch.
 | Downgrade | Requested any time Paddle accepts a change; takes effect at the next renewal | Nothing now; next renewal at the lower price | Current grant unchanged; next grant uses the lower plan |
 | Cancel a scheduled downgrade | Before the renewal, with the same Paddle limits | Nothing | Nothing |
 
-Paddle refuses every subscription change in those two cases: "You can't make
-changes to a subscription if the next billing period is within 30 minutes, or
-the subscription status is `past_due`." The cabinet keeps Upgrade and Downgrade
-disabled then and says why; a past-due payer first updates the payment method.
+Paddle refuses item changes in those two cases: "You can't make changes to a
+subscription if the next billing period is within 30 minutes, or the
+subscription status is `past_due`." Cancellation is a separate operation and
+is not covered by this design. The cabinet keeps Upgrade and Downgrade disabled
+then and says why; a past-due payer first updates the payment method.
+
+One-paid-period purchases (the manual `one_time` profile) have no renewal to
+change. Their buyers choose another plan after the period ends, as today.
 
 ## Decisions
 
@@ -33,7 +37,8 @@ the default until the owner overrides it.
 | Daily and weekly limits, models, request limits | Switch to the new plan at the upgrade | The buyer paid for the new plan for the rest of the period |
 | Downgrade timing | At the next renewal | The current period is already paid; no refunds or credits to track |
 | How Paddle schedules a downgrade | When the buyer asks, `PATCH /subscriptions/{id}` replaces the item with the lower price and `proration_billing_mode: do_not_bill`; GetTok records the pending downgrade and leaves the current grant alone | Paddle has no future-dated item change: `scheduled_change` only cancels, pauses or resumes, and "When updating, you may only set to `null`". With `do_not_bill`, "Paddle does not bill for the subscription changes", so the next renewal bills the lower price. Paddle shows the lower plan from the request on, while GetTok keeps the paid plan until the period ends |
-| Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill` | Nothing is billed either way |
+| Where the scheduled downgrade lives | The SDK subscription binding moves to the lower offer when Paddle confirms the item change. The GetTok purchase keeps its paid offer and gets a `pending_offer`; the renewal at the lower price completes against that pending offer and creates the lower-plan grant | The current grant stays on the plan that was paid for, and a renewal at the new price is expected, not held |
+| Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill`; the pending offer is cleared when Paddle confirms | Nothing is billed either way |
 | Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
 | Refund or chargeback of an upgrade transaction | The added allowance is removed (never below what is already used) and the purchase is held for review | Same rule as other adverse evidence |
 | Taxes | Prices stay tax inclusive; Paddle prorates the inclusive total | Matches the existing one-line inclusive price rule |
@@ -83,14 +88,18 @@ early renewal already uses to shorten a grant.
 | Change requested in the last 30 minutes or while past due | Refused before Paddle is called; the cabinet shows why |
 | Two upgrades in one period | Each transaction adds its own prorated difference from the plan it started on |
 | Refund or chargeback of the upgrade | Added allowance removed, purchase held |
+| Downgrade `PATCH` accepted by Paddle but its result lost | The retained request key reads the Paddle subscription again; a lower item price there records the pending offer, otherwise the request is retried |
+| Renewal at a price GetTok has no pending offer for, for example after a change in the Paddle dashboard | Held as `plan_change_unrecorded_price` for an operator; the current grant still ends at its period end |
+| Cancel of a scheduled downgrade after the old price was archived in Paddle | Refused; the downgrade stays and the cabinet says so |
+| Refund or chargeback of a renewal after a downgrade | Same rule as any other renewal: that period's grant is withdrawn down to its usage and the purchase is held |
 
 ## Work needed
 
 | Owner | Work |
 | --- | --- |
-| Payments SDK | Preview and change-plan commands; the Paddle adapter calls `PATCH /subscriptions/{id}/preview` and `PATCH /subscriptions/{id}`; classify `subscription_update` transactions with proration lines as plan-change completions carrying the rate, the old and new offer and the period; move the subscription binding to the new offer after a confirmed change; synthetic Paddle fixtures |
+| Payments SDK | Preview and change-plan commands; the Paddle adapter calls `PATCH /subscriptions/{id}/preview` and `PATCH /subscriptions/{id}`; classify `subscription_update` transactions with proration lines as plan-change completions carrying the rate, the old and new offer and the period; report a confirmed `do_not_bill` item change (a `subscription.updated` event with no transaction) as a scheduled downgrade; move the subscription binding to the new offer after a confirmed change; synthetic Paddle fixtures |
 | Payment host | `/v1/subscriptions/change-plan` and its preview route; resolve the target offer from the host offers |
-| GetTok | Migration for the plan-change table, the `change_plan` management kind and the guard exception; amendment under payer and purchase locks; purchase offer switch (now for upgrades, at renewal for downgrades); browser routes; Upgrade action in the cabinet |
+| GetTok | Migration for the plan-change table, the purchase `pending_offer`, the `change_plan` management kind and the guard exception; amendment under payer and purchase locks; purchase offer switch (now for upgrades, at renewal for downgrades); browser routes; Upgrade action in the cabinet |
 | Desktop | Nothing beyond the [exhausted allowance refusal](native_gettok_subscriptions.md#native_allowance_refusal) |
 
 Today the SDK evidence path does not turn a `subscription_update` transaction
