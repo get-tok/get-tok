@@ -272,7 +272,8 @@ describe('native browser surfaces', () => {
 
   // The gateway's upgrade link lands here with an exhausted paid grant. The
   // payer must see every catalog plan by price, the current one marked, what
-  // is left, and plan changes that cannot be bought by mistake.
+  // is left, and plan changes that cannot be bought by mistake. The paid
+  // purchase's old checkout link is no longer offered.
   it('shows the plan table to a payer whose allowance is exhausted', async () => {
     controls.offers.mockResolvedValue({
       enabled: true,
@@ -293,6 +294,7 @@ describe('native browser surfaces', () => {
       offerId: 'lite',
       planName: 'Lite',
       state: 'active',
+      checkoutUrl: 'https://checkout.example.invalid/already-paid',
     })
     wrapper = mount(NativeSubscriptionPanel, {
       props: {
@@ -325,6 +327,7 @@ describe('native browser surfaces', () => {
     expect(wrapper.text()).toContain('0.00 USD of 6.00 USD')
     expect(wrapper.text()).toContain('6.00 USD / month')
     expect(wrapper.text()).not.toContain('Subscribe')
+    expect(wrapper.find('a').exists()).toBe(false)
     expect(controls.purchase).not.toHaveBeenCalled()
   })
 })

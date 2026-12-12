@@ -24,7 +24,9 @@
       </div>
       <div>
         <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('renews') }}</dt>
-        <dd class="mt-1 font-medium tabular-nums">{{ formatDateTime(grant.expires_at) }}</dd>
+        <dd class="mt-1 font-medium tabular-nums">{{
+          formatDateTimeToMinute(grant.expires_at)
+        }}</dd>
       </div>
     </dl>
     <div class="overflow-x-auto">
@@ -86,7 +88,9 @@
       id="native-plan-change-note"
       class="text-xs text-gray-600 dark:text-gray-400"
       >{{
-        grant ? t('changeLater', { date: formatDateTime(grant.expires_at) }) : t('changeSoon')
+        grant
+          ? t('changeLater', { date: formatDateTimeToMinute(grant.expires_at) })
+          : t('changeSoon')
       }}</p
     >
   </div>
@@ -95,7 +99,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTimeToMinute } from '@/utils/format'
 import type { NativeOffer } from '@/api/nativeSubscriptions'
 import type { UserSubscription } from '@/api/subscriptions.types'
 
@@ -146,7 +150,7 @@ const { t } = useI18n({
       none: 'None',
       of: '{left} of {total}',
       exhaustedMonthly:
-        'Your {plan} plan has used its allowance for this period. It renews on {date}.',
+        'Your {plan} plan has used its allowance for this period. The period ends on {date}.',
       exhaustedDaily: 'Your {plan} plan reached its daily limit.',
       exhaustedWeekly: 'Your {plan} plan reached its weekly limit.',
       changeLater:
@@ -172,7 +176,7 @@ const { t } = useI18n({
       perMonth: '{price} / 月',
       none: '无',
       of: '{left} / {total}',
-      exhaustedMonthly: '你的 {plan} 套餐本周期额度已用完，将于 {date} 续期。',
+      exhaustedMonthly: '你的 {plan} 套餐本周期额度已用完，本周期于 {date} 结束。',
       exhaustedDaily: '你的 {plan} 套餐已达到每日限制。',
       exhaustedWeekly: '你的 {plan} 套餐已达到每周限制。',
       changeLater: '暂不支持在付费周期内更换套餐。当前套餐有效至 {date}。',
@@ -218,7 +222,7 @@ const exhausted = computed(() => {
   const plan = currentOffer.value?.name ?? grant.plan?.name ?? ''
   const full = (limit: number | null, used: number) => !!limit && limit > 0 && used >= limit
   if (full(grant.monthly_limit_usd, grant.monthly_usage_usd))
-    return t('exhaustedMonthly', { plan, date: formatDateTime(grant.expires_at) })
+    return t('exhaustedMonthly', { plan, date: formatDateTimeToMinute(grant.expires_at) })
   if (full(grant.daily_limit_usd, grant.daily_usage_usd)) return t('exhaustedDaily', { plan })
   if (full(grant.weekly_limit_usd, grant.weekly_usage_usd)) return t('exhaustedWeekly', { plan })
   return ''

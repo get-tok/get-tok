@@ -249,7 +249,9 @@ const transferInstruction = computed(() => {
 })
 const checkoutUrl = computed(() => {
   if (purchase.value?.profile === 'one_time') return ''
-  const value = managementUrl.value || purchase.value?.checkoutUrl
+  // A retained checkout link only applies while that purchase still awaits payment.
+  const payable = ['pending', 'unknown'].includes(purchase.value?.state ?? '')
+  const value = managementUrl.value || (payable ? purchase.value?.checkoutUrl : '')
   if (!value) return ''
   try {
     const url = new URL(value)
