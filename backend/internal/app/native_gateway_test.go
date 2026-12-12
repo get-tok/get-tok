@@ -9,14 +9,19 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/payment"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -286,5 +291,36 @@ func TestNativeLockedAdmissionRefusal(t *testing.T) {
 		require.True(t, c.IsAborted())
 		require.Equal(t, tc.status, recorder.Code)
 		require.Contains(t, recorder.Body.String(), tc.body)
+	}
+}
+
+// TestNativeGatewayPolicyUpgradeURL builds the plan link that exhausted-allowance
+// refusals publish: the configured public origin plus the cabinet plan page
+// when native authority is enabled, and no link when it is disabled.
+func TestNativeGatewayPolicyUpgradeURL(t *testing.T) {
+	for _, tc := range []struct {
+		enabled bool
+		want    string
+	}{
+		{true, "https://gettok.example/subscriptions?intent=upgrade"},
+		{false, ""},
+	} {
+		cfg := &config.Config{}
+		cfg.NativeClient.Enabled = tc.enabled
+		cfg.NativeClient.Origin = "https://gettok.example"
+		policy := provideNativeGatewayPolicy(nil, nil, nil, nil, cfg, nil, nil, lifecycle.New(), timezone.NewCalendar(time.UTC))
+		require.Equal(t, tc.want, policy.upgradeURL)
+	}
+}
+
+// TestNativeOfferNamesStayTerminal refuses purchasable plan names that would
+// make OpenCode retry the exhausted-allowance refusal that repeats them.
+func TestNativeOfferNamesStayTerminal(t *testing.T) {
+	offer := func(name string) payment.NativeCatalogOffer {
+		return payment.NativeCatalogOffer{Offer: payment.NativeOffer{OfferID: "gettok-test"}, Terms: billing.NativePaidTerms{PlanName: name}}
+	}
+	require.NoError(t, validateNativeOfferNames([]payment.NativeCatalogOffer{offer("Agent Teams Lite"), offer("Agent Teams Pro Plus")}))
+	for _, name := range []string{"Pro 500", "Rate Limit Plus", "Overloaded"} {
+		require.ErrorContains(t, validateNativeOfferNames([]payment.NativeCatalogOffer{offer("Agent Teams Lite"), offer(name)}), "retry automatically", name)
 	}
 }

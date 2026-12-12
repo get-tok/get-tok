@@ -20,7 +20,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -40,6 +39,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
@@ -664,10 +664,9 @@ func nativeJoinedAssertTariff(t *testing.T, resolved *billing.ResolvedPricing, t
 // Production origins carry no port; this keeps the fixture just as terminal.
 func nativeJoinedPort(t *testing.T) int {
 	t.Helper()
-	retryable := regexp.MustCompile(`429|500|502|503|504|524`)
 	for {
 		port := freeServerPort(t)
-		if !retryable.MatchString(strconv.Itoa(port)) {
+		if !gatewayhttp.TriggersClientRetry(strconv.Itoa(port)) {
 			return port
 		}
 	}

@@ -70,7 +70,7 @@ func NewNativeAllowanceExhausted(sub *UserSubscription, cause error, calendar ti
 	}
 	var binding *NativeAllowanceExhausted
 	for _, window := range windows {
-		full := window.limit != nil && *window.limit > 0 && window.used >= *window.limit
+		full := SubscriptionWindowLimitExceeded(window.limit, window.used, 0)
 		if !full && !errors.Is(cause, window.sentinel) {
 			continue
 		}

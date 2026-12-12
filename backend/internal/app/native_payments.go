@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -92,6 +93,9 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 		return nil, err
 	}
 	if offers, enabled := service.Offers(); enabled {
+		if err := validateNativeOfferNames(offers); err != nil {
+			return nil, err
+		}
 		var limits nativeModelLimits
 		if models != nil {
 			limits = models
@@ -129,6 +133,20 @@ func validateNativeOfferOutputLimits(offers []payment.NativeCatalogOffer, models
 			if offer.Terms.MaxOutputTokens > *limit {
 				return fmt.Errorf("native offer %s: maxOutputTokens %d exceeds the %s output limit %d", offer.Offer.OfferID, offer.Terms.MaxOutputTokens, model, *limit)
 			}
+		}
+	}
+	return nil
+}
+
+// validateNativeOfferNames refuses purchasable offers whose plan name contains
+// text that OpenCode retries automatically. A grant keeps the name it was sold
+// under, and the exhausted-allowance refusal repeats it, so such a name would
+// turn that terminal refusal into hidden retries. Disabled checkout skips the
+// check for the same reason as the output limits: no new grant takes the name.
+func validateNativeOfferNames(offers []payment.NativeCatalogOffer) error {
+	for _, offer := range offers {
+		if gatewayhttp.TriggersClientRetry(offer.Terms.PlanName) {
+			return fmt.Errorf("native offer %s: plan name %q contains text that clients retry automatically", offer.Offer.OfferID, offer.Terms.PlanName)
 		}
 	}
 	return nil

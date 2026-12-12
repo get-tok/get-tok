@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,9 +19,12 @@ import (
 //
 // The refusal must not be retried blindly. The status is 402 because OpenCode
 // and the AI SDK retry 429 automatically. OpenCode also retries any error whose
-// message or body contains 429, 500, 502, 503, 504 or 524, and waits for a
-// Retry-After header. The response therefore sends no Retry-After and carries
-// no numeric identifiers; its timestamps have at most four consecutive digits.
+// message or body matches its retry phrases, such as 500 or "rate limit", and
+// waits for a Retry-After header. The response therefore sends no Retry-After
+// and carries no numeric identifiers; its timestamps have at most four
+// consecutive digits. Text it embeds, the purchased plan name and the public
+// origin, must stay clear of those phrases too; startup refuses purchasable
+// plan names that match them.
 // The English message repeats the lowercase "<window> usage limit exceeded"
 // sentinel phrase and the plan link, because some runtimes surface only the
 // message text to Desktop and older Desktop builds match that phrase.
@@ -31,6 +35,18 @@ const (
 	NativeAllowanceExhaustedCode   = "native_subscription_allowance_exhausted" // public error code
 	nativeAllowanceErrorCodeHeader = "X-GetTok-Error-Code"                     // response header name
 )
+
+// clientRetryPhrases copies the error patterns OpenCode 1.19.4 retries
+// automatically. OpenCode matches them case-insensitively against both the
+// error message and the whole response body. Update the copy when the pinned
+// Desktop runtime moves to an OpenCode release with a different list.
+var clientRetryPhrases = regexp.MustCompile(`(?i)429|500|502|503|504|524` +
+	`|rate increased too quickly|rate limit|rate-limit|rate_limit|too many requests` +
+	`|overloaded|service unavailable|service_unavailable|service-unavailable|internal error|internal_error|internal server error|server error|server_error|server-error|provider returned error|provider_returned_error|provider-returned-error` +
+	`|terminated|fetch failed|failed to fetch|network[-_\s]error|upstream connect|connection error|connection refused|connection lost|socket connection was closed|socket hang up|reset before headers|getaddrinfo|enotfound|eai_again|econnrefused|econnreset|etimedout` +
+	`|^timeout$|\b(?:request|response|connection|network|stream|read) (?:timeout|timed out|time out)\b` +
+	`|try your request again|retry your request|resource exhausted|resource_exhausted` +
+	`|\btry again (?:later|in\b)|\b(?:currently|temporarily) at capacity\b`)
 
 // nativeAllowanceErrorBody is the OpenAI error envelope with GetTok details.
 type nativeAllowanceErrorBody struct {
@@ -64,6 +80,13 @@ type nativeAllowanceErrorDetails struct {
 // Numeric plan identifiers stay out of the body; the status API publishes them.
 type nativeAllowanceErrorPlan struct {
 	Name string `json:"name"` // purchased plan display name
+}
+
+// TriggersClientRetry reports whether text would make OpenCode retry an error
+// that contains it. Configuration that ends up in the exhausted-allowance
+// refusal uses it to keep that refusal terminal.
+func TriggersClientRetry(text string) bool {
+	return clientRetryPhrases.MatchString(text)
 }
 
 // AbortNativePaidQuotaError writes the terminal 402 response for a confirmed
