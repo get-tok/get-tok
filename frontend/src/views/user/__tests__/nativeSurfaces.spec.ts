@@ -103,6 +103,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
+  vi.useRealTimers()
 })
 
 describe('native browser surfaces', () => {
@@ -274,7 +275,11 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Sandbox test only')
   })
 
+  // A running one-time period offers the next period only once its renewal window starts. A
+  // panel left open must offer it when the clock reaches the window, and the renewal must use a
+  // request key of its own rather than the key that bought the running purchase.
   it('offers an advance one-time renewal only inside the renewal window', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     const day = 24 * 60 * 60 * 1000
     const running = {
       purchaseId: 'manual-running',
@@ -283,9 +288,11 @@ describe('native browser surfaces', () => {
       planName: 'Manual sandbox',
       profile: 'one_time',
       state: 'active',
-      paidUntil: new Date(Date.now() + 10 * day).toISOString(),
-      renewalOpensAt: new Date(Date.now() + 3 * day).toISOString(),
+      paidUntil: new Date(Date.now() + 7 * day + 60_000).toISOString(),
+      renewalOpensAt: new Date(Date.now() + 60_000).toISOString(),
     }
+    // The key that bought the running purchase stays in browser storage after it was paid.
+    localStorage.setItem('native-subscription:7:purchase:first:manual', 'running-purchase-key-0001')
     controls.offers.mockResolvedValue({
       enabled: true,
       offers: [
@@ -308,17 +315,15 @@ describe('native browser surfaces', () => {
       ],
     })
     controls.current.mockResolvedValue(running)
+    controls.purchase.mockResolvedValue({ ...running, purchaseId: 'manual-next', state: 'pending' })
     await render(NativeSubscriptionPanel)
     expect(wrapper?.text()).toContain('You can pay for the next period from')
     expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
 
-    controls.current.mockResolvedValue({
-      ...running,
-      paidUntil: new Date(Date.now() + 5 * day).toISOString(),
-      renewalOpensAt: new Date(Date.now() - 2 * day).toISOString(),
-    })
-    controls.purchase.mockResolvedValue({ ...running, purchaseId: 'manual-next', state: 'pending' })
-    await click('Refresh status')
+    // The window starts while the panel stays open; no new purchase read is needed.
+    vi.advanceTimersByTime(90_000)
+    await flushPromises()
+    expect(controls.current).toHaveBeenCalledTimes(1)
     expect(wrapper?.text()).toContain('You can pay for the next period now')
     const actions = wrapper?.findAll('button').map((button) => button.text())
     expect(actions).toContain('Crypto (test)')
@@ -329,9 +334,15 @@ describe('native browser surfaces', () => {
       expect.any(String),
       expect.any(AbortSignal),
     )
-    expect(controls.purchase.mock.calls[0]?.[1]).not.toBe(running.purchaseId)
+    // Repeating the running purchase's key would return that purchase instead of buying the next period.
+    const key = controls.purchase.mock.calls[0]?.[1]
+    expect(key).not.toBe('running-purchase-key-0001')
+    expect(localStorage.getItem('native-subscription:7:purchase:manual-running:manual')).toBe(key)
   })
 
+  // An unpaid advance renewal is attached to the running period instead of replacing it. The
+  // panel keeps showing the paid period with the renewal's transfer request, and recovering the
+  // renewal under its own key keeps that period on screen when the renewal is held for review.
   it('keeps the running period visible while its advance renewal waits for payment', async () => {
     const day = 24 * 60 * 60 * 1000
     const renewal = {

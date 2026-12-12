@@ -111,6 +111,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useNow } from '@vueuse/core'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import {
@@ -241,12 +242,17 @@ const error = ref('')
 const managementUrl = ref('')
 let controller: AbortController | undefined
 let disposed = false
+// now is the browser clock, resampled every 30 seconds, so an open panel offers the renewal
+// once its window starts without a reload. The interval stops when the component unmounts.
+const now = useNow({ interval: 30_000 })
 // renewalOpen allows paying for the next one-time period in advance; the server starts it
 // where the running period ends, so paying early never shortens the current one.
 const renewalOpen = computed(() => {
   const retained = purchase.value
   const opens = retained?.renewalOpensAt ? Date.parse(retained.renewalOpensAt) : Number.NaN
-  return retained?.profile === 'one_time' && retained.state === 'active' && opens <= Date.now()
+  return (
+    retained?.profile === 'one_time' && retained.state === 'active' && opens <= now.value.getTime()
+  )
 })
 // payable is the purchase whose payment the panel follows: the latest unpaid advance renewal of
 // the running period, or the purchase itself.
