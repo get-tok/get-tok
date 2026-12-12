@@ -38,14 +38,22 @@ WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r
 
 	// manualRenewalOpen holds for a one-time purchase q, its paid period c and grant g when the
 	// period may be renewed in advance: the grant keeps its paid end and has no refund hold, no
-	// receipt of the purchase or of its paid transaction waits for review, and no live purchase
-	// follows it yet. Prepare and the purchase view share it, so the view never offers a renewal
-	// that Prepare would refuse.
+	// receipt of the purchase or of its paid transaction waits for review, and nothing else
+	// occupies the payer. Any other live purchase occupies the payer, including a follower of
+	// q or an earlier purchase kept active by a refund hold after its period ended. The one
+	// exception is a one-time purchase whose period elapsed, which Prepare retires before
+	// admission and the view already reports as expired; its subquery names that purchase p
+	// because manualCycleElapsed reads that alias. Any other unexpired native grant occupies the
+	// payer too. Prepare and the purchase view share this predicate, so for a one-time offer of
+	// q's scope the view never offers a renewal that Prepare would refuse.
 	manualRenewalOpen = `q.state='active' AND q.offer->>'profile'='one_time' AND c.provider_subscription_ref IS NULL
 AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL
 AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope=q.financial_scope AND r.disposition='held'
 AND (r.purchase_key=q.request_key OR (r.aggregate_type='transaction' AND r.aggregate_id=c.transaction_ref)))
-AND NOT EXISTS(SELECT 1 FROM gettok_native_purchases f WHERE f.renews_purchase_id=q.id AND f.state NOT IN ('canceled','rejected','expired'))`
+AND NOT EXISTS(SELECT 1 FROM gettok_native_purchases p WHERE p.user_id=q.user_id AND p.id<>q.id
+AND p.state NOT IN ('canceled','rejected','expired') AND (` + manualCycleElapsed + `) IS NOT TRUE)
+AND NOT EXISTS(SELECT 1 FROM user_subscriptions o WHERE o.user_id=q.user_id AND o.native_paid_cycle_id IS NOT NULL
+AND o.expires_at>clock_timestamp() AND o.id<>g.id)`
 
 	// manualRenewable selects the payer's running one-time period in one scope that may be renewed
 	// in advance now: it ends within the window ($3 seconds). A window of zero selects nothing.
@@ -172,7 +180,8 @@ func nativeIdentity(prefix string) (string, error) {
 // purchase or unexpired paid cycle refuses another collection, including after
 // a future-cancellation request. The one exception is a one-time offer bought in
 // advance: a running one-time period of the same scope that ends within
-// NativeManualRenewalWindow does not occupy the payer. The new purchase records
+// NativeManualRenewalWindow does not occupy the payer when manualRenewalOpen
+// admits it, the same rule the purchase view reports. The new purchase records
 // it as renews_purchase_id, and validateCycle starts the new period where it
 // ends. Order and purchase either both commit or both roll back, so the
 // callback never needs to reconstruct purchased terms from a current catalog

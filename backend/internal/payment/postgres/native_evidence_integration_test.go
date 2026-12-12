@@ -887,12 +887,19 @@ WHERE native_paid_cycle_id=(SELECT id FROM gettok_native_paid_cycles WHERE purch
 // keeping its calendar month and the production immutability trigger outside this fixture.
 func endManualCycleForTest(t *testing.T, f *nativeFinancialFixture, end time.Time) {
 	t.Helper()
+	placeManualCycleForTest(t, f, f.purchase.ID, end.AddDate(0, -1, 0), end)
+}
+
+// placeManualCycleForTest moves one purchase's paid one-time period and its grant to [start, end).
+// The paid-grant trigger is disabled and enabled again in one transaction that locks the table,
+// so no other writer ever runs without it.
+func placeManualCycleForTest(t *testing.T, f *nativeFinancialFixture, purchaseID string, start, end time.Time) {
+	t.Helper()
 	tx, err := f.db.BeginTx(f.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	start := end.AddDate(0, -1, 0)
 	for _, statement := range []string{
 		`ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant`,
 		`UPDATE gettok_native_paid_cycles SET starts_at=$2,ends_at=$3 WHERE purchase_id=$1`,
@@ -900,7 +907,7 @@ func endManualCycleForTest(t *testing.T, f *nativeFinancialFixture, end time.Tim
 WHERE native_paid_cycle_id=(SELECT id FROM gettok_native_paid_cycles WHERE purchase_id=$1)`,
 		`ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant`,
 	} {
-		args := []any{f.purchase.ID, start, end}
+		args := []any{purchaseID, start, end}
 		if strings.HasPrefix(statement, "ALTER") {
 			args = nil
 		}
@@ -1156,26 +1163,132 @@ func TestNativePaymentsManualAbandonedAdvanceRenewal(t *testing.T) {
 }
 
 // TestNativePaymentsManualRenewalClosedUnderReview offers no advance renewal for a running period
-// whose payment received adverse evidence. The keyless receipt and the grant's refund hold close
-// the renewal in both the purchase view and Prepare.
+// whose payment waits for review, in both the purchase view and Prepare. Keyless adverse evidence
+// for the paid transaction also puts a refund hold on the grant. A second payment under the same
+// purchase key leaves the grant untouched and only retains a held duplicate_payment receipt, so
+// that receipt alone has to close the renewal.
 func TestNativePaymentsManualRenewalClosedUnderReview(t *testing.T) {
+	for name, review := range map[string]func(*testing.T, *nativeFinancialFixture){
+		"adverse evidence": func(t *testing.T, f *nativeFinancialFixture) {
+			if got := f.receiveAdverseRead(t, f.manualTransaction(f.purchase), 2, false); got.Disposition != "held" {
+				t.Fatalf("adverse evidence for the paid period: %+v", got)
+			}
+		},
+		"duplicate payment": func(t *testing.T, f *nativeFinancialFixture) {
+			f.receiveHeld(t, f.manualCompletion(t, 1, 1), "duplicate_payment")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newNativeFinancialProfileFixture(t, "one_time")
+			if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+				t.Fatalf("manual first payment: %+v", got)
+			}
+			endManualCycleForTest(t, f, time.Now().UTC().Add(3*24*time.Hour).Truncate(time.Microsecond))
+			if running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey); err != nil || running.RenewalOpensAt == nil {
+				t.Fatalf("renewal closed before any review: %+v %v", running, err)
+			}
+			review(t, f)
+			if running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey); err != nil || running.RenewalOpensAt != nil {
+				t.Fatalf("renewal offered under review: %+v %v", running, err)
+			}
+			if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+				t.Fatalf("advance renewal admitted under review: %v", err)
+			}
+		})
+	}
+}
+
+// TestNativePaymentsManualRenewalOccupiedByHeldPredecessor keeps the purchase view and Prepare in
+// agreement when an earlier period of the payer is still under review. A paid advance period
+// follows a period whose payment then gets keyless adverse evidence; the refund hold keeps that
+// earlier purchase active after its period ends, so it still occupies the payer. When the paid
+// follower reaches its own renewal window, the view must not offer a renewal that Prepare refuses.
+func TestNativePaymentsManualRenewalOccupiedByHeldPredecessor(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
 		t.Fatalf("manual first payment: %+v", got)
 	}
 	endManualCycleForTest(t, f, time.Now().UTC().Add(3*24*time.Hour).Truncate(time.Microsecond))
-	if running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey); err != nil || running.RenewalOpensAt == nil {
-		t.Fatalf("renewal closed before any review: %+v %v", running, err)
-	}
+	next := f.payAdvanceRenewal(t, f.purchase.RequestKey+"-next", 1)
 	if got := f.receiveAdverseRead(t, f.manualTransaction(f.purchase), 2, false); got.Disposition != "held" {
-		t.Fatalf("adverse evidence for the paid period: %+v", got)
+		t.Fatalf("adverse evidence for the earlier period: %+v", got)
 	}
-	if running, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey); err != nil || running.RenewalOpensAt != nil {
-		t.Fatalf("renewal offered under review: %+v %v", running, err)
+
+	// Both periods move back so the earlier one has ended and the follower ends in three days.
+	end := time.Now().UTC().Add(3 * 24 * time.Hour).Truncate(time.Microsecond)
+	placeManualCycleForTest(t, f, next.ID, end.AddDate(0, -1, 0), end)
+	placeManualCycleForTest(t, f, f.purchase.ID, end.AddDate(0, -2, 0), end.AddDate(0, -1, 0))
+	if state := f.purchaseState(t, f.purchase.ID); state != "active" {
+		t.Fatalf("held earlier purchase is %q", state)
 	}
-	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
-		t.Fatalf("advance renewal admitted under review: %v", err)
+	if current, err := f.store.Current(f.ctx, f.purchase.UserID); err != nil || current.ID != next.ID || current.RenewalOpensAt != nil {
+		t.Fatalf("renewal offered while a held purchase occupies the payer: %+v %v", current, err)
 	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-third", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("advance renewal admitted while a held purchase occupies the payer: %v", err)
+	}
+}
+
+// TestNativePaymentsManualRenewalKeepsChainMonthEnd pays a third period in advance after the
+// chain [Dec 31, Jan 31) and [Jan 31, Feb 28). The third period must end on March 31 at the
+// chain's time of day. Only the first period's start gives that end: anchoring on the second
+// period's start, the latest link of the chain, would end it on March 28.
+func TestNativePaymentsManualRenewalKeepsChainMonthEnd(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("manual first payment: %+v", got)
+	}
+	end := time.Now().UTC().Add(3 * 24 * time.Hour).Truncate(time.Microsecond)
+	endManualCycleForTest(t, f, end)
+	second := f.payAdvanceRenewal(t, f.purchase.RequestKey+"-second", 1)
+	// The second period must be running and end soon before the third can be bought.
+	placeManualCycleForTest(t, f, second.ID, end.AddDate(0, -1, 0), end)
+	placeManualCycleForTest(t, f, f.purchase.ID, end.AddDate(0, -2, 0), end.AddDate(0, -1, 0))
+	third, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-third", f.scope, f.purchase.Catalog)
+	if err != nil || third.State != "pending" {
+		t.Fatalf("advance renewal of the second period: %+v %v", third, err)
+	}
+
+	// Dates far in the future keep the chain ahead of the clock, so the third period starts
+	// where the second one ends. 2099 is not a leap year.
+	at := func(year int, month time.Month, day int) time.Time {
+		return time.Date(year, month, day, 10, 30, 0, 123456000, time.UTC)
+	}
+	placeManualCycleForTest(t, f, f.purchase.ID, at(2098, time.December, 31), at(2099, time.January, 31))
+	placeManualCycleForTest(t, f, second.ID, at(2099, time.January, 31), at(2099, time.February, 28))
+	thirdFixture := *f
+	thirdFixture.purchase = third
+	paid := thirdFixture.manualCompletion(t, 2, 1)
+	paid.Completion.IntentID = "intent-" + third.ID
+	if got := thirdFixture.receive(t, paid); got.Disposition != "applied" {
+		t.Fatalf("advance payment of the third period: %+v", got)
+	}
+	var start, stop time.Time
+	if err := f.db.QueryRowContext(f.ctx, `SELECT starts_at,ends_at FROM gettok_native_paid_cycles WHERE purchase_id=$1`, third.ID).Scan(&start, &stop); err != nil {
+		t.Fatal(err)
+	}
+	if !start.Equal(at(2099, time.February, 28)) || !stop.Equal(at(2099, time.March, 31)) {
+		t.Fatalf("third period %s-%s, want %s-%s", start, stop, at(2099, time.February, 28), at(2099, time.March, 31))
+	}
+}
+
+// payAdvanceRenewal buys the next one-time period of the fixture's payer under key and pays it with
+// the fixture's transaction index. The payer's running period must already be inside its renewal
+// window; the returned purchase is the paid follower.
+func (f *nativeFinancialFixture) payAdvanceRenewal(t *testing.T, key string, index int) *payment.NativePurchase {
+	t.Helper()
+	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, key, f.scope, f.purchase.Catalog)
+	if err != nil || next.State != "pending" {
+		t.Fatalf("advance renewal: %+v %v", next, err)
+	}
+	nextFixture := *f
+	nextFixture.purchase = next
+	paid := nextFixture.manualCompletion(t, index, 1)
+	paid.Completion.IntentID = "intent-" + next.ID
+	if got := nextFixture.receive(t, paid); got.Disposition != "applied" {
+		t.Fatalf("advance payment: %+v", got)
+	}
+	return next
 }
 
 // manualTransaction names the provider transaction of the fixture's first one-time payment.
