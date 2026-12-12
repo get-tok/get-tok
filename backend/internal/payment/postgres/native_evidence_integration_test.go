@@ -1332,28 +1332,73 @@ func TestNativePaymentsConflictKeepsReleasedPurchaseReleased(t *testing.T) {
 	}
 }
 
-// TestNativePaymentsCanceledSubscriptionHoldRestrictsGrant sends adverse subscription evidence after the
-// payer canceled. The canceled purchase keeps its state, so it cannot collide with a newer live purchase,
-// but its paid grant is restricted exactly as holding a live purchase would stop it funding usage.
-func TestNativePaymentsCanceledSubscriptionHoldRestrictsGrant(t *testing.T) {
-	f := newNativeFinancialFixture(t)
-	if got := f.receive(t, f.complete(t, 0, 1)); got.Disposition != "applied" {
-		t.Fatalf("initial paid fact: %+v", got)
-	}
-	f.receive(t, f.lifecycle(t, 1, "2026-10-15T00:00:00.123456Z", "canceled", false))
-	if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
-		t.Fatalf("cancellation left the purchase %q", state)
-	}
-	adverse := f.lifecycle(t, 2, "2026-10-16T00:00:00.123456Z", "canceled", false)
-	adverse.Flags = []string{"conflict"}
-	if got := f.receive(t, adverse); got.Disposition != "held" {
-		t.Fatalf("adverse subscription evidence: %+v", got)
-	}
-	if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
-		t.Fatalf("a hold revived the canceled purchase as %q", state)
-	}
-	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND refund_hold_operation_id IS NULL`); got != 0 {
-		t.Fatalf("adverse evidence left %d grants of the canceled purchase funding usage", got)
+// TestNativePaymentsCanceledSubscriptionHold holds a canceled subscription that later gets adverse
+// evidence, through the adverse path and through a conflicting lifecycle body. Without a newer live
+// purchase it moves to held, which stops every grant of it. When the payer already bought again, held would
+// break the one-live-purchase index and roll the delivery back, so the purchase stays canceled, its grants
+// are restricted instead and an operator warning names it.
+func TestNativePaymentsCanceledSubscriptionHold(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		conflict bool
+		rebought bool
+		want     string
+	}{
+		{"adverse evidence holds the purchase", false, false, "held"},
+		{"conflict holds the purchase", true, false, "held"},
+		{"adverse evidence after buying again restricts grants", false, true, "canceled"},
+		{"conflict after buying again restricts grants", true, true, "canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeFinancialFixture(t)
+			var audit bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+			defer slog.SetDefault(previous)
+			if got := f.receive(t, f.complete(t, 0, 1)); got.Disposition != "applied" {
+				t.Fatalf("initial paid fact: %+v", got)
+			}
+			f.receive(t, f.lifecycle(t, 1, "2026-10-15T00:00:00.123456Z", "canceled", false))
+			if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
+				t.Fatalf("cancellation left the purchase %q", state)
+			}
+			var next *payment.NativePurchase
+			if tc.rebought {
+				var err error
+				// The fixture's paid period already ended, so the payer may buy again.
+				if next, err = f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.conflict {
+				other := f.lifecycle(t, 1, "2026-10-16T00:00:00.123456Z", "canceled", false)
+				raw, digest := evidenceBytes(t, other)
+				if _, err := f.store.Receive(f.ctx, raw, digest, f.purchase.RequestKey); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+					t.Fatalf("conflicting lifecycle body: %v", err)
+				}
+			} else {
+				adverse := f.lifecycle(t, 2, "2026-10-16T00:00:00.123456Z", "canceled", false)
+				adverse.Flags = []string{"conflict"}
+				if got := f.receive(t, adverse); got.Disposition != "held" {
+					t.Fatalf("adverse subscription evidence: %+v", got)
+				}
+			}
+			if state := f.purchaseState(t, f.purchase.ID); state != tc.want {
+				t.Fatalf("held canceled purchase is %q, want %q", state, tc.want)
+			}
+			if !tc.rebought {
+				return
+			}
+			if state := f.purchaseState(t, next.ID); state != "pending" {
+				t.Fatalf("a hold moved the payer's new purchase to %q", state)
+			}
+			if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND refund_hold_operation_id IS NULL`); got != 0 {
+				t.Fatalf("the hold left %d grants of the canceled purchase unrestricted", got)
+			}
+			if !strings.Contains(audit.String(), "held for operator review") || !strings.Contains(audit.String(), f.purchase.ID) {
+				t.Fatalf("restricted grants left no operator line: %s", audit.String())
+			}
+		})
 	}
 }
 
