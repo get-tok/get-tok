@@ -582,21 +582,48 @@ reports zero collected value for its simulated payments, so these runs use the
 sandbox-only `simulatedSandboxCollection` setting. Production qualification is
 **NOT QUALIFIED**: no real production payment has been observed yet.
 
+<a id="native_collection_policy"></a>
+### Collection policy
+
+One fixed-quote crypto period follows the usual crypto checkout rules. The
+payment host applies the defaults below when its `manual` block leaves a field
+out; an explicit value wins.
+
+| Question | GetTok rule | NOWPayments basis |
+| --- | --- | --- |
+| Who pays the fees | The buyer. `feePaidByUser` defaults to `true`, so `pay_amount` includes the NOWPayments service fee and estimated network fee, and the merchant receives about the USD tariff | `is_fee_paid_by_user`: "Required for fixed-rate exchanges with all fees paid by users" |
+| Exchange rate | Always fixed (`is_fixed_rate`). An unpaid quote expires after 10 minutes, the purchase is released, and the next purchase gets a new quote. The panel tells the buyer to pay in one transfer within that time | "the rate of exchange will be frozen for 10 minutes. If there are no incoming payments during this period, the payment status changes to "expired"" |
+| Shortfall tolerance | Up to 1% of the quoted crypto amount (`underpaymentToleranceBps` 100, at most 500) still pays the quote, flagged for review | The dashboard Payment cover example: a 1% cover accepts a payment where the buyer "forgets to include the network fee" |
+| Overpayment | One paid period; the surplus never becomes quota or balance and is refunded on request | No automatic credit exists |
+| Shortfall beyond the tolerance | No paid period and no top-up window; the purchase is held for an operator | `partially_paid` "Appears when the funds have arrived in your wallet"; a later deposit to the same address is a separate re-deposit, and NOWPayments does "not recommend configuring your system to automatically provide services" from it |
+| Payer slot | Reserved while the quote can still be paid. Released automatically only when the provider expires the payment with nothing received; otherwise an operator releases it after settling the funds | `failed` does not say whether funds arrived, and `refunded` follows a refund the operator already handles |
+
+Sources: the NOWPayments [API reference](https://documenter.getpostman.com/view/7907941/2s93JusNJt)
+(create payment, payment statuses, "Repeated Deposits and Wrong-Asset Deposits")
+and the [Payment cover](https://nowpayments.io/blog/nowpayments-tech-update)
+announcement. The SDK's own tolerance default stays exact; 1% is GetTok's
+choice because the buyer already pays the estimated network fee and the
+remaining gap is rounding or a wallet fee.
+
+NOWPayments sends no IPN after a payment expires, while deposits can still
+arrive. A deposit to an expired quote may therefore never reach GetTok, and the
+held receipts query below cannot show it. Review expired payments with funds,
+re-deposits and wrong-asset deposits in the NOWPayments dashboard as well, and
+keep its repeated and wrong-asset deposit statuses at Partially paid.
+
 ### Paid value and review
 
 The real authenticated payment read has no `actually_paid_at_fiat`, and the IPN
 reports it as 0, so the SDK proves the fixed USD quote from the fixed-rate
 payment itself: the read must report the quoted `price_amount` in USD,
 `usdttrc20`, the same order and payment, and `actually_paid` of at least
-`pay_amount` less the host's `underpaymentToleranceBps` (default 0, at most
-500). The host's `feePaidByUser` is required in the `manual` block: `true`
-makes the buyer pay the NOWPayments fee on top of the quote, `false` takes the
-fee out of the merchant's payout.
+`pay_amount` less the host's `underpaymentToleranceBps` (see
+[Collection policy](#native_collection_policy)).
 
 | Collection | GetTok outcome | Operator signal | Operator action |
 | --- | --- | --- | --- |
 | Exactly the quoted crypto amount | One paid period | None | None |
-| More than the quote | One paid period, surplus not credited; receipt reason `collection_overpaid` | `native payment granted a collection that needs review`, `review=overpaid` | Refund or keep the surplus in the NOWPayments dashboard |
+| More than the quote | One paid period, surplus not credited; receipt reason `collection_overpaid` | `native payment granted a collection that needs review`, `review=overpaid` | Refund the surplus from the NOWPayments dashboard when the payer asks |
 | Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
 | Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
 | Short beyond the tolerance, failed, refunded, or expired after an earlier held receipt of the purchase showed funds (whatever it was held for) | Receipt held as `adverse_evidence` (`adverse_unfunded` for the expiry); the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
@@ -633,7 +660,9 @@ Drop the `p.user_id` condition to list every payer; `r.reason` and
 
 That query only finds purchases that are still `held`. A deposit that arrives
 after the purchase expired or was released leaves the purchase as it is, so
-review every held payment receipt as well. Receipts for an expiry with nothing
+review every held payment receipt as well, together with the NOWPayments
+dashboard check in [Collection policy](#native_collection_policy) for deposits
+the provider never reported. Receipts for an expiry with nothing
 received (`adverse_unfunded`) and recurring renewals that wait for their first
 cycle (`awaiting_initial_cycle`) need no action:
 

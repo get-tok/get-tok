@@ -228,6 +228,7 @@ describe('native browser surfaces', () => {
     controls.current.mockResolvedValue(retained)
     await render(NativeSubscriptionPanel)
     expect(wrapper?.text()).toContain('Synthetic test only — do not send funds.')
+    expect(wrapper?.text()).not.toContain('A second transfer is not added')
     expect(wrapper?.text()).toContain('10.123456 usdttrc20')
     expect(wrapper?.text()).toContain('syntheticDepositAddress')
     expect(wrapper?.find('a').exists()).toBe(false)
@@ -258,6 +259,9 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).toContain('Sandbox test only — do not send real funds.')
     expect(wrapper?.text()).not.toContain('Synthetic test only')
     expect(wrapper?.text()).toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    // The payer learns the fixed-rate quote window and that a second transfer is not added.
+    expect(wrapper?.text()).toContain('in one transfer within 10 minutes of starting the purchase')
+    expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
     controls.current.mockResolvedValue({
       ...retained,
       checkoutTransfer: {
