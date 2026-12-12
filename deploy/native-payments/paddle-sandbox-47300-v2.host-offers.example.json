@@ -1,0 +1,18 @@
+[
+  {
+    "applicationId": "gettok",
+    "offerId": "gettok-sandbox-monthly-usd20",
+    "version": "2",
+    "policyVersion": "gettok-sandbox-desktop-text-v2",
+    "profile": "monthly",
+    "currency": "USD",
+    "allowZeroTotal": false,
+    "lines": [
+      {
+        "providerPriceRef": "pri_01m95qv6h547q1vs490m27b65x",
+        "benefitSlotId": "native_allowance",
+        "quantity": 1
+      }
+    ]
+  }
+]

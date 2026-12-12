@@ -2,20 +2,28 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/payment/nativehost"
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
 )
+
+// nativeOfferOutputLimitsStartOrder runs right after ModelCatalogInitialization
+// (188), which loads the output limits, and before the HTTP server is served.
+const nativeOfferOutputLimitsStartOrder = 189
 
 // native_payments.go composes the optional native recurring payment profile from
 // its existing database and one private SDK host. Disabled configuration opens
@@ -36,11 +44,19 @@ type nativePaymentsRuntime struct {
 	Handler *paymenthttp.NativePaymentsHandler // Browser and private callback boundary.
 }
 
+// nativeModelLimits reads loaded model metadata for offer qualification.
+type nativeModelLimits interface {
+	ModelAttributes(model string) modelcatalog.Attributes
+}
+
 // provideNativePayments validates enabled deployment inputs before mounting any payment route.
 // The existing database owner retains its pool lifetime. Catalog and credentials
 // are copied at construction; no order, provider mutation or native allowance is
 // created during application assembly, and new collection requires its separate flag.
-func provideNativePayments(cfg *config.Config, db *sql.DB, manager *lifecycle.Manager) (*nativePaymentsRuntime, error) {
+//
+// The model catalog loads in a lifecycle hook, so purchasable offers are checked
+// against model output limits in the next startup hook rather than here.
+func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Service, manager *lifecycle.Manager) (*nativePaymentsRuntime, error) {
 	result := &nativePaymentsRuntime{}
 	settings := cfg.NativePayments
 	if !settings.Enabled {
@@ -75,6 +91,15 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, manager *lifecycle.Ma
 	if err != nil {
 		return nil, err
 	}
+	if offers, enabled := service.Offers(); enabled {
+		var limits nativeModelLimits
+		if models != nil {
+			limits = models
+		}
+		manager.Register(lifecycle.Hook{Name: "NativeOfferOutputLimits", StartOrder: nativeOfferOutputLimitsStartOrder, Start: func(context.Context) error {
+			return validateNativeOfferOutputLimits(offers, limits)
+		}})
+	}
 	result.Service, result.Store = service, store
 	result.Handler = paymenthttp.NewNativePaymentsHandler(service, store, secret, manualRoutes...)
 	if settings.Manual.Enabled {
@@ -82,6 +107,31 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, manager *lifecycle.Ma
 		registerNativePaymentRefresh(manager, service)
 	}
 	return result, nil
+}
+
+// validateNativeOfferOutputLimits refuses purchasable offers whose output
+// maximum exceeds a model's catalog output limit. Admission keeps a client cap
+// up to the purchased maximum, so a larger maximum would sell requests the
+// upstream rejects or a provider rule strips; dispatch then refuses the changed
+// request. A model without a known limit fails closed, including when the model
+// catalog did not load. Disabled checkout skips this check, so evidence custody
+// and recovery of retained purchases do not depend on today's model metadata.
+func validateNativeOfferOutputLimits(offers []payment.NativeCatalogOffer, models nativeModelLimits) error {
+	for _, offer := range offers {
+		for _, model := range offer.Terms.Models {
+			var limit *int
+			if models != nil {
+				limit = models.ModelAttributes(model).OutputLimit
+			}
+			if limit == nil || *limit <= 0 {
+				return fmt.Errorf("native offer %s: model %s has no catalog output limit", offer.Offer.OfferID, model)
+			}
+			if offer.Terms.MaxOutputTokens > *limit {
+				return fmt.Errorf("native offer %s: maxOutputTokens %d exceeds the %s output limit %d", offer.Offer.OfferID, offer.Terms.MaxOutputTokens, model, *limit)
+			}
+		}
+	}
+	return nil
 }
 
 // manualTransferPolicy maps the validated manual profile to the destinations its store may retain.
