@@ -538,7 +538,7 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`9c3c710f26c4c9eb8a4c4a98295dcab1cdc1d881`. Its package remains private. The
+`dbe8fcc8e3017afa54bc163b22d86f333a1c74e2`. Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
