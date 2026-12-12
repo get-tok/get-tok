@@ -103,6 +103,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
+  vi.useRealTimers()
 })
 
 describe('native browser surfaces', () => {
@@ -272,6 +273,120 @@ describe('native browser surfaces', () => {
     await click('Refresh status')
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
+  })
+
+  // A running one-time period offers the next period only once its renewal window starts. A
+  // panel left open must offer it when the clock reaches the window, and the renewal must use a
+  // request key of its own rather than the key that bought the running purchase.
+  it('offers an advance one-time renewal only inside the renewal window', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const day = 24 * 60 * 60 * 1000
+    const running = {
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 7 * day + 60_000).toISOString(),
+      renewalOpensAt: new Date(Date.now() + 60_000).toISOString(),
+    }
+    // The key that bought the running purchase stays in browser storage after it was paid.
+    localStorage.setItem('native-subscription:7:purchase:first:manual', 'running-purchase-key-0001')
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'manual',
+          name: 'Manual sandbox',
+          profile: 'one_time',
+          currency: 'USD',
+          amountMinor: '2000',
+          allowanceUsd: 20,
+        },
+        {
+          id: 'synthetic',
+          name: 'Synthetic plan',
+          profile: 'monthly',
+          currency: 'USD',
+          amountMinor: '1000',
+          allowanceUsd: 10,
+        },
+      ],
+    })
+    controls.current.mockResolvedValue(running)
+    controls.purchase.mockResolvedValue({ ...running, purchaseId: 'manual-next', state: 'pending' })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('You can pay for the next period from')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
+
+    // The window starts while the panel stays open; no new purchase read is needed.
+    vi.advanceTimersByTime(90_000)
+    await flushPromises()
+    expect(controls.current).toHaveBeenCalledTimes(1)
+    expect(wrapper?.text()).toContain('You can pay for the next period now')
+    const actions = wrapper?.findAll('button').map((button) => button.text())
+    expect(actions).toContain('Crypto (test)')
+    expect(actions).not.toContain('Subscribe')
+    await click('Crypto (test)')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      'manual',
+      expect.any(String),
+      expect.any(AbortSignal),
+    )
+    // Repeating the running purchase's key would return that purchase instead of buying the next period.
+    const key = controls.purchase.mock.calls[0]?.[1]
+    expect(key).not.toBe('running-purchase-key-0001')
+    expect(localStorage.getItem('native-subscription:7:purchase:manual-running:manual')).toBe(key)
+  })
+
+  // An unpaid advance renewal is attached to the running period instead of replacing it. The
+  // panel keeps showing the paid period with the renewal's transfer request, and recovering the
+  // renewal under its own key keeps that period on screen when the renewal is held for review.
+  it('keeps the running period visible while its advance renewal waits for payment', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const renewal = {
+      purchaseId: 'manual-next',
+      orderId: '5',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'pending',
+      requestKey: 'renewal-request-key-0001',
+      checkoutTransfer: {
+        address: 'syntheticTRONaddressRenewal1',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue({
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 5 * day).toISOString(),
+      renewalOpensAt: null,
+      renewal,
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).toContain('Paid until')
+    expect(wrapper?.text()).toContain('Payment for the next period: Pending payment')
+    expect(wrapper?.text()).toContain('syntheticTRONaddressRenewal1')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain('Crypto (test)')
+
+    controls.purchase.mockResolvedValue({ ...renewal, state: 'held' })
+    await click('Recover purchase')
+    expect(controls.purchase).toHaveBeenCalledWith(
+      'manual',
+      renewal.requestKey,
+      expect.any(AbortSignal),
+    )
+    expect(wrapper?.text()).toContain('Active')
+    expect(wrapper?.text()).toContain('Payment for the next period: Needs review')
+    expect(wrapper?.text()).not.toContain('syntheticTRONaddressRenewal1')
   })
 
   it('stops showing the transfer request once the payment is held for review', async () => {

@@ -31,8 +31,9 @@ An older list response cannot replace a newer accepted observation.
 
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
-   records alongside the existing owners, and 335 retains the provider
-   transaction a crypto checkout names; they do not create a second migrator.
+   records alongside the existing owners, 335 retains the provider transaction
+   a crypto checkout names, and 336 links an advance one-time purchase to the
+   one it renews; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -582,6 +583,56 @@ dropped the refresh route recovered the same single paid cycle. The sandbox
 reports zero collected value for its simulated payments, so these runs use the
 sandbox-only `simulatedSandboxCollection` setting. Production qualification is
 **NOT QUALIFIED**: no real production payment has been observed yet.
+
+### Paying the next period in advance
+
+A one-time period does not renew by itself. During the last seven days of a
+running one-time period (`NativeManualRenewalWindow`), the purchase panel shows
+when the next period can be paid and offers the one-time offer again. The
+payer can then start one more one-time purchase in the same scope, and that
+purchase records the running one in `renews_purchase_id` (migration 336). When
+its payment is accepted while the running period still lasts, the new period
+starts exactly where the running one ends, so paying early neither shortens it
+nor leaves a gap. Calendar months count from the first period of an unbroken
+chain, so a chain that starts on January 31 runs to February 28 and then
+March 31 instead of drifting to the 28th. Paid after the running period ended,
+it starts at the accepted receipt time as before.
+
+The renewal stays closed while any of the following is true:
+
+- the running period has a refund hold or a held receipt, including keyless
+  adverse evidence for its paid transaction;
+- another purchase of the payer is live, such as an advance purchase already
+  waiting for the running one, or an earlier purchase that a refund hold keeps
+  active after its period ended;
+- another paid grant of the payer has not expired yet. A paid advance period
+  therefore offers its own renewal only after the period before it ends.
+
+The purchase panel and the purchase request check the same rule, so the panel
+does not offer a renewal that the request would refuse.
+
+Until the advance purchase is paid, the purchase view keeps showing the running
+period and attaches the advance purchase as `renewal`, with its transfer request
+or review state. An advance purchase that expires with nothing received is
+released automatically, and a stuck one can be released with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md);
+either way the renewal reopens, and once the running period ends the payer can
+buy again. A late deposit for an abandoned advance purchase is held and never
+granted.
+
+Known limitation: the renewal rule is checked when the advance purchase is
+bought, not when it is paid. If the running period gets a refund hold after
+that (for example its payment is disputed) and the advance purchase is paid
+anyway, the new period still starts where the held period would have ended.
+The payer has no usable paid access between the hold and that start, at most
+the seven-day renewal window. Look at such a payer together with the hold; the
+held receipts query below lists the running period's payment.
+
+GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. Once
+the next period is paid in advance, the running period gets no expiry email,
+because another usable grant of the same plan continues it. That rule covers
+every grant, ordinary subscriptions included; see
+[expiry reminders](../domains/payments_and_entitlements.md#subscription_expiry_reminders).
 
 <a id="native_collection_policy"></a>
 ### Collection policy

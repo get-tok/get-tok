@@ -16,6 +16,10 @@
       <p v-if="purchase.paidUntil && purchase.profile === 'one_time'" class="text-sm">
         {{ t('paidUntil', { date: formatDateTime(purchase.paidUntil) }) }}
       </p>
+      <p v-if="renewalNote" class="text-sm">{{ renewalNote }}</p>
+      <p v-if="purchase.renewal" class="text-sm">{{
+        t('nextPeriod', { state: stateText(purchase.renewal.state) })
+      }}</p>
       <div v-if="transferInstruction" class="space-y-2 rounded-control border p-3 text-sm">
         <p class="font-semibold">{{
           t(transferInstruction.synthetic ? 'syntheticWarning' : 'sandboxWarning')
@@ -69,7 +73,7 @@
     </template>
     <div v-if="enabled && canPurchase" class="grid gap-3 sm:grid-cols-2">
       <article
-        v-for="offer in offers"
+        v-for="offer in purchasableOffers"
         :key="offer.id"
         class="rounded-control border border-gray-200 p-4 dark:border-dark-700"
       >
@@ -107,6 +111,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useNow } from '@vueuse/core'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
 import {
@@ -157,6 +162,10 @@ const { t } = useI18n({
       cryptoPurchase: 'Crypto (test)',
       manualRenewal: 'Manual renewal — one paid period',
       paidUntil: 'Paid until {date}',
+      renewNow:
+        'You can pay for the next period now. It starts on {date}, when the current one ends.',
+      renewFrom: 'You can pay for the next period from {date}.',
+      nextPeriod: 'Payment for the next period: {state}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
       sandboxWarning: 'Sandbox test only — do not send real funds.',
       transferRule:
@@ -196,6 +205,9 @@ const { t } = useI18n({
       cryptoPurchase: '加密货币（测试）',
       manualRenewal: '手动续订 — 单个付费周期',
       paidUntil: '已付费至 {date}',
+      renewNow: '现在即可支付下一个周期。它将于 {date} 当前周期结束时开始。',
+      renewFrom: '你可以从 {date} 起支付下一个周期。',
+      nextPeriod: '下一个周期的付款：{state}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
       sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
       transferRule:
@@ -231,11 +243,48 @@ const error = ref('')
 const managementUrl = ref('')
 let controller: AbortController | undefined
 let disposed = false
-const canPurchase = computed(
-  () => !purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state),
-)
-const canRecoverPurchase = computed(() => {
+// now is the browser clock, resampled every 30 seconds, so an open panel offers the renewal
+// once its window starts without a reload. The interval stops when the component unmounts.
+const now = useNow({ interval: 30_000 })
+// renewalOpen allows paying for the next one-time period in advance; the server starts it
+// where the running period ends, so paying early never shortens the current one.
+const renewalOpen = computed(() => {
   const retained = purchase.value
+  const opens = retained?.renewalOpensAt ? Date.parse(retained.renewalOpensAt) : Number.NaN
+  return (
+    retained?.profile === 'one_time' && retained.state === 'active' && opens <= now.value.getTime()
+  )
+})
+// payable is the purchase whose payment the panel follows: the latest unpaid advance renewal of
+// the running period, or the purchase itself.
+const payable = computed(() => purchase.value?.renewal ?? purchase.value)
+// liveRenewal is an advance renewal that can still be paid or waits for review; it occupies the payer.
+const liveRenewal = computed(() => {
+  const renewal = purchase.value?.renewal
+  return !!renewal && ['pending', 'unknown', 'held'].includes(renewal.state)
+})
+const canPurchase = computed(
+  () =>
+    !purchase.value ||
+    (['canceled', 'rejected', 'expired'].includes(purchase.value.state) && !liveRenewal.value) ||
+    renewalOpen.value,
+)
+// purchasableOffers limits an advance renewal to one-time offers, the only kind it can follow.
+const purchasableOffers = computed(() =>
+  renewalOpen.value ? offers.value.filter((offer) => offer.profile === 'one_time') : offers.value,
+)
+// renewalNote tells the payer of a running one-time period when the next one can be paid.
+const renewalNote = computed(() => {
+  const retained = purchase.value
+  if (retained?.profile !== 'one_time' || retained.state !== 'active') return ''
+  if (renewalOpen.value && retained.paidUntil)
+    return t('renewNow', { date: formatDateTime(retained.paidUntil) })
+  if (retained.renewalOpensAt && !renewalOpen.value)
+    return t('renewFrom', { date: formatDateTime(retained.renewalOpensAt) })
+  return ''
+})
+const canRecoverPurchase = computed(() => {
+  const retained = payable.value
   const key = retained?.requestKey
   return (
     !!retained &&
@@ -249,16 +298,17 @@ const canRecoverPurchase = computed(() => {
 // An unpaid one-time request reaches expired when the provider expired it with nothing received or when
 // an operator released it, possibly after a refund, so its note claims neither and points to support.
 const statusNote = computed(() => {
-  const retained = purchase.value
+  const retained = payable.value
   if (retained?.profile === 'one_time' && retained.state === 'expired' && !retained.paidUntil)
     return t('closedRequestNote')
   if (!retained || !['pending', 'unknown', 'held'].includes(retained.state)) return ''
   return t(retained.state === 'held' && retained.profile === 'one_time' ? 'heldNote' : 'pending')
 })
-const stateLabel = computed(() => {
-  const state = purchase.value?.state ?? 'unknown'
+// stateText names a purchase state without reusing the separate allowance labels.
+function stateText(state: string): string {
   return t(state === 'pending' ? 'pendingState' : state === 'unknown' ? 'unknownState' : state)
-})
+}
+const stateLabel = computed(() => stateText(purchase.value?.state ?? 'unknown'))
 // quoteLockMinutes is how long NOWPayments holds a fixed-rate quote. Its API documents
 // that a fixed-rate payment with no incoming funds in that time expires, and a later
 // deposit to the same address is a separate re-deposit, so the payer is told to send
@@ -268,7 +318,7 @@ const quoteLockMinutes = 10
 // server admits either a synthetic fixture destination or, for the explicit
 // NOWPayments sandbox evaluation, a checksum-verified TRON address.
 const transferInstruction = computed(() => {
-  const retained = purchase.value
+  const retained = payable.value
   const transfer = retained?.checkoutTransfer
   if (
     retained?.profile !== 'one_time' ||
@@ -369,10 +419,12 @@ async function purchaseOffer(offer: NativeOffer) {
   submitting.value = true
   error.value = ''
   try {
-    const key = requestKey('purchase', `${purchase.value?.purchaseId ?? 'first'}:${offer.id}`)
+    // A renewal attempt after an abandoned one is scoped by that renewal, so it gets a new key.
+    const renewing = renewalOpen.value ? purchase.value : null
+    const key = requestKey('purchase', `${payable.value?.purchaseId ?? 'first'}:${offer.id}`)
     const result = await purchaseNativeSubscription(offer.id, key, current.signal)
     if (!disposed && !current.signal.aborted) {
-      purchase.value = result
+      purchase.value = renewing ? { ...renewing, renewalOpensAt: null, renewal: result } : result
       emit('observed')
     }
   } catch {
@@ -391,7 +443,8 @@ async function purchaseOffer(offer: NativeOffer) {
 // original purchase available for another explicit recovery.
 async function recoverPurchase() {
   const current = controller
-  const retained = purchase.value
+  const outer = purchase.value
+  const retained = payable.value
   if (
     !current ||
     !retained ||
@@ -409,8 +462,12 @@ async function recoverPurchase() {
       retained.requestKey,
       current.signal,
     )
-    if (!disposed && !current.signal.aborted && purchase.value === retained) {
-      purchase.value = result
+    if (!disposed && !current.signal.aborted && purchase.value === outer) {
+      // A recovered renewal stays attached to the running period until it is paid.
+      purchase.value =
+        outer && outer !== retained && result.state !== 'active'
+          ? { ...outer, renewal: result }
+          : result
       emit('observed')
     }
   } catch {
