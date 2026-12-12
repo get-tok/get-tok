@@ -423,10 +423,15 @@ func TestNativePaymentsRejectUnqualifiedFacts(t *testing.T) {
 }
 
 // TestNativePaymentsTaxOnTopGrantsOnce pays the 10.00 plan with 2.00 tax added on top.
-// The webhook grants one cycle with the plan's fixed allowance and records the 12.00
-// collected; the same transaction recovered through the API later changes nothing.
+// A first revision whose line lost its tax split is held as paid_split_missing and does
+// not block the next one. The webhook with the split grants one cycle with the plan's
+// fixed allowance and records the 12.00 collected; the same transaction recovered
+// through the API later changes nothing.
 func TestNativePaymentsTaxOnTopGrantsOnce(t *testing.T) {
 	f := newNativeFinancialFixture(t)
+	splitless := f.complete(t, 0, 1)
+	splitless.Completion.Lines[0].Breakdown = nil
+	f.receiveHeld(t, splitless, "paid_split_missing")
 	taxOnTop := func(revision int64) *payment.NativeEvidenceEnvelope {
 		message := f.complete(t, 0, revision)
 		paid := payment.NativeMoney{Currency: "USD", MinorUnits: "1200"}
@@ -438,10 +443,10 @@ func TestNativePaymentsTaxOnTopGrantsOnce(t *testing.T) {
 		}
 		return message
 	}
-	if receipt := f.receive(t, taxOnTop(1)); receipt.Disposition != "applied" {
+	if receipt := f.receive(t, taxOnTop(2)); receipt.Disposition != "applied" {
 		t.Fatalf("tax on top was not granted: %#v", receipt)
 	}
-	recovered := taxOnTop(2)
+	recovered := taxOnTop(3)
 	recovered.Completion.Source.Kind = "authenticated_api"
 	if receipt := f.receive(t, recovered); receipt.Disposition != "applied" {
 		t.Fatalf("recovered receipt changed the outcome: %#v", receipt)

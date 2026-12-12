@@ -138,8 +138,14 @@ func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
 		if vector.change != nil {
 			vector.change(message)
 		}
-		if _, err := ValidateNativeCycle(message, expected); !errors.Is(err, ErrNativeEvidenceHeld) {
+		_, err := ValidateNativeCycle(message, expected)
+		if !errors.Is(err, ErrNativeEvidenceHeld) {
 			t.Fatalf("%s: mismatched money was granted: %v", name, err)
+		}
+		// Only a split absent where the decoder reports one gets the distinct reason.
+		missing := vector.split == nil && !nativeSplitlessPaddleDecoders[message.Completion.Source.DecoderVersion]
+		if errors.Is(err, ErrNativeEvidenceSplitMissing) != missing {
+			t.Fatalf("%s: held as %v, split missing %t", name, err, missing)
 		}
 	}
 }
