@@ -20,7 +20,9 @@ is not covered by this design. The cabinet keeps Upgrade and Downgrade disabled
 then and says why; a past-due payer first updates the payment method.
 
 One-paid-period purchases (the manual `one_time` profile) have no renewal to
-change. Their buyers choose another plan after the period ends, as today.
+change. In the last seven days of a period their buyers can pay for the next
+one-paid-period offer in advance, and the cabinet offers it on those rows of the
+plan table; any other plan is chosen after the period ends.
 
 ## Decisions
 

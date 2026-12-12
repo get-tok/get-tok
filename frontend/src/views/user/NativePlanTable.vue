@@ -58,12 +58,12 @@
             <td class="py-3 pr-3 tabular-nums">{{ price(offer) }}</td>
             <td class="py-3 pr-3 tabular-nums">{{ usd(offer.allowanceUsd) }}</td>
             <td class="py-3 pr-3 tabular-nums">{{ limits(offer) }}</td>
-            <td class="py-3 text-right">
+            <td class="space-x-2 py-3 text-right">
               <span v-if="offer.id === currentOffer?.id" class="badge badge-success">{{
                 t('current')
               }}</span>
               <button
-                v-else-if="canPurchase"
+                v-if="purchasable(offer)"
                 class="btn btn-primary btn-sm"
                 type="button"
                 :disabled="busy"
@@ -71,7 +71,7 @@
                 >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
               >
               <button
-                v-else-if="holdsPlan"
+                v-else-if="offer.id !== currentOffer?.id && holdsPlan"
                 class="btn btn-secondary btn-sm"
                 type="button"
                 disabled
@@ -104,7 +104,9 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 // commercial values in code. Rows are ordered by exact price. The current paid
 // plan is marked and summarized with the allowance left in its period.
 //
-// New buyers subscribe from the table. A payer with a live purchase or an
+// New buyers subscribe from the table, and a running one-paid-period purchase
+// can pay its next period in advance from the one-paid-period rows once the
+// server opens its renewal window. A payer with a live purchase or an
 // unexpired paid period sees which plans are upgrades or downgrades; changing
 // plans inside a paid period is not available yet, so those actions stay
 // disabled and a note says how to switch. A note also explains a purchase
@@ -118,6 +120,7 @@ const props = defineProps<{
   currentOfferId?: string // Offer of the payer's live purchase.
   grant?: UserSubscription | null // Active native paid grant, if any.
   canPurchase: boolean // A new purchase is allowed for this payer.
+  onlyOneTime?: boolean // Advance renewal: only one-paid-period offers can be bought now.
   purchaseGate: NativePurchaseGate // What the allowance list says about a purchase.
   renewing?: boolean // The live purchase renews by itself at the period end.
   busy: boolean // Another native operation is running.
@@ -253,11 +256,17 @@ const exhausted = computed(() => {
   if (weekly) return t('exhaustedWeekly', { plan })
   return ''
 })
+// purchasable is true for an offer the payer can buy now. During an advance
+// renewal only one-paid-period offers can follow the running period.
+function purchasable(offer: NativeOffer): boolean {
+  return props.canPurchase && (!props.onlyOneTime || offer.profile === 'one_time')
+}
+
 // changeNote says why no purchase is offered and how a payer can move to another
 // plan today: a renewing purchase must be canceled first, any other paid period
-// simply runs out. It stays empty while a purchase is offered or the list loads.
+// simply runs out. It stays empty while every plan can be bought or the list loads.
 const changeNote = computed(() => {
-  if (props.canPurchase) return ''
+  if (props.canPurchase && !props.onlyOneTime) return ''
   const grant = props.grant
   if (grant) {
     const date = formatDateTimeToMinute(grant.expires_at)

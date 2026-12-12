@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { assertIdentifier, assertScope } from '@agent-teams/payments-core';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
+// Type only, erased from the build, so a Paddle-only host still never loads the NOWPayments adapter.
+import type { NowPaymentsSandboxOptions } from '@agent-teams/payments-nowpayments';
 import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
 import { startCatchUpScans, validateCatchUpConfig } from './catch-up.js';
 import type { CatchUpScanConfig } from './catch-up.js';
@@ -51,12 +53,25 @@ export type ManualHostConfig = Readonly<{
   callbackUrl: string; // Private native evidence endpoint for the manual scope.
   webhookEndpointId: string; // IPN endpoint identity.
   ipnCallbackUrl: string; // Public HTTPS URL ending at /webhooks/nowpayments.
-  feePaidByUser: boolean; // Explicit NOWPayments fee owner; no default.
+  // feePaidByUser and underpaymentToleranceBps are always resolved after reading: an omitted field takes
+  // defaultFeePaidByUser or defaultUnderpaymentToleranceBps, an explicit one keeps the operator's value.
+  feePaidByUser: boolean; // true adds the NOWPayments fees to the buyer's payment, false takes them from the payout.
+  underpaymentToleranceBps: number; // Accepted crypto shortfall in basis points of the quoted amount; the SDK caps it at 500.
   simulatedSandboxCollection?: boolean; // Sandbox only: accept the sandbox's simulated zero collection.
   offers: readonly OfferSnapshot[]; // Immutable one-time fixed-quote offers.
 }>;
 
 const schemaPattern = /^[a-z][a-z0-9_]{0,47}$/u;
+
+/** defaultFeePaidByUser and defaultUnderpaymentToleranceBps are GetTok's NOWPayments collection policy
+ * for a manual block that leaves them out. The buyer pays the NOWPayments fees on top of the fixed USD
+ * quote, so the merchant keeps the tariff, and a shortfall of up to 1% of the quoted crypto amount
+ * (rounding or a wallet fee) still pays the quote and is flagged for review. The SDK's own default stays
+ * exact because a library cannot choose a merchant's risk. Sources and the operator consequences are in
+ * docs/operations/native_gettok_subscriptions.md, section "Collection policy".
+ */
+const defaultFeePaidByUser = true;
+const defaultUnderpaymentToleranceBps = 100;
 
 /** readManualConfig validates the optional NOWPayments block before any provider or listener exists. */
 function readManualConfig(value: unknown, applicationId: string): ManualHostConfig {
@@ -73,15 +88,21 @@ function readManualConfig(value: unknown, applicationId: string): ManualHostConf
   }
   if (typeof raw['callbackUrl'] !== 'string' || typeof raw['ipnCallbackUrl'] !== 'string') throw new TypeError('Missing manual payment endpoints');
   privateEndpoint(raw['callbackUrl']);
-  if (typeof raw['feePaidByUser'] !== 'boolean' ||
-      (raw['simulatedSandboxCollection'] !== undefined && typeof raw['simulatedSandboxCollection'] !== 'boolean')) {
-    throw new TypeError('Manual payment fee and collection policy must be explicit booleans');
+  // Only an omitted field takes GetTok's policy; an explicit null or mistyped value is refused, so a
+  // broken document never silently changes what the buyer is asked to send. The SDK factory still
+  // enforces the tolerance ceiling when the provider is built.
+  const feePaidByUser = raw['feePaidByUser'] === undefined ? defaultFeePaidByUser : raw['feePaidByUser'];
+  const tolerance = raw['underpaymentToleranceBps'] === undefined ? defaultUnderpaymentToleranceBps : raw['underpaymentToleranceBps'];
+  if (typeof feePaidByUser !== 'boolean' ||
+      (raw['simulatedSandboxCollection'] !== undefined && typeof raw['simulatedSandboxCollection'] !== 'boolean') ||
+      !Number.isSafeInteger(tolerance) || (tolerance as number) < 0) {
+    throw new TypeError('Invalid manual payment fee or collection policy');
   }
   const offers = raw['offers'];
   if (!Array.isArray(offers) || offers.length === 0 || offers.length > 16 || !offers.every((offer) => validOffer(offer, applicationId, 'one_time'))) {
     throw new TypeError('Unsupported manual payment offer profile');
   }
-  return structuredClone(raw) as ManualHostConfig;
+  return { ...(structuredClone(raw) as ManualHostConfig), feePaidByUser, underpaymentToleranceBps: tolerance as number };
 }
 
 /** readConfig loads bounded configuration before any network listener or provider command is constructed.
@@ -140,15 +161,25 @@ async function manualScope(config: ManualHostConfig, namespace: HostNamespace): 
   const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
   const serviceSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET');
   const callbackSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET');
-  const provider = createNowPaymentsSandboxProvider({
+  const provider = createNowPaymentsSandboxProvider(manualProviderOptions(config,
+    requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'), requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET')));
+  return { ...namespace, offers: config.offers, serviceSecret, callbackSecret, callbackUrl: config.callbackUrl, provider };
+}
+
+/** manualProviderOptions maps the read manual block onto the NOWPayments provider options. It is the
+ * only place the fee payer and the shortfall tolerance reach the SDK, so a test can prove the resolved
+ * collection policy is what the provider charges with; the SDK factory still enforces its ceiling.
+ */
+export function manualProviderOptions(config: ManualHostConfig, apiKey: string, ipnSecret: string): NowPaymentsSandboxOptions {
+  return {
     scope: config.scope,
-    apiKey: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'),
+    apiKey,
     ipnCallbackUrl: config.ipnCallbackUrl,
     feePaidByUser: config.feePaidByUser,
+    underpaymentToleranceBps: config.underpaymentToleranceBps,
     ...(config.simulatedSandboxCollection === undefined ? {} : { simulatedSandboxCollection: config.simulatedSandboxCollection }),
-    webhook: { endpointId: config.webhookEndpointId, secret: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET') },
-  });
-  return { ...namespace, offers: config.offers, serviceSecret, callbackSecret, callbackUrl: config.callbackUrl, provider };
+    webhook: { endpointId: config.webhookEndpointId, secret: ipnSecret },
+  };
 }
 
 /** main runs explicit migrations or owns one enabled payment process until its resources drain.
