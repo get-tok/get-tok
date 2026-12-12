@@ -51,13 +51,25 @@ export type ManualHostConfig = Readonly<{
   callbackUrl: string; // Private native evidence endpoint for the manual scope.
   webhookEndpointId: string; // IPN endpoint identity.
   ipnCallbackUrl: string; // Public HTTPS URL ending at /webhooks/nowpayments.
-  feePaidByUser: boolean; // Required NOWPayments fee owner: true adds the fee to the buyer's payment, false takes it from the payout.
-  underpaymentToleranceBps?: number; // Accepted crypto shortfall; the SDK default is 0 and its maximum is 500.
+  // feePaidByUser and underpaymentToleranceBps are always resolved after reading: an omitted field takes
+  // defaultFeePaidByUser or defaultUnderpaymentToleranceBps, an explicit one keeps the operator's value.
+  feePaidByUser: boolean; // true adds the NOWPayments fees to the buyer's payment, false takes them from the payout.
+  underpaymentToleranceBps: number; // Accepted crypto shortfall in basis points of the quoted amount; the SDK caps it at 500.
   simulatedSandboxCollection?: boolean; // Sandbox only: accept the sandbox's simulated zero collection.
   offers: readonly OfferSnapshot[]; // Immutable one-time fixed-quote offers.
 }>;
 
 const schemaPattern = /^[a-z][a-z0-9_]{0,47}$/u;
+
+/** defaultFeePaidByUser and defaultUnderpaymentToleranceBps are GetTok's NOWPayments collection policy
+ * for a manual block that leaves them out. The buyer pays the NOWPayments fees on top of the fixed USD
+ * quote, so the merchant keeps the tariff, and a shortfall of up to 1% of the quoted crypto amount
+ * (rounding or a wallet fee) still pays the quote and is flagged for review. The SDK's own default stays
+ * exact because a library cannot choose a merchant's risk. Sources and the operator consequences are in
+ * docs/operations/native_gettok_subscriptions.md, section "Collection policy".
+ */
+const defaultFeePaidByUser = true;
+const defaultUnderpaymentToleranceBps = 100;
 
 /** readManualConfig validates the optional NOWPayments block before any provider or listener exists. */
 function readManualConfig(value: unknown, applicationId: string): ManualHostConfig {
@@ -74,19 +86,21 @@ function readManualConfig(value: unknown, applicationId: string): ManualHostConf
   }
   if (typeof raw['callbackUrl'] !== 'string' || typeof raw['ipnCallbackUrl'] !== 'string') throw new TypeError('Missing manual payment endpoints');
   privateEndpoint(raw['callbackUrl']);
-  // Who pays the NOWPayments fee changes what the buyer is asked to send, so it is never left to a default.
-  // The SDK factory owns the tolerance default and range; this only rejects a mistyped value early.
-  const tolerance = raw['underpaymentToleranceBps'];
-  if (typeof raw['feePaidByUser'] !== 'boolean' ||
+  // Only an omitted field takes GetTok's policy; an explicit null or mistyped value is refused, so a
+  // broken document never silently changes what the buyer is asked to send. The SDK factory still
+  // enforces the tolerance ceiling when the provider is built.
+  const feePaidByUser = raw['feePaidByUser'] === undefined ? defaultFeePaidByUser : raw['feePaidByUser'];
+  const tolerance = raw['underpaymentToleranceBps'] === undefined ? defaultUnderpaymentToleranceBps : raw['underpaymentToleranceBps'];
+  if (typeof feePaidByUser !== 'boolean' ||
       (raw['simulatedSandboxCollection'] !== undefined && typeof raw['simulatedSandboxCollection'] !== 'boolean') ||
-      (tolerance !== undefined && (!Number.isSafeInteger(tolerance) || (tolerance as number) < 0))) {
+      !Number.isSafeInteger(tolerance) || (tolerance as number) < 0) {
     throw new TypeError('Invalid manual payment fee or collection policy');
   }
   const offers = raw['offers'];
   if (!Array.isArray(offers) || offers.length === 0 || offers.length > 16 || !offers.every((offer) => validOffer(offer, applicationId, 'one_time'))) {
     throw new TypeError('Unsupported manual payment offer profile');
   }
-  return structuredClone(raw) as ManualHostConfig;
+  return { ...(structuredClone(raw) as ManualHostConfig), feePaidByUser, underpaymentToleranceBps: tolerance as number };
 }
 
 /** readConfig loads bounded configuration before any network listener or provider command is constructed.
@@ -150,7 +164,7 @@ async function manualScope(config: ManualHostConfig, namespace: HostNamespace): 
     apiKey: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'),
     ipnCallbackUrl: config.ipnCallbackUrl,
     feePaidByUser: config.feePaidByUser,
-    ...(config.underpaymentToleranceBps === undefined ? {} : { underpaymentToleranceBps: config.underpaymentToleranceBps }),
+    underpaymentToleranceBps: config.underpaymentToleranceBps,
     ...(config.simulatedSandboxCollection === undefined ? {} : { simulatedSandboxCollection: config.simulatedSandboxCollection }),
     webhook: { endpointId: config.webhookEndpointId, secret: requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET') },
   });

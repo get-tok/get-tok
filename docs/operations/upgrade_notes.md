@@ -88,11 +88,12 @@
      COMMIT;
      ```
 
-### 未发布：支付宿主的 NOWPayments 范围必须声明手续费承担方
+### 未发布：支付宿主的 NOWPayments 收款策略默认值
 
-1. 支付宿主配置启用 `manual` 块（NOWPayments 沙盒范围）时，必须把 `feePaidByUser` 设为布尔值：`true` 表示 NOWPayments 手续费加在付款人应付金额之上，`false` 表示手续费从到账金额中扣除。缺失或不是布尔值时宿主拒绝启动，错误为「Invalid manual payment fee or collection policy」。手续费承担方决定付款人需要支付的金额，因此不提供默认值。
-2. 只影响配置了 `manual` 块的宿主；Paddle 范围不受影响。升级前在宿主配置文件中补上该字段，可选的 `underpaymentToleranceBps` 见[支付宿主说明](../../integrations/payments-host/README.md)。
-3. 该变更不修改数据库结构。
+1. 支付宿主配置启用 `manual` 块（NOWPayments 沙盒范围）时，`feePaidByUser` 可以省略，默认 `true`：NOWPayments 手续费加在付款人应付金额之上，商户到账约为套餐价格。显式写 `false` 表示手续费从到账金额中扣除。
+2. `underpaymentToleranceBps` 可以省略，默认 `100`，即付款人少付不超过报价加密货币金额的 1% 时仍算付清并标记复核；上限 `500`。需要精确收款时显式写 `0`。依据与运维后果见[收款策略](native_gettok_subscriptions.md#native_collection_policy)。
+3. 两个字段写成其他类型（包括 `null`）时宿主拒绝启动，错误为「Invalid manual payment fee or collection policy」。只影响配置了 `manual` 块的宿主；Paddle 范围不受影响。容差属于收款凭证的判定策略，修改它时不要有正在等待付款的一次性购买。
+4. 该变更不修改数据库结构。
 
 ### 未发布：原生订阅新结账校验模型输出上限
 

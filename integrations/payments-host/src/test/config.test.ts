@@ -8,8 +8,9 @@ import { validateManualNamespace } from '../runtime.js';
 import type { HostNamespace } from '../runtime.js';
 
 // config.test.ts covers the deployment gate for the optional NOWPayments scope:
-// it must stay sandbox only, keep its own schemas and state its fee and
-// collection policy explicitly before any provider or listener is built.
+// it must stay sandbox only, keep its own schemas and resolve its fee and
+// collection policy before any provider or listener is built, either from the
+// document or from GetTok's defaults when a field is left out.
 
 const recurring = {
   scope: { applicationId: 'gettok', provider: 'paddle', paymentAccountId: 'merchant-test', environment: 'sandbox' },
@@ -44,17 +45,23 @@ await test('NOWPayments manual scope is admitted only as an explicit separate sa
   const config = await load({ ...recurring, manual });
   assert.equal(config.manual?.scope.provider, 'nowpayments');
   assert.equal(config.manual?.simulatedSandboxCollection, true);
-  // The fee payer is always explicit; the tolerance is optional and the SDK default is exact.
+  // An explicit fee payer and tolerance are kept as written, including an exact zero tolerance.
   assert.equal(config.manual?.feePaidByUser, false);
-  assert.equal(config.manual?.underpaymentToleranceBps, undefined);
-  assert.equal((await load({ ...recurring, manual: { ...manual, underpaymentToleranceBps: 50 } })).manual?.underpaymentToleranceBps, 50);
+  assert.equal((await load({ ...recurring, manual: { ...manual, underpaymentToleranceBps: 0 } })).manual?.underpaymentToleranceBps, 0);
+  // Omitted fields take GetTok's collection policy: the buyer pays the fees and a 1% shortfall is tolerated.
+  const withoutPolicy: Record<string, unknown> = { ...manual };
+  delete withoutPolicy['feePaidByUser'];
+  const defaults = await load({ ...recurring, manual: withoutPolicy });
+  assert.equal(defaults.manual?.feePaidByUser, true);
+  assert.equal(defaults.manual?.underpaymentToleranceBps, 100);
   for (const broken of [
     { ...manual, scope: { ...manual.scope, environment: 'production' } },
     { ...manual, scope: { ...manual.scope, provider: 'paddle' } },
     { ...manual, scope: { ...manual.scope, applicationId: 'other' } },
     { ...manual, paymentSchema: recurring.paymentSchema },
     { ...manual, feePaidByUser: 'yes' },
-    { ...manual, feePaidByUser: undefined },
+    { ...manual, feePaidByUser: null },
+    { ...manual, underpaymentToleranceBps: null },
     { ...manual, underpaymentToleranceBps: -1 },
     { ...manual, underpaymentToleranceBps: 1.5 },
     { ...manual, underpaymentToleranceBps: '50' },
