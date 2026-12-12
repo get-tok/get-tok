@@ -212,13 +212,13 @@ func (r *SettlementStore) AdmitNativeUsage(ctx context.Context, request billing.
 		return nil, billing.ErrNativeAdmissionInvalid
 	}
 	if *remaining <= snapshot.MonthlyUsageUSD {
-		return nil, billing.ErrMonthlyLimitExceeded
+		return nil, r.nativeAllowanceExhausted(snapshot, cycle, terms, billing.ErrMonthlyLimitExceeded)
 	}
 	if snapshot.DailyLimitUSD != nil && *snapshot.DailyLimitUSD > 0 && snapshot.DailyUsageUSD >= *snapshot.DailyLimitUSD {
-		return nil, billing.ErrDailyLimitExceeded
+		return nil, r.nativeAllowanceExhausted(snapshot, cycle, terms, billing.ErrDailyLimitExceeded)
 	}
 	if snapshot.WeeklyLimitUSD != nil && *snapshot.WeeklyLimitUSD > 0 && snapshot.WeeklyUsageUSD >= *snapshot.WeeklyLimitUSD {
-		return nil, billing.ErrWeeklyLimitExceeded
+		return nil, r.nativeAllowanceExhausted(snapshot, cycle, terms, billing.ErrWeeklyLimitExceeded)
 	}
 	// Older paid profiles can retain larger per-request ceilings after expiry.
 	// Count and sum the same payer-wide custody under this lock, so a cheaper
@@ -252,4 +252,29 @@ func (r *SettlementStore) AdmitNativeUsage(ctx context.Context, request billing.
 		return nil, err
 	}
 	return attribution, nil
+}
+
+// nativeAllowanceExhausted describes a locked quota refusal for the client.
+// The normalized snapshot supplies the same window anchors that produced the
+// refusal, so the reported reset matches this admission decision. A snapshot
+// that cannot form a native paid period returns the bare sentinel instead.
+func (r *SettlementStore) nativeAllowanceExhausted(snapshot billing.SettlementSubscription, cycle string, terms billing.NativePaidTerms, cause error) error {
+	grant := billing.UserSubscription{
+		ID:                snapshot.ID,
+		PlanID:            snapshot.PlanID,
+		StartsAt:          snapshot.StartsAt,
+		ExpiresAt:         snapshot.ExpiresAt,
+		DailyWindowStart:  snapshot.DailyWindowStart,
+		WeeklyWindowStart: snapshot.WeeklyWindowStart,
+		DailyLimitUSD:     snapshot.DailyLimitUSD,
+		WeeklyLimitUSD:    snapshot.WeeklyLimitUSD,
+		MonthlyLimitUSD:   snapshot.MonthlyLimitUSD,
+		NativePaidCycleID: &cycle,
+		FundingPolicy:     billing.NativeSubscriptionOnlyV1,
+		PaidTerms:         terms,
+	}
+	if refusal := billing.NewNativeAllowanceExhausted(&grant, cause, r.calendar); refusal != nil {
+		return refusal
+	}
+	return cause
 }

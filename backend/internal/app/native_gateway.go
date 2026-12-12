@@ -21,6 +21,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
@@ -40,23 +41,44 @@ import (
 // identity, ACL, group, request-rate or provider execution checks. Disabled native
 // configuration rejects managed credentials instead of treating them as ordinary.
 
+// nativeUpgradePath is the authenticated cabinet page that lists the current
+// plan, its remaining allowance and the plans a payer can move to.
+const nativeUpgradePath = "/subscriptions?intent=upgrade"
+
 // nativeGatewayPolicy retains assembled authority and bounded billing owners.
 type nativeGatewayPolicy struct {
-	client *nativeClientRuntime             // current uncached grant authority
-	funds  *billingpostgres.SettlementStore // durable admission and settlement owner
-	keys   *apikey.APIKeyService            // existing credential cache invalidation owner
-	prices *billing.PriceResolver           // existing configured model price owner
-	epoch  string                           // external restore authority generation
+	client   *nativeClientRuntime             // current uncached grant authority
+	funds    *billingpostgres.SettlementStore // durable admission and settlement owner
+	keys     *apikey.APIKeyService            // existing credential cache invalidation owner
+	prices   *billing.PriceResolver           // existing configured model price owner
+	epoch    string                           // external restore authority generation
+	calendar timezone.Calendar                // accounting calendar of daily windows
+	// upgradeURL is the absolute cabinet link published in exhausted-allowance
+	// refusals. It is empty when native authority is disabled, because such a
+	// deployment has no canonical public origin and refuses managed keys anyway.
+	upgradeURL string
 }
 
 // provideNativeGatewayPolicy assembles native checks without starting resources.
 // The native client owns authority and lifecycle; the billing store owns accepted
 // financial custody. A disabled client still installs the fail-closed key guard.
-func provideNativeGatewayPolicy(client *nativeClientRuntime, funds *billingpostgres.SettlementStore, keys *apikey.APIKeyService, prices *billing.PriceResolver, cfg *config.Config, logs *usagepostgres.Store, aggregation *usage.DashboardAggregationService, manager *lifecycle.Manager) *nativeGatewayPolicy {
+func provideNativeGatewayPolicy(client *nativeClientRuntime, funds *billingpostgres.SettlementStore, keys *apikey.APIKeyService, prices *billing.PriceResolver, cfg *config.Config, logs *usagepostgres.Store, aggregation *usage.DashboardAggregationService, manager *lifecycle.Manager, calendar timezone.Calendar) *nativeGatewayPolicy {
+	policy := &nativeGatewayPolicy{client: client, funds: funds, keys: keys, prices: prices, epoch: cfg.NativeClient.AuthorityEpoch, calendar: calendar}
 	if cfg.NativeClient.Enabled {
 		registerNativeUsageRecovery(manager, funds, keys, logs, aggregation)
+		policy.upgradeURL = cfg.NativeClient.Origin + nativeUpgradePath
 	}
-	return &nativeGatewayPolicy{client: client, funds: funds, keys: keys, prices: prices, epoch: cfg.NativeClient.AuthorityEpoch}
+	return policy
+}
+
+// refuseExhausted writes the 402 upgrade refusal for an exhausted native grant.
+// Ordinary funding checks call it with the grant they validated; err must be
+// the daily, weekly or monthly sentinel, otherwise the generic body is used.
+func (p *nativeGatewayPolicy) refuseExhausted(c *gin.Context, sub *billing.UserSubscription, err error) {
+	if refusal := billing.NewNativeAllowanceExhausted(sub, err, p.calendar); refusal != nil {
+		err = refusal
+	}
+	gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
 }
 
 // prepare checks current native authority before resolving ordinary pinned funding.
@@ -149,7 +171,7 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	attribution, err := p.funds.AdmitNativeUsage(c.Request.Context(), billing.NativeAdmissionRequest{UserID: key.UserID, KeyID: key.ID, KeyCredential: key.Key, GrantID: grant.ID, GroupID: *key.GroupID, Model: model, InputBytes: len(bounded), OutputTokens: tokens, AuthorityEpoch: p.epoch, CurrentAccountVersion: nativeAccountVersion}, p.client.checkCentralAuthority)
 	if err != nil {
 		if billing.IsSubscriptionQuotaExceeded(err) {
-			gatewayhttp.AbortNativePaidQuotaError(c, err)
+			gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
 			return false
 		}
 		gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")

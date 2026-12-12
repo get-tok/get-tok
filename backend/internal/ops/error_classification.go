@@ -44,6 +44,10 @@ const (
 	opsCodeAPIKeyQueryDeprecated = "api_key_in_query_deprecated" // query-parameter key rejection code
 	opsCodeGroupDeleted          = "GROUP_DELETED"               // deleted assigned group code
 	opsCodeGroupDisabled         = "GROUP_DISABLED"              // disabled assigned group code
+
+	// opsCodeNativeAllowance is the native paid-allowance refusal code. It is a
+	// local subscription limit, like USAGE_LIMIT_EXCEEDED, not a platform failure.
+	opsCodeNativeAllowance = "native_subscription_allowance_exhausted"
 )
 
 // ErrorClassificationInput carries extracted response metadata and gateway
@@ -146,7 +150,7 @@ func NormalizeErrorType(errType string, code string, message ...string) string {
 	switch strings.TrimSpace(code) {
 	case opsCodeInsufficientBalance:
 		return "billing_error"
-	case opsCodeUsageLimitExceeded, opsCodeSubscriptionNotFound, opsCodeSubscriptionInvalid:
+	case opsCodeUsageLimitExceeded, opsCodeNativeAllowance, opsCodeSubscriptionNotFound, opsCodeSubscriptionInvalid:
 		return "subscription_error"
 	default:
 		return "api_error"
@@ -353,6 +357,7 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 	switch strings.TrimSpace(code) {
 	case opsCodeInsufficientBalance,
 		opsCodeUsageLimitExceeded,
+		opsCodeNativeAllowance,
 		opsCodeSubscriptionNotFound,
 		opsCodeSubscriptionInvalid,
 		opsCodeAPIKeyQuotaExhausted,

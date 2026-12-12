@@ -137,6 +137,17 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 				refused, err := f.admit()
 				require.Nil(t, refused)
 				require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
+				// The locked refusal also names the exhausted window, its paid
+				// period end and plan, which Desktop shows beside Upgrade.
+				var exhausted *billing.NativeAllowanceExhausted
+				require.ErrorAs(t, err, &exhausted)
+				var periodEnd time.Time
+				require.NoError(t, db.QueryRow(`SELECT expires_at FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&periodEnd))
+				require.Equal(t, billing.NativeAllowanceWindowMonthly, exhausted.Window)
+				require.True(t, periodEnd.Equal(exhausted.ResetsAt))
+				require.True(t, periodEnd.Equal(exhausted.PeriodEndsAt))
+				require.NotEmpty(t, exhausted.PlanName)
+				require.Equal(t, exhausted.PlanName, exhausted.OfferID)
 			}
 			var saved, used, actual, covered, operator float64
 			require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, f.user).Scan(&saved))

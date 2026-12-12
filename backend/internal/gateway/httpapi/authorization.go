@@ -14,7 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // authorization.go authenticates gateway requests, resolves their group and
@@ -56,6 +55,10 @@ type APIKeyAuthorizationOptions struct {
 	// FinishKey releases only application capacity proven unused by execution.
 	// The owner retains uncertain upstream work for its existing recovery path.
 	FinishKey func(*gin.Context, *apikey.APIKey)
+	// RefuseNativeAllowance writes the terminal refusal when ordinary funding
+	// checks find an exhausted native paid allowance. The owner adds the plan,
+	// reset and upgrade details; nil keeps the generic native quota response.
+	RefuseNativeAllowance func(*gin.Context, *billing.UserSubscription, error)
 }
 
 // APIKeyIDFromContext returns the authenticated key ID, or zero for a missing or unexpected value.
@@ -209,7 +212,7 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 				case admission.MaintenanceFailed:
 					keyhttp.AbortWithError(c, 500, "SUBSCRIPTION_MAINTENANCE_FAILED", "Failed to maintain subscription usage windows")
 				case admission.SubscriptionLimitExceeded:
-					abortSubscriptionLimitExceeded(c, subscription, failure)
+					abortSubscriptionLimitExceeded(c, subscription, failure, options.RefuseNativeAllowance)
 				case admission.SubscriptionInvalid:
 					keyhttp.AbortWithError(c, 403, "SUBSCRIPTION_INVALID", failure.Error())
 				case admission.InsufficientBalance:
@@ -466,20 +469,18 @@ func AbortOpenAIAdmissionError(c *gin.Context, statusCode int, kind, code, messa
 	c.Abort()
 }
 
-// AbortNativePaidQuotaError emits the terminal response for a confirmed native
-// quota refusal. Both the HTTP precheck and the locked billing owner use the
-// same public code/message; a transient capacity refusal must not call it.
-func AbortNativePaidQuotaError(c *gin.Context, err error) {
-	AbortOpenAIAdmissionError(c, http.StatusPaymentRequired, "insufficient_quota", "USAGE_LIMIT_EXCEEDED", apperror.Message(err))
-}
-
 // abortSubscriptionLimitExceeded preserves existing subscription responses
 // except for the managed native Chat profile. A known exhausted paid allowance
-// is a terminal payment refusal, not transient request throttling. Use the
-// public message without the internal 429 diagnostic to prevent blind retries.
-func abortSubscriptionLimitExceeded(c *gin.Context, subscription *billing.UserSubscription, failure *admission.ConsumptionFailure) {
+// is a terminal payment refusal, not transient request throttling, so the native
+// owner writes its 402 upgrade response instead of the internal 429 diagnostic.
+// Without a native owner the same profile still receives the generic 402 body.
+func abortSubscriptionLimitExceeded(c *gin.Context, subscription *billing.UserSubscription, failure *admission.ConsumptionFailure, refuseNative func(*gin.Context, *billing.UserSubscription, error)) {
 	if subscription.HasNativePaidPeriod() && c.Request.Method == http.MethodPost && c.Request.URL.Path == "/v1/chat/completions" {
-		AbortNativePaidQuotaError(c, failure)
+		if refuseNative != nil {
+			refuseNative(c, subscription, failure)
+			return
+		}
+		AbortNativePaidQuotaError(c, failure, "")
 		return
 	}
 	keyhttp.AbortWithError(c, http.StatusTooManyRequests, "USAGE_LIMIT_EXCEEDED", failure.Error())

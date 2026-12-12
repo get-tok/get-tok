@@ -97,7 +97,7 @@ func TestNativeUsageRecoveryStartsFromRetainedCompletion(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.NativeClient.Enabled = true
 		cfg.NativeClient.AuthorityEpoch = epoch
-		provideNativeGatewayPolicy(nil, funds, keys, nil, cfg, logs, aggregation, manager)
+		provideNativeGatewayPolicy(nil, funds, keys, nil, cfg, logs, aggregation, manager, timezone.NewCalendar(time.UTC))
 		stop := func() {
 			shutdown, stop := context.WithTimeout(context.Background(), 10*time.Second)
 			defer stop()

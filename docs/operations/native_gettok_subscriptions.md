@@ -101,6 +101,43 @@ attempts per record. Unrepaired work remains retained for inspection. A stopped
 worker or exhausted retry count does not erase the obligation or prove zero cost.
 The full native authority must remain enabled until this work has drained.
 
+<a id="native_allowance_refusal"></a>
+## Exhausted allowance refusal
+
+A native Chat request whose daily, weekly or paid-period allowance is used up
+gets one terminal response, both from the HTTP precheck and from the locked
+admission. Desktop reads it to show the plan, the reset time and an Upgrade
+button. A full outstanding-admission slot is a different, retryable case.
+
+| Case | Status | `error.code` | `error.type` | Retry |
+| --- | --- | --- | --- | --- |
+| Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic; `Retry-After` is informational for daily and weekly |
+| Outstanding admissions or exposure envelope full | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | After accepted work settles |
+
+The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
+The `X-GetTok-Error-Code` header repeats the code.
+
+```json
+{"error":{"message":"Your Lite plan reached its limit: monthly usage limit exceeded. It resets at 2027-01-12 10:00 UTC. Upgrade your plan to keep working now: https://gettok.example/subscriptions?intent=upgrade",
+  "type":"insufficient_quota","param":null,"code":"native_subscription_allowance_exhausted",
+  "gettok":{"reason":"monthly","resets_at":"2027-01-12T10:00:00Z","period_ends_at":"2027-01-12T10:00:00Z",
+    "plan":{"id":"12","name":"Lite","offer_id":"gettok-lite"},
+    "upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"}}}
+```
+
+1. `reason` is `monthly`, `daily` or `weekly`. `monthly` means the whole paid
+   period, so `resets_at` equals `period_ends_at`.
+2. A daily or weekly `resets_at` never passes the paid period end, because only
+   a renewal or a plan change can add allowance after that.
+3. `upgrade_url` is the configured `native_client.origin` plus
+   `/subscriptions?intent=upgrade`. Clients open it as given instead of
+   building the path themselves.
+4. The message always contains the phrase `<reason> usage limit exceeded`.
+   Some runtimes pass only the message text to Desktop, and older Desktop
+   builds match that phrase.
+5. Fields are only ever added. Ordinary, non-native subscriptions keep their
+   429 `USAGE_LIMIT_EXCEEDED` response.
+
 ## Backup, restore and rollback
 
 1. Stop new authority, checkout and affected inference before restoring either
