@@ -441,10 +441,11 @@ ON p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope WHERE r.
 // holdNativePurchase holds a purchase for an operator. Moving it to held stops every grant of the
 // purchase, including one created later, from funding usage. Rejected and expired purchases keep their
 // state: they fund nothing, and their payer slot was already given back, which native-payments-release
-// cannot do a second time. A canceled purchase is held unless the payer already has a newer live purchase.
-// Then held would break the one-live-purchase index, roll back the whole receipt and leave the delivery
-// retrying forever, so the savepoint undoes only that move, the purchase's grants are restricted instead
-// and an operator warning names it.
+// cannot do a second time. A canceled purchase is held unless held would break the one-live-purchase
+// index, because the payer already bought again. That violation would roll back the whole receipt and
+// leave the delivery retrying forever, so the savepoint undoes only that move and the purchase stays
+// canceled. Its grants are restricted instead, and nativeCanceledReviewHold restricts any later grant
+// of it as well. Any other error, including another unique index, still fails the receipt.
 func holdNativePurchase(ctx context.Context, tx *sql.Tx, purchaseID, receipt string) error {
 	const savepoint = "native_purchase_hold"
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+savepoint); err != nil {
@@ -452,7 +453,7 @@ func holdNativePurchase(ctx context.Context, tx *sql.Tx, purchaseID, receipt str
 	}
 	_, held := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp()
 WHERE id=$1 AND state NOT IN ('rejected','expired')`, purchaseID)
-	if held != nil && !isUniqueViolation(held) {
+	if held != nil && !isUniqueViolation(held, "gettok_native_purchases_one_recurring_payer") {
 		return held
 	}
 	if held != nil {
@@ -466,21 +467,45 @@ WHERE id=$1 AND state NOT IN ('rejected','expired')`, purchaseID)
 	if held == nil {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$2),updated_at=clock_timestamp()
-FROM gettok_native_paid_cycles c WHERE c.purchase_id=$1 AND g.id=c.grant_id`, purchaseID, "payments:"+receipt); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=$2,updated_at=clock_timestamp()
+FROM gettok_native_paid_cycles c WHERE c.purchase_id=$1 AND g.id=c.grant_id AND g.refund_hold_operation_id IS NULL`, purchaseID, "payments:"+receipt)
+	if err != nil {
 		return err
 	}
-	// Logged before the caller commits: a failed commit retries the delivery, which repeats this line.
-	slog.WarnContext(ctx, "native purchase held for operator review", "component", "repository.native_payments",
-		"purchase_id", purchaseID, "message_id", receipt, "restricted", "grants")
+	// Only the delivery that restricts a grant logs, so a conflict the SDK keeps retrying does not
+	// repeat the line. A failed commit retries the delivery and can log it once more.
+	if restricted, err := result.RowsAffected(); err != nil || restricted == 0 {
+		return err
+	}
+	slog.WarnContext(ctx, "native canceled purchase restricted for operator review", "component", "repository.native_payments",
+		"purchase_id", purchaseID, "message_id", receipt)
 	return nil
 }
 
-// isUniqueViolation reports SQLSTATE 23505. On the single-row move to held only a partial unique
-// index over live purchases can raise it, so it means another live purchase owns the payer slot.
-func isUniqueViolation(err error) bool {
+// nativeCanceledReviewHold returns the refund hold a new grant of a canceled purchase must carry while
+// adverse or conflicting evidence of that purchase is under review, or "" when it needs none. Such a
+// purchase stays canceled only because the payer bought again (holdNativePurchase), and a canceled
+// purchase can still fund usage, so a renewal fact that arrives later must not create a usable grant.
+func nativeCanceledReviewHold(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, receipt string) (string, error) {
+	if p.State != "canceled" {
+		return "", nil
+	}
+	var review bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r
+WHERE r.financial_scope=$1 AND r.disposition='held' AND r.reason IN ('adverse_subscription_evidence','evidence_conflict')
+AND (r.purchase_key=$2 OR (r.aggregate_type='subscription' AND r.aggregate_id=NULLIF($3,''))))`,
+		payment.NativeFinancialScope(p.Scope), p.RequestKey, p.ProviderSubscriptionRef).Scan(&review); err != nil || !review {
+		return "", err
+	}
+	slog.WarnContext(ctx, "native canceled purchase restricted for operator review", "component", "repository.native_payments",
+		"purchase_id", p.ID, "message_id", receipt)
+	return "payments:" + receipt, nil
+}
+
+// isUniqueViolation reports SQLSTATE 23505 raised by the named unique index.
+func isUniqueViolation(err error, constraint string) bool {
 	pgErr, ok := errors.AsType[*pq.Error](err)
-	return ok && pgErr.Code == "23505"
+	return ok && pgErr.Code == "23505" && pgErr.Constraint == constraint
 }
 
 // nativeAggregateLock names the transaction-scoped advisory lock that serializes all evidence for one
@@ -664,11 +689,15 @@ VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9)`, cycle.CycleID, p.ID, orderID, fi
 	if err != nil {
 		return "", "", err
 	}
+	restriction, err := nativeCanceledReviewHold(ctx, tx, p, message.MessageID)
+	if err != nil {
+		return "", "", err
+	}
 	var grantID int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,
-daily_limit_usd,weekly_limit_usd,monthly_limit_usd,source_order_id,native_paid_cycle_id,funding_policy,paid_terms)
-VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, p.UserID, p.Catalog.PlanID, cycle.StartsAt, cycle.EndsAt,
-		p.Catalog.DailyLimitUSD, p.Catalog.WeeklyLimitUSD, p.Catalog.AllowanceUSD, orderID, cycle.CycleID, billing.NativeSubscriptionOnlyV1, terms).Scan(&grantID); err != nil {
+daily_limit_usd,weekly_limit_usd,monthly_limit_usd,source_order_id,native_paid_cycle_id,funding_policy,paid_terms,refund_hold_operation_id)
+VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')) RETURNING id`, p.UserID, p.Catalog.PlanID, cycle.StartsAt, cycle.EndsAt,
+		p.Catalog.DailyLimitUSD, p.Catalog.WeeklyLimitUSD, p.Catalog.AllowanceUSD, orderID, cycle.CycleID, billing.NativeSubscriptionOnlyV1, terms, restriction).Scan(&grantID); err != nil {
 		return "", "", err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_paid_cycles SET grant_id=$2 WHERE id=$1`, cycle.CycleID, grantID); err != nil {
