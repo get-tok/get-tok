@@ -316,7 +316,9 @@ describe('native browser surfaces', () => {
     }
     controls.current.mockResolvedValue(retained)
     await render(NativeSubscriptionPanel)
-    expect(wrapper?.text()).toContain('This payment request is closed and no longer accepts funds.')
+    expect(wrapper?.text()).toContain(
+      'This payment request is closed. Funds sent to it now are not credited automatically.',
+    )
     expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
     expect(wrapper?.text()).not.toContain('manual review')
   })

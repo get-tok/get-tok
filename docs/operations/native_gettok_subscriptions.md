@@ -640,8 +640,8 @@ checkout saved its transaction, for example when the start response was lost
 and the quote expired before the payer recovered the purchase. It is held
 without a purchase at first, and saving the checkout applies it with the same
 rules, so the recovered purchase is released or held instead of showing the
-expired quote. A paid fact for a different transaction never grants a one-time
-purchase, even with its key.
+expired quote. Once the checkout saved its transaction, a paid fact for a
+different transaction never grants the one-time purchase, even with its key.
 
 A held or expired one-time purchase no longer shows its transfer request,
 leaves the refresh queue, and cannot be granted by a later clean read or a late

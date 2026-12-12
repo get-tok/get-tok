@@ -50,8 +50,8 @@ func run() error {
 		return fmt.Errorf("open database: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	// The command runs one schema check and one release transaction in sequence, so one connection is
-	// enough and it never adds pressure to the pool the running server shares.
+	// The command runs one schema check and one release transaction in sequence, so it needs only one
+	// database connection next to those the running server holds.
 	db.SetMaxOpenConns(1)
 	if err := paymentpostgres.RequireNativeReleaseSchema(ctx, db); err != nil {
 		return fmt.Errorf("check database schema: %w", err)

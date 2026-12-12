@@ -175,7 +175,7 @@ const { t } = useI18n({
       heldNote:
         'This payment needs a manual review before anything else happens, for example because a partial amount arrived or the provider reported a problem. Do not send more funds to the old payment address; contact support.',
       closedRequestNote:
-        'This payment request is closed and no longer accepts funds. You can start a new purchase. If you already sent funds to it, contact support.',
+        'This payment request is closed. Funds sent to it now are not credited automatically. You can start a new purchase; if you already sent funds, contact support.',
       pendingState: 'Pending payment',
       unknownState: 'Unknown',
       rejected: 'Not completed',
@@ -213,7 +213,7 @@ const { t } = useI18n({
       heldNote:
         '该付款需要人工审核后才能继续处理，例如收到的金额不足或支付服务商报告了问题。请勿再向原付款地址转账，请联系客服。',
       closedRequestNote:
-        '该付款请求已关闭，不再接收付款。你可以重新购买。如果你已经向它转账，请联系客服。',
+        '该付款请求已关闭，现在向它转账不会自动入账。你可以重新购买；如果你已经转账，请联系客服。',
       pendingState: '等待付款',
       unknownState: '未知',
       rejected: '未完成',

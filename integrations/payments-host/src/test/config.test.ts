@@ -86,7 +86,8 @@ await test('the NOWPayments provider is built with the collection policy the hos
   // The host reads any non-negative integer; the SDK factory refuses a tolerance above its 5% ceiling
   // before the provider exists, so serve fails at startup instead of accepting larger shortfalls.
   const tooLoose = (await load({ ...recurring, manual: { ...manual, underpaymentToleranceBps: 501 } })).manual!;
-  assert.throws(() => createNowPaymentsSandboxProvider(manualProviderOptions(tooLoose, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789')));
+  assert.throws(() => createNowPaymentsSandboxProvider(manualProviderOptions(tooLoose, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789')),
+    /Invalid NOWPayments collection policy/u);
 });
 
 await test('migration refuses a manual scope that shares custody with the primary scope', async () => {

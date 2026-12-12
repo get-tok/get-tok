@@ -14,12 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
-// nativeLivePurchase keeps a hold from reviving a canceled, rejected or expired purchase. Those states are
-// outside the one-live-purchase indexes, so holding one next to the payer's newer purchase would fail the
-// whole receipt transaction and leave the delivery retrying forever. The held receipt and its operator
-// warning still record the evidence, and grant holds go through holdNativeTransaction.
-const nativeLivePurchase = `state NOT IN ('canceled','rejected','expired')`
-
 // native_evidence.go commits native payment receipts with their paid grant or
 // retained held disposition. The callback supplies the SDK's original canonical
 // bytes and detached digest; this owner never invents another evidence identity.
@@ -94,7 +88,7 @@ func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key strin
 	// Receipt and financial writes share one transaction, so the callback never acknowledges only half of a native effect.
 	defer func() { _ = tx.Rollback() }()
 	financial := payment.NativeFinancialScope(message.Scope)
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, financial+":"+message.Aggregate.Type+":"+message.Aggregate.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, nativeAggregateLock(financial, message.Aggregate.Type, message.Aggregate.ID)); err != nil {
 		return payment.NativeEvidenceReceipt{}, err
 	}
 	purchase, err := s.evidencePurchase(ctx, tx, message, key)
@@ -141,7 +135,7 @@ LIMIT 1 FOR UPDATE`, s.producer, financial, message.Aggregate.ID).Scan(&original
 				return payment.NativeEvidenceReceipt{}, err
 			}
 			if purchase != nil {
-				if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp() WHERE id=$1 AND `+nativeLivePurchase, purchase.ID); err != nil {
+				if err := holdNativePurchase(ctx, tx, purchase.ID, message.MessageID); err != nil {
 					return payment.NativeEvidenceReceipt{}, err
 				}
 			}
@@ -430,10 +424,41 @@ WHERE producer_namespace=$1 AND message_id=$2 AND aggregate_type='transaction'`,
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_purchases p SET state='held',updated_at=clock_timestamp()
-FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$1 AND r.message_id=$2
-AND p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope AND p.`+nativeLivePurchase, s.producer, original)
+	var held string
+	err = tx.QueryRowContext(ctx, `SELECT p.id FROM gettok_native_purchases p JOIN gettok_native_payment_receipts r
+ON p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope WHERE r.producer_namespace=$1 AND r.message_id=$2`, s.producer, original).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return holdNativePurchase(ctx, tx, held, original)
+}
+
+// holdNativePurchase holds a purchase for an operator. A canceled, rejected or expired purchase keeps its
+// state: those states are outside the one-live-purchase indexes, so holding one next to the payer's newer
+// purchase would fail the whole receipt transaction and leave the delivery retrying forever. Its grants are
+// restricted instead, so a canceled subscription whose paid period still runs stops funding usage exactly
+// as a held purchase would. The held receipt and its operator warning record the evidence either way.
+func holdNativePurchase(ctx context.Context, tx *sql.Tx, purchaseID, receipt string) error {
+	result, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp()
+WHERE id=$1 AND state NOT IN ('canceled','rejected','expired')`, purchaseID)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 1 {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$2),updated_at=clock_timestamp()
+FROM gettok_native_paid_cycles c WHERE c.purchase_id=$1 AND g.id=c.grant_id`, purchaseID, "payments:"+receipt)
 	return err
+}
+
+// nativeAggregateLock names the transaction-scoped advisory lock that serializes all evidence for one
+// provider aggregate. SaveCheckout takes the same lock for the transaction a one-time checkout names.
+func nativeAggregateLock(financial, aggregateType, id string) string {
+	return financial + ":" + aggregateType + ":" + id
 }
 
 // holdNativeTransaction restricts the funded grant for its original external transaction.
@@ -473,8 +498,7 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	}
 	if nativeAdverse(message) {
 		if message.Aggregate.Type == "subscription" && p != nil {
-			_, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp() WHERE id=$1 AND `+nativeLivePurchase, p.ID)
-			return "held", "adverse_subscription_evidence", err
+			return "held", "adverse_subscription_evidence", holdNativePurchase(ctx, tx, p.ID, message.MessageID)
 		}
 		unfunded := payment.NativeUnfundedExpiry(message)
 		if nativeOneTimeAwaitingPayment(p, message, key) {

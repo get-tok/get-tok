@@ -1246,15 +1246,21 @@ WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`); got != 0 {
 func TestNativePaymentsManualExpiryBeforeCheckoutSettlesPurchase(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		unfunded bool
+		unfunded []bool // one keyless adverse read per revision, true for an expiry with nothing received
 		want     string
-	}{{"unpaid expiry releases", true, "expired"}, {"short payment holds", false, "held"}} {
+	}{
+		{"unpaid expiry releases", []bool{true}, "expired"},
+		{"short payment holds", []bool{false}, "held"},
+		{"short payment then expiry holds", []bool{false, true}, "held"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newNativeFinancialProfileFixture(t, "one_time")
 			transaction := f.manualTransaction(f.purchase)
 			before := f.purchaseState(t, f.purchase.ID)
-			if got := f.receiveAdverseRead(t, transaction, 1, tc.unfunded); got.Disposition != "held" || got.UserID != 0 {
-				t.Fatalf("adverse read before checkout: %+v", got)
+			for index, unfunded := range tc.unfunded {
+				if got := f.receiveAdverseRead(t, transaction, int64(index+1), unfunded); got.Disposition != "held" || got.UserID != 0 {
+					t.Fatalf("adverse read %d before checkout: %+v", index+1, got)
+				}
 			}
 			if state := f.purchaseState(t, f.purchase.ID); state != before {
 				t.Fatalf("keyless evidence without a checkout moved the purchase to %q", state)
@@ -1274,7 +1280,7 @@ func TestNativePaymentsManualExpiryBeforeCheckoutSettlesPurchase(t *testing.T) {
 			}
 			released := f.count(t, `SELECT count(*) FROM payment_audit_logs a JOIN gettok_native_purchases p ON a.order_id=p.order_id::text
 WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`)
-			if (released == 1) != tc.unfunded || released > 1 {
+			if (released == 1) != (tc.want == "expired") || released > 1 {
 				t.Fatalf("unpaid release audit rows: %d", released)
 			}
 			// Saving the same checkout again is idempotent and changes nothing.
@@ -1283,10 +1289,10 @@ WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`)
 				t.Fatalf("repeated checkout moved the purchase to %q", state)
 			}
 			_, err = f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-again", f.scope, f.purchase.Catalog)
-			if tc.unfunded && err != nil {
+			if tc.want == "expired" && err != nil {
 				t.Fatalf("payer cannot buy again after an unpaid expiry: %v", err)
 			}
-			if !tc.unfunded && !errors.Is(err, payment.ErrNativePurchaseExists) {
+			if tc.want == "held" && !errors.Is(err, payment.ErrNativePurchaseExists) {
 				t.Fatalf("a short payment released the payer slot: %v", err)
 			}
 		})
@@ -1323,6 +1329,31 @@ func TestNativePaymentsConflictKeepsReleasedPurchaseReleased(t *testing.T) {
 	}
 	if got := f.count(t, `SELECT count(*) FROM gettok_native_payment_conflicts c JOIN gettok_native_purchases p ON c.purchase_key=p.request_key WHERE p.user_id=$1`); got != 1 {
 		t.Fatalf("retained conflicts: %d", got)
+	}
+}
+
+// TestNativePaymentsCanceledSubscriptionHoldRestrictsGrant sends adverse subscription evidence after the
+// payer canceled. The canceled purchase keeps its state, so it cannot collide with a newer live purchase,
+// but its paid grant is restricted exactly as holding a live purchase would stop it funding usage.
+func TestNativePaymentsCanceledSubscriptionHoldRestrictsGrant(t *testing.T) {
+	f := newNativeFinancialFixture(t)
+	if got := f.receive(t, f.complete(t, 0, 1)); got.Disposition != "applied" {
+		t.Fatalf("initial paid fact: %+v", got)
+	}
+	f.receive(t, f.lifecycle(t, 1, "2026-10-15T00:00:00.123456Z", "canceled", false))
+	if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
+		t.Fatalf("cancellation left the purchase %q", state)
+	}
+	adverse := f.lifecycle(t, 2, "2026-10-16T00:00:00.123456Z", "canceled", false)
+	adverse.Flags = []string{"conflict"}
+	if got := f.receive(t, adverse); got.Disposition != "held" {
+		t.Fatalf("adverse subscription evidence: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "canceled" {
+		t.Fatalf("a hold revived the canceled purchase as %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND refund_hold_operation_id IS NULL`); got != 0 {
+		t.Fatalf("adverse evidence left %d grants of the canceled purchase funding usage", got)
 	}
 }
 
