@@ -304,12 +304,12 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 // nativeLinePaysPrice reports whether one paid line bought exactly the plan price before tax.
 // Paddle's subtotal is before discount and tax. With tax on top the subtotal is the price and
 // the buyer pays it plus tax; with tax included the price is the paid total, subtotal plus tax.
-// Any discount, a split that does not add up, or a line whose subtotal and total both miss the
-// price fails. Amounts cannot tell a tax-inclusive plan price from a lower price with the same
-// tax on top, which the exact total rule accepted too, so the pinned price must charge the plan
-// price in USD with no override. Tax never adds allowance: a cycle grants the plan's fixed
-// terms. Evidence from an SDK that reports no split keeps the exact total rule; upgrade notes
-// record when that fallback goes.
+// With a split, any discount, parts that do not add up to the paid total, or a line whose
+// subtotal and total both miss the price fails. Amounts cannot tell a tax-inclusive plan price
+// from a lower price with the same tax on top, which the exact total rule accepted too, so the
+// pinned price must charge the plan price in USD with no USD override. Tax never adds
+// allowance: a cycle grants the plan's fixed terms. Evidence from an SDK that reports no split
+// keeps the exact total rule; upgrade notes record when that fallback goes.
 func nativeLinePaysPrice(line NativeCompletionLine, price string) bool {
 	split := line.Breakdown
 	if split == nil {
