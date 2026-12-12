@@ -41,6 +41,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load config: %v", err)
 	}
+	// One release waits for the payer lock that payment callbacks also take. A minute covers a callback
+	// in flight; anything longer is a stuck lock the operator should see as an error, not a silent wait.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	db, err := postgresinfra.Open(cfg.Database.DSNWithTimezone(cfg.Timezone), false)
@@ -48,6 +50,8 @@ func run() error {
 		return fmt.Errorf("open database: %v", err)
 	}
 	defer func() { _ = db.Close() }()
+	// The command runs one schema check and one release transaction in sequence, so one connection is
+	// enough and it never adds pressure to the pool the running server shares.
 	db.SetMaxOpenConns(1)
 	if err := paymentpostgres.RequireNativeReleaseSchema(ctx, db); err != nil {
 		return fmt.Errorf("check database schema: %w", err)
