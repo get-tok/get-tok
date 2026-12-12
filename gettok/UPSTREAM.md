@@ -27,7 +27,7 @@ These upstream security fixes are in GetTok ahead of a full sync. Their paths st
 
 | Upstream commit | Carried paths | Action at the next sync |
 | --- | --- | --- |
-| `7fd785af0b99afb5001092939142d1d124225457` (MCP OAuth without Fosite, for GO-2026-6810, GO-2026-6812 and GO-2026-6813) | `backend/internal/identity/provider/mcp_oauth*.go`, `backend/internal/identity/postgres/mcp_oauth.go`, `backend/internal/mcp/httpapi/oauth_integration_test.go`, `docs/interfaces/mcp_management.md`; the Fosite removal in `backend/go.mod`, `backend/go.sum` and `tools/architecture/catalog.go` | The carried files match that commit exactly, so a conflict in them resolves to the upstream side. Remove their eight inventory entries once the new anchor includes the commit. |
+| `7fd785af0b99afb5001092939142d1d124225457` (MCP OAuth without Fosite, for GO-2026-6810, GO-2026-6812 and GO-2026-6813) | `backend/internal/identity/provider/mcp_oauth*.go`, `backend/internal/identity/postgres/mcp_oauth.go`, `backend/internal/mcp/httpapi/oauth_integration_test.go`, `docs/interfaces/mcp_management.md`; the Fosite removal in `backend/go.mod`, `backend/go.sum` and `tools/architecture/catalog.go` | The carried files match that commit exactly, so a conflict in them resolves to the upstream side. Remove their eight inventory entries once the new anchor includes the commit. Keep the `tool` block in `backend/go.mod`: without Fosite's dependencies, `go mod tidy` would otherwise drop the go.sum entries that `make -C backend generate` needs for the Ent and Wire commands. |
 
 ## Current sync checkpoint (2026-12-09)
 
