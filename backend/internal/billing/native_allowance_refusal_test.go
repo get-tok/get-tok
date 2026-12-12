@@ -8,44 +8,70 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
-// TestNativeAllowanceExhaustedResets checks the reset instants Desktop shows next
-// to the Upgrade button. A weekly window that would refill after the paid
-// period ends reports the period end instead, the original sentinel stays
-// matchable, and grants or errors outside the native profile are not described.
-func TestNativeAllowanceExhaustedResets(t *testing.T) {
+// TestNativeAllowanceExhaustedNamesBindingWindow checks which window and refill
+// a refusal reports when one or several windows are full. The paid-period
+// allowance wins because it does not refill inside the period, the later of
+// daily and weekly wins, a refill at the period end is reported as none, and
+// grants or errors outside the native profile are not described.
+func TestNativeAllowanceExhaustedNamesBindingWindow(t *testing.T) {
 	cycle := "paid-cycle"
 	start := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	weekly := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
-	limit := 16.0
-	grant := &billing.UserSubscription{
-		PlanID:            3,
-		StartsAt:          start,
-		ExpiresAt:         start.AddDate(0, 1, 0),
-		WeeklyWindowStart: &weekly,
-		WeeklyLimitUSD:    &limit,
-		MonthlyLimitUSD:   &limit,
-		NativePaidCycleID: &cycle,
-		FundingPolicy:     billing.NativeSubscriptionOnlyV1,
-		PaidTerms:         billing.NativePaidTerms{PlanName: "Standard", OfferID: "gettok-standard"},
-	}
+	today := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	week := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	daily, weekly, period := 2.0, 8.0, 20.0
 	calendar := timezone.NewCalendar(time.UTC)
+	grant := func(dailyUsed, weeklyUsed, periodUsed float64, weekStart time.Time) *billing.UserSubscription {
+		return &billing.UserSubscription{
+			StartsAt:          start,
+			ExpiresAt:         start.AddDate(0, 1, 0),
+			DailyWindowStart:  &today,
+			WeeklyWindowStart: &weekStart,
+			DailyLimitUSD:     &daily,
+			WeeklyLimitUSD:    &weekly,
+			MonthlyLimitUSD:   &period,
+			DailyUsageUSD:     dailyUsed,
+			WeeklyUsageUSD:    weeklyUsed,
+			MonthlyUsageUSD:   periodUsed,
+			NativePaidCycleID: &cycle,
+			FundingPolicy:     billing.NativeSubscriptionOnlyV1,
+			PaidTerms:         billing.NativePaidTerms{PlanName: "Standard", OfferID: "gettok-standard"},
+		}
+	}
 
-	monthly := billing.NewNativeAllowanceExhausted(grant, billing.ErrMonthlyLimitExceeded, calendar)
-	require.NotNil(t, monthly)
-	require.Equal(t, billing.NativeAllowanceWindowMonthly, monthly.Window)
-	require.Equal(t, grant.ExpiresAt, monthly.ResetsAt)
-	require.Equal(t, "Standard", monthly.PlanName)
-	require.ErrorIs(t, monthly, billing.ErrMonthlyLimitExceeded)
-	require.True(t, billing.IsSubscriptionQuotaExceeded(monthly))
+	only := billing.NewNativeAllowanceExhausted(grant(2.1, 3, 5, week), billing.ErrDailyLimitExceeded, calendar)
+	require.Equal(t, billing.NativeAllowanceWindowDaily, only.Window)
+	require.Equal(t, time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), *only.ResetsAt)
+	require.Equal(t, start.AddDate(0, 1, 0), only.PeriodEndsAt)
+	require.Equal(t, "Standard", only.PlanName)
+	require.ErrorIs(t, only, billing.ErrDailyLimitExceeded)
 
-	capped := billing.NewNativeAllowanceExhausted(grant, billing.ErrWeeklyLimitExceeded, calendar)
-	require.NotNil(t, capped)
-	require.Equal(t, billing.NativeAllowanceWindowWeekly, capped.Window)
-	require.Equal(t, grant.ExpiresAt, capped.ResetsAt, "a weekly refill after the paid period cannot be promised")
+	// The precheck reports the daily sentinel first, but the payer stays blocked
+	// until the period ends, so the paid period is the window to report.
+	both := billing.NewNativeAllowanceExhausted(grant(2.1, 3, 20.1, week), billing.ErrDailyLimitExceeded, calendar)
+	require.Equal(t, billing.NativeAllowanceWindowPaidPeriod, both.Window)
+	require.Nil(t, both.ResetsAt)
+	require.ErrorIs(t, both, billing.ErrMonthlyLimitExceeded)
+	require.Equal(t, "monthly usage limit exceeded", apperror.Message(both))
 
-	require.Nil(t, billing.NewNativeAllowanceExhausted(&billing.UserSubscription{StartsAt: start, ExpiresAt: grant.ExpiresAt}, billing.ErrMonthlyLimitExceeded, calendar))
-	require.Nil(t, billing.NewNativeAllowanceExhausted(grant, errors.New("other"), calendar))
+	shorter := billing.NewNativeAllowanceExhausted(grant(2.1, 8, 5, week), billing.ErrDailyLimitExceeded, calendar)
+	require.Equal(t, billing.NativeAllowanceWindowWeekly, shorter.Window)
+	require.Equal(t, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), *shorter.ResetsAt)
+
+	// A locked check can refuse the paid period while settled usage is still
+	// below the ceiling; the window named by the refusal always counts.
+	locked := billing.NewNativeAllowanceExhausted(grant(0, 0, 19, week), billing.ErrMonthlyLimitExceeded, calendar)
+	require.Equal(t, billing.NativeAllowanceWindowPaidPeriod, locked.Window)
+
+	lastWeek := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	final := billing.NewNativeAllowanceExhausted(grant(0, 8, 5, lastWeek), billing.ErrWeeklyLimitExceeded, calendar)
+	require.Equal(t, billing.NativeAllowanceWindowWeekly, final.Window)
+	require.Nil(t, final.ResetsAt, "a weekly refill after the paid period cannot be promised")
+
+	require.Nil(t, billing.NewNativeAllowanceExhausted(&billing.UserSubscription{StartsAt: start, ExpiresAt: start.AddDate(0, 1, 0)}, billing.ErrMonthlyLimitExceeded, calendar))
+	require.Nil(t, billing.NewNativeAllowanceExhausted(grant(2.1, 3, 5, week), errors.New("other"), calendar))
+	require.Equal(t, "subscription usage limit exceeded", (&billing.NativeAllowanceExhausted{}).Error())
 }

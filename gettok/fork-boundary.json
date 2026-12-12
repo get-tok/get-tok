@@ -125,6 +125,7 @@
     "backend/internal/config/shared_billing.go": "A",
     "backend/internal/config/shared_billing_test.go": "A",
     "backend/internal/config/upgrade_v2_test.go": "M",
+    "backend/internal/gateway/admission/consumption.go": "M",
     "backend/internal/gateway/admission/cost_guard.go": "M",
     "backend/internal/gateway/admission/cost_guard_test.go": "M",
     "backend/internal/gateway/completion/record_types.go": "M",

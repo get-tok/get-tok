@@ -475,6 +475,10 @@ func AbortOpenAIAdmissionError(c *gin.Context, statusCode int, kind, code, messa
 // owner writes its 402 upgrade response instead of the internal 429 diagnostic.
 // Without a native owner the same profile still receives the generic 402 body.
 func abortSubscriptionLimitExceeded(c *gin.Context, subscription *billing.UserSubscription, failure *admission.ConsumptionFailure, refuseNative func(*gin.Context, *billing.UserSubscription, error)) {
+	// Window maintenance can replace the selected record; describe the one checked.
+	if failure.Subscription != nil {
+		subscription = failure.Subscription
+	}
 	if subscription.HasNativePaidPeriod() && c.Request.Method == http.MethodPost && c.Request.URL.Path == "/v1/chat/completions" {
 		if refuseNative != nil {
 			refuseNative(c, subscription, failure)

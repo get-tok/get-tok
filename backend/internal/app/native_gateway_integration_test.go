@@ -132,13 +132,11 @@ func TestNativeExhaustedAllowanceHTTPContract(t *testing.T) {
 			Type    string `json:"type"`
 			Code    string `json:"code"`
 			GetTok  struct {
-				Reason       string `json:"reason"`
-				ResetsAt     string `json:"resets_at"`
-				PeriodEndsAt string `json:"period_ends_at"`
+				Window       string  `json:"window"`
+				ResetsAt     *string `json:"resets_at"`
+				PeriodEndsAt string  `json:"period_ends_at"`
 				Plan         struct {
-					ID      string `json:"id"`
-					Name    string `json:"name"`
-					OfferID string `json:"offer_id"`
+					Name string `json:"name"`
 				} `json:"plan"`
 				UpgradeURL string `json:"upgrade_url"`
 			} `json:"gettok"`
@@ -150,12 +148,11 @@ func TestNativeExhaustedAllowanceHTTPContract(t *testing.T) {
 	require.Equal(t, "native_subscription_allowance_exhausted", body.Error.Code)
 	require.Contains(t, body.Error.Message, "monthly usage limit exceeded")
 	require.Contains(t, body.Error.Message, origin+"/subscriptions?intent=upgrade")
-	require.Equal(t, "monthly", body.Error.GetTok.Reason)
-	require.Equal(t, end.UTC().Format(time.RFC3339), body.Error.GetTok.ResetsAt)
+	require.Contains(t, body.Error.Message, "The paid period ends at "+end.UTC().Format("2006-01-02 15:04 UTC"))
+	require.Equal(t, "paid_period", body.Error.GetTok.Window)
+	require.Nil(t, body.Error.GetTok.ResetsAt)
 	require.Equal(t, end.UTC().Format(time.RFC3339), body.Error.GetTok.PeriodEndsAt)
-	require.Equal(t, strconv.FormatInt(plan, 10), body.Error.GetTok.Plan.ID)
 	require.Equal(t, "Lite", body.Error.GetTok.Plan.Name)
-	require.Equal(t, "gettok-lite", body.Error.GetTok.Plan.OfferID)
 	require.Equal(t, origin+"/subscriptions?intent=upgrade", body.Error.GetTok.UpgradeURL)
 	var admissions int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, user).Scan(&admissions))

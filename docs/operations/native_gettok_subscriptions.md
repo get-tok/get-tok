@@ -106,36 +106,47 @@ The full native authority must remain enabled until this work has drained.
 
 A native Chat request whose daily, weekly or paid-period allowance is used up
 gets one terminal response, both from the HTTP precheck and from the locked
-admission. Desktop reads it to show the plan, the reset time and an Upgrade
-button. A full outstanding-admission slot is a different, retryable case.
+admission. Desktop reads it to show the plan, when allowance comes back and a
+link to the plan page. Any other admission failure, such as full outstanding
+admissions, is a different, retryable case.
 
 | Case | Status | `error.code` | `error.type` | Retry |
 | --- | --- | --- | --- | --- |
-| Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic; `Retry-After` is informational for daily and weekly |
-| Outstanding admissions or exposure envelope full | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | After accepted work settles |
+| Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic |
+| Any other native admission failure, such as a full outstanding-admission envelope | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | After accepted work settles |
 
 The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
 The `X-GetTok-Error-Code` header repeats the code.
 
 ```json
-{"error":{"message":"Your Lite plan reached its limit: monthly usage limit exceeded. It resets at 2027-01-12 10:00 UTC. Upgrade your plan to keep working now: https://gettok.example/subscriptions?intent=upgrade",
+{"error":{"message":"Your Lite plan reached its limit: monthly usage limit exceeded. The paid period ends at 2027-01-12 10:00 UTC. Manage your plan: https://gettok.example/subscriptions?intent=upgrade",
   "type":"insufficient_quota","param":null,"code":"native_subscription_allowance_exhausted",
-  "gettok":{"reason":"monthly","resets_at":"2027-01-12T10:00:00Z","period_ends_at":"2027-01-12T10:00:00Z",
-    "plan":{"id":"12","name":"Lite","offer_id":"gettok-lite"},
+  "gettok":{"window":"paid_period","resets_at":null,"period_ends_at":"2027-01-12T10:00:00Z",
+    "plan":{"name":"Lite"},
     "upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"}}}
 ```
 
-1. `reason` is `monthly`, `daily` or `weekly`. `monthly` means the whole paid
-   period, so `resets_at` equals `period_ends_at`.
-2. A daily or weekly `resets_at` never passes the paid period end, because only
-   a renewal or a plan change can add allowance after that.
-3. `upgrade_url` is the configured `native_client.origin` plus
-   `/subscriptions?intent=upgrade`. Clients open it as given instead of
-   building the path themselves.
-4. The message always contains the phrase `<reason> usage limit exceeded`.
-   Some runtimes pass only the message text to Desktop, and older Desktop
-   builds match that phrase.
-5. Fields are only ever added. Ordinary, non-native subscriptions keep their
+1. `window` is the binding window: `paid_period`, `weekly` or `daily`, the same
+   names as the native status API. When several windows are full, the one that
+   stays closed longest is reported, so a full paid period wins.
+2. `resets_at` is the refill inside the current paid period. It is `null` for
+   `paid_period`, and for a daily or weekly window whose next refill would
+   fall at or after `period_ends_at`, because only a renewal, which may not
+   follow, adds allowance after that.
+3. `window`, `period_ends_at` and `plan` are `null` together only when the
+   refusal has no grant to describe. `upgrade_url` is `null` when native
+   authority has no configured origin.
+4. `upgrade_url` is the configured `native_client.origin` plus
+   `/subscriptions?intent=upgrade`. It opens the plan page; changing plans
+   inside a paid period is not available yet. Clients open the URL as given.
+5. The message always contains the phrase `<window> usage limit exceeded`, with
+   `monthly` for the paid period. Some runtimes pass only the message text to
+   Desktop, and older Desktop builds match that phrase.
+6. The response has no `Retry-After` header and no numeric identifiers.
+   OpenCode retries errors whose message or body contains `429`, `500`, `502`,
+   `503`, `504` or `524` and honors `Retry-After`, which would turn this
+   terminal refusal into hidden retries.
+7. Fields are only ever added. Ordinary, non-native subscriptions keep their
    429 `USAGE_LIMIT_EXCEEDED` response.
 
 ## Backup, restore and rollback

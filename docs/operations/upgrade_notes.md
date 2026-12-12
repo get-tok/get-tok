@@ -25,6 +25,11 @@
 
 ## 未发布与近期升级
 
+### 未发布：原生订阅额度用尽的拒绝码
+
+1. 原生密钥在 `POST /v1/chat/completions` 上额度用尽时仍返回 402 与 `insufficient_quota`，但 `error.code` 由 `USAGE_LIMIT_EXCEEDED` 改为 `native_subscription_allowance_exhausted`，并新增 `error.gettok` 对象与 `X-GetTok-Error-Code` 响应头，格式见[原生订阅运维](native_gettok_subscriptions.md#native_allowance_refusal)。按旧代码统计或告警的看板需同时匹配新代码；Ops 错误分类已把新代码视为本地订阅限额。
+2. 普通（非原生）订阅的 429 `USAGE_LIMIT_EXCEEDED` 响应不变。该变更不修改数据库结构，回退二进制即可恢复旧响应。
+
 ### 未发布：原生订阅新结账校验模型输出上限
 
 1. 启用 `native_payments` 且 `checkout_enabled: true` 时，服务在模型目录加载后检查每个可售套餐：`terms.models` 中任一模型在模型目录中没有已知输出上限（未收录或目录未能加载），或 `terms.maxOutputTokens` 超过该模型的输出上限，服务即停止启动，错误中给出套餐 ID、模型与上限。升级前用目标版本核对 `catalog_file` 中的每个套餐。
