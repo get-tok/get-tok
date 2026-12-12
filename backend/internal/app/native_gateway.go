@@ -41,8 +41,8 @@ import (
 // identity, ACL, group, request-rate or provider execution checks. Disabled native
 // configuration rejects managed credentials instead of treating them as ordinary.
 
-// nativeUpgradePath is the authenticated cabinet page that lists the current
-// plan, its remaining allowance and the plans a payer can move to.
+// nativeUpgradePath is the authenticated cabinet page of the payer's native
+// plan, linked from exhausted-allowance refusals.
 const nativeUpgradePath = "/subscriptions?intent=upgrade"
 
 // nativeGatewayPolicy retains assembled authority and bounded billing owners.
@@ -71,14 +71,25 @@ func provideNativeGatewayPolicy(client *nativeClientRuntime, funds *billingpostg
 	return policy
 }
 
-// refuseExhausted writes the 402 upgrade refusal for an exhausted native grant.
-// Ordinary funding checks call it with the grant they validated; err must be
-// the daily, weekly or monthly sentinel, otherwise the generic body is used.
+// refuseExhausted writes the 402 refusal for an exhausted native grant.
+// Ordinary funding checks call it with the record their failed check observed;
+// an err without a daily, weekly or monthly sentinel gets the generic body.
 func (p *nativeGatewayPolicy) refuseExhausted(c *gin.Context, sub *billing.UserSubscription, err error) {
 	if refusal := billing.NewNativeAllowanceExhausted(sub, err, p.calendar); refusal != nil {
 		err = refusal
 	}
 	gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
+}
+
+// refuseAdmission answers a failed locked admission. A confirmed exhausted
+// window is terminal and links the plan page; any other failure, such as full
+// accepted-request capacity, stays a retryable 429 without plan details.
+func (p *nativeGatewayPolicy) refuseAdmission(c *gin.Context, err error) {
+	if billing.IsSubscriptionQuotaExceeded(err) {
+		gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
+		return
+	}
+	gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
 }
 
 // prepare checks current native authority before resolving ordinary pinned funding.
@@ -170,11 +181,7 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	}
 	attribution, err := p.funds.AdmitNativeUsage(c.Request.Context(), billing.NativeAdmissionRequest{UserID: key.UserID, KeyID: key.ID, KeyCredential: key.Key, GrantID: grant.ID, GroupID: *key.GroupID, Model: model, InputBytes: len(bounded), OutputTokens: tokens, AuthorityEpoch: p.epoch, CurrentAccountVersion: nativeAccountVersion}, p.client.checkCentralAuthority)
 	if err != nil {
-		if billing.IsSubscriptionQuotaExceeded(err) {
-			gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
-			return false
-		}
-		gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
+		p.refuseAdmission(c, err)
 		return false
 	}
 	key.NativeUsage = attribution

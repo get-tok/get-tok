@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
@@ -263,4 +265,26 @@ func TestNativeGroupFallbackPreservesAdmission(t *testing.T) {
 	require.Contains(t, err.Error(), "admitted group")
 	require.Nil(t, resolved)
 	require.Nil(t, subscription)
+}
+
+// TestNativeLockedAdmissionRefusal answers the final locked admission. An
+// exhausted window gets the terminal 402 with the plan link, while other
+// failures such as full accepted-request capacity stay a retryable 429.
+func TestNativeLockedAdmissionRefusal(t *testing.T) {
+	policy := &nativeGatewayPolicy{upgradeURL: "https://gettok.example/subscriptions?intent=upgrade"}
+	for _, tc := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{billing.ErrDailyLimitExceeded, http.StatusPaymentRequired, `"upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"`},
+		{billing.ErrNativeAdmissionInvalid, http.StatusTooManyRequests, `"code":"NATIVE_ALLOWANCE_UNAVAILABLE"`},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		policy.refuseAdmission(c, tc.err)
+		require.True(t, c.IsAborted())
+		require.Equal(t, tc.status, recorder.Code)
+		require.Contains(t, recorder.Body.String(), tc.body)
+	}
 }

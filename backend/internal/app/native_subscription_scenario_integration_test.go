@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -306,7 +307,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	root := nativeJoinedRoot(t)
 	node, err := exec.LookPath("node")
 	require.NoError(t, err)
-	port := freeServerPort(t)
+	port := nativeJoinedPort(t)
 	fixture, plan := nativeJoinedSeed(t, db)
 	fixture.Origin = fmt.Sprintf("http://127.0.0.1:%d", port)
 	readyFile := filepath.Join(directory, "payment-ready.json")
@@ -651,6 +652,20 @@ func nativeJoinedAssertTariff(t *testing.T, resolved *billing.ResolvedPricing, t
 		require.NoError(t, err)
 		require.Equal(t, expected, cost.TotalCost)
 		require.Equal(t, expected, cost.ActualCost)
+	}
+}
+
+// nativeJoinedPort picks a loopback port whose digits cannot turn the plan link
+// in an exhausted-allowance refusal into one OpenCode retries as a server error.
+// Production origins carry no port; this keeps the fixture just as terminal.
+func nativeJoinedPort(t *testing.T) int {
+	t.Helper()
+	retryable := regexp.MustCompile(`429|500|502|503|504|524`)
+	for {
+		port := freeServerPort(t)
+		if !retryable.MatchString(strconv.Itoa(port)) {
+			return port
+		}
 	}
 }
 

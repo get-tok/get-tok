@@ -45,8 +45,9 @@ const (
 	opsCodeGroupDeleted          = "GROUP_DELETED"               // deleted assigned group code
 	opsCodeGroupDisabled         = "GROUP_DISABLED"              // disabled assigned group code
 
-	// opsCodeNativeAllowance is the native paid-allowance refusal code. It is a
-	// local subscription limit, like USAGE_LIMIT_EXCEEDED, not a platform failure.
+	// opsCodeNativeAllowance mirrors the gateway's NativeAllowanceExhaustedCode
+	// without importing the gateway. It is a local subscription limit, like
+	// USAGE_LIMIT_EXCEEDED, not a platform failure.
 	opsCodeNativeAllowance = "native_subscription_allowance_exhausted"
 )
 

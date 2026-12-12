@@ -255,9 +255,10 @@ func (r *SettlementStore) AdmitNativeUsage(ctx context.Context, request billing.
 }
 
 // nativeAllowanceExhausted describes a locked quota refusal for the client.
-// The normalized snapshot supplies the same window anchors that produced the
-// refusal, so the reported reset matches this admission decision. A snapshot
-// that cannot form a native paid period returns the bare sentinel instead.
+// The normalized snapshot supplies the usage and window anchors this admission
+// checked, so the description names the binding window even when another full
+// window was checked first. A snapshot that cannot form a native paid period
+// returns the bare sentinel instead.
 func (r *SettlementStore) nativeAllowanceExhausted(snapshot billing.SettlementSubscription, cycle string, terms billing.NativePaidTerms, cause error) error {
 	grant := billing.UserSubscription{
 		ID:                snapshot.ID,
@@ -269,6 +270,9 @@ func (r *SettlementStore) nativeAllowanceExhausted(snapshot billing.SettlementSu
 		DailyLimitUSD:     snapshot.DailyLimitUSD,
 		WeeklyLimitUSD:    snapshot.WeeklyLimitUSD,
 		MonthlyLimitUSD:   snapshot.MonthlyLimitUSD,
+		DailyUsageUSD:     snapshot.DailyUsageUSD,
+		WeeklyUsageUSD:    snapshot.WeeklyUsageUSD,
+		MonthlyUsageUSD:   snapshot.MonthlyUsageUSD,
 		NativePaidCycleID: &cycle,
 		FundingPolicy:     billing.NativeSubscriptionOnlyV1,
 		PaidTerms:         terms,
