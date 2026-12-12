@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 333 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -25,50 +25,125 @@
 
 ## 未发布与近期升级
 
-### Migration 336: native one-time periods paid in advance
+### 迁移 336：原生一次性周期提前付费
 
-`336_gettok_native_advance_renewal.sql` adds the nullable `gettok_native_purchases.renews_purchase_id`. A one-time purchase bought during the last seven days of the payer's running one-time period names that purchase, and its paid period starts where the running one ends, counting calendar months from the first period of the chain. A unique index allows at most one live follower per purchase, and the one-live-purchase index now covers only purchases that follow none. Existing rows keep `NULL`; no data migration or downtime is required.
+- 变更要点：
+  - `336_gettok_native_advance_renewal.sql` 新增可空列 `gettok_native_purchases.renews_purchase_id`。在付款人当前一次性周期的最后七天内购买的一次性购买记录它续费的购买，其付费周期从当前周期结束时开始，日历月从该续费链的第一个周期起算。
+  - 唯一索引保证每个购买最多只有一个进行中的后继；「每个付款人只有一个进行中购买」的索引改为只覆盖不续费其他购买的购买。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。
+- 回退：
+  1. 先部署旧版本。旧版本不再提供提前付费，并仍拒绝付款人的第二个进行中购买。仍未付款的后继如果之后付款，会从收款时间开始，而不是从前一周期结束时开始；付款人已放弃的后继用 `backend/cmd/native-payments-release` 释放。
+  2. 再恢复表结构。旧索引只允许每个付款人有一个进行中购买，因此下列查询必须没有结果：
 
-Rollback: deploy the previous binary first. It no longer offers advance purchases and still refuses a second live purchase for a payer. A follower that is still unpaid then starts at its receipt time instead of where the earlier period ends; if the payer abandoned it, release it with `backend/cmd/native-payments-release`. Then restore the schema. The previous index allows one live purchase per payer, so this query must return no rows:
+     ```sql
+     SELECT user_id FROM gettok_native_purchases
+     WHERE state NOT IN ('canceled', 'rejected', 'expired')
+     GROUP BY user_id HAVING count(*) > 1;
+     ```
 
-```sql
-SELECT user_id FROM gettok_native_purchases
-WHERE state NOT IN ('canceled', 'rejected', 'expired')
-GROUP BY user_id HAVING count(*) > 1;
-```
+     列出的付款人通常有一个正在运行的周期和它已付款的后继。等前一周期结束后，下面的第一条语句会把它标记为 `expired`，与新版本在付款人下次购买时的处理相同。付费周期和授权保持原有区间，只删除购买之间的关联。如果付款人仍有两个进行中购买，创建索引会失败，整个事务回滚。删除该列时，使用它的两个索引一并删除：
 
-A payer listed here usually has a running period and its paid follower. Wait until the earlier period ends; the first statement below then marks it expired, as the binary does on the payer's next purchase. Paid cycles and grants keep their periods; only the link between the purchases is dropped. If a payer still has two live purchases, the index creation fails and the whole transaction rolls back:
+     ```sql
+     BEGIN;
+     UPDATE gettok_native_purchases p SET state = 'expired', updated_at = clock_timestamp()
+     WHERE p.state = 'active' AND p.offer->>'profile' = 'one_time'
+     AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
+       WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
+       AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
+       WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held');
+     ALTER TABLE gettok_native_purchases DROP COLUMN renews_purchase_id;
+     CREATE UNIQUE INDEX gettok_native_purchases_one_recurring_payer
+         ON gettok_native_purchases(user_id) WHERE state NOT IN ('canceled','rejected','expired');
+     DELETE FROM schema_migrations WHERE filename = '336_gettok_native_advance_renewal.sql';
+     COMMIT;
+     ```
 
-```sql
-BEGIN;
-UPDATE gettok_native_purchases p SET state = 'expired', updated_at = clock_timestamp()
-WHERE p.state = 'active' AND p.offer->>'profile' = 'one_time'
-AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
-  WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
-  AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
-AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
-  WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held');
-ALTER TABLE gettok_native_purchases DROP COLUMN renews_purchase_id;
-CREATE UNIQUE INDEX gettok_native_purchases_one_recurring_payer
-    ON gettok_native_purchases(user_id) WHERE state NOT IN ('canceled','rejected','expired');
-DELETE FROM schema_migrations WHERE filename = '336_gettok_native_advance_renewal.sql';
-COMMIT;
-```
+### 迁移 335：原生加密货币结账记录提供商交易
 
-Dropping the column also drops both indexes that use it.
+- 变更要点：
+  - `335_gettok_native_checkout_transaction.sql` 新增可空列 `gettok_native_purchases.checkout_transaction_ref`，并在每个财务范围内对其建立唯一索引。NOWPayments 结账会保存它创建的支付，因此没有完成事实的不利证据（过期、失败或少付）也能找到对应的一次性购买：
+    - 未收到任何款项就过期：购买变为 `expired`，付款人可以重新购买。
+    - 其他情况：购买变为 `held`，由运维人员核对后用 `backend/cmd/native-payments-release` 释放。
+  - 该关联只用于持有和释放，从不授予付费周期。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。升级前已结账的购买保持旧行为：其不利证据被持有，购买状态不变。
+- 升级后一次性检查：升级前结账、没有 `checkout_transaction_ref` 的一次性购买如果被付款人放弃，会一直占用付款人的购买名额，直到人工释放。下列查询列出超过两天仍未付款的此类购买。在提供商后台确认没有收到款项后，逐个用 `native-payments-release` 释放：
 
-### Migration 335: provider transaction named by a native crypto checkout
+  ```sql
+  SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
+  WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL
+    AND p.state IN ('pending', 'unknown', 'held') AND p.created_at < NOW() - INTERVAL '2 days'
+    AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+  ORDER BY p.created_at;
+  ```
 
-`335_gettok_native_checkout_transaction.sql` adds the nullable `gettok_native_purchases.checkout_transaction_ref` and a unique index on it per financial scope. A NOWPayments checkout stores the payment it created, so adverse evidence without a completion (an expired, failed or short payment) finds its one-time purchase: an expiry with nothing received moves the purchase to `expired` and the payer can buy again, anything else moves it to `held` for an operator, who releases it with `backend/cmd/native-payments-release`. The link never grants a period. Existing rows keep `NULL`; no data migration or downtime is required. A purchase checked out before the upgrade keeps the previous behavior: its adverse evidence is held without changing the purchase.
+- 回退：
+  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。
+  2. 如需同时回退表结构，删除该列（其索引随之删除）：
 
-Rollback: the previous binary does not read the column, so deploy it first. Purchases this version expired or an operator released stay `expired`, which the previous binary also treats as finished. Then, if the schema must go too, drop the column, which also drops its index:
+     ```sql
+     BEGIN;
+     ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+     DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+     COMMIT;
+     ```
 
-```sql
-BEGIN;
-ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
-DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
-COMMIT;
-```
+### 迁移 334：原生订阅提前续费结束当前付费授权
+
+- 变更要点：
+  - `334_gettok_native_early_renewal.sql` 替换 `gettok_guard_native_paid_grant()`。原生付费授权的条款仍不可修改，唯一例外是授权结束时间：只有证据事务把事务级标记 `gettok.native_grant_end_cycle` 设为该授权自身的付费周期，且新的结束时间仍在该周期之内时才允许修改。
+    - 提前结束：同一购买、同一提供商订阅的后继付费周期必须已经保存，恰好从新的结束时间开始，并在旧结束时间之后结束。对应在 Paddle 中以 `proration_billing_mode` `do_not_bill` 提前账单日。
+    - 延后结束：后继续费被退款、争议或冲突持有时，前一授权恢复到其付费周期的结束时间，但不得与付款人其他可用原生授权重叠。
+    - 其他任何修改，或没有该标记的修改，仍然失败。
+  - 修改结束时间时同步 `status`：结束时间已到的 `active` / `pending` 授权立即变为 `expired`；恢复后结束时间仍在未来、且已被定时过期任务标记为 `expired` 的授权重新变为 `active`，否则准入与资金切换会继续拒绝它。
+  - 结算改为按不可变的付费周期（`gettok_native_paid_cycles`）而不是授权结束时间校验已接受请求的时间，因此提前续费生效前已经接受的请求仍可结算。
+  - 无数据迁移，无需停机。
+- 回退：
+  1. 旧版本按授权结束时间校验已接受的请求，会把等待在已缩短授权上的请求持有。回退前下列查询必须没有结果：
+
+     ```sql
+     SELECT a.id FROM gettok_native_admissions a JOIN user_subscriptions s ON s.id = a.grant_id
+     WHERE a.state IN ('accepted', 'held') AND a.accepted_at >= s.expires_at;
+     ```
+
+  2. 部署旧版本，并在同一事务中恢复旧守卫函数、删除迁移记录：
+
+     ```sql
+     BEGIN;
+     CREATE OR REPLACE FUNCTION gettok_guard_native_paid_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN
+         IF OLD.native_paid_cycle_id IS NOT NULL AND
+            (NEW.native_paid_cycle_id IS DISTINCT FROM OLD.native_paid_cycle_id OR
+             NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.plan_id IS DISTINCT FROM OLD.plan_id OR
+             NEW.source_order_id IS DISTINCT FROM OLD.source_order_id OR
+             NEW.starts_at IS DISTINCT FROM OLD.starts_at OR NEW.expires_at IS DISTINCT FROM OLD.expires_at OR
+             NEW.funding_policy IS DISTINCT FROM OLD.funding_policy OR NEW.paid_terms IS DISTINCT FROM OLD.paid_terms OR
+             NEW.monthly_limit_usd IS DISTINCT FROM OLD.monthly_limit_usd OR
+             NEW.daily_limit_usd IS DISTINCT FROM OLD.daily_limit_usd OR
+             NEW.weekly_limit_usd IS DISTINCT FROM OLD.weekly_limit_usd OR
+             NEW.monthly_window_start IS DISTINCT FROM OLD.monthly_window_start) THEN
+             RAISE EXCEPTION 'externally paid grant terms are immutable';
+         END IF;
+         RETURN NEW;
+     END;
+     $$;
+     DELETE FROM schema_migrations WHERE filename = '334_gettok_native_early_renewal.sql';
+     COMMIT;
+     ```
+
+  3. 已缩短的授权保留较短的结束时间，后继授权也保留。回退后后继被退款不会再自动恢复前一授权，需要人工恢复：先确认恢复后的结束时间不晚于前一授权付费周期的 `ends_at`，且不与付款人其他可用授权重叠，然后在 psql 中设置变量 `restored_end` 与 `predecessor_grant_id` 并执行下列语句。`ALTER TABLE` 的锁会阻塞该表其他写入直到事务结束，请立即提交：
+
+     ```sql
+     BEGIN;
+     ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant;
+     UPDATE user_subscriptions
+        SET expires_at = :'restored_end',
+            status = CASE WHEN status = 'expired' AND :'restored_end'::timestamptz > NOW() THEN 'active' ELSE status END,
+            updated_at = NOW()
+      WHERE id = :predecessor_grant_id;
+     ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant;
+     COMMIT;
+     ```
 
 ### 未发布：插件调用方用量票据的签发范围
 

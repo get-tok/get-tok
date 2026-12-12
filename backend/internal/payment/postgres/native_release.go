@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -16,11 +17,29 @@ import (
 // longer complete, so its payer can buy again. Receipts, transaction holds and the order stay as
 // they are, so a later deposit for the released purchase is still held and never granted.
 
+// NativeReleaseMigration is the newest migration the release semantics depend on: adverse evidence
+// finds a checked-out purchase by its provider transaction and expires it when nothing was paid.
+const NativeReleaseMigration = "335_gettok_native_checkout_transaction.sql"
+
+// RequireNativeReleaseSchema confirms that the database already has NativeReleaseMigration without
+// applying any migration, so an operator command never changes the schema of a running deployment.
+func RequireNativeReleaseSchema(ctx context.Context, db *sql.DB) error {
+	var present bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE filename=$1)`, NativeReleaseMigration).Scan(&present); err != nil {
+		return err
+	}
+	if !present {
+		return fmt.Errorf("database has no %s; run the release command from the backend release that matches the deployed schema", NativeReleaseMigration)
+	}
+	return nil
+}
+
 // ReleaseNativeOneTime moves one pending, unknown or held one-time purchase without a paid cycle
 // to expired and records the operator and reason in payment_audit_logs in the same transaction.
 // It returns the previous state. The payer row is locked first, like every other native writer.
 // An unknown purchase returns ErrNativePurchaseNotFound; a recurring, paid or settled purchase,
-// a blank or oversized operator (100 runes) or reason (500 runes) returns ErrNativePurchaseConflict.
+// a blank or oversized operator (100 runes) or reason (500 runes), or a purchase whose order
+// already has a release audit row returns ErrNativePurchaseConflict and changes nothing.
 func ReleaseNativeOneTime(ctx context.Context, db *sql.DB, purchaseID, operator, reason string) (string, error) {
 	operator, reason = strings.TrimSpace(operator), strings.TrimSpace(reason)
 	if db == nil || purchaseID == "" || operator == "" || len([]rune(operator)) > 100 || reason == "" || len([]rune(reason)) > 500 {
@@ -58,9 +77,16 @@ FROM gettok_native_purchases p WHERE p.id=$1 FOR UPDATE`, purchaseID).Scan(&orde
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO payment_audit_logs(order_id,action,detail,operator) VALUES($1,'NATIVE_PURCHASE_RELEASED',$2,$3)`,
-		strconv.FormatInt(orderID, 10), string(detail), operator); err != nil {
+	// The audit log keeps one release per order, so a second release would lose its operator and reason.
+	result, err := tx.ExecContext(ctx, `INSERT INTO payment_audit_logs(order_id,action,detail,operator) VALUES($1,'NATIVE_PURCHASE_RELEASED',$2,$3)
+ON CONFLICT (order_id,action) DO NOTHING`, strconv.FormatInt(orderID, 10), string(detail), operator)
+	if err != nil {
 		return "", err
+	}
+	if inserted, err := result.RowsAffected(); err != nil {
+		return "", err
+	} else if inserted != 1 {
+		return "", fmt.Errorf("%w: purchase %s was already released once; review its payment_audit_logs row", payment.ErrNativePurchaseConflict, purchaseID)
 	}
 	if err := tx.Commit(); err != nil {
 		return "", err

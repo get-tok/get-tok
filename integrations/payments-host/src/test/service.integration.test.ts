@@ -834,7 +834,7 @@ async function runLiveSandbox(t: { diagnostic: (message: string) => void }, lose
   const { fixedQuote, ...paddleOffer } = info.offer;
   assert.ok(fixedQuote);
   const provider = createNowPaymentsSandboxProvider({
-    scope: info.scope, apiKey: live.apiKey, ipnCallbackUrl: live.ipnCallbackUrl, simulatedSandboxCollection: true, // buyer pays the fee by default
+    scope: info.scope, apiKey: live.apiKey, ipnCallbackUrl: live.ipnCallbackUrl, feePaidByUser: true, simulatedSandboxCollection: true,
     webhook: { endpointId: 'gettok-a0-live-ipn', secret: live.ipnSecret },
   });
   let host: Awaited<ReturnType<typeof startRuntime>> | undefined;

@@ -80,6 +80,9 @@ retain their existing behavior.
 | --- | --- | --- |
 | Verified paid cycle | One immutable native grant with original start/end instants | Keep exact cycle and originating order identity |
 | Pending or failed renewal | No new paid grant | Retain the prior paid interval and show the observed lifecycle state |
+| Early renewal of the same subscription | The successor paid cycle is stored, the current grant then ends at the renewal start, and one grant covers the exact renewal period | The code accepts any full-price renewal of the same purchase and provider subscription whose period starts inside the current unheld grant and ends after it. It does not see Paddle's `proration_billing_mode`. The qualified operator action is moving the billing date earlier with `do_not_bill`: the full price is charged on the new date and the unused old time is not credited. Other proration modes are expected, but not verified, to add a separate proration charge or credit adjustment; that evidence goes to hold for review. Work accepted before the renewal evidence arrived settles against its own paid cycle. Any other overlap stays held as `overlapping_paid_period` |
+| Refund, dispute or conflict on an early renewal | Hold the successor grant and give the predecessor grant its paid end back, with an active status while that end is ahead | The restored end never passes the start of another usable grant of the payer, so a later paid renewal keeps the only allowance for its period |
+| Renewal overlapping a held grant | Held as `overlapping_paid_period`, even though the overlapping grant itself is on hold | Known manual-review case, for example when a refund and a renewal arrive out of order; resolve it by hand |
 | Period-end cancellation | Future collection stops through the SDK | Existing paid interval and accepted work retain their facts |
 | Duplicate delivery | Return the retained matching result | Do not issue another grant or reset counters |
 | Conflicting identity/body | Retain the conflicting evidence and withhold ACK | Reconcile the original operation; do not create another purchase |
@@ -617,8 +620,9 @@ reports it as 0, so the SDK proves the fixed USD quote from the fixed-rate
 payment itself: the read must report the quoted `price_amount` in USD,
 `usdttrc20`, the same order and payment, and `actually_paid` of at least
 `pay_amount` less the host's `underpaymentToleranceBps` (default 0, at most
-500). The host's `feePaidByUser` defaults to `true`, so the buyer pays the
-NOWPayments fee on top of the quote.
+500). The host's `feePaidByUser` is required in the `manual` block: `true`
+makes the buyer pay the NOWPayments fee on top of the quote, `false` takes the
+fee out of the merchant's payout.
 
 | Collection | GetTok outcome | Operator signal | Operator action |
 | --- | --- | --- | --- |
@@ -627,6 +631,8 @@ NOWPayments fee on top of the quote.
 | Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
 | Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
 | Short beyond the tolerance, failed, refunded, or expired after funds arrived | Receipt held as `adverse_evidence`; the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
+| Late deposit to an expired or released purchase, or any other held paid fact | Receipt held (for example `adverse_evidence` or `late_one_time_payment`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
+| Evidence for a payment no checkout named | Receipt held; no purchase changes | `native payment evidence held without a matching purchase` | Look the payment up in the NOWPayments dashboard |
 | Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection`; receipt reason `collection_simulated` | `native payment granted a sandbox-simulated collection` | Sandbox only |
 
 Adverse evidence without a completion, such as an expired or short payment,
@@ -654,7 +660,25 @@ GROUP BY p.id;
 ```
 
 Drop the `p.user_id` condition to list every payer; `r.reason` and
-`r.aggregate_id` give the reason and the provider transaction. Granted
+`r.aggregate_id` give the reason and the provider transaction.
+
+That query only finds purchases that are still `held`. A deposit that arrives
+after the purchase expired or was released leaves the purchase as it is, so
+review every held payment receipt as well. Receipts for an expiry with nothing
+received (`adverse_unfunded`) and recurring renewals that wait for their first
+cycle (`awaiting_initial_cycle`) need no action:
+
+```sql
+SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
+FROM gettok_native_payment_receipts r
+LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
+  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
+ORDER BY r.created_at DESC;
+```
+
+Granted
 collections that need a look carry a receipt reason starting with
 `collection_`:
 
