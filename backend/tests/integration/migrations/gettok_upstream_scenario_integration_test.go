@@ -296,6 +296,7 @@ INSERT INTO gettok_native_payment_receipts
 VALUES ('migration-producer','migration-receipt',repeat('d',64),convert_to('{"fixture":true}','UTF8'),
 'migration-purchase','migration-scope','purchase','migration-purchase',1,'received')`)
 				require.NoError(t, err)
+				seedGetTokMigrationNativePurchases(t, ctx, db, planID)
 			} else {
 				_, err := db.ExecContext(ctx, `UPDATE usage_logs SET protocol_conversion = '{"fixture":true}'::jsonb WHERE id = $1`, usageID)
 				require.NoError(t, err)
@@ -357,6 +358,9 @@ SELECT EXISTS (SELECT 1 FROM central_identity_bindings WHERE local_user_id=$1 AN
 SELECT protocol_conversion = '{"fixture":true}'::jsonb FROM usage_logs WHERE id=$1`, usageID).Scan(&ok))
 				}
 				require.True(t, ok, "published side's security or upstream diagnostic state survives")
+				if tc.hasCentral {
+					assertGetTokMigrationNativePurchases(t, ctx, db)
+				}
 				var gotVersion, gotHash string
 				require.NoError(t, db.QueryRowContext(ctx, "SELECT version, hash FROM atlas_schema_revisions").Scan(&gotVersion, &gotHash))
 				require.Equal(t, atlasVersion, gotVersion)
@@ -409,6 +413,58 @@ VALUES
 	var snapshot string
 	require.NoError(t, db.QueryRowContext(ctx, gettokMigrationPaymentSnapshotSQL, userID, planID, labeledPlanID).Scan(&snapshot))
 	return labeledPlanID, snapshot
+}
+
+// seedGetTokMigrationNativePurchases adds one-time purchases checked out before the unpublished
+// native migrations: one still waiting for payment for days and one already expired. They prove
+// the new columns arrive empty on existing rows and that the upgrade note's query finds only the
+// abandoned live purchase, which no provider transaction can release automatically. They belong
+// to their own payer so the scenario's payment snapshot stays exactly as seeded.
+func seedGetTokMigrationNativePurchases(t *testing.T, ctx context.Context, db *sql.DB, planID int64) {
+	t.Helper()
+	var userID int64
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users (email, password_hash, balance)
+VALUES ('native-purchases@example.test', 'fixture-hash', 0) RETURNING id`).Scan(&userID))
+	for _, purchase := range []struct{ id, state string }{{"migration-one-time-pending", "pending"}, {"migration-one-time-expired", "expired"}} {
+		var orderID int64
+		require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO payment_orders
+(user_id,user_email,amount,pay_amount,order_type,plan_id,payment_type,payment_trade_no,out_trade_no,status,expires_at,created_at,updated_at)
+VALUES ($1,'native-purchases@example.test',10,10,'subscription',$2,'native','',$3,'PENDING',
+'2026-10-02T00:00:00Z','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z') RETURNING id`, userID, planID, purchase.id+"-order").Scan(&orderID))
+		_, err := db.ExecContext(ctx, `INSERT INTO gettok_native_purchases
+(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,state,created_at,updated_at)
+VALUES ($1,$2,$3,$4,$5,'migration-manual-scope','{"provider":"nowpayments"}'::jsonb,'{"profile":"one_time"}'::jsonb,'{}'::jsonb,
+'1000',10,$6,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')`, purchase.id, userID, orderID, planID, "native:"+purchase.id, purchase.state)
+		require.NoError(t, err)
+	}
+}
+
+// assertGetTokMigrationNativePurchases checks the seeded purchases after every upgrade replay.
+func assertGetTokMigrationNativePurchases(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	var unchanged bool
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) = 2 FROM gettok_native_purchases
+WHERE id IN ('migration-one-time-pending','migration-one-time-expired') AND checkout_transaction_ref IS NULL
+AND state = CASE id WHEN 'migration-one-time-pending' THEN 'pending' ELSE 'expired' END`).Scan(&unchanged))
+	require.True(t, unchanged, "existing one-time purchases keep their state and gain no provider transaction")
+	// The one-off query from the migration 335 upgrade note.
+	rows, err := db.QueryContext(ctx, `SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
+WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL
+  AND p.state IN ('pending', 'unknown', 'held') AND p.created_at < NOW() - INTERVAL '2 days'
+  AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+ORDER BY p.created_at`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var listed []string
+	for rows.Next() {
+		var id, state string
+		var user int64
+		var created time.Time
+		require.NoError(t, rows.Scan(&id, &user, &state, &created))
+		listed = append(listed, id)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{"migration-one-time-pending"}, listed, "the upgrade note lists only abandoned live purchases")
 }
 
 // newGetTokMigrationDatabase owns a separate disposable database on the
