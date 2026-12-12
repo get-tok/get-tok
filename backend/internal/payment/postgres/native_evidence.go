@@ -271,6 +271,15 @@ WHERE r.producer_namespace=$1 AND r.message_id=$2 AND r.aggregate_type='transact
 	if err != nil {
 		return err
 	}
+	var financial, transaction string
+	err = tx.QueryRowContext(ctx, `SELECT financial_scope,aggregate_id FROM gettok_native_payment_receipts
+WHERE producer_namespace=$1 AND message_id=$2 AND aggregate_type='transaction'`, s.producer, original).Scan(&financial, &transaction)
+	if err == nil {
+		err = nativeRestorePredecessorEnd(ctx, tx, financial, transaction)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_purchases p SET state='held',updated_at=clock_timestamp()
 FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$1 AND r.message_id=$2
 AND p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope`, s.producer, original)
@@ -278,10 +287,14 @@ AND p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope`, s.pro
 }
 
 // holdNativeTransaction restricts the funded grant for its original external transaction.
+// When that transaction was an early renewal, its predecessor gets its paid end back.
 func holdNativeTransaction(ctx context.Context, tx *sql.Tx, financial, transaction, receipt string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$3),updated_at=clock_timestamp()
 FROM gettok_native_paid_cycles c WHERE c.financial_scope=$1 AND c.transaction_ref=$2 AND g.id=c.grant_id`, financial, transaction, "payments:"+receipt)
-	return err
+	if err != nil {
+		return err
+	}
+	return nativeRestorePredecessorEnd(ctx, tx, financial, transaction)
 }
 
 // nativeAdverse reports financial restrictions that survive later positive transport observations.
@@ -379,8 +392,18 @@ WHERE financial_scope=$1 AND (transaction_ref=$2 OR (provider_subscription_ref=$
 AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Scan(&overlap); err != nil {
 		return "", "", err
 	}
+	// An early renewal of the same subscription is the only overlap that can
+	// still be granted. Its predecessor grant ends at the renewal start only after
+	// the successor paid cycle exists, because the database guard requires it.
+	var predecessor *nativeEarlyRenewal
 	if overlap {
-		return "held", "overlapping_paid_period", nil
+		predecessor, err = nativeEarlyRenewalPredecessor(ctx, tx, p, cycle, fact.Classification)
+		if err != nil {
+			return "", "", err
+		}
+		if predecessor == nil {
+			return "held", "overlapping_paid_period", nil
+		}
 	}
 	var initialApplied bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_paid_cycles WHERE purchase_id=$1 AND order_id=$2)`, p.ID, p.OrderID).Scan(&initialApplied); err != nil {
@@ -407,6 +430,11 @@ AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Sc
 	if _, err := tx.ExecContext(ctx, `INSERT INTO gettok_native_paid_cycles(id,purchase_id,order_id,financial_scope,provider_subscription_ref,transaction_ref,starts_at,ends_at,minor_units)
 VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9)`, cycle.CycleID, p.ID, orderID, financial, cycle.ProviderSubscriptionRef, cycle.TransactionRef, cycle.StartsAt, cycle.EndsAt, cycle.MinorUnits); err != nil {
 		return "", "", err
+	}
+	if predecessor != nil {
+		if err := nativeSetGrantEnd(ctx, tx, predecessor.grant, predecessor.cycle, cycle.StartsAt); err != nil {
+			return "", "", err
+		}
 	}
 	terms, err := json.Marshal(p.Catalog.Terms)
 	if err != nil {
