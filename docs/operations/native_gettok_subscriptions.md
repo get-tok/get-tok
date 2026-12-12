@@ -107,13 +107,13 @@ The full native authority must remain enabled until this work has drained.
 A native Chat request whose daily, weekly or paid-period allowance is used up
 gets one terminal response, both from the HTTP precheck and from the locked
 admission. Desktop reads it to show the plan, when allowance comes back and a
-link to the plan page. Any other admission failure, such as full outstanding
-admissions, is a different, retryable case.
+link to the plan page. Any other locked admission failure gets the separate 429
+response in the second row; whether it clears depends on its cause.
 
 | Case | Status | `error.code` | `error.type` | Retry |
 | --- | --- | --- | --- | --- |
 | Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic |
-| Any other locked admission failure: a full outstanding-admission envelope, or a grant, key or request the paid terms do not admit | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | Only the full envelope clears, once accepted work settles; the other causes need a new grant or a changed request |
+| Any other locked admission failure: a full outstanding-admission envelope, a database or central-authority failure, or a grant, key or request the paid terms do not admit | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | A full envelope clears once accepted work settles, and a database or authority failure once that service recovers; the other causes need a new grant or a changed request |
 
 The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
 The `X-GetTok-Error-Code` header repeats the code.
@@ -147,7 +147,7 @@ The `X-GetTok-Error-Code` header repeats the code.
 6. The response has no `Retry-After` header and no numeric identifiers.
    OpenCode 1.19.4 retries errors whose message or body matches its retry
    phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
-   `server error`, `overloaded`, `timeout`, `try again later`,
+   `server error`, `overloaded`, `request timeout`, `try again later`,
    `resource exhausted` and similar) and honors `Retry-After`, which would turn
    this terminal refusal into hidden retries. The gateway keeps a copy of that
    list (`TriggersClientRetry`). Startup refuses a purchasable plan name that
