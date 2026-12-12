@@ -10,8 +10,8 @@ separately and are out of scope here.
 
 | Item | Current state | Blocking reason |
 | --- | --- | --- |
-| 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both PRs are still open drafts under review, and their review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
-| 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 proposed in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
+| 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; #27 is merged since, #26 is still an open draft, and the later review fixes to both are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
+| 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 merged in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
 | 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is still an unreleased candidate | No SDK release to pin; needs a reviewed production profile and live merchant inputs from the owner |
 
 ## 1. Actual monthly renewal
@@ -40,12 +40,13 @@ On 11 December 2026 we ran our own GetTok server and payment host on a Linux hos
 against the Paddle sandbox, with a temporary tunnel as the notification destination,
 a separate API key and isolated databases. Every payment below is a real sandbox
 charge through the hosted checkout or a real Paddle renewal, not a simulator event.
-The stand ran the first draft builds of #26 and #27. Neither is merged, and the later
-review changes to both were checked with automated tests, not with another live run.
+The stand ran the first draft builds of #26 and #27. #27 is merged since and #26 is
+still an open draft; the later review changes to both were checked with automated
+tests, not with another live run.
 
 | Case | Paddle | GetTok |
 | --- | --- | --- |
-| Purchase, `4242` card | `transaction.completed`, period 19:38:10 to 2027-01-11 | Pending until periodic catch-up scans were added (draft #27), then one grant with the exact period |
+| Purchase, `4242` card | `transaction.completed`, period 19:38:10 to 2027-01-11 | Pending until periodic catch-up scans were added (#27), then one grant with the exact period |
 | Purchase, `4000 0027 6000 3184` card | Simulated 3-D Secure, approved, completed | One grant with the exact period |
 | Early renewal: billing date moved to 20:32:15 with `do_not_bill` | Charged at 20:33, `origin: subscription_recurring` | With draft #26: old grant ends at 20:32:15, one new grant 20:32:15 to 2027-01-11 20:32:15, one `native_recurring` order; applied at 20:35:53 |
 | Cancel at period end through GetTok | `scheduled_change: cancel` at the grant end | `cancel_scheduled`, `cancellationEffectiveAt` equals the grant end |
@@ -158,8 +159,8 @@ production price resolver, including cache buckets.
 
 ### Steps
 
-The offer part of option A is proposed in get-tok/get-tok#23 as offer version 2; it
-still needs the owner approval in step 1. The Desktop cap is a separate change. The embedded catalog also gives `gpt-4o-mini` a priority tier,
+The offer part of option A is merged in get-tok/get-tok#23 as the sandbox offer version
+2; production terms still need the owner approval in step 1. The Desktop cap is a separate change. The embedded catalog also gives `gpt-4o-mini` a priority tier,
 which makes the native text cost upper bound refuse it; check that before running the
 journey against a real route.
 
@@ -187,15 +188,17 @@ journey against a real route.
 
 ## 3. Production checkout and SDK acceptance
 
-### Status on 11 December 2026
+### Status on 12 December 2026
 
 - No released SDK exists to pin: the only GitHub releases are `v0.1.0` and `v0.2.0`
-  (pre-releases), nothing is published on npm, and `c69b004` is still only on the
-  open draft SDK PR #34, which is 2 commits ahead of and 1 behind SDK `main`.
-- The red `scenarios (24.22.1)` job on that PR fails with `Query read timeout`
-  (`commit_unknown`) and an `outcome_unknown` that follows from it. This looks like a
-  database timing flake on the runner, not a contract failure, but it needs a rerun
-  and a green result before a release.
+  (pre-releases), nothing is published on npm, and `c69b004` (2 commits ahead of and
+  1 behind SDK `main`) is still only on the branch of the open draft SDK PR #34.
+- The current head of that PR, `1c974fd`, fails `scenarios (24.22.1)` in three
+  cases: lost Paddle cancellation replies, the manual-collection hold, and the
+  provider profile end to end. The log shows `Query read timeout` (`commit_unknown`)
+  followed by `outcome_unknown`, and `scenarios (26.12.1)` passes. That points to
+  database timing on the runner rather than a contract failure, but it is not proven;
+  the job needs a rerun and a green result before a release.
 - So item 3 cannot move to a released pin yet. The GetTok side stays as is until the
   SDK release exists; the change is then one PR (step 1 below).
 
@@ -221,9 +224,8 @@ Only the owner can do these:
 | Production origin | `https://gettok.org` | Native routes answered 404 on 11 December 2026; native payments are not deployed there |
 
 The pinned SDK revision `c69b004` passed all SDK checks, but it lives only on the
-SDK draft PR branch `fix/paddle-webhook-completeness`. The current head of that draft
-PR fails `scenarios (24.22.1)` in Paddle cancellation, manual-collection hold and
-provider-profile cases.
+SDK draft PR branch `fix/paddle-webhook-completeness`, whose later head has the red
+Node 24 scenarios described above.
 
 ### Steps
 
@@ -238,7 +240,7 @@ provider-profile cases.
    merchant ID and `environment: production`, with tests for wrong merchant, wrong
    environment and missing catalog. `checkout_enabled` stays false by default.
 4. Deploy native routes and the host on the production origin with checkout disabled
-   and periodic catch-up scans enabled (`catchUpScan`, draft get-tok/get-tok#27), run custody
+   and periodic catch-up scans enabled (`catchUpScan`, get-tok/get-tok#27), run custody
    and recovery checks, then open checkout for a small allowlist first.
 
 ## Risks
@@ -246,16 +248,19 @@ provider-profile cases.
 - Billing-date changes strand paid renewals in a held state until #26 lands. The owner
   chose to end the old grant at the new period start, which changes the immutable-period
   rule. Draft get-tok/get-tok#26 implements it with a guarded migration that needs a real
-  successor paid cycle, settles accepted work on the immutable paid cycle, and restores
-  the old end when the renewal is refunded or disputed. Other proration modes than
-  `do_not_bill` stay held for review.
+  successor paid cycle and settles accepted work on the immutable paid cycle. When the
+  renewal is refunded or disputed it restores the old end and, through the status fix
+  in the same PR, reopens a grant the expiry job already marked expired; without that
+  fix the restored time could not be used. The code cannot see the proration mode, so
+  only `do_not_bill` is the qualified operator action; other modes are expected to
+  bring a separate charge or credit that goes to hold.
 - Payments SDK 0.5.1 publishes a new evidence revision for every scan observation, even
   when nothing changed, and GetTok keeps a receipt for each. With a 60 second catch-up
   interval and a 2 hour window one sandbox purchase collected over 300 identical
-  revisions in 20 minutes. Draft #27 scans each event type separately and chains windows
+  revisions in 20 minutes. #27 scans each event type separately and chains windows
   from the stored previous end with the SDK `nextReconciliationWindow`, so each event is
-  read by two to four windows; the real fix is an SDK change that skips unchanged
-  observations.
+  read by two to four windows; draft #31 also retries gaps older than the chain head
+  after a restart. The real fix is an SDK change that skips unchanged observations.
 - Any adjustment, including a refund that is only requested, holds the grant at once,
   and a later positive message cannot clear it. That is safe for money, but a rejected
   refund then needs an operator. The buyer `current` view still shows the purchase as
@@ -274,11 +279,14 @@ provider-profile cases.
 
 ## Changes proposed alongside this plan
 
-All are draft PRs for review; none is merged.
+#20, #23 and #27 are merged (merge commits `8c140ac88`, `b173ffae4` and `52806a479`).
+#26 and the review follow-ups #31 and #32 are draft PRs and are not merged.
 
 | PR | Change |
 | --- | --- |
-| get-tok/get-tok#20 | Native orders are left out of the legacy order expiry query, so abandoned native checkouts no longer retry provider resolution and write a misleading cancellation-failure audit |
-| get-tok/get-tok#23 | Merchant 47300 sandbox offer version 2 replacing version 1, output capped at the 16,384 `gpt-4o-mini` limit (item 2, option A without the Desktop part) |
+| get-tok/get-tok#20 (merged) | Native orders are left out of the legacy order expiry query, so abandoned native checkouts no longer retry provider resolution and write a misleading cancellation-failure audit |
+| get-tok/get-tok#23 (merged) | Merchant 47300 sandbox offer version 2 replacing version 1, output capped at the 16,384 `gpt-4o-mini` limit (item 2, option A without the Desktop part) |
 | get-tok/get-tok#26 | An early renewal of the same subscription ends the current grant at the renewal start, bound to a stored successor cycle, with settlement on the paid cycle and restore after an adverse renewal (item 1 and the first risk) |
-| get-tok/get-tok#27 | The payment host runs periodic catch-up event scans per event type, chained from the stored previous window end, with gap retries; without them a real purchase whose event was not listed yet stayed pending |
+| get-tok/get-tok#27 (merged) | The payment host runs periodic catch-up event scans per event type, chained from the stored previous window end, with gap retries; without them a real purchase whose event was not listed yet stayed pending |
+| get-tok/get-tok#31 | Follow-up to #27: after a restart the host tracks and retries every unfinished catch-up scan in the lookback, not only the chain head |
+| get-tok/get-tok#32 | Follow-up to #23: a test that the startup output-limit check is registered, and its upgrade note |
