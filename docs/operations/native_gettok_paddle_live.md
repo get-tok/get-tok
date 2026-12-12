@@ -71,7 +71,7 @@ that GetTok enforces. The portal shows each plan's price, allowance and caps fro
 it through `GET /api/v1/subscriptions/native/offers`; that response does not
 include models, request limits or the ceiling yet. The table below records the
 decision; when it and the catalog disagree, the catalog wins.
-[Changing native plans](native_gettok_plan_changes.md) says how to change them.
+[Changing native plans](native_gettok_plan_versions.md) says how to change them.
 Owner decisions of 12 December 2026:
 
 | Plan | Price | Monthly allowance | Parallel requests | Input limit | Request ceiling |

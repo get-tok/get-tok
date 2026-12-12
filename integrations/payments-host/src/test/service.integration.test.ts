@@ -179,6 +179,18 @@ async function waitState(info: BridgeInfo, predicate: (state: NativeState) => bo
   return state;
 }
 
+/** waitExports polls the Go owner's retained receipts until predicate accepts them or the timeout ends. */
+async function waitExports(info: BridgeInfo, predicate: (receipts: NativeExport[]) => boolean, timeout = 150_000): Promise<NativeExport[]> {
+  const deadline = Date.now() + timeout;
+  let receipts = await bridgeCall<NativeExport[]>(info, '/exports');
+  while (!predicate(receipts) && Date.now() < deadline) {
+    await setTimeout(200);
+    receipts = await bridgeCall<NativeExport[]>(info, '/exports');
+  }
+  assert.ok(predicate(receipts), JSON.stringify(receipts.map((receipt) => [receipt.purchaseKey, receipt.disposition, receipt.reason])));
+  return receipts;
+}
+
 /** nativeCheckpoints verifies original raw-byte digests while translating only public checkpoint metadata.
  * Rolling manifest checksums remain calculated by the SDK's public recovery helper. This export includes
  * held and observed receipts as well as applied facts, so native custody cannot silently lose history.
@@ -440,10 +452,11 @@ await test('actual SDK and Go owner retain lost ACK, consumer replay and produce
 /** The installed NOWPayments profile preserves one fixed quote through authenticated read and native SQL.
  * An intercepted sandbox also exercises a lost evidence ACK without allowing another provider mutation.
  */
-await test('NOWPayments fixed quote reaches one native paid cycle through the installed SDK and Go owner', {
-  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
-  timeout: 300_000,
-}, async (t) => {
+/** startNowPaymentsOwner composes the installed SDK host, an emulated NOWPayments API and the real Go owner
+ * for one fixed-quote purchase. The emulated provider issues one fixed-rate payment and answers every
+ * authenticated read of it with read(payment). Close stops the host, the pool, the bridge and the emulation in order.
+ */
+async function startNowPaymentsOwner(read: (payment: { transactionRef: string; intentId: string }) => Record<string, unknown>) {
   const binary = process.env['GETTOK_NATIVE_SERVICE_BINARY'];
   const connectionString = process.env['GETTOK_PAYMENTS_TEST_DATABASE_URL'];
   assert.ok(binary && connectionString, 'Use the native PostgreSQL qualification launcher');
@@ -454,6 +467,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
   const database = createNodePostgresPaymentDatabase(pool);
   const prefix = `native_np_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
   const workerErrors: string[] = [];
+  const onError = (error: Error) => { workerErrors.push(error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message); };
   const primaryScope: PaymentScope = {
     ...info.scope,
     provider: 'paddle',
@@ -466,7 +480,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     scope: primaryScope,
     producerNamespace: info.producerNamespace + '-paddle',
     consumerId: consumerId + '-paddle',
-    onError(error) { workerErrors.push(error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message); },
+    onError,
   };
   const manualNamespace: HostNamespace = {
     database,
@@ -475,7 +489,7 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     scope: info.scope,
     producerNamespace: info.producerNamespace,
     consumerId,
-    onError(error) { workerErrors.push(error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message); },
+    onError,
   };
   const { fixedQuote, ...paddleOffer } = info.offer;
   assert.ok(fixedQuote, 'The one-time bridge fixture must retain its fixed USD quote');
@@ -485,18 +499,34 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     profile: 'monthly',
     lines: [{ providerPriceRef: 'price_unused', benefitSlotId: 'native_allowance', quantity: 1 }],
   };
-  const manualProvider = createNowPaymentsProvider({
+  const provider = createNowPaymentsProvider({
     scope: info.scope,
     transport: fetch,
     apiKey: 'synthetic-nowpayments-api-key',
     webhook: { endpointId: 'synthetic-nowpayments-endpoint', secret: manualWebhookSecret },
   });
   let host: Awaited<ReturnType<typeof startRuntime>> | undefined;
-  const transactionRef = 'pay_' + randomUUID().replaceAll('-', '').slice(0, 24);
-  const transferAddress = 'syntheticTRONaddress123456789';
-  let intentId = '';
-  let providerMutations = 0;
-  let providerReads = 0;
+  const owner = {
+    info,
+    provider,
+    workerErrors,
+    transactionRef: 'pay_' + randomUUID().replaceAll('-', '').slice(0, 24),
+    transferAddress: 'syntheticTRONaddress123456789',
+    intentId: '',
+    providerMutations: 0,
+    providerReads: 0,
+    hostUrl: '',
+    async close() {
+      try { if (host !== undefined) await host.close(); }
+      finally {
+        try { await pool.end(); }
+        finally {
+          try { await bridge.close(); }
+          finally { await providers.close(); }
+        }
+      }
+    },
+  };
 
   providers.nowpayments.intercept({ path: '/v1/payment', method: 'POST' }).reply((request) => {
     const command = JSON.parse(String(request.body)) as Record<string, unknown>;
@@ -505,14 +535,14 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.equal(command['pay_currency'], 'usdttrc20');
     assert.equal(command['is_fixed_rate'], true);
     assert.equal(command['is_fee_paid_by_user'], true);
-    intentId = String(command['order_id']);
-    providerMutations++;
+    owner.intentId = String(command['order_id']);
+    owner.providerMutations++;
     return {
       statusCode: 201,
       data: {
-        payment_id: transactionRef,
-        order_id: intentId,
-        pay_address: transferAddress,
+        payment_id: owner.transactionRef,
+        order_id: owner.intentId,
+        pay_address: owner.transferAddress,
         pay_amount: 0.25,
         price_amount: 10,
         price_currency: 'usd',
@@ -523,25 +553,10 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
       },
     };
   });
-
-  const settled = {
-    payment_id: transactionRef,
-    order_id: '',
-    payment_status: 'finished',
-    price_amount: 10,
-    price_currency: 'usd',
-    pay_currency: 'usdttrc20',
-    network: 'trx',
-    pay_amount: 0.25,
-    actually_paid: 0.25,
-    actually_paid_at_fiat: 10,
-    fee: { currency: 'trx', depositFee: 0.001, withdrawalFee: 0, serviceFee: 0.002 },
-    updated_at: new Date().toISOString(),
-  };
-  providers.nowpayments.intercept({ path: `/v1/payment/${transactionRef}`, method: 'GET' }).reply(() => {
-    providerReads++;
-    return { statusCode: 200, data: { ...settled, order_id: intentId } };
-  });
+  providers.nowpayments.intercept({ path: `/v1/payment/${owner.transactionRef}`, method: 'GET' }).reply(() => {
+    owner.providerReads++;
+    return { statusCode: 200, data: read(owner) };
+  }).persist();
 
   try {
     await migrateHost(primaryNamespace);
@@ -563,69 +578,125 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
         serviceSecret: manualServiceSecret,
         callbackSecret: manualCallbackSecret,
         callbackUrl: info.url + '/internal/payments/evidence/nowpayments',
-        provider: manualProvider,
+        provider,
       },
     });
+  } catch (error) {
+    await owner.close();
+    throw error;
+  }
+  owner.hostUrl = `http://127.0.0.1:${host.port}`;
+  return owner;
+}
 
+/** nowPaymentsPayment builds one emulated NOWPayments payment body for the owner's fixed-rate payment. */
+function nowPaymentsPayment(owner: { transactionRef: string; intentId: string }, changes: Record<string, unknown>): Record<string, unknown> {
+  return {
+    payment_id: owner.transactionRef,
+    order_id: owner.intentId,
+    payment_status: 'finished',
+    price_amount: 10,
+    price_currency: 'usd',
+    pay_currency: 'usdttrc20',
+    network: 'trx',
+    pay_amount: 0.25,
+    actually_paid: 0.25,
+    actually_paid_at_fiat: 10,
+    fee: { currency: 'trx', depositFee: 0.001, withdrawalFee: 0, serviceFee: 0.002 },
+    updated_at: new Date().toISOString(),
+    ...changes,
+  };
+}
+
+/** signNowPaymentsIpn signs a callback the way NOWPayments does, over recursively sorted keys. */
+function signNowPaymentsIpn(callback: Record<string, unknown>): { body: string; signature: string } {
+  const canonical = JSON.stringify(sortIpnValue(callback));
+  assert.ok(canonical !== undefined);
+  return { body: JSON.stringify(callback), signature: createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex') };
+}
+
+/** postNowPaymentsIpn delivers one signed callback to the host and requires its acknowledgment. */
+async function postNowPaymentsIpn(hostUrl: string, callback: Record<string, unknown>) {
+  const { body, signature } = signNowPaymentsIpn(callback);
+  const response = await fetch(`${hostUrl}/webhooks/nowpayments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nowpayments-sig': signature },
+    body,
+  });
+  assert.equal(response.status, 200, await response.text());
+}
+
+/** startNowPaymentsCheckout starts the owner's purchase through the Go facade and retains the checkout as production does. */
+async function startNowPaymentsCheckout(owner: Awaited<ReturnType<typeof startNowPaymentsOwner>>) {
+  const checkout = await bridgeCall<{ kind: string; value?: { intentId: string; transactionRef?: string } }>(
+    owner.info, '/purchase', { hostUrl: owner.hostUrl, save: true },
+  );
+  assert.equal(checkout.kind, 'succeeded', JSON.stringify(checkout));
+  assert.equal(checkout.value?.transactionRef, owner.transactionRef, 'The checkout must name the provider payment it created');
+  const state = await bridgeCall<NativeState>(owner.info, '/state');
+  assert.equal(state.state, 'pending');
+  assert.equal(state.sdkIntentId, owner.intentId);
+}
+
+await test('NOWPayments fixed quote reaches one native paid cycle through the installed SDK and Go owner', {
+  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 300_000,
+}, async (t) => {
+  const owner = await startNowPaymentsOwner((payment) => nowPaymentsPayment(payment, {}));
+  const { info } = owner;
+  try {
     const checkout = await bridgeCall<{
       kind: string;
       value?: { intentId: string; checkout: { transfer?: { address: string; asset: string; amount: string } } };
-    }>(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` });
+    }>(info, '/purchase', { hostUrl: owner.hostUrl });
     assert.equal(checkout.kind, 'succeeded', JSON.stringify(checkout));
     assert.ok(checkout.value);
-    assert.equal(checkout.value.intentId, intentId);
+    assert.equal(checkout.value.intentId, owner.intentId);
     assert.deepEqual(checkout.value.checkout.transfer, {
-      address: transferAddress,
+      address: owner.transferAddress,
       asset: 'usdttrc20',
       amount: '0.25',
     });
 
-    const repeated = await bridgeCall<typeof checkout>(info, '/purchase', { hostUrl: `http://127.0.0.1:${host.port}` });
+    const repeated = await bridgeCall<typeof checkout>(info, '/purchase', { hostUrl: owner.hostUrl });
     assert.deepEqual(repeated, checkout);
-    assert.equal(providerMutations, 1, 'Repeated native request must reuse the original NOWPayments intent');
+    assert.equal(owner.providerMutations, 1, 'Repeated native request must reuse the original NOWPayments intent');
     assert.equal((await bridgeCall<NativeState>(info, '/state')).sdkIntentId, '');
 
-    const callback = { ...settled, order_id: intentId };
+    const callback = nowPaymentsPayment(owner, {});
     const callbackBody = JSON.stringify(callback);
     // The provider recursively sorts nested object keys after Node JSON.parse; this fixture includes its documented fee object.
-    const canonical = JSON.stringify(sortIpnValue(callback));
-    assert.ok(canonical !== undefined);
-    const invalid = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
+    const invalid = await fetch(`${owner.hostUrl}/webhooks/nowpayments`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-nowpayments-sig': '0'.repeat(128) },
       body: callbackBody,
     });
     assert.equal(invalid.status, 401, await invalid.text());
-    assert.equal(providerReads, 0, 'An invalid IPN signature must be rejected before an authenticated API read');
+    assert.equal(owner.providerReads, 0, 'An invalid IPN signature must be rejected before an authenticated API read');
     const unpaid = await bridgeCall<NativeState>(info, '/state');
     assert.equal(unpaid.grants, 0);
     assert.equal(unpaid.receipts, 0);
     assert.equal(unpaid.deliveries, 0);
 
-    const signature = createHmac('sha512', manualWebhookSecret).update(canonical).digest('hex');
+    const { signature } = signNowPaymentsIpn(callback);
     assert.equal(
       verifySandboxIpn(Buffer.from(callbackBody), signature, manualWebhookSecret).signatureMatched,
       true,
       'The independently signed nested callback must match the SDK IPN verifier',
     );
     assert.equal(
-      manualProvider.verifyWebhook(Buffer.from(callbackBody), signature).kind,
+      owner.provider.verifyWebhook(Buffer.from(callbackBody), signature).kind,
       'succeeded',
       'The SDK provider must admit the signed callback before HTTP routing',
     );
-    const accepted = await fetch(`http://127.0.0.1:${host.port}/webhooks/nowpayments`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-nowpayments-sig': signature },
-      body: callbackBody,
-    });
-    assert.equal(accepted.status, 200, await accepted.text());
+    await postNowPaymentsIpn(owner.hostUrl, callback);
 
     const paid = await waitState(info, (state) => state.grants === 1 && state.appliedDeliveries >= 2, 150_000);
     assert.equal(paid.orders, 1);
     assert.equal(paid.receipts, 2, 'The signed webhook observation and authenticated API read retain separate receipts');
     assert.equal(paid.deliveries, 3);
     assert.equal(paid.appliedDeliveries, 2);
-    assert.equal(paid.sdkIntentId, intentId);
+    assert.equal(paid.sdkIntentId, owner.intentId);
     assert.equal(paid.bindingId, '');
     assert.equal(paid.cycles.length, 1);
     const cycle = paid.cycles[0];
@@ -639,15 +710,15 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     expectedEnd.setUTCMonth(startsAt.getUTCMonth() + 1);
     assert.equal(endsAt.getTime(), expectedEnd.getTime(), 'The first retained manual receipt anchors one UTC calendar month');
     assert.equal(paid.lostAck, true);
-    assert.equal(providerMutations, 1);
-    assert.ok(providerReads >= 1, 'Signed notification must be followed by an independent authenticated payment read');
+    assert.equal(owner.providerMutations, 1);
+    assert.ok(owner.providerReads >= 1, 'Signed notification must be followed by an independent authenticated payment read');
     // The signed webhook and authenticated API read retain two revisions.
     // The lost ACK retries the authenticated-read delivery once.
     // Only the authenticated revision may create the single paid cycle asserted above.
     const checkpoints = await nativeCheckpoints(info);
     assert.equal(checkpoints.length, 2);
     assert.ok(checkpoints.every((checkpoint) =>
-      checkpoint.aggregate.type === 'transaction' && checkpoint.aggregate.id === transactionRef,
+      checkpoint.aggregate.type === 'transaction' && checkpoint.aggregate.id === owner.transactionRef,
     ));
     // Export pages use opaque message IDs, so their order does not imply aggregate revision order.
     assert.deepEqual(
@@ -657,17 +728,74 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     assert.ok(checkpoints.every((checkpoint) => /^[a-f0-9]{64}$/u.test(checkpoint.bodyDigest)));
     t.diagnostic('SYNTHETIC: NOWPayments fixed USD quote → signed IPN → authenticated API read → SDK PostgreSQL custody → Go native receipt and one paid cycle; lost ACK replayed without another provider mutation. No live sandbox or production qualification.');
   } catch (error) {
-    t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(workerErrors)}`);
+    t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(owner.workerErrors)}`);
     throw error;
   } finally {
-    try { if (host !== undefined) await host.close(); }
-    finally {
-      try { await pool.end(); }
-      finally {
-        try { await bridge.close(); }
-        finally { await providers.close(); }
-      }
-    }
+    await owner.close();
+  }
+});
+
+// Adverse evidence without a completion reaches the Go owner with no purchase key, exactly as the
+// SDK publishes it. These runs prove the checkout's provider transaction is what finds the purchase.
+await test('NOWPayments expired unpaid payment releases the one-time purchase and a late deposit stays held', {
+  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 300_000,
+}, async (t) => {
+  let observed: Record<string, unknown> = {};
+  const owner = await startNowPaymentsOwner(() => observed);
+  const { info } = owner;
+  try {
+    await startNowPaymentsCheckout(owner);
+    observed = nowPaymentsPayment(owner, { payment_status: 'expired', actually_paid: 0, actually_paid_at_fiat: 0 });
+    await postNowPaymentsIpn(owner.hostUrl, observed);
+    const expired = await waitState(info, (state) => state.state === 'expired', 150_000);
+    assert.equal(expired.grants, 0);
+    assert.equal(expired.cycles.length, 0);
+    await waitExports(info, (receipts) => receipts.length > 0 &&
+      receipts.every((receipt) => receipt.purchaseKey === '' && receipt.disposition === 'held') &&
+      receipts.some((receipt) => receipt.reason === 'adverse_unfunded'));
+
+    // A deposit after expiry is funded adverse evidence for a released purchase: held, never granted.
+    observed = nowPaymentsPayment(owner, { payment_status: 'partially_paid', actually_paid: 0.1, actually_paid_at_fiat: 4 });
+    await postNowPaymentsIpn(owner.hostUrl, observed);
+    await waitExports(info, (receipts) => receipts.some((receipt) => receipt.reason === 'adverse_evidence'));
+    const late = await bridgeCall<NativeState>(info, '/state');
+    assert.equal(late.state, 'expired');
+    assert.equal(late.grants, 0);
+    assert.equal(late.cycles.length, 0);
+    assert.ok((await bridgeCall<NativeExport[]>(info, '/exports')).every((receipt) => receipt.disposition === 'held'));
+    t.diagnostic('SYNTHETIC: NOWPayments expired payment with nothing received → keyless SDK evidence → purchase expired; late deposit held without a grant.');
+  } catch (error) {
+    t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(owner.workerErrors)}`);
+    throw error;
+  } finally {
+    await owner.close();
+  }
+});
+
+await test('NOWPayments short payment holds the one-time purchase for an operator', {
+  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 300_000,
+}, async (t) => {
+  let observed: Record<string, unknown> = {};
+  const owner = await startNowPaymentsOwner(() => observed);
+  const { info } = owner;
+  try {
+    await startNowPaymentsCheckout(owner);
+    observed = nowPaymentsPayment(owner, { payment_status: 'partially_paid', actually_paid: 0.1, actually_paid_at_fiat: 4 });
+    await postNowPaymentsIpn(owner.hostUrl, observed);
+    const held = await waitState(info, (state) => state.state === 'held', 150_000);
+    assert.equal(held.grants, 0);
+    assert.equal(held.cycles.length, 0);
+    await waitExports(info, (receipts) => receipts.length > 0 &&
+      receipts.every((receipt) => receipt.purchaseKey === '' && receipt.disposition === 'held') &&
+      receipts.some((receipt) => receipt.reason === 'adverse_evidence'));
+    t.diagnostic('SYNTHETIC: NOWPayments short payment → keyless SDK evidence → purchase held for an operator, no grant.');
+  } catch (error) {
+    t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(owner.workerErrors)}`);
+    throw error;
+  } finally {
+    await owner.close();
   }
 });
 
@@ -706,7 +834,7 @@ async function runLiveSandbox(t: { diagnostic: (message: string) => void }, lose
   const { fixedQuote, ...paddleOffer } = info.offer;
   assert.ok(fixedQuote);
   const provider = createNowPaymentsSandboxProvider({
-    scope: info.scope, apiKey: live.apiKey, ipnCallbackUrl: live.ipnCallbackUrl, feePaidByUser: false, simulatedSandboxCollection: true,
+    scope: info.scope, apiKey: live.apiKey, ipnCallbackUrl: live.ipnCallbackUrl, feePaidByUser: true, simulatedSandboxCollection: true,
     webhook: { endpointId: 'gettok-a0-live-ipn', secret: live.ipnSecret },
   });
   let host: Awaited<ReturnType<typeof startRuntime>> | undefined;

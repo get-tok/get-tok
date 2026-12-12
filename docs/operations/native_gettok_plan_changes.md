@@ -1,84 +1,126 @@
-# Changing native plans
+# Native plan changes
 
-> Parent: [Operations](index.md)
+This document proposes how a native subscriber moves between plans in the
+middle of a paid period. It is a design for review. The code does not change
+plans yet: a payer with a live purchase or an unexpired paid period cannot buy
+another plan, and the payment SDK has no subscription update command. The
+cabinet already lists every catalog plan, shows Upgrade and Downgrade as
+unavailable and tells a renewing payer to cancel the renewal to switch.
 
-This page says where each part of a native plan lives, what a change reaches,
-and how to change prices, limits, models or the upstream provider without
-taking paid value from subscribers. The current values are in
-[plan terms](native_gettok_paddle_live.md#plan_terms).
-
-## Layers
-
-| Layer | Source | Read by | A change reaches |
+| Change | When it applies | Money | Allowance |
 | --- | --- | --- | --- |
-| Plan terms: models, input and output limits, parallel requests, request ceiling, allowance, daily and weekly caps, tax mode | Native catalog offer, identified by `offerId`, `version` and `policyVersion` | Checkout, the portal through `GET /api/v1/subscriptions/native/offers`, each new grant | New purchases only. Every purchase saves its terms and keeps them on all renewals |
-| Price | Paddle price ID in the offer line and `expectedMinorUnits` | Checkout, paid evidence check | Bound to the offer version; existing Paddle subscriptions keep their price |
-| Upstream tariff: price per token and output limit per model | Model catalog supplement, or a group price configuration that overrides it | Request cost guard, usage charge, startup output-limit check | Every subscriber at once |
-| Routing: group, channels, upstream account | GetTok groups and channels | Gateway | Every subscriber at once |
+| Upgrade | Immediately, except in the last 30 minutes before renewal and while payment is past due | Prorated difference charged now; billing date unchanged | Current grant raised by the prorated allowance difference |
+| Downgrade | Requested any time Paddle accepts a change; takes effect at the next renewal | Nothing now; next renewal at the lower price | Current grant unchanged; next grant uses the lower plan |
+| Cancel a scheduled downgrade | Before the renewal, with the same Paddle limits | Nothing | Nothing |
 
-Only the catalog holds the plan numbers GetTok enforces. The portal reads price,
-allowance and caps from the API, and the landing page should do the same instead
-of repeating them. The offers endpoint needs a signed-in user and does not return
-models or request limits yet, so a public read of the full terms is still to be
-added.
+Paddle refuses item changes in those two cases: "You can't make changes to a
+subscription if the next billing period is within 30 minutes, or the
+subscription status is `past_due`." Cancellation is a separate operation and
+is not covered by this design. The cabinet keeps Upgrade and Downgrade disabled
+then and says why; a past-due payer first updates the payment method.
 
-## Changes that need no new version
+One-paid-period purchases (the manual `one_time` profile) have no renewal to
+change. In the last seven days of a period their buyers can pay for the next
+one-paid-period offer in advance, and the cabinet offers it on those rows of the
+plan table; any other plan is chosen after the period ends.
 
-- **Upstream price change.** Edit the tariff supplement. The allowance is in USD
-  of upstream cost, so a higher price means fewer tokens for the same allowance,
-  for everyone at once. Each sold ceiling is 1.5 times the dearest request when it
-  was sold. `TestNativeLivePlanTermsMatchTheTariff` fails when a price rise eats
-  that headroom. Requests whose guarded cost passes a subscriber's saved ceiling
-  are refused for that subscriber, and since existing subscribers cannot be moved
-  yet, a rise that pushes a model's guarded cost past that ceiling (about 50%
-  on the dearest model, more on cheaper ones) takes the model away from them
-  until they buy the new version.
-- **Timing of a tariff edit.** Native pricing assumes the tariff stays put while
-  accepted requests finish. A request that completes under the new tariff and
-  costs more than the ceiling it was admitted with puts the purchase on hold, so
-  edit the tariff when no native requests are in flight, or keep the rise well
-  inside the headroom.
-- **Routing change with the same model IDs.** Channels can move between upstream
-  accounts freely. The final request must still use the exact model ID in the
-  terms, because native requests do not allow model mapping.
+## Decisions
 
-## Changes that need a new version
+The owner has not chosen these yet. Each row is the usual SaaS choice and is
+the default until the owner overrides it.
 
-New limits, models, allowance, ceiling, tax mode or price:
+| Question | Default | Reason |
+| --- | --- | --- |
+| How Paddle bills an upgrade | `PATCH /subscriptions/{id}` replaces the single item with the new price, `proration_billing_mode: prorated_immediately`, `on_payment_failure: prevent_change` | Paddle: "Prorated amount is calculated now. The customer is billed the prorated amount now." With `prevent_change`, "In case of payment failure, prevent the change to the subscription from applying." |
+| What the buyer sees before paying | Paddle preview (`PATCH /subscriptions/{id}/preview`) amount, shown in the confirm dialog | The charge is computed by Paddle, not by GetTok |
+| Billing date | Unchanged | Keeps one renewal date and one paid period per month |
+| Extra allowance on upgrade | `(newAllowance - oldAllowance) * rate`, where `rate` is the proration rate Paddle reports on the upgrade transaction | The buyer gets allowance in the same proportion as the money paid; nothing is granted twice and nothing already paid is lost |
+| Already used allowance | Kept on the same grant | Spend before the upgrade still counts against the period |
+| Daily and weekly limits, models, request limits | Switch to the new plan at the upgrade | The buyer paid for the new plan for the rest of the period |
+| Downgrade timing | At the next renewal | The current period is already paid; no refunds or credits to track |
+| How Paddle schedules a downgrade | When the buyer asks, `PATCH /subscriptions/{id}` replaces the item with the lower price and `proration_billing_mode: do_not_bill`; GetTok records the pending downgrade and leaves the current grant alone | Paddle has no future-dated item change: `scheduled_change` only cancels, pauses or resumes, and "When updating, you may only set to `null`". With `do_not_bill`, "Paddle does not bill for the subscription changes", so the next renewal bills the lower price. Paddle shows the lower plan from the request on, while GetTok keeps the paid plan until the period ends |
+| Where the scheduled downgrade lives | The SDK subscription binding moves to the lower offer when Paddle confirms the item change. The GetTok purchase keeps its paid offer and gets a `pending_offer`; the renewal at the lower price completes against that pending offer and creates the lower-plan grant | The current grant stays on the plan that was paid for, and a renewal at the new price is expected, not held |
+| Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill`; the pending offer is cleared when Paddle confirms | Nothing is billed either way |
+| Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
+| Refund or chargeback of an upgrade transaction | The added allowance is removed (never below what is already used) and the purchase is held for review | Same rule as other adverse evidence |
+| Taxes | Prices stay tax inclusive; Paddle prorates the inclusive total | Matches the existing one-line inclusive price rule |
 
-1. Copy the offer, raise `version` and `policyVersion`, and set the new terms.
-   A new price needs a new Paddle price ID and `expectedMinorUnits`.
-2. Follow the replacement steps in
-   [native subscription operations](native_gettok_subscriptions.md): the new
-   version replaces the old one in the native catalog and in the host offers,
-   with checkout closed during the switch.
-3. Existing subscribers keep their saved terms until they cancel. Nothing is
-   taken from a paid period.
+Sources: Paddle [proration](https://developer.paddle.com/concepts/subscriptions/proration)
+("Paddle's subscription billing engine calculates proration to the minute"),
+[upgrade or downgrade](https://developer.paddle.com/build/subscriptions/replace-products-prices-upgrade-downgrade)
+and [update a subscription](https://developer.paddle.com/api-reference/subscriptions/update-subscription).
 
-## Moving existing subscribers
+### Example
 
-GetTok cannot move a subscriber to new terms yet. Today a subscriber changes
-version only by cancelling at period end and buying again after the paid period
-ends. That matters most for a provider switch: if the new provider uses other
-model IDs, the old route has to stay up for as long as old-version subscribers
-renew.
+Lite costs USD 6 and Standard USD 16. Suppose their catalog allowances are
+`A_lite` and `A_std`. A Lite buyer upgrades exactly halfway through the period.
 
-The intended design, not implemented:
+1. Paddle charges `(16 - 6) * 0.5 = USD 5` now and reports `rate = 0.5`.
+2. The current grant limit becomes `A_lite + (A_std - A_lite) * 0.5`.
+3. Usage stays where it was. If Lite was already exhausted, the buyer can
+   spend `(A_std - A_lite) * 0.5` more before the renewal.
+4. The renewal charges USD 16 and creates a normal Standard grant.
 
-1. A new catalog version may name the versions it replaces at renewal. Only a
-   change with the same price, currency and billing period qualifies; a price
-   change also needs a Paddle subscription update with `do_not_bill`, which is a
-   separate change.
-2. GetTok records one pending change per affected purchase and emails the
-   subscriber the new terms, the date they apply and how to cancel. The change
-   takes effect at the first renewal at least 30 days after that email.
-3. That renewal's grant uses the new terms. The paid evidence is still checked
-   against the purchase's original offer and price, so money checks do not move.
-   A replayed renewal finds the same pending change and creates no second grant.
-4. A subscriber who cancels before that date keeps the old terms until the paid
-   period ends, as today.
-5. Without a sent notice nothing changes, so a failed email keeps the old terms.
+## Why the current grant is amended in place
 
-This touches the renewal grant in `backend/internal/payment/postgres/native_evidence.go`,
-which the planned advance renewal work also changes, so it should come after that
-work lands.
+A second grant for the rest of the period looks simpler but breaks under load.
+Work admitted before the upgrade settles against its original grant. If the
+remaining allowance moved to a new grant, that work could be covered by both.
+
+Amending the same grant row avoids this. The amendment takes the payer lock
+that admission and settlement already take, then locks the grant row. An
+admission sees either the old limit or the new one, never a mix, and every
+settlement keeps writing to the same counter.
+
+The database guard that keeps paid grants immutable allows only this amendment:
+the limits may grow and the paid terms may switch to the target offer, and only
+when a plan-change row for the same grant and provider transaction is written in
+the same database transaction. This follows the transaction-local marker the
+early renewal already uses to shorten a grant.
+
+## Idempotency and failure cases
+
+| Case | Result |
+| --- | --- |
+| Same plan-change request repeated | The retained request key returns the original operation; Paddle is not called twice |
+| Same upgrade transaction delivered twice | Unique `(financial_scope, transaction_ref)` returns the retained amendment; the limit grows once |
+| Payment fails | `prevent_change` leaves the Paddle subscription unchanged; no transaction completes, GetTok changes nothing |
+| Upgrade transaction arrives after the renewal | Held as `plan_change_period_mismatch` for an operator |
+| Proration lines of the transaction do not match the preview retained for the same request | Held as `plan_change_amount_mismatch`; the comparison uses Paddle's own line totals, because account credit and per-line rounding make a recomputed total differ |
+| Change requested in the last 30 minutes or while past due | Refused before Paddle is called; the cabinet shows why |
+| Two upgrades in one period | Each transaction adds its own prorated difference from the plan it started on |
+| Refund or chargeback of the upgrade | Added allowance removed, purchase held |
+| Downgrade `PATCH` accepted by Paddle but its result lost | The retained request key reads the Paddle subscription again; a lower item price there records the pending offer, otherwise the request is retried |
+| Renewal at a price GetTok has no pending offer for, for example after a change in the Paddle dashboard | Held as `plan_change_unrecorded_price` for an operator; the current grant still ends at its period end |
+| Cancel of a scheduled downgrade after the old price was archived in Paddle | Refused; the downgrade stays and the cabinet says so |
+| Refund or chargeback of a renewal after a downgrade | Same rule as any other renewal: that period's grant is withdrawn down to its usage and the purchase is held |
+
+## Work needed
+
+| Owner | Work |
+| --- | --- |
+| Payments SDK | Preview and change-plan commands; the Paddle adapter calls `PATCH /subscriptions/{id}/preview` and `PATCH /subscriptions/{id}`; classify `subscription_update` transactions with proration lines as plan-change completions carrying the rate, the old and new offer and the period; report a confirmed `do_not_bill` item change (a `subscription.updated` event with no transaction) as a scheduled downgrade; move the subscription binding to the new offer after a confirmed change; synthetic Paddle fixtures |
+| Payment host | `/v1/subscriptions/change-plan` and its preview route; resolve the target offer from the host offers |
+| GetTok | Migration for the plan-change table, the purchase `pending_offer`, the `change_plan` management kind and the guard exception; amendment under payer and purchase locks; purchase offer switch (now for upgrades, at renewal for downgrades); browser routes; Upgrade action in the cabinet |
+| Desktop | Nothing beyond the [exhausted allowance refusal](native_gettok_subscriptions.md#native_allowance_refusal) |
+
+Today the SDK evidence path does not turn a `subscription_update` transaction
+into a completion for the new plan, so GetTok would hold it. Shipping the GetTok
+part alone would therefore hold every upgrade payment instead of granting it.
+
+## Tests that must exist before enabling it
+
+1. Allowance math for upgrades at the start, middle and last allowed minute of
+   a period (31 minutes before renewal), and for two upgrades in one period;
+   refusal inside the last 30 minutes and while past due.
+2. A concurrent admission and an amendment on the same payer: total covered
+   spend never exceeds `oldLimit + extra`.
+3. A duplicated upgrade delivery changes the limit once.
+4. Refund of the upgrade after part of the extra allowance is spent.
+5. A scheduled downgrade followed by renewal creates the lower-plan grant, and
+   a canceled one renews at the current plan.
+6. The full synthetic journey: buy Lite, exhaust it, get the 402 refusal, upgrade
+   from the cabinet, and send a request that succeeds.
+
+Production checkout stays closed under the existing sandbox-only profiles until
+the Paddle sandbox has run the real upgrade and renewal.

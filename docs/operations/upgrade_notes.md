@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 336 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -25,11 +25,128 @@
 
 ## 未发布与近期升级
 
+### 未发布：原生订阅额度用尽的拒绝码
+
+1. 原生密钥在 `POST /v1/chat/completions` 上额度用尽时仍返回 402 与 `insufficient_quota`，但 `error.code` 由 `USAGE_LIMIT_EXCEEDED` 改为 `native_subscription_allowance_exhausted`，并新增 `error.gettok` 对象与 `X-GetTok-Error-Code` 响应头，格式见[原生订阅运维](native_gettok_subscriptions.md#native_allowance_refusal)。按旧代码统计或告警的看板需同时匹配新代码；Ops 错误分类已把新代码视为本地订阅限额。
+2. 拒绝响应会重复套餐名称和 `native_client.origin`。启用 `native_payments` 且 `checkout_enabled: true` 时，若可售套餐的 `terms.planName` 含有 OpenCode 会自动重试或视为上下文超长的文字（如 `500`、`rate limit`、`overloaded`、`too many tokens`），服务停止启动并给出套餐 ID；`native_client.origin` 含此类文字（如端口 `5000`）时只记录警告。升级前核对 `catalog_file` 中的套餐名称。
+3. 普通（非原生）订阅的 429 `USAGE_LIMIT_EXCEEDED` 响应不变。该变更不修改数据库结构，回退二进制即可恢复旧响应。
+
+### 迁移 336：原生一次性周期提前付费
+
+- 变更要点：
+  - `336_gettok_native_advance_renewal.sql` 新增可空列 `gettok_native_purchases.renews_purchase_id`。在付款人当前一次性周期的最后七天内购买的一次性购买记录它续费的购买，其付费周期从当前周期结束时开始，日历月从该续费链的第一个周期起算。
+  - 唯一索引保证每个购买最多只有一个进行中的后继；「每个付款人只有一个进行中购买」的索引改为只覆盖不续费其他购买的购买。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。
+- 回退：
+  1. 在本版本上把 `native_payments` 的 `checkout_enabled` 设为 `false` 并重启。付款人不能再发起新的提前付费，收款证据的保管和恢复照常运行。
+  2. 处理还没付款的后继。旧版本把它当作普通的进行中购买：面板继续显示它的转账信息，周期从收款时间开始计算。前一周期还在进行时，这笔付款与前一周期重叠，收款凭证被持有（`overlapping_paid_period`），后继仍停在等待付款，付款人得不到付费周期，只能退款。前一周期结束后才到账的付款从收款时间开始发放周期。下列查询列出这些后继：
+
+     ```sql
+     SELECT p.id, p.user_id, p.renews_purchase_id, p.state, p.created_at FROM gettok_native_purchases p
+     WHERE p.renews_purchase_id IS NOT NULL AND p.state IN ('pending', 'unknown', 'held')
+       AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+     ORDER BY p.created_at;
+     ```
+
+     在提供商后台确认没有收到款项后，用本版本构建的 `backend/cmd/native-payments-release` 逐个释放。收到了款项的后继先与付款人结清再释放，`held` 状态的后继通常属于这种情况。已记录 `checkout_transaction_ref` 的 `pending` 或 `unknown` 后继也可以等提供商报告付款过期，本版本会把没有收到款项的后继自动标记为 `expired`。没有该列的 `unknown` 后继（结账响应丢失）收不到过期证据，也不会被刷新，必须释放。
+  3. 上述查询没有结果后，停止本版本并部署旧版本。旧版本不提供提前付费，并拒绝付款人的第二个进行中购买。
+  4. 再恢复表结构。旧索引只允许每个付款人有一个进行中购买。下面事务的第一条语句先把周期已结束、没有退款冻结或待审核收款凭证的一次性购买标记为 `expired`，与新版本在付款人下次购买时的处理相同，所以预检排除这些购买。下列查询必须没有结果：
+
+     ```sql
+     SELECT p.user_id FROM gettok_native_purchases p
+     WHERE p.state NOT IN ('canceled', 'rejected', 'expired')
+     AND (p.state = 'active' AND p.offer->>'profile' = 'one_time'
+       AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
+         WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
+         AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
+         WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held')) IS NOT TRUE
+     GROUP BY p.user_id HAVING count(*) > 1;
+     ```
+
+     列出的付款人通常有一个正在运行的周期和它已付款的后继，前一周期结束后就不再列出。前一购买处于 `held` 状态（例如超出成本上限后被冻结），或前一周期带退款冻结或待审核收款凭证时，它不会被自动标记为 `expired`，该付款人会一直被列出；`native-payments-release` 也不释放已付款的购买。这种情况先由运维结清冻结的收款或审核原因，再用 SQL 把已结束的前一购买设为 `expired`，在此之前不能恢复表结构。付费周期和授权保持原有区间，只删除购买之间的关联。如果付款人仍有两个进行中购买，创建索引会失败，整个事务回滚。删除该列时，使用它的两个索引一并删除：
+
+     ```sql
+     BEGIN;
+     UPDATE gettok_native_purchases p SET state = 'expired', updated_at = clock_timestamp()
+     WHERE p.state = 'active' AND p.offer->>'profile' = 'one_time'
+     AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
+       WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
+       AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
+       WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held');
+     ALTER TABLE gettok_native_purchases DROP COLUMN renews_purchase_id;
+     CREATE UNIQUE INDEX gettok_native_purchases_one_recurring_payer
+         ON gettok_native_purchases(user_id) WHERE state NOT IN ('canceled','rejected','expired');
+     DELETE FROM schema_migrations WHERE filename = '336_gettok_native_advance_renewal.sql';
+     COMMIT;
+     ```
+
+### 迁移 335：原生加密货币结账记录提供商交易
+
+- 变更要点：
+  - `335_gettok_native_checkout_transaction.sql` 新增可空列 `gettok_native_purchases.checkout_transaction_ref`，并在每个财务范围内对其建立唯一索引。NOWPayments 结账会保存它创建的支付，因此没有完成事实的不利证据（过期、失败或少付）也能找到对应的一次性购买：
+    - 未收到任何款项就过期：购买变为 `expired`，付款人可以重新购买。
+    - 其他情况：购买变为 `held`，由运维人员核对后用 `backend/cmd/native-payments-release` 释放。
+  - 该关联只用于持有和释放，从不授予付费周期。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。升级前已结账的购买保持旧行为：其不利证据被持有，购买状态不变；只有付款人恢复购买、结账重新保存了该交易时，才按下一条处理。
+  - 结账响应丢失、报价在付款人恢复购买前已经过期时，不带购买键的过期证据先被持有；付款人恢复购买、结账保存交易时，系统按同样规则处理这些已持有的证据（未收到款项则释放，否则持有）。
+- 升级后检查：升级前结账、没有 `checkout_transaction_ref` 的一次性购买如果被付款人放弃，会一直占用付款人的购买名额，直到人工释放。下列查询列出超过两天仍未付款的此类购买，因此要在升级两天以后执行；升级后立即执行会漏掉升级前两天内创建的购买。结账响应丢失、付款人一直没有恢复的购买在升级后同样没有该列，所以建议把它保留为定期检查。在提供商后台确认没有收到款项后，逐个用 `native-payments-release` 释放：
+
+  ```sql
+  SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
+  WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL
+    AND p.state IN ('pending', 'unknown', 'held') AND p.created_at < NOW() - INTERVAL '2 days'
+    AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+  ORDER BY p.created_at;
+  ```
+
+- 回退：
+  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。旧版本的不利证据检查不认识本版本的 `adverse_unfunded` 原因，但已释放的购买保持 `expired`，所以之后对该交易的完成事实在旧版本中仍以 `late_one_time_payment` 被持有，不会授予付费周期。支付宿主（`integrations/payments-host`）保留本版本：它的 SDK 会把 `unfunded_terminal` 标志写入 SDK 存储，升级前的 SDK 不认识该值，处理过不利输入后不能再用旧 SDK 读取这些数据（见 Payments SDK 0.6 迁移指南的回退说明）。旧 GetTok 把带 `pending_adverse` 的消息视为不利证据，并且只从不带任何标志的消息授予周期；`unfunded_terminal` 总是与 `pending_adverse` 同时出现，所以带该标志的消息被持有，不会授予付费周期。如果必须同时回退支付宿主，按通用规则恢复升级前的支付数据库备份。
+  2. 如需同时回退表结构，删除该列（其索引随之删除）：
+
+     ```sql
+     BEGIN;
+     ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+     DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+     COMMIT;
+     ```
+
+### 未发布：支付宿主的 NOWPayments 收款策略默认值
+
+1. 支付宿主配置启用 `manual` 块（NOWPayments 沙盒范围）时，`feePaidByUser` 不再必填，省略时默认 `true`：NOWPayments 手续费加在付款人应付金额之上，商户到账约为套餐价格。显式写 `false` 表示手续费从到账金额中扣除。已有配置中写明的值保持不变。
+2. `underpaymentToleranceBps` 可以省略，默认 `100`，即付款人少付不超过报价加密货币金额的 1% 时仍算付清并标记复核；上限 `500`，超过时宿主启动失败。需要精确收款时显式写 `0`。依据与运维后果见[收款策略](native_gettok_subscriptions.md#native_collection_policy)。
+   - 注意：旧版本没有该字段，SDK 按精确金额收款。没有写该字段的现有 `manual` 配置升级后会从精确收款变为 1% 容差，少付不超过 1% 的付款会授予付费周期并标记复核。要保持升级前的行为，升级前在配置中显式写 `0`。
+3. 两个字段写成其他类型（包括 `null`）时宿主拒绝启动，错误为「Invalid manual payment fee or collection policy」。只影响配置了 `manual` 块的宿主；Paddle 范围不受影响。容差属于收款凭证的判定策略，修改它时不要有正在等待付款的一次性购买。
+4. 该变更不修改数据库结构。
+
 ### 未发布：原生订阅新结账校验模型输出上限
 
 1. 启用 `native_payments` 且 `checkout_enabled: true` 时，服务在模型目录加载后检查每个可售套餐：`terms.models` 中任一模型在模型目录中没有已知输出上限（未收录或目录未能加载），或 `terms.maxOutputTokens` 超过该模型的输出上限，服务即停止启动，错误中给出套餐 ID、模型与上限。升级前用目标版本核对 `catalog_file` 中的每个套餐。
 2. 修复时发布新的套餐版本，把 `maxOutputTokens` 降到模型输出上限以内（例如 `gpt-4o-mini` 为 16384），并按[原生订阅运维](native_gettok_subscriptions.md)中的替换步骤同步更新支付宿主的 `offers`；也可以先把 `checkout_enabled` 设为 false 再启动。关闭新结账时不做该检查，已有订单、付款凭证与续费仍按购买时保存的条款处理。
 3. 该变更不修改数据库结构，回退二进制即可撤销该检查。
+
+### 未发布：Paddle 月付按税前价格核对套餐价，支付宿主固定 Payments SDK 0.7.0
+
+1. 支付宿主固定 Payments SDK `0.7.0`（发布 `v0.7.0`，提交 `b6eb7318fe9ea9dae87384a63fc715dcba68cc2b`）。由该提交源码构建的三个公开包与发布附件逐字节一致（见发布的 `SHA256SUMS`），也与 npm 上已发布包的完整性校验值一致；私有 NOWPayments 包由同一提交构建。解码器 `paddle-supported-profile/4` 为每行报告税额拆分（`breakdown`：`subtotal`、`discount`、`tax`）。NOWPayments 行为变化：读取结果带有 `payin_hash` 的过期付款不再标记为未到账，GetTok 将其作为 `adverse_evidence` 持有，等待人工核对。0.6 与 0.7 的其他变更见 SDK 变更日志和迁移指南；SDK 不修改数据库结构。
+2. 带拆分的 Paddle 证据按税前价格核对：价外税时 `subtotal` 等于套餐价，价内税时实付总额等于套餐价。存在任何折扣、`subtotal` 与 `tax` 之和不等于实付总额，或 `subtotal` 与实付总额都不等于套餐价时继续持有（`paid_profile_mismatch`）。付费周期仍记录实付总额，额度只来自套餐条款，税额不会增加额度。被固定的 Paddle 价格必须以美元收取套餐价，且 `unit_price_overrides` 中没有美元覆盖。
+3. 只有 `paddle-supported-profile/1` 到 `/3` 的证据可以没有拆分，并继续按实付总额精确等于套餐价核对。这是永久规则，`nativeSplitlessPaddleDecoders` 不计划删除：SDK 不修改已保存的完成记录，升级前由旧 SDK 记录的交易在之后的每个修订（发件箱、API 恢复、续费、定期补扫）中仍带旧解码器且没有拆分。其中价外税付款继续持有，不会自动重放，需由运维退款（必要时同时取消订阅）。其他解码器缺少拆分时以单独的原因 `paid_split_missing` 持有（例如解码器 `/4` 无法读取 Paddle 的行金额时会省略拆分）。这种持有的价格未经核对，可能是真实的少付或折扣；它也是永久的，因为已保存的完成记录不会改变，之后的修订也不会带拆分。运维需在 Paddle 中核对该交易行的 `totals`（`subtotal`、`discount`、`tax`、`total`），与上面的旧解码器价外税付款一样人工处理或退款。
+4. 升级顺序：
+   1. 先把支付宿主升级到 SDK 0.7.0。旧版 GetTok 忽略 `breakdown`，仍按实付总额精确核对，行为与升级前相同；此后新记录的完成由解码器 `/4` 记录，能读取 Paddle 行金额时带拆分。
+   2. 再部署 GetTok。顺序相反时，支付宿主升级前新记录的价外税付款会永久带旧解码器，只能退款。
+   3. 部署 GetTok 后，为两次部署之间的区间准入一次事件扫描（定期补扫只与最近的窗口重叠，不会回到更早的区间）：调用 `reconcile(scanId,epoch,query)`，`query` 为 `{"kind":"events","eventType":"transaction.completed","from":"<支付宿主升级时间>","to":"<GetTok 部署时间>","perPage":100,"purpose":"retention_sweep","queryVersion":"paddle-events/1"}`，`scanId` 与 `epoch` 使用新的值，不得与定期补扫的 `catch-up-<事件类型>-<to>` 和 `periodic-catch-up-v2` 相同。该区间内因价外税以 `paid_profile_mismatch` 持有的交易会收到新修订，并按新规则只授予一次额度。下列查询列出该区间内仍没有付费周期的持有交易；扫描前为候选列表，扫描后剩下的是真实的价格不符或其他原因的持有（列表也可能包含 NOWPayments 一次性付款），需逐笔核对：
+
+      ```sql
+      SELECT r.aggregate_id, MAX(r.revision) AS last_revision
+      FROM gettok_native_payment_receipts r
+      WHERE r.aggregate_type = 'transaction' AND r.reason = 'paid_profile_mismatch'
+        AND r.created_at >= '<支付宿主升级时间>' AND r.created_at < '<GetTok 部署时间>'
+        AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c
+                        WHERE c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id)
+      GROUP BY r.aggregate_id;
+      ```
+
+5. 该变更不修改数据库结构。回退 GetTok 二进制即恢复按实付总额精确核对（价外税付款再次以 `paid_profile_mismatch` 持有，已保存的 `paid_split_missing` 回执保持持有）；支付宿主回退到旧 SDK 时按 SDK 0.7 迁移指南的回退说明处理，已保存的拆分无需数据变更。
 
 ### 迁移 334：原生订阅提前续费结束当前付费授权
 

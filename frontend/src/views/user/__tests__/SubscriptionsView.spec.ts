@@ -101,9 +101,10 @@ async function mountView() {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         NativeSubscriptionPanel: {
+          props: ['purchaseGate'],
           emits: ['observed'],
           template:
-            '<button data-testid="native-observed" @click="$emit(\'observed\')">Refresh native status</button>',
+            '<button data-testid="native-observed" :data-purchase-gate="purchaseGate" @click="$emit(\'observed\')">Refresh native status</button>',
         },
         Icon: { template: '<span />' },
         ConfirmDialog: {
@@ -160,6 +161,49 @@ describe('SubscriptionsView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Confirmed native allowance')
     expect(wrapper.text()).not.toContain('No active subscriptions')
+    wrapper.unmount()
+  })
+
+  // The server refuses a native purchase while any native paid grant is
+  // unexpired. The panel may offer one only after the newest list read succeeds
+  // without such a grant: not while it loads, not for a grant the server marks
+  // pending, and not after a failed read, even when an earlier read was clean.
+  it('opens native purchase only after a successful list without an unexpired native grant', async () => {
+    const native = (status: string) => ({
+      id: 5,
+      user_id: 7,
+      plan_id: 102,
+      status,
+      starts_at: '2026-12-01T00:00:00Z',
+      expires_at: '2027-01-01T00:00:00Z',
+      monthly_limit_usd: 6,
+      monthly_usage_usd: 0,
+      externally_paid: true,
+      plan: { id: 102, name: 'Lite', description: '', features: [] },
+    })
+    let finishFirst!: (value: unknown[]) => void
+    mockGetMySubscriptions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishFirst = resolve
+      }),
+    )
+    const wrapper = await mountView()
+    const gate = () =>
+      wrapper.get('[data-testid="native-observed"]').attributes('data-purchase-gate')
+    const refresh = async () => {
+      await wrapper.get('[data-testid="native-observed"]').trigger('click')
+      await flushPromises()
+    }
+    expect(gate()).toBe('loading')
+    finishFirst([native('pending')])
+    await flushPromises()
+    expect(gate()).toBe('held')
+    mockGetMySubscriptions.mockResolvedValueOnce([native('expired')])
+    await refresh()
+    expect(gate()).toBe('open')
+    mockGetMySubscriptions.mockRejectedValueOnce(new Error('list unavailable'))
+    await refresh()
+    expect(gate()).toBe('unknown')
     wrapper.unmount()
   })
 
@@ -327,6 +371,17 @@ describe('SubscriptionsView', () => {
     const exhaustedWrapper = await mountView()
     await flushPromises()
     expect(exhaustedWrapper.find('[data-testid="revoke-subscription"]').exists()).toBe(true)
+
+    // A native paid grant is owned by payment evidence: the server refuses
+    // self-revoke and ordinary checkout cannot renew it, so neither is offered.
+    await exhaustedWrapper.unmount()
+    mockGetMySubscriptions.mockResolvedValue([
+      { ...subscription, monthly_usage_usd: 100, externally_paid: true },
+    ])
+    const nativeWrapper = await mountView()
+    await flushPromises()
+    expect(nativeWrapper.find('[data-testid="revoke-subscription"]').exists()).toBe(false)
+    expect(nativeWrapper.text()).not.toContain('Renew now')
   })
 
   // A revocation request remains pending after user confirmation. The test protects the

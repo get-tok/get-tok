@@ -43,9 +43,9 @@ jobs:
       - name: Checkout the reviewed Payments SDK source outside the GetTok workspace
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/agent-teams-ai/payments-sdk "$RUNNER_TEMP/payments-sdk"
-          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin 2b73bf2e039f125c90330246f3986115ea2da7ae
+          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin b6eb7318fe9ea9dae87384a63fc715dcba68cc2b
           git -C "$RUNNER_TEMP/payments-sdk" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "2b73bf2e039f125c90330246f3986115ea2da7ae"
+          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "b6eb7318fe9ea9dae87384a63fc715dcba68cc2b"
       - name: Require an immutable Desktop input
         run: test "${#GETTOK_DESKTOP_REVISION}" -eq 40 && [[ "$GETTOK_DESKTOP_REVISION" =~ ^[0-9a-f]+$ ]]
       - uses: actions/checkout@v6
@@ -208,6 +208,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-*-qualification.log
             ${{ runner.temp }}/native-*-source.txt
+            ${{ runner.temp }}/native-upgrade-cabinet.png
             integrations/payments-host/vendor/source.json
             integrations/payments-host/pnpm-lock.yaml
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json
