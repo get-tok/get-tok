@@ -70,10 +70,12 @@ func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 	contents, err := os.ReadFile(nativeLiveHostConfig)
 	require.NoError(t, err)
 	var host struct {
-		Scope  payment.NativePaymentScope `json:"scope"`
-		Offers []payment.NativeOffer      `json:"offers"`
+		Scope             payment.NativePaymentScope `json:"scope"`
+		WebhookEndpointID string                     `json:"webhookEndpointId"`
+		Offers            []payment.NativeOffer      `json:"offers"`
 	}
 	require.NoError(t, json.Unmarshal(contents, &host))
+	require.Equal(t, "ntfset_01m9nsqndjyhryfh2zb3635596", host.WebhookEndpointID, "live notification destination")
 	scope := payment.NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "285500", Environment: "production"}
 	require.Equal(t, scope, host.Scope)
 	require.Equal(t, catalogOffers, host.Offers)
