@@ -376,38 +376,6 @@
                       />
                     </div>
                   </div>
-                  <div
-                    v-if="card.relativeCost"
-                    class="mb-3 space-y-1"
-                    data-testid="marketplace-relative-cost"
-                    :title="t(
-                      'marketplace.relativeCostHint',
-                      'Relative estimate based on 80% input and 20% output. It excludes cache savings and uses the base price before context or effort adjustments.',
-                    )"
-                  >
-                    <div class="flex items-center justify-between gap-2 text-xs">
-                      <span class="text-gray-500 dark:text-dark-400">
-                        {{ t('marketplace.relativeCost', 'Relative usage cost') }}
-                      </span>
-                      <span class="font-medium tabular-nums text-gray-700 dark:text-gray-300">
-                        {{ card.relativeCost.isFree ? t('marketplace.free', 'Free') : `${card.relativeCost.ratio.toFixed(1)}×` }}
-                      </span>
-                    </div>
-                    <div
-                      v-if="!card.relativeCost.isFree"
-                      role="progressbar"
-                      :aria-label="t('marketplace.relativeCost', 'Relative usage cost')"
-                      :aria-valuemin="0"
-                      :aria-valuemax="100"
-                      :aria-valuenow="Math.round(card.relativeCost.fillPercent)"
-                      class="h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
-                    >
-                      <div
-                        class="h-full rounded-full bg-primary-500"
-                        :style="{ width: `${card.relativeCost.fillPercent}%` }"
-                      />
-                    </div>
-                  </div>
                   <ModelPricingPanel :model="card.model" />
                 </div>
               </article>
