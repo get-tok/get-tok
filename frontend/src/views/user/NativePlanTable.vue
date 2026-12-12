@@ -160,7 +160,7 @@ const { t } = useI18n({
       changeRenewing:
         'Changing plans during a paid period is not available yet. To switch, cancel the renewal; you can choose another plan after the period ends on {date}.',
       changeAfterPeriod: 'You can choose another plan after the current period ends on {date}.',
-      changeSoon: 'Changing plans during a paid period is not available yet.',
+      changeSoon: 'Changing plans is not available yet.',
     },
     zh: {
       currentPlan: '当前套餐',
@@ -188,7 +188,7 @@ const { t } = useI18n({
       changeRenewing:
         '暂不支持在付费周期内更换套餐。如需更换，请取消续订；本周期于 {date} 结束后即可选择其他套餐。',
       changeAfterPeriod: '当前周期于 {date} 结束后即可选择其他套餐。',
-      changeSoon: '暂不支持在付费周期内更换套餐。',
+      changeSoon: '暂不支持更换套餐。',
     },
   },
 })
