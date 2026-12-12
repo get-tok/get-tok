@@ -45,7 +45,7 @@
   ```
 
 - 回退：
-  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。旧版本的不利证据检查不认识本版本的 `adverse_unfunded` 原因，但已释放的购买保持 `expired`，所以之后对该交易的完成事实在旧版本中仍以 `late_one_time_payment` 被持有，不会授予付费周期。支付宿主（`integrations/payments-host`）保留本版本：它的 SDK 会把 `unfunded_terminal` 标志写入 SDK 存储，升级前的 SDK 不认识该值，处理过不利输入后不能再用旧 SDK 读取这些数据（见 Payments SDK 0.6 迁移指南的回退说明）。旧 GetTok 只按 `pending_adverse` 判断不利证据，而 `unfunded_terminal` 总是与它同时出现，所以带该标志的消息被持有，不会授予付费周期。如果必须同时回退支付宿主，按通用规则恢复升级前的支付数据库备份。
+  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。旧版本的不利证据检查不认识本版本的 `adverse_unfunded` 原因，但已释放的购买保持 `expired`，所以之后对该交易的完成事实在旧版本中仍以 `late_one_time_payment` 被持有，不会授予付费周期。支付宿主（`integrations/payments-host`）保留本版本：它的 SDK 会把 `unfunded_terminal` 标志写入 SDK 存储，升级前的 SDK 不认识该值，处理过不利输入后不能再用旧 SDK 读取这些数据（见 Payments SDK 0.6 迁移指南的回退说明）。旧 GetTok 把带 `pending_adverse` 的消息视为不利证据，并且只从不带任何标志的消息授予周期；`unfunded_terminal` 总是与 `pending_adverse` 同时出现，所以带该标志的消息被持有，不会授予付费周期。如果必须同时回退支付宿主，按通用规则恢复升级前的支付数据库备份。
   2. 如需同时回退表结构，删除该列（其索引随之删除）：
 
      ```sql
