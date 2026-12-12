@@ -1029,6 +1029,49 @@ func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
 	}
 }
 
+// TestNativePaymentsManualRenewalIgnoresUncorrelatedReadOfPaidPayment follows the NOWPayments sandbox
+// run: right after checkout the provider's read of the waiting payment reaches GetTok without a purchase
+// key and is held as purchase_correlation_unavailable. After the keyed completion of the same payment is
+// applied, that receipt holds nothing to review, so the running period must still offer its advance
+// renewal in the view and in Prepare. Keyless adverse evidence for the payment keeps closing it
+// (TestNativePaymentsManualRenewalClosedUnderReview).
+func TestNativePaymentsManualRenewalIgnoresUncorrelatedReadOfPaidPayment(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	if got := f.receiveRead(t, transaction, 1, []string{}); got.Disposition != "held" {
+		t.Fatalf("keyless read of the waiting payment: %+v", got)
+	}
+	var reason string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE aggregate_id=$1`, transaction).Scan(&reason); err != nil ||
+		reason != "purchase_correlation_unavailable" {
+		t.Fatalf("keyless read held for %q %v", reason, err)
+	}
+	if got := f.receive(t, f.checkoutCompletion(t, f.purchase, 0, 2)); got.Disposition != "applied" {
+		t.Fatalf("keyed payment: %+v", got)
+	}
+	end := time.Now().UTC().Add(3 * 24 * time.Hour).Truncate(time.Microsecond)
+	endManualCycleForTest(t, f, end)
+	current, err := f.store.Current(f.ctx, f.purchase.UserID)
+	if err != nil || current.ID != f.purchase.ID || current.RenewalOpensAt == nil ||
+		!current.RenewalOpensAt.Equal(end.Add(-payment.NativeManualRenewalWindow)) {
+		t.Fatalf("an uncorrelated read of the paid payment closed the renewal: %+v %v", current, err)
+	}
+	// The held receipts query in docs/operations/native_gettok_subscriptions.md leaves it out as well.
+	if got := f.count(t, `SELECT count(*) FROM gettok_native_payment_receipts r WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
+  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
+  AND NOT (r.reason = 'purchase_correlation_unavailable' AND EXISTS (SELECT 1 FROM gettok_native_payment_receipts a
+    WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
+      AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))
+  AND r.aggregate_id IN (SELECT checkout_transaction_ref FROM gettok_native_purchases WHERE user_id = $1)`); got != 0 {
+		t.Fatalf("held receipts query lists %d receipts of a paid payment", got)
+	}
+	next, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-next", f.scope, f.purchase.Catalog)
+	if err != nil || next.State != "pending" {
+		t.Fatalf("advance renewal refused: %+v %v", next, err)
+	}
+}
+
 // TestNativePaymentsManualAdvanceRenewal lets a payer pay the next one-time period during the
 // last NativeManualRenewalWindow of the running one. The new period starts exactly where the
 // running one ends, so there is no gap and no overlap, and only one advance purchase can wait.
