@@ -20,7 +20,9 @@ import (
 // The test loads both files through the production loaders and runs the same
 // output-limit startup check and per-request cost guard that admission uses.
 // That keeps the request ceiling honest: it must cover the dearest model with
-// the agreed 1.5x headroom, and a tariff edit that breaks it fails here.
+// at least the agreed 1.5x headroom. A tariff edit that raises the dearest
+// request past that headroom fails here and calls for a new offer version with
+// a higher ceiling; a price drop leaves the sold terms valid.
 
 const (
 	// nativeLiveTariff is the DeepInfra text tariff supplement that prices the live models.
@@ -56,7 +58,8 @@ var (
 // tariff the way a deployment does and binds a placeholder plan row and group.
 // Every plan must carry the approved limits, the same models, inclusive tax and
 // no daily or weekly cap, pass the startup output-limit check, and set its
-// request ceiling to 1.5x the dearest model's guarded cost, rounded up to a cent.
+// request ceiling to at least 1.5x the dearest model's guarded cost, rounded up
+// to a cent.
 func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
 	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
 	require.NoError(t, err)
@@ -100,7 +103,7 @@ func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
 			dearest = math.Max(dearest, bound)
 		}
 		ceiling := math.Ceil(math.Round(dearest*nativeLiveCeilingHeadroom*1e6)/1e4) / 100
-		require.InDelta(t, ceiling, offer.Terms.MaxRequestCostUSD, 1e-9, offer.Offer.OfferID)
+		require.GreaterOrEqual(t, offer.Terms.MaxRequestCostUSD+1e-9, ceiling, offer.Offer.OfferID)
 	}
 	require.NoError(t, validateNativeOfferOutputLimits(offers, catalog))
 	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, nativeLiveScope, offers, false)
