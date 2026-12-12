@@ -10,8 +10,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
@@ -451,7 +452,7 @@ func holdNativePurchase(ctx context.Context, tx *sql.Tx, purchaseID, receipt str
 	}
 	_, held := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp()
 WHERE id=$1 AND state NOT IN ('rejected','expired')`, purchaseID)
-	if held != nil && !postgresinfra.IsUniqueConstraintViolation(held) {
+	if held != nil && !isUniqueViolation(held) {
 		return held
 	}
 	if held != nil {
@@ -473,6 +474,13 @@ FROM gettok_native_paid_cycles c WHERE c.purchase_id=$1 AND g.id=c.grant_id`, pu
 	slog.WarnContext(ctx, "native purchase held for operator review", "component", "repository.native_payments",
 		"purchase_id", purchaseID, "message_id", receipt, "restricted", "grants")
 	return nil
+}
+
+// isUniqueViolation reports SQLSTATE 23505. On the single-row move to held only a partial unique
+// index over live purchases can raise it, so it means another live purchase owns the payer slot.
+func isUniqueViolation(err error) bool {
+	pgErr, ok := errors.AsType[*pq.Error](err)
+	return ok && pgErr.Code == "23505"
 }
 
 // nativeAggregateLock names the transaction-scoped advisory lock that serializes all evidence for one
