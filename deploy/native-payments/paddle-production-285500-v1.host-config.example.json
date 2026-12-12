@@ -1,0 +1,102 @@
+{
+  "scope": {
+    "applicationId": "gettok",
+    "provider": "paddle",
+    "paymentAccountId": "285500",
+    "environment": "production"
+  },
+  "producerNamespace": "gettok-paddle-production-285500-v1",
+  "consumerId": "gettok-native-production-285500-v1",
+  "paymentSchema": "paddle_production_payments",
+  "jobSchema": "paddle_production_jobs",
+  "callbackUrl": "http://127.0.0.1:8080/internal/payments/evidence",
+  "webhookEndpointId": "REPLACE_WITH_LIVE_NTFSET_ID",
+  "hostname": "0.0.0.0",
+  "port": 8787,
+  "catchUpScan": {
+    "intervalSeconds": 300,
+    "windowSeconds": 600
+  },
+  "offers": [
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-lite-monthly-usd6",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knmc41ty0bxp01axxa4fjc",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-standard-monthly-usd16",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knp6xx4k3vmw7eb3ks8dvb",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-pro-monthly-usd50",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knqgnem8nedbtq771vad8f",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-pro-plus-monthly-usd100",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knrntphe0aec2gdsk67hmk",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-max-monthly-usd200",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knsw2enq6ywjctcth5t2dx",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ]
+    }
+  ]
+}

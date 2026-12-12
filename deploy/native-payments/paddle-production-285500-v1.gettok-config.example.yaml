@@ -1,0 +1,19 @@
+# Live Paddle (seller 285500) native payments block for the production GetTok
+# config.yaml. Checkout stays closed until GETTOK_NATIVE_CHECKOUT_ENABLED=true
+# is set in the GetTok environment; evidence custody and recovery run either way.
+# The two *_secret_env values name environment variables; the values themselves
+# live only in the protected environment files, never in this document.
+# See docs/operations/native_gettok_paddle_live.md.
+config_version: 2
+native_payments:
+  enabled: true
+  checkout_enabled: ${GETTOK_NATIVE_CHECKOUT_ENABLED:-false}
+  host_url: http://127.0.0.1:8787
+  application_id: gettok
+  payment_account_id: "285500"
+  environment: production
+  producer_namespace: gettok-paddle-production-285500-v1
+  service_secret_env: GETTOK_PAYMENTS_SERVICE_SECRET
+  callback_secret_env: GETTOK_PAYMENTS_CALLBACK_SECRET
+  catalog_file: /app/data/native-payments/paddle-production-285500-v1.catalog.json
+  qualification_profile: paddle_production_285500_v1
