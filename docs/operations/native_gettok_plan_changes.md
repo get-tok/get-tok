@@ -16,10 +16,11 @@ taking paid value from subscribers. The current values are in
 | Upstream tariff: price per token and output limit per model | Model catalog supplement, or a group price configuration that overrides it | Request cost guard, usage charge, startup output-limit check | Every subscriber at once |
 | Routing: group, channels, upstream account | GetTok groups and channels | Gateway | Every subscriber at once |
 
-Only the catalog holds plan numbers. The portal reads them from the API, and
-the landing page should do the same instead of repeating them. The offers
-endpoint needs a signed-in user today, so a public read of the same data is
-still to be added.
+Only the catalog holds the plan numbers GetTok enforces. The portal reads price,
+allowance and caps from the API, and the landing page should do the same instead
+of repeating them. The offers endpoint needs a signed-in user and does not return
+models or request limits yet, so a public read of the full terms is still to be
+added.
 
 ## Changes that need no new version
 
@@ -27,9 +28,15 @@ still to be added.
   of upstream cost, so a higher price means fewer tokens for the same allowance,
   for everyone at once. Each sold ceiling is 1.5 times the dearest request when it
   was sold. `TestNativeLivePlanTermsMatchTheTariff` fails when a price rise eats
-  that headroom; requests whose guarded cost passes a subscriber's saved ceiling
-  are refused for that subscriber, so a rise above 50% on the dearest model needs
-  a new version first.
+  that headroom. Requests whose guarded cost passes a subscriber's saved ceiling
+  are refused for that subscriber, and since existing subscribers cannot be moved
+  yet, a rise above 50% on a model takes that model away from them until they
+  buy the new version.
+- **Timing of a tariff edit.** Native pricing assumes the tariff stays put while
+  accepted requests finish. A request that completes under the new tariff and
+  costs more than the ceiling it was admitted with puts the purchase on hold, so
+  edit the tariff when no native requests are in flight, or keep the rise well
+  inside the headroom.
 - **Routing change with the same model IDs.** Channels can move between upstream
   accounts freely. The final request must still use the exact model ID in the
   terms, because native requests do not allow model mapping.
@@ -71,5 +78,6 @@ The intended design, not implemented:
    period ends, as today.
 5. Without a sent notice nothing changes, so a failed email keeps the old terms.
 
-This touches the renewal path in `backend/internal/payment/postgres/native_evidence.go`,
-which the advance renewal change in #29 also rewrites, so it should follow #29.
+This touches the renewal grant in `backend/internal/payment/postgres/native_evidence.go`,
+which the planned advance renewal work also changes, so it should come after that
+work lands.

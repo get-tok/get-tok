@@ -35,7 +35,7 @@ terms that buyers already purchased.
 | --- | --- |
 | [gettok config block](../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml) | Merge `native_payments` into the production `config.yaml` |
 | [native catalog](../../deploy/native-payments/paddle-production-285500-v1.catalog.example.json) | Copy to `/app/data/native-payments/paddle-production-285500-v1.catalog.json` and bind the plan rows and group (see [plan terms](#plan_terms)) |
-| [DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json) | Model catalog supplement with the upstream prices and output limits; point `model_catalog.supplement_file` at it, or merge its entries into the supplement the deployment already uses |
+| [DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json) | Model catalog supplement with the upstream prices and output limits; point `model_catalog.supplement_file` at it, or merge its entries into the supplement the deployment already uses. Without it the models have no price or output limit: GetTok refuses to start with checkout open and refuses every native request |
 | [host configuration](../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json) | Payment host `GETTOK_PAYMENTS_CONFIG`; replace `webhookEndpointId` with the live destination ID. Keep it outside the GetTok data directory, read-only for the host, so GetTok cannot change the host scope or offers |
 | [host image](../../integrations/payments-host/Dockerfile) | Builds the payment host from the locked graph and vendored SDK archives |
 
@@ -66,10 +66,13 @@ change for the GetTok project.
 <a id="plan_terms"></a>
 ## Plan terms
 
-The native catalog example is the single source of the plan list, prices and
-limits. The portal reads it through `GET /api/v1/subscriptions/native/offers`;
-nothing else should restate these numbers. [Changing native plans](native_gettok_plan_changes.md)
-says how to change them. Owner decisions of 12 December 2026:
+The native catalog file is the only source of the plan list, prices and limits
+that GetTok enforces. The portal shows each plan's price, allowance and caps from
+it through `GET /api/v1/subscriptions/native/offers`; that response does not
+include models, request limits or the ceiling yet. The table below records the
+decision; when it and the catalog disagree, the catalog wins.
+[Changing native plans](native_gettok_plan_changes.md) says how to change them.
+Owner decisions of 12 December 2026:
 
 | Plan | Price | Monthly allowance | Parallel requests | Input limit | Request ceiling |
 | --- | --- | --- | --- | --- | --- |
@@ -88,9 +91,10 @@ says how to change them. Owner decisions of 12 December 2026:
    MiMo-V2.6-Pro, MiMo-V2.6-Flash and Qwen3-Coder-480B-A35B-Instruct-Turbo.
    The undated DeepSeek-V4-Pro and DeepSeek-V4-Flash and Kimi-K2.6 are left out
    because their DeepInfra output limit is 16,384, below the 32,768 output cap.
-   Kimi-K3 and Kimi-K3.1-Pro are left out for now: they would raise the request
-   ceiling to USD 5.19 and 3.64, and their IDs resolve to Moonshot's own catalog
-   record with cache-write prices, so the supplement cannot set their tariff.
+   Kimi-K3 and Kimi-K3.1-Pro are left out for now: their IDs resolve to
+   Moonshot's own catalog record, so the supplement cannot set their tariff, and
+   that record's prices, including cache writes, would raise the request ceiling
+   to USD 10.18 and 6.79.
 4. **Request limits.** Output cap 32,768 tokens on every plan. The request
    ceiling is 1.5 times the guarded worst request of the dearest model
    (DeepSeek-V4-Pro-0813: every input byte as a token at USD 1.30 per million plus
@@ -100,9 +104,14 @@ says how to change them. Owner decisions of 12 December 2026:
 The upstream tariff and output limits live in the
 [DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json),
 separate from the plans. Its keys must stay lowercase: price lookup lowercases
-the requested model ID but compares supplement keys as written.
+the requested model ID but compares supplement keys as written. A supplement only
+fills fields the model catalog lacks, and a group price configuration overrides
+both, so the routing group must have no price configuration for these models.
 `TestNativeLivePlanTermsMatchTheTariff` loads both files through the production
-loaders and fails when a tariff edit breaks a plan's ceiling or output cap.
+loaders and fails when a tariff edit breaks a plan's ceiling or output cap, or
+when a catalog record starts pricing one of these IDs instead of the supplement.
+It reads the repository files; a deployment that merges the entries into its own
+supplement repeats that check by hand.
 
 Approximate margins with every allowance fully used, after the Paddle fee of
 5% + USD 0.50: Lite 1.70, Standard 4.70, Pro 14, Pro Plus 26.50, Max 49.50 USD
@@ -122,7 +131,9 @@ These are decisions or account actions; this change does not make them.
    startup. The live prices currently use "Automatic based on location", which
    adds tax on top in countries such as the United States: such a buyer would pay
    more than the catalog amount and get a held cycle. Before opening checkout,
-   set the five prices to "Includes tax". Selling with tax on top needs the
+   set the five prices to "Includes tax" and confirm `tax_mode: "internal"` on
+   each price through the Paddle API; GetTok cannot read the setting itself.
+   Selling with tax on top needs the
    Payments SDK to publish the pre-tax subtotal in its evidence and the validator
    to compare that subtotal; until then keep `internal`. Changing the tax mode of
    a price that has subscribers changes their renewal totals, so do it only with
@@ -130,7 +141,8 @@ These are decisions or account actions; this change does not make them.
 2. **Deployment bindings.** `planId` (a `subscription_plans` row with
    `for_sale=true`), the DeepInfra routing group in `groupIds` and
    `groupRates: {"<group>": 1}` for each plan. The group's channels must send the
-   exact model IDs above, without model mapping.
+   exact model IDs above, without model mapping, and the group must have no price
+   configuration for them.
 3. **Checkout destination.** Live Paddle needs a default payment link before it can
    return a checkout URL for an automatic transaction, and that link must be on an
    approved website. On 12 December 2026 neither was set up for GetTok. Request

@@ -136,7 +136,7 @@
         "text"
       ],
       "context": 262144,
-      "output_limit": 66536
+      "output_limit": 65536
     }
   }
 }

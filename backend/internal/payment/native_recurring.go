@@ -54,8 +54,10 @@ type NativeCatalogOffer struct {
 	// so catalogs written before this field keep their meaning. Any other value,
 	// such as Paddle's "external" or "location", is refused when the catalog
 	// loads: paid evidence carries only the tax-inclusive total, which then
-	// varies by buyer country and would hold a paid cycle. The value is not
-	// copied into purchases, so changing it requires a new offer version.
+	// varies by buyer country and would hold a paid cycle. The field only
+	// declares the Paddle setting and cannot see it, so the operator checks each
+	// price before opening checkout. Renewals never read it again, so a price
+	// whose tax mode changes needs a new offer version.
 	TaxMode string `json:"taxMode,omitempty"`
 }
 

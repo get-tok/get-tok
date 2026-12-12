@@ -35,7 +35,6 @@ instead of us, and Paddle applies its own buyer policy. Facts checked on
   expose only card type, last four digits, expiry month and year, and cardholder
   name. Paddle has no card fingerprint, so "same card" can only be matched on
   those fields, which both misses and over-matches.
-
 - The [seller handbook](https://www.paddle.com/seller-guides/seller-handbook)
   requires sellers to list their refund policy and "Make sure the buyer accepts
   their terms & conditions and refund policy before they make a purchase", and to
@@ -79,24 +78,30 @@ its buyer support applies it to requests that reach Paddle first.
 
 ## Refund check
 
-Run this before issuing any refund, and again if the request waited more than a
-day:
+Run this before issuing any refund:
 
-1. Find the transaction (`txn_...`) and its paid cycle. The grant of that cycle
+1. Disable the GetTok account in the admin console. Native admission requires an
+   active account, so this stops new requests at once; cancelling the
+   subscription does not, because a cancelled subscription keeps its paid period.
+   Wait until the account has no native admission left in state `accepted` in
+   `gettok_native_admissions`, so the usage below is final.
+2. Find the transaction (`txn_...`) and its paid cycle. The grant of that cycle
    has `monthly_usage_usd` and `monthly_limit_usd` in `user_subscriptions`,
    linked through `gettok_native_paid_cycles.grant_id`. Refuse when usage is above
    10% of the limit or the transaction is older than 14 days.
-2. Look for an earlier refund for the same payer: refund adjustments on any
+3. Look for an earlier refund for the same payer: refund adjustments on any
    purchase of the same GetTok account, and in the Paddle dashboard for the same
    customer, email or card fields. Refuse when one exists.
-3. Issue the refund in the Paddle dashboard and cancel the subscription
-   immediately (not at period end). The refund adjustment reaches GetTok as
-   payment evidence, which puts the grant on hold and keeps its recorded usage;
-   the hold already stops new requests.
-4. Note the decision and the usage figure in the support ticket.
+4. When refusing, enable the account again. Otherwise issue the refund in the
+   Paddle dashboard and cancel the subscription immediately (not at period end).
+   The refund adjustment reaches GetTok as payment evidence, which puts the grant
+   on hold (`refund_hold_operation_id` is set) and keeps its recorded usage. Enable
+   the account only after the hold is visible; the hold then keeps native
+   requests blocked.
+5. Note the decision and the usage figure in the support ticket.
 
-Requests admitted before the hold can still finish, so final usage can exceed
-the checked figure by at most `maxAccepted` requests.
+Skipping step 1 leaves the account able to spend until the refund evidence
+arrives, up to the rest of the allowance plus the overshoot below.
 
 ## Abuse monitoring
 
@@ -117,6 +122,8 @@ Review weekly, and alert when one of these appears:
 Upstream cost is billed at the DeepInfra list price. "Overshoot" is the cost of
 requests already admitted when a limit is reached: at most `maxAccepted` times
 the dearest guarded request (0.77 USD on Lite, 1.45 USD on the other plans).
+
+The within-policy column assumes the account was disabled before the check.
 
 | Plan | Allowance used at 10% | Paddle fee kept | Loss per refund within policy | Loss per chargeback or refund outside policy |
 | --- | --- | --- | --- | --- |

@@ -17,12 +17,13 @@ import (
 // routing groups are records of each deployment, so the example must keep
 // failing catalog validation until a deployment binds them. The approved plan
 // terms themselves are checked in native_payments_live_terms_scenario_test.go.
+//
 // provideNativePayments passes checkout_enabled to NewNativeRecurring, so the
 // closed-checkout call below is the real startup path: GetTok refuses to start
 // with the unbound example whether checkout is open or closed.
 
 const (
-	// nativeLiveCatalog is the live native catalog example with open plan terms.
+	// nativeLiveCatalog is the live native catalog example with unbound plan rows and groups.
 	nativeLiveCatalog = "../../../deploy/native-payments/paddle-production-285500-v1.catalog.example.json"
 
 	// nativeLiveHostConfig is the matching payment host configuration example.
@@ -44,7 +45,8 @@ var nativeLivePrices = []struct {
 // TestNativeLivePaddleCatalogBinding loads the live example through the
 // production loader. Every offer must carry its live price and amount, the
 // host must sell exactly the same offer revisions in the live scope, and the
-// open plan terms must keep checkout from starting until the owner sets them.
+// unbound plan rows and groups must keep GetTok from starting until a deployment
+// binds them.
 func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
 	require.NoError(t, err)
