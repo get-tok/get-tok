@@ -22,9 +22,10 @@ import { privateEndpoint, validSecret } from './transport.js';
 // The process opens HTTP only after its SDK workers are ready. Shutdown signals
 // join the host's physical drain before ending the database pool, preserving
 // accepted provider and native-consumer work during normal termination. Missing
-// enablement or credentials fails before any payment dispatch. Configuration
-// and provider failures are reported without printing secret values or raw
-// financial payloads to process output.
+// enablement or credentials fails before any payment dispatch, and so does a
+// production NOWPayments block while the SDK has no qualified production
+// provider. Configuration and provider failures are reported without printing
+// secret values or raw financial payloads to process output.
 
 /** HostConfig contains stable deployment identities and the immutable server-owned recurring catalog. */
 export type HostConfig = Readonly<{
@@ -73,14 +74,33 @@ const schemaPattern = /^[a-z][a-z0-9_]{0,47}$/u;
 const defaultFeePaidByUser = true;
 const defaultUnderpaymentToleranceBps = 100;
 
-/** readManualConfig validates the optional NOWPayments block before any provider or listener exists. */
+/** ProviderUnavailableError refuses a configured scope that no qualified SDK provider can serve yet.
+ * Its fixed message names no secret, merchant or payment, so the entrypoint prints it for the operator
+ * instead of the generic failure line.
+ */
+export class ProviderUnavailableError extends Error {
+  /** constructor keeps the error name visible in logs and stack traces. */
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProviderUnavailableError';
+  }
+}
+
+/** readManualConfig validates the optional NOWPayments block before any provider or listener exists.
+ * A production block is read and checked like a sandbox one, then refused with ProviderUnavailableError:
+ * the Payments SDK has no qualified production NOWPayments provider, and the sandbox provider must never
+ * serve a production scope. Both `serve` and `migrate` read the configuration first, so neither starts.
+ */
 function readManualConfig(value: unknown, applicationId: string): ManualHostConfig {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid manual payment configuration');
   const raw = value as Record<string, unknown>;
   assertScope(raw['scope']);
   const scope = raw['scope'] as PaymentScope;
-  if (scope.provider !== 'nowpayments' || scope.environment !== 'sandbox' || scope.applicationId !== applicationId) {
-    throw new TypeError('Manual payments require a NOWPayments sandbox scope of the same application');
+  if (scope.provider !== 'nowpayments' || (scope.environment !== 'sandbox' && scope.environment !== 'production') || scope.applicationId !== applicationId) {
+    throw new TypeError('Manual payments require a NOWPayments sandbox or production scope of the same application');
+  }
+  if (scope.environment === 'production' && raw['simulatedSandboxCollection'] !== undefined) {
+    throw new TypeError('Simulated sandbox collection is not allowed in a production scope');
   }
   for (const field of ['producerNamespace', 'consumerId', 'paymentSchema', 'jobSchema', 'webhookEndpointId']) assertIdentifier(raw[field]);
   if (!schemaPattern.test(raw['paymentSchema'] as string) || !schemaPattern.test(raw['jobSchema'] as string) || raw['paymentSchema'] === raw['jobSchema']) {
@@ -101,6 +121,9 @@ function readManualConfig(value: unknown, applicationId: string): ManualHostConf
   const offers = raw['offers'];
   if (!Array.isArray(offers) || offers.length === 0 || offers.length > 16 || !offers.every((offer) => validOffer(offer, applicationId, 'one_time'))) {
     throw new TypeError('Unsupported manual payment offer profile');
+  }
+  if (scope.environment === 'production') {
+    throw new ProviderUnavailableError('Production NOWPayments is not available: the Payments SDK has no qualified production NOWPayments provider yet. Remove the production manual block until that SDK release.');
   }
   return { ...(structuredClone(raw) as ManualHostConfig), feePaidByUser, underpaymentToleranceBps: tolerance as number };
 }
@@ -275,7 +298,9 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  void main().catch(() => {
+  void main().catch((error: unknown) => {
+    // Other failures may carry configuration or provider detail, so only this fixed refusal is printed verbatim.
+    if (error instanceof ProviderUnavailableError) process.stderr.write(`${error.message}\n`);
     process.stderr.write('Payment host failed; inspect configuration and retained SDK work\n');
     process.exitCode = 1;
   });

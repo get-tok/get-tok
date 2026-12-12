@@ -712,7 +712,7 @@ updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.Bindin
 }
 
 // validateCycle keeps period authority in the native receipt transaction.
-// Recurring evidence uses the provider's observed paid line; the manual sandbox profile uses the first retained receipt time.
+// Recurring evidence uses the provider's observed paid line; the manual one-time profile uses the first retained receipt time.
 // A purchase bought in advance starts where the period it renews ends, or at the receipt time when that period
 // already ended, so paying early neither shortens the running period nor leaves a gap. Its months count from
 // the first period of the unbroken chain, found by walking renews_purchase_id while each period starts exactly

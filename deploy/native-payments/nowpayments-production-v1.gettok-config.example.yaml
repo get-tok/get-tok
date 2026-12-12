@@ -1,0 +1,36 @@
+# NOWPayments production one-time payments (USDT TRC20) for the production GetTok
+# config.yaml. This profile adds only the `manual` block. The recurring keys
+# above it repeat the live Paddle block (paddle-production-285500-v1), because
+# the manual scope needs enabled recurring custody in the same environment.
+#
+# Manual checkout stays closed until GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED=true is
+# set in the GetTok environment. Do not set it yet: the payment host refuses a
+# production NOWPayments scope until the Payments SDK ships a qualified production
+# provider, so an open switch would only leave buyers with unconfirmed purchases.
+# GetTok loads both catalog files at startup whether checkout is open or closed,
+# and a missing or unfilled catalog stops it from starting.
+# The *_secret_env values name environment variables; the values themselves live
+# only in the protected environment files, never in this document.
+# See docs/operations/native_gettok_subscriptions.md#nowpayments_production.
+config_version: 2
+native_payments:
+  enabled: true
+  checkout_enabled: ${GETTOK_NATIVE_CHECKOUT_ENABLED:-false}
+  host_url: http://127.0.0.1:8787
+  application_id: gettok
+  payment_account_id: "285500"
+  environment: production
+  producer_namespace: gettok-paddle-production-285500-v1
+  service_secret_env: GETTOK_PAYMENTS_SERVICE_SECRET
+  callback_secret_env: GETTOK_PAYMENTS_CALLBACK_SECRET
+  catalog_file: /app/data/native-payments/paddle-production-285500-v1.catalog.json
+  qualification_profile: paddle_production_285500_v1
+  manual:
+    enabled: true
+    checkout_enabled: ${GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED:-false}
+    payment_account_id: nowpayments-production
+    producer_namespace: gettok-nowpayments-production-v1
+    service_secret_env: GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET
+    callback_secret_env: GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET
+    catalog_file: /app/data/native-payments/nowpayments-production-v1.catalog.json
+    qualification_profile: nowpayments_production_v1

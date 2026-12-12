@@ -8,7 +8,7 @@
 
 ## 文档
 
-- [Native GetTok subscription operations](native_gettok_subscriptions.md)：原生应用凭据、精确付费周期、订阅专用结算、暂停及恢复边界。读取时机：部署或恢复 Desktop 订阅接入、处理付款证据或排查已接受请求时读取。
+- [Native GetTok subscription operations](native_gettok_subscriptions.md)：原生应用凭据、精确付费周期、订阅专用结算、暂停及恢复边界，以及默认关闭的 NOWPayments 生产档案。读取时机：部署或恢复 Desktop 订阅接入、处理付款证据、准备加密货币生产收款或排查已接受请求时读取。
 - [Paddle sandbox agent handoff](native_gettok_paddle_handoff.md): Russian-language owner-requested assignment for merchant setup, SDK provider qualification and native paid-period acceptance. Read when handing the authorized sandbox work to another agent.
 - [Paddle completion plan](native_gettok_paddle_completion_plan.md): proposal for the actual renewal, merchant-term Desktop journey and production checkout with SDK release. Read before planning Paddle work after the merchant 47300 evaluation.
 - [Native subscription scope and financial review](native_gettok_evidence/identity_r1_r7_review.md)：源码摘要、独立审查发现及对应复查。读取时机：评估原生订阅的状态归属、并发、延迟结算和验证范围时读取。

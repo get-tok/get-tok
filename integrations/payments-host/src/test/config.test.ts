@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { manualProviderOptions, readConfig } from '../main.js';
+import { manualProviderOptions, ProviderUnavailableError, readConfig } from '../main.js';
+import type { ManualHostConfig } from '../main.js';
 import { validateManualNamespace } from '../runtime.js';
 import type { HostNamespace } from '../runtime.js';
 
 // config.test.ts covers the deployment gate for the optional NOWPayments scope:
-// it must stay sandbox only, keep its own schemas and resolve its fee and
-// collection policy before any provider or listener is built, either from the
-// document or from GetTok's defaults when a field is left out.
+// it must stay sandbox only until the SDK has a qualified production provider,
+// keep its own schemas and resolve its fee and collection policy before any
+// provider or listener is built, either from the document or from GetTok's
+// defaults when a field is left out.
 
 const recurring = {
   scope: { applicationId: 'gettok', provider: 'paddle', paymentAccountId: 'merchant-test', environment: 'sandbox' },
@@ -88,6 +90,21 @@ await test('the NOWPayments provider is built with the collection policy the hos
   const tooLoose = (await load({ ...recurring, manual: { ...manual, underpaymentToleranceBps: 501 } })).manual!;
   assert.throws(() => createNowPaymentsSandboxProvider(manualProviderOptions(tooLoose, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789')),
     /Invalid NOWPayments collection policy/u);
+});
+
+await test('a production NOWPayments scope is refused until the SDK ships a qualified production provider', async () => {
+  // dist/test sits four levels below the repository root.
+  const example = join(import.meta.dirname, '../../../../deploy/native-payments/nowpayments-production-v1.host-manual.example.json');
+  const block = JSON.parse(await readFile(example, 'utf8')) as ManualHostConfig;
+  const production = { ...recurring, scope: { ...recurring.scope, paymentAccountId: '285500', environment: 'production' } };
+  // The example passes every other check, so only the missing provider stops serve and migrate.
+  await assert.rejects(load({ ...production, manual: block }),
+    (error: unknown) => error instanceof ProviderUnavailableError && /no qualified production NOWPayments provider/u.test(error.message));
+  // A production block may not carry the sandbox simulation switch at all, even switched off.
+  await assert.rejects(load({ ...production, manual: { ...block, simulatedSandboxCollection: false } }), TypeError);
+  // The sandbox provider refuses the production scope as well, so it can never stand in for the missing one.
+  const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
+  assert.throws(() => createNowPaymentsSandboxProvider(manualProviderOptions(block, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789')));
 });
 
 await test('migration refuses a manual scope that shares custody with the primary scope', async () => {

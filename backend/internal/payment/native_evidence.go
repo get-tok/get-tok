@@ -335,14 +335,15 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 }
 
 // ValidateNativeOneTimeCycle checks an authenticated one-time completion against its retained native purchase.
-// The sandbox-only profile has no recurring stream, external price line or provider-reported paid period.
-// The caller supplies the first committed qualifying receipt's time, or the already retained cycle start,
-// and the start of the first period in the unbroken chain of advance renewals that ends there; a zero
-// anchor means the period starts its own chain. A repeated receipt cannot move the interval: its identity
-// belongs to the original local purchase and slot.
+// The one-time profile, admitted in sandbox and for production NOWPayments only, has no recurring stream,
+// external price line or provider-reported paid period; a sandbox-simulated collection still never
+// passes in production. The caller supplies the first committed qualifying receipt's time, or the
+// already retained cycle start, and the start of the first period in the unbroken chain of advance
+// renewals that ends there; a zero anchor means the period starts its own chain. A repeated receipt
+// cannot move the interval: its identity belongs to the original local purchase and slot.
 func ValidateNativeOneTimeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, purchaseID string, acceptedAt, anchor time.Time) (*NativeValidatedCycle, error) {
 	fact, ok := nativeCompletionFor(message, expected)
-	if !ok || message.Scope.Environment != "sandbox" || expected.Offer.Profile != "one_time" || purchaseID == "" || acceptedAt.IsZero() {
+	if !ok || !nativeOneTimeScope(message.Scope) || expected.Offer.Profile != "one_time" || purchaseID == "" || acceptedAt.IsZero() {
 		return nil, ErrNativeEvidenceHeld
 	}
 	if expected.SDKBindingID != "" || expected.ProviderSubscriptionRef != "" || fact.SubscriptionBasisID != "" || fact.ProviderSubscriptionRef != "" ||

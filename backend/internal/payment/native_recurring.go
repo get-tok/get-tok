@@ -159,19 +159,25 @@ type NativeRecurring struct {
 }
 
 // ValidNativePaymentScope reports whether the configured financial connection is admitted.
-// The existing production profile remains Paddle-only; additional providers can be qualified in sandbox without changing production admission.
+// Any provider can be qualified in sandbox. Production admits only the providers listed by
+// nativeProductionProfile, each for one collection profile.
 func ValidNativePaymentScope(scope NativePaymentScope) bool {
 	return scope.ApplicationID != "" && scope.Provider != "" && scope.PaymentAccountID != "" &&
-		(scope.Environment == "sandbox" || (scope.Environment == "production" && scope.Provider == "paddle"))
+		(scope.Environment == "sandbox" || (scope.Environment == "production" && nativeProductionProfile(scope.Provider) != ""))
 }
 
-// ValidNativeOfferScope enforces the synthetic-only one-time quote boundary for both service and custody.
+// ValidNativeOfferScope enforces the offer profile each scope may sell, for both service and custody.
+// A sandbox scope sells either profile. A production scope sells only its provider's profile:
+// Paddle recurring offers, or NOWPayments one-time quotes. A one-time quote must equal the exact
+// checkout total in every environment.
 func ValidNativeOfferScope(scope NativePaymentScope, offer NativeCatalogOffer) bool {
 	if !ValidNativePaymentScope(scope) || offer.Offer.ApplicationID != scope.ApplicationID || !sameNativeOffer(offer.Offer, offer.Offer) {
 		return false
 	}
-	return offer.Offer.Profile != "one_time" || (scope.Environment == "sandbox" &&
-		offer.Offer.FixedQuote.Amount.MinorUnits == offer.ExpectedMinorUnits)
+	if scope.Environment == "production" && offer.Offer.Profile != nativeProductionProfile(scope.Provider) {
+		return false
+	}
+	return offer.Offer.Profile != "one_time" || offer.Offer.FixedQuote.Amount.MinorUnits == offer.ExpectedMinorUnits
 }
 
 // NewNativeRecurring validates and copies the selected bounded catalog.
@@ -347,6 +353,12 @@ func (s *NativeRecurring) Offers() ([]NativeCatalogOffer, bool) {
 	return offers, enabled
 }
 
+// OfferEnvironment names the environment of the scope that sells one catalog offer, or "" for
+// an offer outside the catalog. The purchase panel uses it to tell real offers from sandbox tests.
+func (s *NativeRecurring) OfferEnvironment(offerID string) string {
+	return s.offers[offerID].Environment
+}
+
 // Order returns one payer-owned native order without accepting client ownership claims.
 func (s *NativeRecurring) Order(ctx context.Context, userID, orderID int64) (*NativePurchase, error) {
 	return s.store.FindOrder(ctx, userID, orderID)
@@ -355,4 +367,24 @@ func (s *NativeRecurring) Order(ctx context.Context, userID, orderID int64) (*Na
 // nativeOptionalLimit reports whether a configured simultaneous cap is positive and finite.
 func nativeOptionalLimit(value *float64) bool {
 	return value == nil || (*value > 0 && !math.IsNaN(*value) && !math.IsInf(*value, 0))
+}
+
+// nativeProductionProfile names the one offer profile a provider may sell in production, or ""
+// when the provider has no production admission. Paddle collects recurring payments, and
+// NOWPayments collects one-time quotes, whose store must also hold NativeTransferProductionTron.
+func nativeProductionProfile(provider string) string {
+	switch provider {
+	case "paddle":
+		return "monthly"
+	case "nowpayments":
+		return "one_time"
+	default:
+		return ""
+	}
+}
+
+// nativeOneTimeScope reports whether an admitted scope may collect one-time quotes: every
+// sandbox scope, and in production only the provider whose production profile is one-time.
+func nativeOneTimeScope(scope NativePaymentScope) bool {
+	return ValidNativePaymentScope(scope) && (scope.Environment == "sandbox" || nativeProductionProfile(scope.Provider) == "one_time")
 }

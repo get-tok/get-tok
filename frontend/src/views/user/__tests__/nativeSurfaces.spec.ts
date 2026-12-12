@@ -275,6 +275,50 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('Sandbox test only')
   })
 
+  // Only a purchase the server reports as issued in production drops the sandbox warning.
+  // It still names the one accepted asset and keeps the fixed-rate window and one-transfer
+  // rule; the matching production offer is labeled as a real crypto payment.
+  it('shows a production TRON transfer as a real payment request', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'crypto-month',
+          profile: 'one_time',
+          environment: 'production',
+          name: 'Crypto plan',
+          currency: 'USD',
+          amountMinor: '1600',
+          allowanceUsd: 16,
+        },
+      ],
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Pay with crypto')
+    expect(wrapper?.text()).not.toContain('Crypto (test)')
+    wrapper?.unmount()
+    controls.current.mockResolvedValue({
+      purchaseId: 'manual-production',
+      orderId: '3',
+      offerId: 'crypto-month',
+      planName: 'Crypto plan',
+      profile: 'one_time',
+      environment: 'production',
+      state: 'pending',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '16.000000',
+      },
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Pay with USDT on the TRON network (TRC20) only.')
+    expect(wrapper?.text()).not.toContain('Sandbox test only')
+    expect(wrapper?.text()).toContain('16.000000 usdttrc20')
+    expect(wrapper?.text()).toContain('in one transfer within 10 minutes of starting the purchase')
+    expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
+  })
+
   // A running one-time period offers the next period only once its renewal window starts. A
   // panel left open must offer it when the clock reaches the window, and the renewal must use a
   // request key of its own rather than the key that bought the running purchase.

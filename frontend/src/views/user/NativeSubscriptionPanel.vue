@@ -21,12 +21,10 @@
         t('nextPeriod', { state: stateText(purchase.renewal.state) })
       }}</p>
       <div v-if="transferInstruction" class="space-y-2 rounded-control border p-3 text-sm">
-        <p class="font-semibold">{{
-          t(transferInstruction.synthetic ? 'syntheticWarning' : 'sandboxWarning')
-        }}</p>
+        <p class="font-semibold">{{ t(transferHeading[transferInstruction.kind]) }}</p>
         <p>{{ transferInstruction.amount }} {{ transferInstruction.asset }}</p>
         <p class="break-all">{{ transferInstruction.address }}</p>
-        <p v-if="!transferInstruction.synthetic">{{
+        <p v-if="transferInstruction.kind !== 'synthetic'">{{
           t('transferRule', { minutes: quoteLockMinutes })
         }}</p>
       </div>
@@ -92,7 +90,7 @@
           type="button"
           :disabled="submitting"
           @click="purchaseOffer(offer)"
-          >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
+          >{{ t(purchaseLabel(offer)) }}</button
         >
       </article>
     </div>
@@ -160,6 +158,7 @@ const { t } = useI18n({
       weekly: 'Weekly limit: {value} USD',
       purchase: 'Subscribe',
       cryptoPurchase: 'Crypto (test)',
+      cryptoPay: 'Pay with crypto',
       manualRenewal: 'Manual renewal — one paid period',
       paidUntil: 'Paid until {date}',
       renewNow:
@@ -168,6 +167,8 @@ const { t } = useI18n({
       nextPeriod: 'Payment for the next period: {state}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
       sandboxWarning: 'Sandbox test only — do not send real funds.',
+      productionTransfer:
+        'Pay with USDT on the TRON network (TRC20) only. Other tokens or networks are not credited automatically.',
       transferRule:
         'Send exactly this amount in one transfer within {minutes} minutes of starting the purchase. After that the quote expires and you need to start a new purchase. A second transfer is not added to this payment.',
       expired: 'Expired',
@@ -203,6 +204,7 @@ const { t } = useI18n({
       weekly: '每周限制：{value} USD',
       purchase: '订阅',
       cryptoPurchase: '加密货币（测试）',
+      cryptoPay: '使用加密货币支付',
       manualRenewal: '手动续订 — 单个付费周期',
       paidUntil: '已付费至 {date}',
       renewNow: '现在即可支付下一个周期。它将于 {date} 当前周期结束时开始。',
@@ -210,6 +212,7 @@ const { t } = useI18n({
       nextPeriod: '下一个周期的付款：{state}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
       sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
+      productionTransfer: '仅支持 TRON 网络（TRC20）上的 USDT。其他代币或网络的转账不会自动入账。',
       transferRule:
         '请在发起购买后 {minutes} 分钟内一次性转入上述准确金额。超时后报价失效，需要重新购买。再次转账不会计入本次付款。',
       expired: '已过期',
@@ -314,9 +317,18 @@ const stateLabel = computed(() => stateText(purchase.value?.state ?? 'unknown'))
 // deposit to the same address is a separate re-deposit, so the payer is told to send
 // the whole amount at once and to start a new purchase after the quote expires.
 const quoteLockMinutes = 10
-// transferInstruction shows a retained sandbox-only direct-transfer request. The
-// server admits either a synthetic fixture destination or, for the explicit
-// NOWPayments sandbox evaluation, a checksum-verified TRON address.
+// transferHeading maps each transfer kind to the line above its amount: a synthetic fixture and a
+// sandbox address warn that no real funds belong there, a production address names the only accepted asset.
+const transferHeading = {
+  synthetic: 'syntheticWarning',
+  sandbox: 'sandboxWarning',
+  production: 'productionTransfer',
+} as const
+// transferInstruction shows a retained direct-transfer request. The server admits a
+// synthetic fixture destination, or a checksum-verified TRON address for the NOWPayments
+// sandbox evaluation or production profile. Only a purchase the server reports as issued
+// in production drops the sandbox warning; a missing environment keeps it, so a sandbox
+// address is never shown as payable with real funds.
 const transferInstruction = computed(() => {
   const retained = payable.value
   const transfer = retained?.checkoutTransfer
@@ -331,8 +343,18 @@ const transferInstruction = computed(() => {
     return null
   const synthetic = /^synthetic[A-Za-z0-9]{1,247}$/.test(transfer.address)
   if (!synthetic && !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(transfer.address)) return null
-  return { ...transfer, synthetic }
+  const kind: keyof typeof transferHeading = synthetic
+    ? 'synthetic'
+    : retained.environment === 'production'
+      ? 'production'
+      : 'sandbox'
+  return { ...transfer, kind }
 })
+// purchaseLabel names an offer's purchase button; only a production one-time offer drops the test label.
+function purchaseLabel(offer: NativeOffer): string {
+  if (offer.profile !== 'one_time') return 'purchase'
+  return offer.environment === 'production' ? 'cryptoPay' : 'cryptoPurchase'
+}
 const checkoutUrl = computed(() => {
   if (purchase.value?.profile === 'one_time') return ''
   const value = managementUrl.value || purchase.value?.checkoutUrl

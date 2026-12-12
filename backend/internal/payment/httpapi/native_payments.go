@@ -127,7 +127,9 @@ func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
 }
 
 // nativePurchaseView builds one purchase's response fields. It reports false for a purchase
-// without a payer or whose request key does not carry that payer's owner prefix.
+// without a payer or whose request key does not carry that payer's owner prefix. The
+// environment comes from the purchase's own retained scope, so the panel labels a transfer
+// request as a sandbox test or a real payment by where it was issued, never by current settings.
 func nativePurchaseView(p *payment.NativePurchase) (gin.H, bool) {
 	if p == nil || p.UserID <= 0 {
 		return nil, false
@@ -140,11 +142,12 @@ func nativePurchaseView(p *payment.NativePurchase) (gin.H, bool) {
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
 		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
-		"renewalOpensAt": p.RenewalOpensAt,
+		"renewalOpensAt": p.RenewalOpensAt, "environment": p.Scope.Environment,
 	}, true
 }
 
 // offers presents server-owned commercial choices without accepting a caller-supplied quote.
+// Each offer names the environment of the scope that sells it, so the panel can mark sandbox offers as tests.
 func (h *NativePaymentsHandler) offers(c *gin.Context) {
 	if _, ok := nativePaymentUser(c); !ok {
 		return
@@ -155,6 +158,7 @@ func (h *NativePaymentsHandler) offers(c *gin.Context) {
 		offers = append(offers, gin.H{
 			"id": offer.Offer.OfferID, "name": offer.Terms.PlanName, "currency": offer.Offer.Currency,
 			"profile": offer.Offer.Profile, "amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
+			"environment": h.service.OfferEnvironment(offer.Offer.OfferID),
 		})
 	}
 	httpx.Success(c, gin.H{"enabled": enabled, "offers": offers})

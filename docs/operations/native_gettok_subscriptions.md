@@ -42,7 +42,9 @@ An older list response cannot replace a newer accepted observation.
 4. Keep new checkout disabled until the selected merchant, catalog and request
    profile have been reviewed for the intended test. Select only an admitted
    sandbox profile under [Paddle sandbox evaluation](#paddle_sandbox_evaluation).
-   Production checkout remains unavailable.
+   The only production checkout profile is the closed
+   [NOWPayments production profile](#nowpayments_production), and its payment
+   host refuses to start until the SDK ships a qualified production provider.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
@@ -520,10 +522,13 @@ model name or its fixture prices identify any DeepInfra product.
    route enablement remains a separate decision outside this task.
 
 
+<a id="manual_one_time_sandbox"></a>
 ## Manual one-time sandbox qualification
 
 The manual profile reuses native purchases, receipts, paid cycles and grants. It
-accepts a fixed USD quote and authenticated collection evidence only in sandbox.
+accepts a fixed USD quote and authenticated collection evidence in sandbox, and
+in production only under the closed
+[NOWPayments production profile](#nowpayments_production).
 The first retained qualifying receipt anchors one UTC calendar month; later
 revisions reuse that interval. No external subscription reference is synthesized.
 The original payer lock and unique native purchase slot apply across collection
@@ -751,7 +756,84 @@ WHERE r.disposition = 'applied' AND r.reason LIKE 'collection_%' AND c.purchase_
 | --- | --- | --- |
 | `synthetic_crypto_usd_v1` | Only `synthetic...` fixture addresses | Controlled fixture qualification |
 | `nowpayments_sandbox_evaluation_v1` | A provider-issued TRON address with a valid Base58Check checksum | Bounded NOWPayments sandbox evaluation; requires the payment host to compose the sandbox provider |
+| `nowpayments_production_v1` | A provider-issued TRON address with a valid Base58Check checksum, production store only | Real USDT TRC20 payments; closed, see [NOWPayments production profile](#nowpayments_production) |
 
-Both profiles are sandbox only and the purchase page labels the instruction as a
-test that must not receive real funds. The evaluation profile does not qualify
-the provider or permit production checkout.
+The first two profiles are sandbox only and the purchase page labels the
+instruction as a test that must not receive real funds. The evaluation profile
+does not qualify the provider or permit production checkout.
+
+<a id="nowpayments_production"></a>
+## NOWPayments production profile
+
+Status on 12 December 2026: `nowpayments_production_v1` is prepared and closed.
+GetTok admits the profile with checkout off by default, the payment host refuses
+it, and no real payment has been made.
+
+| Layer | Behavior |
+| --- | --- |
+| GetTok configuration | `native_payments.manual` with this profile is a production NOWPayments scope. It needs enabled recurring custody in `production` (the live Paddle block), its own `payment_account_id`, producer namespace and both secrets. `checkout_enabled` opens it; the example ties it to `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED`, absent means closed |
+| Sandbox separation | The synthetic and sandbox evaluation profiles cannot sit next to production custody, this profile cannot sit next to sandbox custody, and `simulated_sandbox_collection` is refused |
+| Custody | Only this profile's store uses the `production_tron` transfer policy: a provider-issued TRON address with a valid checksum, USDT TRC20 only. A sandbox-simulated receipt is held as `simulated_collection_disabled` |
+| Payment host | Checks a production `manual` block like a sandbox one, then `serve` and `migrate` stop with `Production NOWPayments is not available: the Payments SDK has no qualified production NOWPayments provider yet`. The sandbox provider refuses a production scope too |
+| Purchase panel | A purchase issued in production shows the transfer without the sandbox warning, names USDT on TRON (TRC20) as the only accepted asset and keeps the 10-minute single-transfer rule. Production one-time offers read "Pay with crypto" |
+
+| File | Use |
+| --- | --- |
+| [GetTok config block](../../deploy/native-payments/nowpayments-production-v1.gettok-config.example.yaml) | Production `native_payments` block; the recurring keys repeat the live Paddle block and the `manual` block is what this profile adds |
+| [Native catalog](../../deploy/native-payments/nowpayments-production-v1.catalog.example.json) | Copy to `/app/data/native-payments/nowpayments-production-v1.catalog.json` once the plan terms are filled in |
+| [Host manual block](../../deploy/native-payments/nowpayments-production-v1.host-manual.example.json) | The `manual` value of the production payment host configuration |
+
+The examples offer the five live plan prices (6, 16, 50, 100 and 200 USD) as
+one-month crypto quotes. That pairing is a placeholder for the owner's price
+decision. Plan terms stay empty, so GetTok refuses to start with the unfilled
+catalog. `nowpayments-production` is GetTok's name for the one NOWPayments
+production account, not a dashboard value; keep it fixed, because it is part of
+every receipt's financial scope.
+
+Leave `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED` unset until step 8. While the host
+refuses the scope, a purchase cannot get a payment request: it stays `unknown`,
+holds the buyer's purchase slot and needs
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md).
+
+Owner steps, in order:
+
+1. **Account.** Open or verify the production NOWPayments account that will
+   collect GetTok payments.
+2. **Payout wallet.** Add the USDT TRC20 wallet that receives the funds. The
+   NOWPayments help page places it under Store Settings, Outcome Wallet.
+3. **API key and IPN secret.** NOWPayments help pages place both in Store
+   Settings ("Add new key", then the Instant Payment Notifications section);
+   other current guides name the path Settings -> Payments -> API keys and
+   Settings -> Payments -> Instant payment notifications. Check the path in the
+   live dashboard. The IPN secret is shown only once. Store the values as
+   `GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY` and
+   `GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET` for the payment host only, together
+   with new `GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET` and
+   `GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET` for both GetTok and the host.
+4. **Dashboard collection settings.** Apply [Collection policy](#native_collection_policy):
+   repeated and wrong-asset deposits stay at Partially paid.
+5. **Public webhook.** Route `https://gettok.org/webhooks/nowpayments` to the
+   payment host's `/webhooks/nowpayments`. The current sandbox provider sends
+   `ipnCallbackUrl` as `ipn_callback_url` with every payment it creates; check
+   that the production factory does the same.
+6. **Commercial decisions.** Fill in the catalog and host offers: prices, plan
+   terms and allowance. Decide the paid-time rule from
+   [Manual one-time sandbox qualification](#manual_one_time_sandbox): the first
+   accepted receipt or a provider paid time.
+7. **SDK release.** One small real payment, made by the Payments SDK
+   qualification against the production API outside GetTok, has to confirm the
+   paid-value rule. The vendored SDK README says the rule "is only observed
+   against the sandbox; production stays unqualified until a real payment
+   confirms it and the owner approves a production profile". After that the SDK
+   releases a production NOWPayments factory; GetTok vendors it and replaces the
+   host refusal and the sandbox-only namespace check with that factory.
+8. **Enable decision.** With the host running, set
+   `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED=true` and recreate the GetTok
+   container. Pay once on the smallest plan and check one paid cycle and grant
+   with the exact period. To close checkout again, remove the variable and
+   recreate the container; evidence custody and recovery keep running.
+
+Sources for steps 2 and 3: NOWPayments
+[How to set up an account](https://nowpayments.io/help/about-nowpayments/how-to-start/how-to-set-up-an-account)
+and [What is IPN](https://nowpayments.io/help/what-is/what-is-ipn), read on
+12 December 2026.
