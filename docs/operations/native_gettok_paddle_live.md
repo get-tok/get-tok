@@ -35,7 +35,7 @@ terms that buyers already purchased.
 | --- | --- |
 | [gettok config block](../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml) | Merge `native_payments` into the production `config.yaml` |
 | [native catalog](../../deploy/native-payments/paddle-production-285500-v1.catalog.example.json) | Copy to `/app/data/native-payments/paddle-production-285500-v1.catalog.json` once the plan terms are filled in |
-| [host configuration](../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json) | Payment host `GETTOK_PAYMENTS_CONFIG`; replace `webhookEndpointId` with the live destination ID. Keep it outside the GetTok data directory, read-only for the host, so GetTok cannot change the host scope or offers |
+| [host configuration](../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json) | Payment host `GETTOK_PAYMENTS_CONFIG`, with the live destination `ntfset_01m9nsqndjyhryfh2zb3635596` as `webhookEndpointId`. Keep it outside the GetTok data directory, read-only for the host, so GetTok cannot change the host scope or offers |
 | [host image](../../integrations/payments-host/Dockerfile) | Builds the payment host from the locked graph and vendored SDK archives |
 
 `checkout_enabled: ${GETTOK_NATIVE_CHECKOUT_ENABLED:-false}` keeps checkout closed
@@ -87,8 +87,11 @@ These are decisions or account actions; this change does not make them.
 
 ## Notification destination
 
-Create one destination in the live dashboard (Developer tools, Notifications, New
-destination):
+The live destination `ntfset_01m9nsqndjyhryfh2zb3635596` was created on 12 December 2026 with the settings
+below and then **deactivated**, so Paddle delivers nothing until the payment host
+runs. Activate it (Notifications, the destination's actions, Activate) right before
+the simulator check. Paddle keeps the destination secret; it is also stored
+outside the repository for the production install.
 
 | Setting | Value |
 | --- | --- |
@@ -113,19 +116,21 @@ This is the event set the pinned Paddle adapter reads. `payment_method.*`,
 only retain them as unsupported, and a payment-method update arrives as the
 completed payment-method change transaction.
 
-After saving, put the destination ID (`ntfset_...`) into the host configuration
-`webhookEndpointId`, and the destination secret into `GETTOK_PAYMENTS_WEBHOOK_SECRET`.
+The host configuration example already carries the destination ID as
+`webhookEndpointId`; the destination secret goes into `GETTOK_PAYMENTS_WEBHOOK_SECRET`.
 The host checks the `Paddle-Signature` header against the unchanged body with the
 official SDK before durable intake. Send one simulator event and confirm HTTP 200;
 a simulator event never grants allowance.
 
 ## API key
 
-Create one live API key for the payment host only. It needs transaction read and
-write (checkout and reads), subscription read and write (reads, period-end
+One live API key, `gettok-payments-host-prod`, exists for the payment host only
+(created 12 December 2026, rotatable, expires 12 December 2027). It has transaction
+read and write (checkout and reads), subscription read and write (reads, period-end
 cancellation, payment-method change), adjustment read (refund and chargeback
-scans) and notification read (event catch-up scans). Customer portal sessions are
-not needed. The key goes into `GETTOK_PAYMENTS_PADDLE_API_KEY` and nowhere else.
+scans) and notification read (event catch-up scans), nothing else. Customer portal
+sessions are not needed. The key goes into `GETTOK_PAYMENTS_PADDLE_API_KEY` and
+nowhere else. Rotate it before it expires; Paddle sends `api_key.expiring` first.
 
 ## Secrets
 

@@ -10,7 +10,7 @@
   "paymentSchema": "paddle_production_payments",
   "jobSchema": "paddle_production_jobs",
   "callbackUrl": "http://127.0.0.1:8080/internal/payments/evidence",
-  "webhookEndpointId": "REPLACE_WITH_LIVE_NTFSET_ID",
+  "webhookEndpointId": "ntfset_01m9nsqndjyhryfh2zb3635596",
   "hostname": "0.0.0.0",
   "port": 8787,
   "catchUpScan": {
