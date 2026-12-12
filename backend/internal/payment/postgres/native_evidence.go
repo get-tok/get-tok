@@ -569,6 +569,11 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		return "held", reason, holdNativeTransaction(ctx, tx, financial, message.Aggregate.ID, message.MessageID)
 	}
 	if p == nil || key == "" || key != p.RequestKey {
+		if message.Completion != nil {
+			// A paid fact that names no purchase may be money for one GetTok cannot identify. It keeps its
+			// own reason, so rules that pass over routine uncorrelated reads never pass over it.
+			return "held", "uncorrelated_paid_evidence", nil
+		}
 		return "held", "purchase_correlation_unavailable", nil
 	}
 	if message.Kind == "subscription_complete" {
