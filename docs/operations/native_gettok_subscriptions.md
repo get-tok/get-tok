@@ -282,7 +282,7 @@ printf '%s' 'synthetic-native-keyring-password' | gnome-keyring-daemon --foregro
 native_keyring_pid=$!
 trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 20 org.freedesktop.secrets
-  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 80m
 NATIVE_RUN
 ) 2>&1 | tee "$RUNNER_TEMP/native-joined-qualification.log"
 ```

@@ -33,7 +33,10 @@ env:
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The job limit covers about 15 minutes of setup and builds, the joined
+    # journey's 80-minute -test.timeout and the 4-minute failure diagnostic, so
+    # a stuck journey still reaches its own timeout and the diagnostic step.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v6
         with:
@@ -173,6 +176,10 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/native-gettok-source.txt"
           git -C desktop-fixture rev-parse HEAD > "$RUNNER_TEMP/native-desktop-source.txt"
           test "$(cat "$RUNNER_TEMP/native-desktop-source.txt")" = "$GETTOK_DESKTOP_REVISION"
+      # Five sequential OpenCode model probes at Desktop team launch make a
+      # passing journey take 25 minutes or more. -test.timeout 80m stays above
+      # the 70-minute nativeJoinedDesktopBudget, so a slow Desktop fails with its
+      # captured output and test cleanup before Go aborts the binary.
       - name: Run the complete journey with genuine secure storage
         id: native_joined
         working-directory: backend
@@ -191,7 +198,7 @@ jobs:
           native_keyring_pid=$!
           trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
           gdbus wait --session --timeout 20 org.freedesktop.secrets
-          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 80m
           NATIVE_RUN
       - name: Observe native runtime after a failed journey
         if: ${{ failure() && steps.native_joined.outcome == 'failure' }}

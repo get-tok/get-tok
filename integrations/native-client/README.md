@@ -135,7 +135,7 @@ Run from `backend` so PostgreSQL and every child share its network namespace:
 
 ```sh
 tools/native-postgres.sh go test -tags=integration,native_subscriptions,embed \
-  ./internal/app -run '^TestNativeSubscriptionDesktopJourney$' -count=1 -timeout=25m
+  ./internal/app -run '^TestNativeSubscriptionDesktopJourney$' -count=1 -timeout=80m
 ```
 
 The launcher writes separate exclusive mode-0600 browser and Desktop fixture
