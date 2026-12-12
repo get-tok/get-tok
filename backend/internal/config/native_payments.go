@@ -67,8 +67,9 @@ type NativePaymentsConfig struct {
 
 // Validate rejects incomplete private transport or unqualified new collection configuration.
 // Disabled installations require no payment secrets. Enabled custody supports
-// retained production evidence, while new checkout requires an admitted sandbox
-// profile. The optional manual scope must remain isolated from recurring custody.
+// retained production evidence, while new checkout requires an admitted profile
+// for its environment. The optional manual scope must remain isolated from
+// recurring custody.
 func (c NativePaymentsConfig) Validate() error {
 	if c.Manual.Enabled {
 		manual := c.ManualSettings()

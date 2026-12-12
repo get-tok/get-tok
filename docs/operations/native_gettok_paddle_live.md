@@ -39,15 +39,21 @@ terms that buyers already purchased.
 | [host image](../../integrations/payments-host/Dockerfile) | Builds the payment host from the locked graph and vendored SDK archives |
 
 `checkout_enabled: ${GETTOK_NATIVE_CHECKOUT_ENABLED:-false}` keeps checkout closed
-unless the variable is `true`. `enabled: true` keeps evidence custody and recovery
-running while checkout is closed. The `paddle_production_285500_v1` profile is the
+when the variable is unset, empty, `false` or `0`; set exactly `true` to open it.
+Other values such as `yes` or `on` fail configuration loading, and GetTok does not
+start. `enabled: true` keeps evidence custody and recovery running while checkout
+is closed. The switch opens checkout for every signed-in user at once; there is no
+allowlist. The `paddle_production_285500_v1` profile is the
 only production checkout profile; it requires application `gettok`, merchant
 `285500` and a catalog file, and it cannot share a deployment with the NOWPayments
 sandbox scope.
 
 The catalog example keeps `planId`, models, groups, limits and `allowanceUsd` at
-zero or empty. Startup with checkout open refuses such a catalog, so a deployment
-cannot sell a plan before its terms are set.
+zero or empty, so no deployment can sell a plan before its terms are set. With
+`enabled: true`, GetTok loads the catalog at startup whether checkout is open or
+closed: a missing file or the unfilled example stops GetTok from starting, which
+takes down the whole service. Merge the GetTok block only after the terms are
+filled in and the catalog file is installed.
 
 GetTok and the payment host talk over loopback (`http://127.0.0.1:8787` and
 `http://127.0.0.1:8080/internal/payments/evidence`), because both sides accept only
@@ -71,13 +77,11 @@ These are decisions or account actions; this change does not make them.
    outstanding admissions, request cost ceiling, `allowanceUsd` and optional daily
    or weekly limits for each plan.
 3. **Checkout destination.** Live Paddle needs a default payment link before it can
-   return a checkout URL for an automatic transaction. On 12 December 2026 the live
-   default payment link was empty, live hosted checkouts showed "Request access"
-   (offered for app-to-web or desktop app checkout), and Website approval listed
-   `agentteams.live`, `reviewrouter.org` and `voicetext.site`, not `gettok.org`.
-   Request hosted checkout access, or approve a domain and serve a Paddle.js page
+   return a checkout URL for an automatic transaction, and that link must be on an
+   approved website. On 12 December 2026 neither was set up for GetTok. Request
+   hosted checkout access, or approve a GetTok domain and serve a Paddle.js page
    with a live client-side token, then set it as the default payment link.
-4. **Statement descriptor.** Card statements currently show `VOICETEXTA`.
+4. **Statement descriptor.** Confirm the name buyers see on card statements.
 5. **SDK release.** The host still pins an unreleased SDK candidate
    ([completion plan, item 3](native_gettok_paddle_completion_plan.md#3-production-checkout-and-sdk-acceptance)).
 
@@ -133,7 +137,7 @@ not needed. The key goes into `GETTOK_PAYMENTS_PADDLE_API_KEY` and nowhere else.
 | `GETTOK_PAYMENTS_WEBHOOK_SECRET` | no | yes | Live destination secret |
 | `GETTOK_PAYMENTS_DATABASE_URL` | no | yes | SDK database, runtime role |
 | `GETTOK_PAYMENTS_MIGRATION_DATABASE_URL` | no | yes | SDK database, migration role; `migrate` only |
-| `GETTOK_NATIVE_CHECKOUT_ENABLED` | yes | no | The checkout switch; absent means closed |
+| `GETTOK_NATIVE_CHECKOUT_ENABLED` | yes | ignored | The checkout switch; absent means closed |
 
 Values never go into the repository, chat, PRs or logs. The platform-infra change
 lists the protected file paths and the install commands.
@@ -141,9 +145,11 @@ lists the protected file paths and the install commands.
 ## Opening order
 
 1. Close the open owner inputs and fill in the catalog terms.
-2. Deploy the payment host and the GetTok block with checkout closed. Run the host
-   `migrate` command with the migration role, start the host, create the
-   destination and confirm one simulator delivery.
+2. Create the live API key and the notification destination, and put the
+   destination ID into the host configuration; the host needs the destination
+   secret to start. Run the host `migrate` command with the migration role, start
+   the host and confirm one simulator delivery. Then install the catalog and merge
+   the GetTok block with checkout closed.
 3. Set `GETTOK_NATIVE_CHECKOUT_ENABLED=true` in the GetTok environment and recreate
    the GetTok container (a plain restart does not reread environment files). Make
    one owner-paid purchase on the smallest plan, check one paid cycle and grant with

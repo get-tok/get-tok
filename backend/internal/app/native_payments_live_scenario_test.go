@@ -11,11 +11,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
-// native_payments_live_test.go pins the live Paddle merchant 285500 binding:
+// native_payments_live_scenario_test.go pins the live Paddle merchant 285500 binding:
 // the five live prices, their amounts and the identity of each offer in the
 // native catalog example and the payment host example. Plan terms (plan rows,
 // models, limits, allowance) are an owner decision that is still open, so the
 // example must keep failing catalog validation until they are filled in.
+// provideNativePayments passes checkout_enabled to NewNativeRecurring, so the
+// closed-checkout call below is the real startup path: GetTok refuses to start
+// with the unfilled example whether checkout is open or closed.
 
 const (
 	// nativeLiveCatalog is the live native catalog example with open plan terms.
@@ -72,8 +75,10 @@ func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 	require.Equal(t, scope, host.Scope)
 	require.Equal(t, catalogOffers, host.Offers)
 
-	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, false)
-	require.ErrorIs(t, err, payment.ErrNativePurchaseConflict, "open plan terms must fail closed")
+	for _, checkout := range []bool{false, true} {
+		_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, checkout)
+		require.ErrorIs(t, err, payment.ErrNativePurchaseConflict, "open plan terms must refuse startup (checkout %v)", checkout)
+	}
 
 	// The same binding is valid in the live scope once the terms are complete.
 	for i := range offers {

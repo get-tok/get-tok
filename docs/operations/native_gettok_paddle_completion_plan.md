@@ -253,7 +253,8 @@ Node 24 scenarios described above.
    and `checkout_enabled` follows `GETTOK_NATIVE_CHECKOUT_ENABLED`, false by default.
 4. Deploy native routes and the host on the production origin with checkout disabled
    and periodic catch-up scans enabled (`catchUpScan`, get-tok/get-tok#27), run custody
-   and recovery checks, then open checkout for a small allowlist first.
+   and recovery checks, then open checkout and make one owner-paid purchase first.
+   There is no allowlist: the switch opens checkout for every signed-in user.
 
 ## Risks
 

@@ -186,8 +186,9 @@ func TestNativePaymentsConfigLiveProfile(t *testing.T) {
 }
 
 // TestNativePaymentsLiveExampleOpensWithOneVariable decodes the live example
-// block through environment interpolation. Without the switch variable the
-// deployment keeps custody with checkout closed; the variable alone opens it.
+// block through environment interpolation and configuration validation. Without
+// the switch variable checkout stays closed, and the variable alone flips it.
+// Startup still needs a filled-in catalog file either way.
 func TestNativePaymentsLiveExampleOpensWithOneVariable(t *testing.T) {
 	contents, err := os.ReadFile("../../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml")
 	if err != nil {
