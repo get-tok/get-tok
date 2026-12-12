@@ -1336,7 +1336,8 @@ func TestNativePaymentsConflictKeepsReleasedPurchaseReleased(t *testing.T) {
 // evidence, through the adverse path and through a conflicting lifecycle body. Without a newer live
 // purchase it moves to held, which stops every grant of it. When the payer already bought again, held would
 // break the one-live-purchase index and roll the delivery back, so the purchase stays canceled, its grants
-// are restricted instead and an operator warning names it.
+// are restricted instead and an operator warning names it. A renewal fact of that purchase that arrives
+// afterwards is applied, but its grant is restricted as well and cannot fund usage.
 func TestNativePaymentsCanceledSubscriptionHold(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
