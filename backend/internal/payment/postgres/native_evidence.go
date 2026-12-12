@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
@@ -436,23 +437,42 @@ ON p.request_key=r.purchase_key AND p.financial_scope=r.financial_scope WHERE r.
 	return holdNativePurchase(ctx, tx, held, original)
 }
 
-// holdNativePurchase holds a purchase for an operator. A canceled, rejected or expired purchase keeps its
-// state: those states are outside the one-live-purchase indexes, so holding one next to the payer's newer
-// purchase would fail the whole receipt transaction and leave the delivery retrying forever. Its grants are
-// restricted instead, so a canceled subscription whose paid period still runs stops funding usage exactly
-// as a held purchase would. The held receipt and its operator warning record the evidence either way.
+// holdNativePurchase holds a purchase for an operator. Moving it to held stops every grant of the
+// purchase, including one created later, from funding usage. Rejected and expired purchases keep their
+// state: they fund nothing, and their payer slot was already given back, which native-payments-release
+// cannot do a second time. A canceled purchase is held unless the payer already has a newer live purchase.
+// Then held would break the one-live-purchase index, roll back the whole receipt and leave the delivery
+// retrying forever, so the savepoint undoes only that move, the purchase's grants are restricted instead
+// and an operator warning names it.
 func holdNativePurchase(ctx context.Context, tx *sql.Tx, purchaseID, receipt string) error {
-	result, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp()
-WHERE id=$1 AND state NOT IN ('canceled','rejected','expired')`, purchaseID)
-	if err != nil {
+	const savepoint = "native_purchase_hold"
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+savepoint); err != nil {
 		return err
 	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 1 {
+	_, held := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp()
+WHERE id=$1 AND state NOT IN ('rejected','expired')`, purchaseID)
+	if held != nil && !postgresinfra.IsUniqueConstraintViolation(held) {
+		return held
+	}
+	if held != nil {
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+savepoint); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+savepoint); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$2),updated_at=clock_timestamp()
-FROM gettok_native_paid_cycles c WHERE c.purchase_id=$1 AND g.id=c.grant_id`, purchaseID, "payments:"+receipt)
-	return err
+	if held == nil {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$2),updated_at=clock_timestamp()
+FROM gettok_native_paid_cycles c WHERE c.purchase_id=$1 AND g.id=c.grant_id`, purchaseID, "payments:"+receipt); err != nil {
+		return err
+	}
+	// Logged before the caller commits: a failed commit retries the delivery, which repeats this line.
+	slog.WarnContext(ctx, "native purchase held for operator review", "component", "repository.native_payments",
+		"purchase_id", purchaseID, "message_id", receipt, "restricted", "grants")
+	return nil
 }
 
 // nativeAggregateLock names the transaction-scoped advisory lock that serializes all evidence for one
