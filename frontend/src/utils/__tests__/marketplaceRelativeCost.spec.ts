@@ -90,6 +90,30 @@ describe('buildMarketplaceRelativeCosts', () => {
     expect(costs.get('expensive')?.level).toBe('high')
   })
 
+  // Decimal token prices can place an exact boundary a few floating-point steps above it.
+  // The labels absorb only that arithmetic error while the tooltip keeps the original ratio.
+  it('keeps decimal quotes on inclusive boundaries without widening the cost bands', () => {
+    const costs = buildMarketplaceRelativeCosts([
+      model('baseline', { input_price_per_token: 0.000001, output_price_per_token: 0.000001 }),
+      model('exact-low', { input_price_per_token: 0.000002, output_price_per_token: 0.000002 }),
+      model('above-low', {
+        input_price_per_token: 0.000002001,
+        output_price_per_token: 0.000002001,
+      }),
+      model('exact-medium', { input_price_per_token: 0.000005, output_price_per_token: 0.000005 }),
+      model('above-medium', {
+        input_price_per_token: 0.000005001,
+        output_price_per_token: 0.000005001,
+      }),
+    ])
+
+    expect(costs.get('exact-low')?.level).toBe('low')
+    expect(costs.get('above-low')?.level).toBe('medium')
+    expect(costs.get('exact-medium')?.level).toBe('medium')
+    expect(costs.get('exact-medium')?.ratio).toBeGreaterThan(5)
+    expect(costs.get('above-medium')?.level).toBe('high')
+  })
+
   // A context price ladder has no single representative quote for the fixed basket.
   // Rejecting that card preserves both the peer baseline and the unknown display state.
   it('excludes context-dependent, negative and nonfinite quotes from the comparison', () => {

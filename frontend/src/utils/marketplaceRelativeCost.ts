@@ -76,9 +76,19 @@ export function buildMarketplaceRelativeCosts(
       ratio,
       // Saturating the bar preserves layout; the tooltip retains the actual ratio.
       fillPercent: Math.min(100, (ratio / MEDIUM_COST_MAX_RATIO) * 100),
-      level:
-        ratio <= LOW_COST_MAX_RATIO ? 'low' : ratio <= MEDIUM_COST_MAX_RATIO ? 'medium' : 'high',
+      level: atMostRatioBoundary(ratio, LOW_COST_MAX_RATIO)
+        ? 'low'
+        : atMostRatioBoundary(ratio, MEDIUM_COST_MAX_RATIO)
+          ? 'medium'
+          : 'high',
     })
   }
   return result
+}
+
+// atMostRatioBoundary absorbs a few floating-point steps from the fixed basket's
+// multiply, add and divide operations. It only stabilizes inclusive display bands;
+// the original ratio and meaningfully higher quotes remain unchanged.
+function atMostRatioBoundary(ratio: number, boundary: number): boolean {
+  return ratio <= boundary + Number.EPSILON * boundary * 4
 }

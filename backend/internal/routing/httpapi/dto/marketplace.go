@@ -17,6 +17,8 @@ import (
 // may carry a numeric zero before HTTP conversion. ImagePriceSizes retains
 // which sizes were quoted; the mapper emits a pointer for a known free size
 // and leaves an unavailable size absent from JSON.
+// Flat priced token quotes likewise retain explicit zero Standard text amounts;
+// unavailable quotes and interval placeholders retain their existing omissions.
 //
 // Marketplace groups also carry optional observations and route display
 // attributes supplied by routing. Conversion allocates the group, model,
@@ -42,8 +44,7 @@ type ModelMarketplacePricing struct {
 	// A nil pointer is absent; zero remains an encoded free price.
 	VideoPricePerSecond *float64 `json:"video_price_per_second,omitempty"`
 	PricingMode         string   `json:"pricing_mode"` // quoted billing mode
-	// PriceStatus identifies whether a quote is priced; zero-valued token fields
-	// may be omitted from JSON even when the quote is free.
+	// PriceStatus distinguishes a quoted zero amount from unavailable pricing.
 	PriceStatus string `json:"price_status"` // priced or unpriced status
 	// InputPricePerToken, ImageInputPricePerToken, OutputPricePerToken,
 	// CacheWritePricePerToken, CacheWrite1hPricePerToken,
@@ -52,10 +53,11 @@ type ModelMarketplacePricing struct {
 	// FastOutputPricePerToken, FastCacheWritePricePerToken,
 	// FastCacheWrite1hPricePerToken, FastCacheReadPricePerToken, and
 	// FastImageOutputPricePerToken expose Fast amounts. Both sets use the
-	// resolved quote's rate multiplier, and JSON omits zero numeric fields.
-	InputPricePerToken             float64                           `json:"input_price_per_token,omitempty"`                // USD per text-input token
+	// resolved quote's rate multiplier. Flat priced token quotes retain zero
+	// Standard text input/output amounts; other optional amounts omit zero.
+	InputPricePerToken             *float64                          `json:"input_price_per_token,omitempty"`                // USD per text-input token
 	ImageInputPricePerToken        float64                           `json:"image_input_price_per_token,omitempty"`          // USD per image-input token
-	OutputPricePerToken            float64                           `json:"output_price_per_token,omitempty"`               // USD per text-output token
+	OutputPricePerToken            *float64                          `json:"output_price_per_token,omitempty"`               // USD per text-output token
 	CacheWritePricePerToken        float64                           `json:"cache_write_price_per_token,omitempty"`          // USD per uniform cache-write token
 	CacheWrite5mPricePerToken      *float64                          `json:"cache_write_5m_price_per_token,omitempty"`       // USD per five-minute write token
 	CacheWrite1hPricePerToken      *float64                          `json:"cache_write_1h_price_per_token,omitempty"`       // USD per hourly cache-write token
@@ -393,6 +395,9 @@ func modelMarketplaceCapacityFromRouting(capacity *routing.GroupCapacitySummary)
 // declared free sizes remain encoded. A free video default retains its nonnil
 // pointer, while an unavailable default remains absent. Video dimension keys
 // pass through using the canonical labels supplied by the billing quote.
+// Standard text pointers preserve free sides of a flat priced token quote.
+// Existing nonzero amounts remain present in every mode, while unknown prices
+// and context-interval placeholders do not acquire a fabricated free base.
 func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) ModelMarketplacePricing {
 	intervals := make([]ModelMarketplacePricingInterval, 0, len(pricing.ContextIntervals))
 	for _, interval := range pricing.ContextIntervals {
@@ -435,14 +440,23 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		}
 	}
 
+	var inputPrice, outputPrice *float64
+	hasFlatTokenQuote := pricing.PricingMode == "token" && pricing.PriceStatus == "priced" && len(pricing.ContextIntervals) == 0
+	if hasFlatTokenQuote || pricing.InputPricePerToken != 0 {
+		inputPrice = &pricing.InputPricePerToken
+	}
+	if hasFlatTokenQuote || pricing.OutputPricePerToken != 0 {
+		outputPrice = &pricing.OutputPricePerToken
+	}
+
 	return ModelMarketplacePricing{
 		VideoPrices:                    pricing.VideoPrices,
 		VideoPricePerSecond:            pricing.VideoPricePerSecond,
 		PricingMode:                    pricing.PricingMode,
 		PriceStatus:                    pricing.PriceStatus,
-		InputPricePerToken:             pricing.InputPricePerToken,
+		InputPricePerToken:             inputPrice,
 		ImageInputPricePerToken:        pricing.ImageInputPricePerToken,
-		OutputPricePerToken:            pricing.OutputPricePerToken,
+		OutputPricePerToken:            outputPrice,
 		CacheWritePricePerToken:        pricing.CacheWritePricePerToken,
 		CacheWrite5mPricePerToken:      pricing.CacheWrite5mPricePerToken,
 		CacheWrite1hPricePerToken:      pricing.CacheWrite1hPricePerToken,

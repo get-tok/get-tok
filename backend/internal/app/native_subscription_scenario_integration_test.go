@@ -289,33 +289,11 @@ func TestNativeJoinedInputObserver(t *testing.T) {
 	}
 }
 
-// TestNativeSubscriptionProfilePurchase verifies both profiles through the real
-// rendered checkout and SDK evidence. It stops after paid-term qualification
-// and host drain, without claiming Desktop execution or inferred financial usage.
-func TestNativeSubscriptionProfilePurchase(t *testing.T) {
-	nativeJoinedJourney(t, false)
-}
-
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
 // application, then drains the payment SDK before actual Desktop executes its
 // recipients. Native SQL observations verify fulfillment, settlement and final
 // withdrawal while paid usage remains independent of payment-host availability.
 func TestNativeSubscriptionDesktopJourney(t *testing.T) {
-	nativeJoinedJourney(t, true)
-}
-
-// nativeJoinedJourney shares the real purchase boundary between local checkout
-// qualification and the complete Desktop journey. Both entrypoints start the
-// same application, SDK host and browser against isolated durable databases.
-// Seeded records contain only ordinary account, provider and plan configuration;
-// the rendered purchase must obtain its paid terms through verified SDK evidence.
-//
-// Purchase-only qualification exits after both profiles' original terms are
-// checked and the payment host has drained. The complete Desktop test always
-// enables the remaining execution and financial witnesses. Its original cleanup
-// owns shutdown in either path, including failures before a paid grant exists.
-func nativeJoinedJourney(t *testing.T, withDesktop bool) {
-	t.Helper()
 	require.Equal(t, "true", os.Getenv("GETTOK_NATIVE_SUBSCRIPTIONS_E2E"), "explicit synthetic qualification enablement is required")
 	require.True(t, web.HasEmbeddedFrontend(), "build the real frontend before qualification")
 	adminURL, err := url.Parse(os.Getenv("GETTOK_NATIVE_DATABASE_URL"))
@@ -403,10 +381,6 @@ func nativeJoinedJourney(t *testing.T, withDesktop bool) {
 		t.Fatal("payment host must finish draining before Desktop qualification")
 	}
 	t.Log(`{"nativePaymentHost":"stopped","phase":"before-desktop"}`)
-	if !withDesktop {
-		t.Log(`{"nativeProfilePurchase":"passed","profiles":2,"payment":"sdk-evidence","desktop":"not-run"}`)
-		return
-	}
 	fixtureFile = filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")

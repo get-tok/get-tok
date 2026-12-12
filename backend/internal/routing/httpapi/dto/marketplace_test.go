@@ -54,6 +54,45 @@ func TestImagePriceJSONPreservesFreeAndMissingSizes(t *testing.T) {
 	require.NotContains(t, fields, "image_price_4k")
 }
 
+// TestMarketplaceTextPricePresenceJSON checks the serialized public quote boundary.
+// Flat priced token quotes retain each free side, while absent prices in other
+// modes and interval placeholders remain absent without dropping existing amounts.
+func TestMarketplaceTextPricePresenceJSON(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		quote         pricing.ModelDisplayPricing
+		inputPresent  bool
+		outputPresent bool
+	}{
+		{"free", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced"}, true, true},
+		{"free-input", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced", OutputPricePerToken: 2e-6}, true, true},
+		{"free-output", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced", InputPricePerToken: 1e-6}, true, true},
+		{"unpriced", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "unpriced"}, false, false},
+		{"image", pricing.ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}, false, false},
+		{"existing-non-token-amount", pricing.ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced", InputPricePerToken: 1e-6}, true, false},
+		{"interval", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced", ContextIntervals: []pricing.ModelDisplayPricingInterval{{InputPricePerToken: 1e-6}}}, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(modelMarketplacePricingFromRouting(test.quote))
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(body, &fields))
+			if test.inputPresent {
+				require.Contains(t, fields, "input_price_per_token")
+				require.Equal(t, test.quote.InputPricePerToken, fields["input_price_per_token"])
+			} else {
+				require.NotContains(t, fields, "input_price_per_token")
+			}
+			if test.outputPresent {
+				require.Contains(t, fields, "output_price_per_token")
+				require.Equal(t, test.quote.OutputPricePerToken, fields["output_price_per_token"])
+			} else {
+				require.NotContains(t, fields, "output_price_per_token")
+			}
+		})
+	}
+}
+
 // TestMarketplacePricingJSONIncludesTokenModifiers serializes a token quote
 // with a Max multiplier and a weekday time schedule. It checks the complete
 // JSON object retains the factor, timezone, weekday restriction, and
@@ -77,6 +116,7 @@ func TestMarketplacePricingJSONIncludesTokenModifiers(t *testing.T) {
 		"pricing_mode": "token",
 		"price_status": "priced",
 		"input_price_per_token": 0.000001,
+		"output_price_per_token": 0,
 		"max_reasoning_effort_multiplier": 1.5,
 		"time_pricing": {
 			"timezone": "Asia/Shanghai",
