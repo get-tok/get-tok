@@ -1,8 +1,8 @@
 # Live Paddle (seller 285500) native payments block for the production GetTok
 # config.yaml. Checkout stays closed until GETTOK_NATIVE_CHECKOUT_ENABLED=true
 # is set in the GetTok environment. GetTok loads catalog_file at startup whether
-# checkout is open or closed, and a missing or unfilled catalog stops it from
-# starting. Merge this block only after the catalog terms are filled in.
+# checkout is open or closed, and a missing catalog or one without bound plan
+# rows and group stops it from starting. Merge this block only after they are bound.
 # The two *_secret_env values name environment variables; the values themselves
 # live only in the protected environment files, never in this document.
 # See docs/operations/native_gettok_paddle_live.md.

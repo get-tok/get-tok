@@ -1,0 +1,129 @@
+package app
+
+import (
+	"math"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/payment"
+)
+
+// native_payments_live_terms_scenario_test.go checks the owner-approved terms of the
+// five live plans against the upstream tariff they are sold on. The plan terms
+// live in the native catalog example, and the DeepInfra prices and output limits
+// live in a separate model catalog supplement, so a provider change edits the
+// tariff file and never the plan file.
+//
+// The test loads both files through the production loaders and runs the same
+// output-limit startup check and per-request cost guard that admission uses.
+// That keeps the request ceiling honest: it must cover the dearest model with
+// the agreed 1.5x headroom, and a tariff edit that breaks it fails here.
+
+const (
+	// nativeLiveTariff is the DeepInfra text tariff supplement that prices the live models.
+	nativeLiveTariff = "../../../deploy/native-payments/deepinfra-text-v1.models.example.json"
+
+	// nativeLiveCeilingHeadroom is the agreed margin of each plan's per-request cost
+	// ceiling over the most expensive admitted request, so a moderate upstream price
+	// rise does not lock paying subscribers out of a model.
+	nativeLiveCeilingHeadroom = 1.5
+)
+
+var (
+	// nativeLiveScope is the live Paddle merchant scope the catalog example sells in.
+	nativeLiveScope = payment.NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "285500", Environment: "production"}
+
+	// nativeLivePlanLimits lists the owner-approved budget and request limits per
+	// offer: monthly allowance in USD of upstream cost, outstanding admissions and
+	// input bytes. Every plan shares the model list and the 32768 output cap.
+	nativeLivePlanLimits = map[string]struct {
+		allowanceUSD float64 // monthly upstream-cost budget
+		maxAccepted  int     // parallel outstanding requests
+		inputBytes   int     // request body limit in bytes
+	}{
+		"gettok-lite-monthly-usd6":       {3.5, 2, 524288},
+		"gettok-standard-monthly-usd16":  {10, 4, 1048576},
+		"gettok-pro-monthly-usd50":       {33, 8, 1048576},
+		"gettok-pro-plus-monthly-usd100": {68, 12, 1048576},
+		"gettok-max-monthly-usd200":      {140, 20, 1048576},
+	}
+)
+
+// TestNativeLivePlanTermsMatchTheTariff loads the live catalog and the DeepInfra
+// tariff the way a deployment does and binds a placeholder plan row and group.
+// Every plan must carry the approved limits, the same models, inclusive tax and
+// no daily or weekly cap, pass the startup output-limit check, and set its
+// request ceiling to 1.5x the dearest model's guarded cost, rounded up to a cent.
+func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
+	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
+	require.NoError(t, err)
+	require.Len(t, offers, len(nativeLivePlanLimits))
+
+	cfg := &config.Config{}
+	cfg.Storage.Dir = t.TempDir()
+	cfg.ModelCatalog.SupplementFile = nativeLiveTariff
+	catalog, err := provideModelCatalogService(cfg, nil)
+	require.NoError(t, err)
+	require.NoError(t, catalog.Initialize())
+	t.Cleanup(catalog.Stop)
+	resolver := billing.NewPriceResolver(nil, billing.NewCalculator(catalog, billing.CalculatorOptions{}), nil, nil)
+
+	groupID := int64(1)
+	for i := range offers {
+		offer := &offers[i]
+		want, known := nativeLivePlanLimits[offer.Offer.OfferID]
+		require.True(t, known, offer.Offer.OfferID)
+		require.Equal(t, offers[0].Terms.Models, offer.Terms.Models, "every plan admits the same models")
+		require.Equal(t, payment.NativeTaxModeInternal, offer.TaxMode)
+		require.Nil(t, offer.DailyLimitUSD, "daily caps start disabled")
+		require.Nil(t, offer.WeeklyLimitUSD, "weekly caps start disabled")
+		require.Equal(t, want.allowanceUSD, offer.AllowanceUSD)
+		require.Equal(t, want.maxAccepted, offer.Terms.MaxAccepted)
+		require.Equal(t, want.inputBytes, offer.Terms.MaxInputBytes)
+		require.Equal(t, 32768, offer.Terms.MaxOutputTokens)
+
+		// Plan rows and routing groups are deployment records; bind placeholders
+		// so the production validators can run on otherwise unchanged terms.
+		offer.PlanID = int64(i + 1)
+		offer.Terms.GroupIDs = []int64{groupID}
+		offer.Terms.GroupRates = map[int64]float64{groupID: 1}
+
+		dearest := 0.0
+		for _, model := range offer.Terms.Models {
+			resolved := resolver.Resolve(t.Context(), billing.PricingInput{Model: model, GroupID: &groupID})
+			bound, err := billing.NativeTextCostUpperBound(resolved, offer.Terms, groupID)
+			require.NoError(t, err, model)
+			require.Positive(t, bound, model)
+			dearest = math.Max(dearest, bound)
+		}
+		ceiling := math.Ceil(math.Round(dearest*nativeLiveCeilingHeadroom*1e6)/1e4) / 100
+		require.InDelta(t, ceiling, offer.Terms.MaxRequestCostUSD, 1e-9, offer.Offer.OfferID)
+	}
+	require.NoError(t, validateNativeOfferOutputLimits(offers, catalog))
+	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, nativeLiveScope, offers, false)
+	require.NoError(t, err)
+}
+
+// TestNativeCatalogRefusesTaxOnTop loads one completed live offer with each tax
+// mode. Paid evidence carries only the tax-inclusive total, so a price that adds
+// tax on top would charge buyers and then hold their cycle; the catalog must
+// refuse such modes at startup while empty keeps the inclusive meaning.
+func TestNativeCatalogRefusesTaxOnTop(t *testing.T) {
+	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
+	require.NoError(t, err)
+	offer := offers[0]
+	offer.PlanID = 1
+	offer.Terms.GroupIDs = []int64{1}
+	for mode, accepted := range map[string]bool{"": true, payment.NativeTaxModeInternal: true, "external": false, "location": false, "account_setting": false} {
+		offer.TaxMode = mode
+		_, err := payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, nativeLiveScope, []payment.NativeCatalogOffer{offer}, false)
+		if accepted {
+			require.NoError(t, err, mode)
+		} else {
+			require.ErrorIs(t, err, payment.ErrNativePurchaseConflict, mode)
+		}
+	}
+}

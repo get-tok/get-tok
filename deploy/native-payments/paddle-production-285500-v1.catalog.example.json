@@ -24,14 +24,23 @@
       "policyVersion": "gettok-live-text-v1",
       "groupIds": [],
       "groupRates": {},
-      "models": [],
-      "maxInputBytes": 0,
-      "maxOutputTokens": 0,
-      "maxAccepted": 0,
-      "maxRequestCostUsd": 0
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 524288,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 2,
+      "maxRequestCostUsd": 1.16
     },
     "expectedMinorUnits": "600",
-    "allowanceUsd": 0
+    "allowanceUsd": 3.5,
+    "taxMode": "internal"
   },
   {
     "planId": 0,
@@ -58,14 +67,23 @@
       "policyVersion": "gettok-live-text-v1",
       "groupIds": [],
       "groupRates": {},
-      "models": [],
-      "maxInputBytes": 0,
-      "maxOutputTokens": 0,
-      "maxAccepted": 0,
-      "maxRequestCostUsd": 0
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 4,
+      "maxRequestCostUsd": 2.18
     },
     "expectedMinorUnits": "1600",
-    "allowanceUsd": 0
+    "allowanceUsd": 10,
+    "taxMode": "internal"
   },
   {
     "planId": 0,
@@ -92,14 +110,23 @@
       "policyVersion": "gettok-live-text-v1",
       "groupIds": [],
       "groupRates": {},
-      "models": [],
-      "maxInputBytes": 0,
-      "maxOutputTokens": 0,
-      "maxAccepted": 0,
-      "maxRequestCostUsd": 0
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 8,
+      "maxRequestCostUsd": 2.18
     },
     "expectedMinorUnits": "5000",
-    "allowanceUsd": 0
+    "allowanceUsd": 33,
+    "taxMode": "internal"
   },
   {
     "planId": 0,
@@ -126,14 +153,23 @@
       "policyVersion": "gettok-live-text-v1",
       "groupIds": [],
       "groupRates": {},
-      "models": [],
-      "maxInputBytes": 0,
-      "maxOutputTokens": 0,
-      "maxAccepted": 0,
-      "maxRequestCostUsd": 0
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 12,
+      "maxRequestCostUsd": 2.18
     },
     "expectedMinorUnits": "10000",
-    "allowanceUsd": 0
+    "allowanceUsd": 68,
+    "taxMode": "internal"
   },
   {
     "planId": 0,
@@ -160,13 +196,22 @@
       "policyVersion": "gettok-live-text-v1",
       "groupIds": [],
       "groupRates": {},
-      "models": [],
-      "maxInputBytes": 0,
-      "maxOutputTokens": 0,
-      "maxAccepted": 0,
-      "maxRequestCostUsd": 0
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 20,
+      "maxRequestCostUsd": 2.18
     },
     "expectedMinorUnits": "20000",
-    "allowanceUsd": 0
+    "allowanceUsd": 140,
+    "taxMode": "internal"
   }
 ]

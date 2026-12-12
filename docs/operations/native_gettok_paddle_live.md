@@ -34,7 +34,8 @@ terms that buyers already purchased.
 | File | Use |
 | --- | --- |
 | [gettok config block](../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml) | Merge `native_payments` into the production `config.yaml` |
-| [native catalog](../../deploy/native-payments/paddle-production-285500-v1.catalog.example.json) | Copy to `/app/data/native-payments/paddle-production-285500-v1.catalog.json` once the plan terms are filled in |
+| [native catalog](../../deploy/native-payments/paddle-production-285500-v1.catalog.example.json) | Copy to `/app/data/native-payments/paddle-production-285500-v1.catalog.json` and bind the plan rows and group (see [plan terms](#plan_terms)) |
+| [DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json) | Model catalog supplement with the upstream prices and output limits; point `model_catalog.supplement_file` at it, or merge its entries into the supplement the deployment already uses |
 | [host configuration](../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json) | Payment host `GETTOK_PAYMENTS_CONFIG`; replace `webhookEndpointId` with the live destination ID. Keep it outside the GetTok data directory, read-only for the host, so GetTok cannot change the host scope or offers |
 | [host image](../../integrations/payments-host/Dockerfile) | Builds the payment host from the locked graph and vendored SDK archives |
 
@@ -48,12 +49,13 @@ only production checkout profile; it requires application `gettok`, merchant
 `285500` and a catalog file, and it cannot share a deployment with the NOWPayments
 sandbox scope.
 
-The catalog example keeps `planId`, models, groups, limits and `allowanceUsd` at
-zero or empty, so no deployment can sell a plan before its terms are set. With
+The catalog example carries the approved plan terms but keeps `planId`,
+`groupIds` and `groupRates` empty, because they name database records of the
+deployment, so no deployment can sell a plan before it binds them. With
 `enabled: true`, GetTok loads the catalog at startup whether checkout is open or
-closed: a missing file or the unfilled example stops GetTok from starting, which
-takes down the whole service. Merge the GetTok block only after the terms are
-filled in and the catalog file is installed.
+closed: a missing file or the unbound example stops GetTok from starting, which
+takes down the whole service. Merge the GetTok block only after the plan rows and
+group are bound and the catalog file is installed.
 
 GetTok and the payment host talk over loopback (`http://127.0.0.1:8787` and
 `http://127.0.0.1:8080/internal/payments/evidence`), because both sides accept only
@@ -61,21 +63,73 @@ HTTPS or loopback HTTP for the private bearer traffic. The production compose
 therefore runs both containers in one network namespace; see the platform-infra
 change for the GetTok project.
 
+<a id="plan_terms"></a>
+## Plan terms
+
+The native catalog example is the single source of the plan list, prices and
+limits. The portal reads it through `GET /api/v1/subscriptions/native/offers`;
+nothing else should restate these numbers. Owner decisions of 12 December 2026:
+
+| Plan | Price | Monthly allowance | Parallel requests | Input limit | Request ceiling |
+| --- | --- | --- | --- | --- | --- |
+| Lite | USD 6 | USD 3.50 | 2 | 512 KiB | USD 1.16 |
+| Standard | USD 16 | USD 10 | 4 | 1 MiB | USD 2.18 |
+| Pro | USD 50 | USD 33 | 8 | 1 MiB | USD 2.18 |
+| Pro Plus | USD 100 | USD 68 | 12 | 1 MiB | USD 2.18 |
+| Max | USD 200 | USD 140 | 20 | 1 MiB | USD 2.18 |
+
+1. **Allowance.** USD of upstream cost at the DeepInfra list price (no promotional
+   prices), charged with group rate 1. It resets with each paid period.
+2. **Daily and weekly caps.** Off. `dailyLimitUsd` and `weeklyLimitUsd` are absent;
+   adding them in a new offer version turns them on.
+3. **Models.** All plans admit the same seven DeepInfra models, all with tool
+   calling: GLM-5.3, GLM-5.3-Flash, DeepSeek-V4-Pro-0813, DeepSeek-V4-Flash-0731,
+   MiMo-V2.6-Pro, MiMo-V2.6-Flash and Qwen3-Coder-480B-A35B-Instruct-Turbo.
+   The undated DeepSeek-V4-Pro and DeepSeek-V4-Flash and Kimi-K2.6 are left out
+   because their DeepInfra output limit is 16,384, below the 32,768 output cap.
+   Kimi-K3 and Kimi-K3.1-Pro are left out for now: they would raise the request
+   ceiling to USD 5.19 and 3.64, and their IDs resolve to Moonshot's own catalog
+   record with cache-write prices, so the supplement cannot set their tariff.
+4. **Request limits.** Output cap 32,768 tokens on every plan. The request
+   ceiling is 1.5 times the guarded worst request of the dearest model
+   (DeepSeek-V4-Pro-0813: every input byte as a token at USD 1.30 per million plus
+   32,768 output tokens at USD 2.60 per million), rounded up to a cent.
+5. **Tax.** `taxMode: "internal"`; see the open input below.
+
+The upstream tariff and output limits live in the
+[DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json),
+separate from the plans. Its keys must stay lowercase: price lookup lowercases
+the requested model ID but compares supplement keys as written.
+`TestNativeLivePlanTermsMatchTheTariff` loads both files through the production
+loaders and fails when a tariff edit breaks a plan's ceiling or output cap.
+
+Approximate margins with every allowance fully used, after the Paddle fee of
+5% + USD 0.50: Lite 1.70, Standard 4.70, Pro 14, Pro Plus 26.50, Max 49.50 USD
+when the whole price is revenue. With prices that include 20% VAT the same
+margins are 0.70, 2.03, 5.67, 9.83 and 16.17 USD. Up to `maxAccepted` requests
+already admitted when the allowance runs out still finish, so the worst month
+costs more than the allowance; see [refunds and abuse](native_gettok_refunds.md#max_loss).
+
 ## Open owner inputs
 
 These are decisions or account actions; this change does not make them.
 
-1. **Sales tax mode.** Native fulfillment compares the Paddle transaction total
-   (tax included) with the catalog amount exactly. With "Automatic based on
-   location", Paddle adds tax on top of the price where prices usually exclude tax,
-   for example in the United States. Such a buyer pays more than the catalog amount,
-   and the paid cycle is held: the buyer is charged but gets no allowance until an
-   operator acts. Either set the five prices to "Includes tax", or change and
-   requalify the validator to accept tax on top.
-2. **Plan terms and margin.** `planId` (a `subscription_plans` row with
-   `for_sale=true`), models, groups and group rates, input and output limits,
-   outstanding admissions, request cost ceiling, `allowanceUsd` and optional daily
-   or weekly limits for each plan.
+1. **Sales tax mode.** Each catalog offer has `taxMode`, which must match the tax
+   mode of its Paddle price. Native fulfillment compares the Paddle transaction
+   total (tax included) with the catalog amount exactly, so the catalog accepts
+   only `internal` ("Includes tax"); `external` and `location` are refused at
+   startup. The live prices currently use "Automatic based on location", which
+   adds tax on top in countries such as the United States: such a buyer would pay
+   more than the catalog amount and get a held cycle. Before opening checkout,
+   set the five prices to "Includes tax". Selling with tax on top needs the
+   Payments SDK to publish the pre-tax subtotal in its evidence and the validator
+   to compare that subtotal; until then keep `internal`. Changing the tax mode of
+   a price that has subscribers changes their renewal totals, so do it only with
+   a new price and offer version.
+2. **Deployment bindings.** `planId` (a `subscription_plans` row with
+   `for_sale=true`), the DeepInfra routing group in `groupIds` and
+   `groupRates: {"<group>": 1}` for each plan. The group's channels must send the
+   exact model IDs above, without model mapping.
 3. **Checkout destination.** Live Paddle needs a default payment link before it can
    return a checkout URL for an automatic transaction, and that link must be on an
    approved website. On 12 December 2026 neither was set up for GetTok. Request
@@ -144,7 +198,7 @@ lists the protected file paths and the install commands.
 
 ## Opening order
 
-1. Close the open owner inputs and fill in the catalog terms.
+1. Close the open owner inputs and bind the plan rows and group in the catalog.
 2. Create the live API key and the notification destination, and put the
    destination ID into the host configuration; the host needs the destination
    secret to start. Run the host `migrate` command with the migration role, start

@@ -26,6 +26,11 @@ import (
 // binding. The native paid grant and accepted usage survive cancellation of
 // future collection; this coordinator never adjusts balances or grant periods.
 
+// NativeTaxModeInternal is the Paddle price tax mode "internal" ("Includes tax"):
+// the buyer pays exactly the listed price in every country and Paddle carves the
+// tax out of it. It is the only mode whose paid total the evidence check can match.
+const NativeTaxModeInternal = "internal"
+
 var (
 	// Native purchase errors preserve unavailable configuration, conflicting payer
 	// ownership and an existing recurring commitment as distinct application refusals.
@@ -44,6 +49,14 @@ type NativeCatalogOffer struct {
 	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
 	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
 	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
+	// TaxMode states how the provider price treats sales tax and must match the
+	// tax mode set on the Paddle price itself. Empty means NativeTaxModeInternal,
+	// so catalogs written before this field keep their meaning. Any other value,
+	// such as Paddle's "external" or "location", is refused when the catalog
+	// loads: paid evidence carries only the tax-inclusive total, which then
+	// varies by buyer country and would hold a paid cycle. The value is not
+	// copied into purchases, so changing it requires a new offer version.
+	TaxMode string `json:"taxMode,omitempty"`
 }
 
 // NativeTransfer is an exact direct-transfer checkout instruction, not a paid fact.
@@ -194,7 +207,8 @@ func (s *NativeRecurring) addConnection(connection NativePaymentConnection) erro
 			offer.AllowanceUSD <= 0 || math.IsNaN(offer.AllowanceUSD) || math.IsInf(offer.AllowanceUSD, 0) ||
 			!nativeOptionalLimit(offer.DailyLimitUSD) || !nativeOptionalLimit(offer.WeeklyLimitUSD) ||
 			offer.Terms.OfferID != offer.Offer.OfferID || offer.Terms.OfferVersion != offer.Offer.Version ||
-			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion {
+			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion ||
+			(offer.TaxMode != "" && offer.TaxMode != NativeTaxModeInternal) {
 			return ErrNativePurchaseConflict
 		}
 		if _, exists := s.catalog[offer.Offer.OfferID]; exists {
