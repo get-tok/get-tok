@@ -143,16 +143,23 @@ The `X-GetTok-Error-Code` header repeats the code.
    as given.
 5. The message always contains the phrase `<window> usage limit exceeded`, with
    `monthly` for the paid period. Some runtimes pass only the message text to
-   Desktop, and older Desktop builds match that phrase.
+   Desktop, and older Desktop builds match that phrase. A refusal without a
+   known quota cause says `usage limit exceeded`, never the generic
+   `internal error` text.
 6. The response has no `Retry-After` header and no numeric identifiers.
-   OpenCode 1.19.4 retries errors whose message or body matches its retry
-   phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
+   OpenCode 1.19.4-1.19.5 retries errors whose message or body matches its
+   retry phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
    `server error`, `overloaded`, `request timeout`, `try again later`,
-   `resource exhausted` and similar) and honors `Retry-After`, which would turn
-   this terminal refusal into hidden retries. The gateway keeps a copy of that
-   list (`TriggersClientRetry`). Startup refuses a purchasable plan name that
-   matches it, because the refusal repeats the name, and logs a warning for a
-   matching `native_client.origin`, such as one with port `5000`.
+   `resource exhausted` and similar) and honors `Retry-After`. It also
+   compacts the context and sends again when the message looks like a context
+   overflow (`too many tokens`, `token limit exceeded` and similar). Either
+   would turn this terminal refusal into hidden retries. The gateway keeps a
+   copy of both lists (`TriggersClientRetry`). Startup refuses a purchasable
+   plan name that matches them, because the refusal repeats the name, and logs
+   a warning for a matching `native_client.origin`, such as one with port
+   `5000`. Compare the copy with OpenCode's `session/retry.ts` and
+   `llm/provider-error.ts` at the new tag before Desktop moves its OpenCode
+   pin.
 7. Changes to these fields go into the upgrade notes, so Desktop can follow
    them. Ordinary, non-native subscriptions keep their 429
    `USAGE_LIMIT_EXCEEDED` response.

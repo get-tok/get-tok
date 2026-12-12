@@ -28,7 +28,7 @@
 ### 未发布：原生订阅额度用尽的拒绝码
 
 1. 原生密钥在 `POST /v1/chat/completions` 上额度用尽时仍返回 402 与 `insufficient_quota`，但 `error.code` 由 `USAGE_LIMIT_EXCEEDED` 改为 `native_subscription_allowance_exhausted`，并新增 `error.gettok` 对象与 `X-GetTok-Error-Code` 响应头，格式见[原生订阅运维](native_gettok_subscriptions.md#native_allowance_refusal)。按旧代码统计或告警的看板需同时匹配新代码；Ops 错误分类已把新代码视为本地订阅限额。
-2. 拒绝响应会重复套餐名称和 `native_client.origin`。启用 `native_payments` 且 `checkout_enabled: true` 时，若可售套餐的 `terms.planName` 含有 OpenCode 会自动重试的文字（如 `500`、`rate limit`、`overloaded`），服务停止启动并给出套餐 ID；`native_client.origin` 含此类文字（如端口 `5000`）时只记录警告。升级前核对 `catalog_file` 中的套餐名称。
+2. 拒绝响应会重复套餐名称和 `native_client.origin`。启用 `native_payments` 且 `checkout_enabled: true` 时，若可售套餐的 `terms.planName` 含有 OpenCode 会自动重试或视为上下文超长的文字（如 `500`、`rate limit`、`overloaded`、`too many tokens`），服务停止启动并给出套餐 ID；`native_client.origin` 含此类文字（如端口 `5000`）时只记录警告。升级前核对 `catalog_file` 中的套餐名称。
 3. 普通（非原生）订阅的 429 `USAGE_LIMIT_EXCEEDED` 响应不变。该变更不修改数据库结构，回退二进制即可恢复旧响应。
 
 ### 未发布：原生订阅新结账校验模型输出上限
