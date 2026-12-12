@@ -126,6 +126,28 @@
 2. 修复时发布新的套餐版本，把 `maxOutputTokens` 降到模型输出上限以内（例如 `gpt-4o-mini` 为 16384），并按[原生订阅运维](native_gettok_subscriptions.md)中的替换步骤同步更新支付宿主的 `offers`；也可以先把 `checkout_enabled` 设为 false 再启动。关闭新结账时不做该检查，已有订单、付款凭证与续费仍按购买时保存的条款处理。
 3. 该变更不修改数据库结构，回退二进制即可撤销该检查。
 
+### 未发布：Paddle 月付按税前价格核对套餐价，支付宿主固定 Payments SDK 0.7.0
+
+1. 支付宿主固定 Payments SDK `0.7.0`（发布 `v0.7.0`，提交 `b6eb7318fe9ea9dae87384a63fc715dcba68cc2b`）。由该提交源码构建的三个公开包与发布附件逐字节一致（见发布的 `SHA256SUMS`），也与 npm 上已发布包的完整性校验值一致；私有 NOWPayments 包由同一提交构建。解码器 `paddle-supported-profile/4` 为每行报告税额拆分（`breakdown`：`subtotal`、`discount`、`tax`）。NOWPayments 行为变化：读取结果带有 `payin_hash` 的过期付款不再标记为未到账，GetTok 将其作为 `adverse_evidence` 持有，等待人工核对。0.6 与 0.7 的其他变更见 SDK 变更日志和迁移指南；SDK 不修改数据库结构。
+2. 带拆分的 Paddle 证据按税前价格核对：价外税时 `subtotal` 等于套餐价，价内税时实付总额等于套餐价。存在任何折扣、`subtotal` 与 `tax` 之和不等于实付总额，或 `subtotal` 与实付总额都不等于套餐价时继续持有（`paid_profile_mismatch`）。付费周期仍记录实付总额，额度只来自套餐条款，税额不会增加额度。被固定的 Paddle 价格必须以美元收取套餐价，且 `unit_price_overrides` 中没有美元覆盖。
+3. 只有 `paddle-supported-profile/1` 到 `/3` 的证据可以没有拆分，并继续按实付总额精确等于套餐价核对。这是永久规则，`nativeSplitlessPaddleDecoders` 不计划删除：SDK 不修改已保存的完成记录，升级前由旧 SDK 记录的交易在之后的每个修订（发件箱、API 恢复、续费、定期补扫）中仍带旧解码器且没有拆分。其中价外税付款继续持有，不会自动重放，需由运维退款（必要时同时取消订阅）。其他解码器缺少拆分时以单独的原因 `paid_split_missing` 持有（例如解码器 `/4` 无法读取 Paddle 的行金额时会省略拆分）。这种持有的价格未经核对，可能是真实的少付或折扣；它也是永久的，因为已保存的完成记录不会改变，之后的修订也不会带拆分。运维需在 Paddle 中核对该交易行的 `totals`（`subtotal`、`discount`、`tax`、`total`），与上面的旧解码器价外税付款一样人工处理或退款。
+4. 升级顺序：
+   1. 先把支付宿主升级到 SDK 0.7.0。旧版 GetTok 忽略 `breakdown`，仍按实付总额精确核对，行为与升级前相同；此后新记录的完成由解码器 `/4` 记录，能读取 Paddle 行金额时带拆分。
+   2. 再部署 GetTok。顺序相反时，支付宿主升级前新记录的价外税付款会永久带旧解码器，只能退款。
+   3. 部署 GetTok 后，为两次部署之间的区间准入一次事件扫描（定期补扫只与最近的窗口重叠，不会回到更早的区间）：调用 `reconcile(scanId,epoch,query)`，`query` 为 `{"kind":"events","eventType":"transaction.completed","from":"<支付宿主升级时间>","to":"<GetTok 部署时间>","perPage":100,"purpose":"retention_sweep","queryVersion":"paddle-events/1"}`，`scanId` 与 `epoch` 使用新的值，不得与定期补扫的 `catch-up-<事件类型>-<to>` 和 `periodic-catch-up-v2` 相同。该区间内因价外税以 `paid_profile_mismatch` 持有的交易会收到新修订，并按新规则只授予一次额度。下列查询列出该区间内仍没有付费周期的持有交易；扫描前为候选列表，扫描后剩下的是真实的价格不符或其他原因的持有（列表也可能包含 NOWPayments 一次性付款），需逐笔核对：
+
+      ```sql
+      SELECT r.aggregate_id, MAX(r.revision) AS last_revision
+      FROM gettok_native_payment_receipts r
+      WHERE r.aggregate_type = 'transaction' AND r.reason = 'paid_profile_mismatch'
+        AND r.created_at >= '<支付宿主升级时间>' AND r.created_at < '<GetTok 部署时间>'
+        AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c
+                        WHERE c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id)
+      GROUP BY r.aggregate_id;
+      ```
+
+5. 该变更不修改数据库结构。回退 GetTok 二进制即恢复按实付总额精确核对（价外税付款再次以 `paid_profile_mismatch` 持有，已保存的 `paid_split_missing` 回执保持持有）；支付宿主回退到旧 SDK 时按 SDK 0.7 迁移指南的回退说明处理，已保存的拆分无需数据变更。
+
 ### 迁移 334：原生订阅提前续费结束当前付费授权
 
 - 变更要点：

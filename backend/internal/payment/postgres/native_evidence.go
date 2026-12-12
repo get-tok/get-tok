@@ -539,8 +539,10 @@ func nativeAdverse(message *payment.NativeEvidenceEnvelope) bool {
 }
 
 // applyEvidence chooses one native effect while its relevant SQL rows remain locked.
-// Verified facts must match the saved order, SDK identity, exact price and paid
-// period. Financial unique keys and payer overlap checks prevent another allowance
+// Verified facts must match the saved order, SDK identity, exact plan price before
+// tax and paid period. A paid line whose decoder should report a tax split but did not
+// is held as paid_split_missing before its price is checked; other mismatches are
+// held as paid_profile_mismatch. Financial unique keys and payer overlap checks prevent another allowance
 // when a different message or SDK namespace repeats a funded transaction. Lifecycle
 // and unsupported evidence retain custody without issuing quota, while an adverse
 // observation cannot be cleared by replaying an earlier positive completion.
@@ -598,6 +600,9 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		return "held", "simulated_collection_disabled", nil
 	}
 	cycle, err := s.validateCycle(ctx, tx, message, p)
+	if errors.Is(err, payment.ErrNativeEvidenceSplitMissing) {
+		return "held", "paid_split_missing", nil
+	}
 	if errors.Is(err, payment.ErrNativeEvidenceHeld) {
 		return "held", "paid_profile_mismatch", nil
 	}
