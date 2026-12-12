@@ -3,6 +3,7 @@
     <div class="space-y-4">
       <NativeSubscriptionPanel
         :grant="nativeGrant"
+        :purchase-blocked="loading || nativeOccupied"
         :upgrade-intent="route.query.intent === 'upgrade'"
         @observed="loadSubscriptions"
       />
@@ -409,6 +410,15 @@ const nativeGrant = computed(() => {
         item.externally_paid && item.status === 'active' && Date.parse(item.starts_at) <= now,
     )
     .sort((a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at))[0]
+})
+
+// nativeOccupied mirrors the server purchase guard: any native paid grant that
+// has not expired, including one that starts later, blocks another purchase.
+const nativeOccupied = computed(() => {
+  const now = Date.now()
+  return subscriptions.value.some(
+    (item) => item.externally_paid && Date.parse(item.expires_at) > now,
+  )
 })
 
 // loadSubscriptions publishes the newest requested allowance-list observation.

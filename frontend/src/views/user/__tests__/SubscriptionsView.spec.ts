@@ -101,9 +101,10 @@ async function mountView() {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         NativeSubscriptionPanel: {
+          props: ['purchaseBlocked'],
           emits: ['observed'],
           template:
-            '<button data-testid="native-observed" @click="$emit(\'observed\')">Refresh native status</button>',
+            '<button data-testid="native-observed" :data-purchase-blocked="String(purchaseBlocked)" @click="$emit(\'observed\')">Refresh native status</button>',
         },
         Icon: { template: '<span />' },
         ConfirmDialog: {
@@ -160,6 +161,41 @@ describe('SubscriptionsView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Confirmed native allowance')
     expect(wrapper.text()).not.toContain('No active subscriptions')
+    wrapper.unmount()
+  })
+
+  // The server refuses a native purchase while any native paid grant is
+  // unexpired. The panel must not offer one before the list arrives or while a
+  // later-starting grant waits, but an expired native grant releases it.
+  it('blocks native purchase while the list loads or a native grant is unexpired', async () => {
+    const native = (startsInDays: number, expiresInDays: number) => ({
+      id: 5,
+      user_id: 7,
+      plan_id: 102,
+      status: startsInDays > 0 ? 'pending' : 'active',
+      starts_at: new Date(Date.now() + startsInDays * 86_400_000).toISOString(),
+      expires_at: new Date(Date.now() + expiresInDays * 86_400_000).toISOString(),
+      monthly_limit_usd: 6,
+      monthly_usage_usd: 0,
+      externally_paid: true,
+      plan: { id: 102, name: 'Lite', description: '', features: [] },
+    })
+    let finishFirst!: (value: unknown[]) => void
+    mockGetMySubscriptions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishFirst = resolve
+      }),
+    )
+    const wrapper = await mountView()
+    const panel = () => wrapper.get('[data-testid="native-observed"]')
+    expect(panel().attributes('data-purchase-blocked')).toBe('true')
+    finishFirst([native(3, 33)])
+    await flushPromises()
+    expect(panel().attributes('data-purchase-blocked')).toBe('true')
+    mockGetMySubscriptions.mockResolvedValueOnce([native(-40, -10)])
+    await panel().trigger('click')
+    await flushPromises()
+    expect(panel().attributes('data-purchase-blocked')).toBe('false')
     wrapper.unmount()
   })
 

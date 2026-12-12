@@ -375,4 +375,18 @@ describe('native browser surfaces', () => {
     )
     expect(wrapper.text()).not.toContain('Subscribe')
   })
+
+  // A parent that has not read its allowance list yet, or that holds a native
+  // grant starting later, blocks purchase even without a visible active grant.
+  it('offers no purchase while the parent blocks it', async () => {
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: { purchaseBlocked: true },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="native-plans"]').text()).toContain('Synthetic plan')
+    expect(wrapper.text()).not.toContain('Subscribe')
+    await wrapper.setProps({ purchaseBlocked: false })
+    expect(wrapper.text()).toContain('Subscribe')
+  })
 })

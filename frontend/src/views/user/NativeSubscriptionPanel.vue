@@ -124,9 +124,11 @@ import NativePlanTable from './NativePlanTable.vue'
 
 // The parent supplies the active native grant from its allowance list and the
 // upgrade intent of the exhausted-allowance link; the plan table shows both.
-// While that grant lasts the server refuses another purchase, so none is offered.
+// The server refuses another purchase while any native paid grant is unexpired,
+// started or not, so the parent also blocks purchase until its list is known.
 const props = defineProps<{
   grant?: UserSubscription | null // Active externally paid grant, if any.
+  purchaseBlocked?: boolean // Allowance list loading or holding an unexpired native grant.
   upgradeIntent?: boolean // Opened through the gateway upgrade link.
 }>()
 
@@ -212,6 +214,7 @@ let disposed = false
 const scrolled = ref(false)
 const canPurchase = computed(
   () =>
+    !props.purchaseBlocked &&
     !props.grant &&
     (!purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state)),
 )
