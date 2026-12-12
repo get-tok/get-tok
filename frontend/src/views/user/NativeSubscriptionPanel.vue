@@ -74,6 +74,7 @@
       :current-offer-id="liveOfferId"
       :grant="grant"
       :can-purchase="enabled && canPurchase"
+      :purchase-gate="purchaseGate"
       :renewing="renewing"
       :busy="submitting"
       :upgrade-intent="upgradeIntent"
@@ -104,6 +105,7 @@ import {
   nativeOffers,
   purchaseNativeSubscription,
   type NativeOffer,
+  type NativePurchaseGate,
   type NativePurchaseView,
 } from '@/api/nativeSubscriptions'
 import type { UserSubscription } from '@/api/subscriptions.types'
@@ -122,13 +124,12 @@ import NativePlanTable from './NativePlanTable.vue'
 // Accepted native observations notify the surrounding page to reread allowance
 // independently; neither the event nor checkout navigation creates a grant.
 
-// The parent supplies the active native grant from its allowance list and the
-// upgrade intent of the exhausted-allowance link; the plan table shows both.
-// The server refuses another purchase while any native paid grant is unexpired,
-// started or not, so the parent also blocks purchase until its list is known.
+// The parent supplies the active native grant from its allowance list, the
+// purchase gate derived from that list and the upgrade intent of the
+// exhausted-allowance link. Only an open gate offers a new purchase.
 const props = defineProps<{
   grant?: UserSubscription | null // Active externally paid grant, if any.
-  purchaseBlocked?: boolean // Allowance list loading or holding an unexpired native grant.
+  purchaseGate: NativePurchaseGate // Whether the allowance list allows a purchase.
   upgradeIntent?: boolean // Opened through the gateway upgrade link.
 }>()
 
@@ -214,16 +215,20 @@ let disposed = false
 const scrolled = ref(false)
 const canPurchase = computed(
   () =>
-    !props.purchaseBlocked &&
+    props.purchaseGate === 'open' &&
     !props.grant &&
     (!purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state)),
 )
-// liveOfferId is the paid plan the payer holds. Unpaid and ended purchases hold none.
-const liveOfferId = computed(() =>
-  ['active', 'past_due', 'cancel_scheduled'].includes(purchase.value?.state ?? '')
-    ? purchase.value?.offerId
-    : undefined,
-)
+// liveOfferId is the paid plan the payer holds. Unpaid and ended purchases hold
+// none. A canceled purchase still holds its plan while its paid grant runs: the
+// server admits no other purchase until that grant expires, so it is the same one.
+const liveOfferId = computed(() => {
+  const state = purchase.value?.state ?? ''
+  const live =
+    ['active', 'past_due', 'cancel_scheduled'].includes(state) ||
+    (state === 'canceled' && !!props.grant)
+  return live ? purchase.value?.offerId : undefined
+})
 // renewing is true while the live recurring purchase will bill the next period.
 const renewing = computed(
   () =>

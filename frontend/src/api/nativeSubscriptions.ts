@@ -22,6 +22,13 @@ export interface NativeOffer {
   weeklyLimitUsd?: number // Optional simultaneous weekly restriction.
 }
 
+// NativePurchaseGate says whether the allowance list lets the payer buy a native
+// plan. The server refuses a purchase while any native paid grant is unexpired,
+// so the cabinet offers one only after a successful list read shows none:
+// open allows it, loading waits for the read, unknown follows a failed read and
+// held means an unexpired native grant exists.
+export type NativePurchaseGate = 'open' | 'loading' | 'unknown' | 'held'
+
 // NativePurchaseView preserves committed purchase progress without claiming funding.
 export interface NativePurchaseView {
   purchaseId: string // Native purchase identity.

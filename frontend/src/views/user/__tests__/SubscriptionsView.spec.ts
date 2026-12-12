@@ -101,10 +101,10 @@ async function mountView() {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         NativeSubscriptionPanel: {
-          props: ['purchaseBlocked'],
+          props: ['purchaseGate'],
           emits: ['observed'],
           template:
-            '<button data-testid="native-observed" :data-purchase-blocked="String(purchaseBlocked)" @click="$emit(\'observed\')">Refresh native status</button>',
+            '<button data-testid="native-observed" :data-purchase-gate="purchaseGate" @click="$emit(\'observed\')">Refresh native status</button>',
         },
         Icon: { template: '<span />' },
         ConfirmDialog: {
@@ -165,16 +165,17 @@ describe('SubscriptionsView', () => {
   })
 
   // The server refuses a native purchase while any native paid grant is
-  // unexpired. The panel must not offer one before the list arrives or while a
-  // later-starting grant waits, but an expired native grant releases it.
-  it('blocks native purchase while the list loads or a native grant is unexpired', async () => {
-    const native = (startsInDays: number, expiresInDays: number) => ({
+  // unexpired. The panel may offer one only after the newest list read succeeds
+  // without such a grant: not while it loads, not for a grant the server marks
+  // pending, and not after a failed read, even when an earlier read was clean.
+  it('opens native purchase only after a successful list without an unexpired native grant', async () => {
+    const native = (status: string) => ({
       id: 5,
       user_id: 7,
       plan_id: 102,
-      status: startsInDays > 0 ? 'pending' : 'active',
-      starts_at: new Date(Date.now() + startsInDays * 86_400_000).toISOString(),
-      expires_at: new Date(Date.now() + expiresInDays * 86_400_000).toISOString(),
+      status,
+      starts_at: '2026-12-01T00:00:00Z',
+      expires_at: '2027-01-01T00:00:00Z',
       monthly_limit_usd: 6,
       monthly_usage_usd: 0,
       externally_paid: true,
@@ -187,15 +188,22 @@ describe('SubscriptionsView', () => {
       }),
     )
     const wrapper = await mountView()
-    const panel = () => wrapper.get('[data-testid="native-observed"]')
-    expect(panel().attributes('data-purchase-blocked')).toBe('true')
-    finishFirst([native(3, 33)])
+    const gate = () =>
+      wrapper.get('[data-testid="native-observed"]').attributes('data-purchase-gate')
+    const refresh = async () => {
+      await wrapper.get('[data-testid="native-observed"]').trigger('click')
+      await flushPromises()
+    }
+    expect(gate()).toBe('loading')
+    finishFirst([native('pending')])
     await flushPromises()
-    expect(panel().attributes('data-purchase-blocked')).toBe('true')
-    mockGetMySubscriptions.mockResolvedValueOnce([native(-40, -10)])
-    await panel().trigger('click')
-    await flushPromises()
-    expect(panel().attributes('data-purchase-blocked')).toBe('false')
+    expect(gate()).toBe('held')
+    mockGetMySubscriptions.mockResolvedValueOnce([native('expired')])
+    await refresh()
+    expect(gate()).toBe('open')
+    mockGetMySubscriptions.mockRejectedValueOnce(new Error('list unavailable'))
+    await refresh()
+    expect(gate()).toBe('unknown')
     wrapper.unmount()
   })
 

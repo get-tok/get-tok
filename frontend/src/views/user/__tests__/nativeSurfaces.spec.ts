@@ -62,8 +62,10 @@ function approval(account: number) {
 }
 
 // render preserves production component behavior while replacing only its layout.
+// The purchase panel gets an open purchase gate, as after an empty allowance list.
 async function render(component: typeof NativeAuthorizeView | typeof NativeSubscriptionPanel) {
   wrapper = mount(component, {
+    props: component === NativeSubscriptionPanel ? { purchaseGate: 'open' } : {},
     global: {
       plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })],
       stubs: { AppLayout: { template: '<div><slot /></div>' } },
@@ -299,6 +301,7 @@ describe('native browser surfaces', () => {
     wrapper = mount(NativeSubscriptionPanel, {
       props: {
         upgradeIntent: true,
+        purchaseGate: 'held',
         grant: {
           id: 1,
           status: 'active',
@@ -334,12 +337,22 @@ describe('native browser surfaces', () => {
   })
 
   // A canceled purchase whose paid period is still running cannot buy another
-  // plan: the server refuses it, so the table offers no purchase. Full daily
-  // and weekly windows are both named without guessing which refills later.
+  // plan: the server refuses it, so the table offers no purchase and still marks
+  // the plan being used. Full daily and weekly windows are both named without
+  // guessing which refills later.
   it('offers no purchase while a canceled paid period still runs', async () => {
     controls.offers.mockResolvedValue({
       enabled: true,
-      offers: [{ id: 'lite', name: 'Lite', currency: 'USD', amountMinor: '600', allowanceUsd: 6 }],
+      offers: [
+        { id: 'lite', name: 'Lite', currency: 'USD', amountMinor: '600', allowanceUsd: 6 },
+        {
+          id: 'standard',
+          name: 'Standard',
+          currency: 'USD',
+          amountMinor: '1600',
+          allowanceUsd: 16,
+        },
+      ],
     })
     controls.current.mockResolvedValue({
       purchaseId: 'paid',
@@ -350,6 +363,7 @@ describe('native browser surfaces', () => {
     })
     wrapper = mount(NativeSubscriptionPanel, {
       props: {
+        purchaseGate: 'held',
         grant: {
           id: 2,
           status: 'active',
@@ -369,24 +383,40 @@ describe('native browser surfaces', () => {
     await flushPromises()
     const plans = wrapper.get('[data-testid="native-plans"]')
     expect(plans.get('[role="status"]').text()).toContain('reached its daily and weekly limits')
-    expect(plans.get('tbody tr button').attributes('disabled')).toBeDefined()
+    const rows = plans.findAll('tbody tr')
+    expect(rows[0].attributes('aria-current')).toBe('true')
+    expect(rows[0].text()).toContain('Current plan')
+    expect(rows[1].get('button').text()).toBe('Upgrade')
+    expect(rows[1].get('button').attributes('disabled')).toBeDefined()
     expect(plans.get('#native-plan-change-note').text()).toContain(
       'You can choose another plan after the current period ends',
     )
     expect(wrapper.text()).not.toContain('Subscribe')
   })
 
-  // A parent that has not read its allowance list yet, or that holds a native
-  // grant starting later, blocks purchase even without a visible active grant.
-  it('offers no purchase while the parent blocks it', async () => {
+  // Without a visible active grant the parent's purchase gate decides alone: no
+  // purchase while the list loads, after a failed read or while another native
+  // grant is unexpired, and a note says why in the last two cases.
+  it('offers a purchase only through an open gate', async () => {
     wrapper = mount(NativeSubscriptionPanel, {
-      props: { purchaseBlocked: true },
+      props: { purchaseGate: 'loading' },
       global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
     })
     await flushPromises()
-    expect(wrapper.get('[data-testid="native-plans"]').text()).toContain('Synthetic plan')
+    const plans = () => wrapper!.get('[data-testid="native-plans"]')
+    expect(plans().text()).toContain('Synthetic plan')
     expect(wrapper.text()).not.toContain('Subscribe')
-    await wrapper.setProps({ purchaseBlocked: false })
+    expect(plans().find('#native-plan-change-note').exists()).toBe(false)
+    await wrapper.setProps({ purchaseGate: 'held' })
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(plans().get('#native-plan-change-note').text()).toContain(
+      'has not started yet or is on hold',
+    )
+    await wrapper.setProps({ purchaseGate: 'unknown' })
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(plans().get('#native-plan-change-note').text()).toContain('could not be loaded')
+    await wrapper.setProps({ purchaseGate: 'open' })
     expect(wrapper.text()).toContain('Subscribe')
+    expect(plans().find('#native-plan-change-note').exists()).toBe(false)
   })
 })

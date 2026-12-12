@@ -84,7 +84,7 @@
       </table>
     </div>
     <p
-      v-if="holdsPlan && !canPurchase"
+      v-if="changeNote"
       id="native-plan-change-note"
       class="text-xs text-gray-600 dark:text-gray-400"
       >{{ changeNote }}</p
@@ -96,7 +96,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatDateTimeToMinute } from '@/utils/format'
-import type { NativeOffer } from '@/api/nativeSubscriptions'
+import type { NativeOffer, NativePurchaseGate } from '@/api/nativeSubscriptions'
 import type { UserSubscription } from '@/api/subscriptions.types'
 
 // NativePlanTable.vue lists every native plan from the server catalog, the one
@@ -107,7 +107,9 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 // New buyers subscribe from the table. A payer with a live purchase or an
 // unexpired paid period sees which plans are upgrades or downgrades; changing
 // plans inside a paid period is not available yet, so those actions stay
-// disabled and a note says how to switch. The exhausted-allowance link from the
+// disabled and a note says how to switch. A note also explains a purchase
+// blocked by a paid period that has not started or is on hold, or by a failed
+// subscription list read. The exhausted-allowance link from the
 // gateway opens this table with upgradeIntent, which highlights it; the parent
 // asks for one scroll to it.
 
@@ -116,6 +118,7 @@ const props = defineProps<{
   currentOfferId?: string // Offer of the payer's live purchase.
   grant?: UserSubscription | null // Active native paid grant, if any.
   canPurchase: boolean // A new purchase is allowed for this payer.
+  purchaseGate: NativePurchaseGate // What the allowance list says about a purchase.
   renewing?: boolean // The live purchase renews by itself at the period end.
   busy: boolean // Another native operation is running.
   upgradeIntent?: boolean // Opened from the exhausted-allowance upgrade link.
@@ -161,6 +164,10 @@ const { t } = useI18n({
         'Changing plans during a paid period is not available yet. To switch, cancel the renewal; you can choose another plan after the period ends on {date}.',
       changeAfterPeriod: 'You can choose another plan after the current period ends on {date}.',
       changeSoon: 'Changing plans is not available yet.',
+      changeHeld:
+        'You have a paid period that has not started yet or is on hold. You can choose another plan after it ends.',
+      listUnknown:
+        'Your subscriptions could not be loaded, so plans cannot be bought right now. Reload the page to try again.',
     },
     zh: {
       currentPlan: '当前套餐',
@@ -189,6 +196,8 @@ const { t } = useI18n({
         '暂不支持在付费周期内更换套餐。如需更换，请取消续订；本周期于 {date} 结束后即可选择其他套餐。',
       changeAfterPeriod: '当前周期于 {date} 结束后即可选择其他套餐。',
       changeSoon: '暂不支持更换套餐。',
+      changeHeld: '你有一个尚未开始或已暂停的付费周期，该周期结束后即可选择其他套餐。',
+      listUnknown: '无法加载你的订阅，暂时无法购买套餐。请刷新页面重试。',
     },
   },
 })
@@ -244,13 +253,20 @@ const exhausted = computed(() => {
   if (weekly) return t('exhaustedWeekly', { plan })
   return ''
 })
-// changeNote says how a payer can move to another plan today: a renewing
-// purchase must be canceled first, any other paid period simply runs out.
+// changeNote says why no purchase is offered and how a payer can move to another
+// plan today: a renewing purchase must be canceled first, any other paid period
+// simply runs out. It stays empty while a purchase is offered or the list loads.
 const changeNote = computed(() => {
+  if (props.canPurchase) return ''
   const grant = props.grant
-  if (!grant) return t('changeSoon')
-  const date = formatDateTimeToMinute(grant.expires_at)
-  return t(props.renewing ? 'changeRenewing' : 'changeAfterPeriod', { date })
+  if (grant) {
+    const date = formatDateTimeToMinute(grant.expires_at)
+    return t(props.renewing ? 'changeRenewing' : 'changeAfterPeriod', { date })
+  }
+  if (holdsPlan.value) return t('changeSoon')
+  if (props.purchaseGate === 'held') return t('changeHeld')
+  if (props.purchaseGate === 'unknown') return t('listUnknown')
+  return ''
 })
 
 // usd formats a display allowance in whole cents.
