@@ -609,6 +609,14 @@ either way the renewal reopens, and once the running period ends the payer can
 buy again. A late deposit for an abandoned advance purchase is held and never
 granted.
 
+Known limitation: the renewal rule is checked when the advance purchase is
+bought, not when it is paid. If the running period gets a refund hold after
+that (for example its payment is disputed) and the advance purchase is paid
+anyway, the new period still starts where the held period would have ended.
+The payer has no usable paid access between the hold and that start, at most
+the seven-day renewal window. Look at such a payer together with the hold; the
+held receipts query below lists the running period's payment.
+
 GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. A
 grant whose access continues into another usable grant of the same payer and
 plan, such as a period paid in advance, gets no expiry email.

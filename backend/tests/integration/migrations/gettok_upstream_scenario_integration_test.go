@@ -446,8 +446,8 @@ func assertGetTokMigrationNativePurchases(t *testing.T, ctx context.Context, db 
 	var unchanged bool
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) = 2 FROM gettok_native_purchases
 WHERE id IN ('migration-one-time-pending','migration-one-time-expired') AND checkout_transaction_ref IS NULL
-AND state = CASE id WHEN 'migration-one-time-pending' THEN 'pending' ELSE 'expired' END`).Scan(&unchanged))
-	require.True(t, unchanged, "existing one-time purchases keep their state and gain no provider transaction")
+AND renews_purchase_id IS NULL AND state = CASE id WHEN 'migration-one-time-pending' THEN 'pending' ELSE 'expired' END`).Scan(&unchanged))
+	require.True(t, unchanged, "existing one-time purchases keep their state and gain no provider transaction or renewal link")
 	// The one-off query from the migration 335 upgrade note.
 	rows, err := db.QueryContext(ctx, `SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
 WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL

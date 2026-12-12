@@ -1137,11 +1137,8 @@ func TestNativePaymentsManualAbandonedAdvanceRenewal(t *testing.T) {
 	}
 	nextFixture := *f
 	nextFixture.purchase = next
-	late := nextFixture.manualCompletion(t, 1, 3)
-	late.Completion.IntentID = "intent-" + next.ID
-	if got := nextFixture.receive(t, late); got.Disposition != "held" {
-		t.Fatalf("late completion for the abandoned follower: %+v", got)
-	}
+	// The follower's own checkout intent, so the earlier adverse evidence is what holds it.
+	nextFixture.receiveHeld(t, nextFixture.checkoutCompletion(t, next, 1, 3), "adverse_evidence")
 	if state := f.purchaseState(t, next.ID); state != "expired" {
 		t.Fatalf("late deposit moved the abandoned follower to %q", state)
 	}
