@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -100,7 +101,11 @@ func TestNativePaymentsServiceBridge(t *testing.T) {
 	}
 	server := &http.Server{Handler: bridge, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
 	defer func() {
-		if err := server.Close(); err != nil {
+		// Shutdown lets the /shutdown handler flush its response before the connection closes;
+		// Close could cut it off, so the parent saw an error and signalled a process already exiting.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
 			t.Errorf("close native service bridge: %v", err)
 		}
 	}()
