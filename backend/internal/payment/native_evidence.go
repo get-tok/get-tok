@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,10 @@ import (
 // configuration aliases, preventing a second benefit when a payment host is
 // restored or credentials change. These value checks perform no external calls
 // and leave transaction ownership with the native payment store.
+
+// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
+// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
+const nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
 
 var (
 	// These errors distinguish malformed delivery identity from retained evidence
@@ -145,6 +150,7 @@ type NativePaymentExpectation struct {
 	SDKIntentID             string      // retained initial SDK intent
 	SDKBindingID            string      // retained recurring owner binding
 	ProviderSubscriptionRef string      // pinned external recurring stream
+	SimulatedCollection     bool        // explicit NOWPayments sandbox evaluation admits simulated collection
 }
 
 // NativeValidatedCycle describes the financial effect requested from native storage.
@@ -201,6 +207,12 @@ func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, p
 	return &message, nil
 }
 
+// NativeSimulatedCollection reports whether a receipt proves only a sandbox-simulated collection.
+// Such a receipt pays nothing, so it may grant only where the deployment explicitly opted in.
+func NativeSimulatedCollection(source NativeEvidenceSource) bool {
+	return strings.HasPrefix(source.APIProfile, nativeSimulatedCollectionProfile)
+}
+
 // nativeCompletionFor applies the checks every paid profile shares: one version-one
 // transaction completion without flags or adjustments, for this payer, intent and
 // immutable offer, from an identified provider receipt. Profile rules stay with
@@ -217,6 +229,12 @@ func nativeCompletionFor(message *NativeEvidenceEnvelope, expected NativePayment
 		(expected.SDKIntentID != "" && fact.IntentID != expected.SDKIntentID) || !sameNativeOffer(fact.Offer, expected.Offer) ||
 		fact.Source.ReceiptID == "" || !nativeDigestPattern.MatchString(fact.Source.RepresentationDigest) ||
 		fact.Source.DecoderVersion == "" || fact.Source.APIProfile == "" {
+		return nil, false
+	}
+	// The payment host's simulation flag alone must never grant: GetTok keeps its own
+	// explicit opt-in, valid only for the NOWPayments sandbox evaluation.
+	if NativeSimulatedCollection(fact.Source) && (!expected.SimulatedCollection ||
+		message.Scope.Environment != "sandbox" || message.Scope.Provider != "nowpayments") {
 		return nil, false
 	}
 	return fact, true

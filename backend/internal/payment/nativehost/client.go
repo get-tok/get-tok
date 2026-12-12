@@ -29,7 +29,9 @@ const (
 	// Contract and response bounds protect the private cross-language API while retaining exact SDK result states.
 	contractVersion = "1"
 	responseLimit   = 2 * 1024 * 1024
-	defaultTimeout  = 12 * time.Second
+	// The host bounds each SDK operation and provider read at 15 seconds. Waiting longer lets
+	// the host report its own pending or unknown outcome instead of this client timing out first.
+	defaultTimeout = 20 * time.Second
 )
 
 // Config supplies one fixed financial namespace and the private host transport.
@@ -203,6 +205,17 @@ func (c *Client) ReadPurchase(ctx context.Context, query PurchaseQuery) (Result[
 		return Result[json.RawMessage]{}, errors.New("invalid payment purchase identity")
 	}
 	return call[json.RawMessage](ctx, c, "/v1/purchases/read", query, false)
+}
+
+// RefreshPurchase asks the host to read the buyer's own purchase transactions from the
+// provider and admit them through SDK custody. It recovers a lost or delayed provider
+// notification. The returned count is diagnostic; quota still comes only from the
+// independently validated evidence callback.
+func (c *Client) RefreshPurchase(ctx context.Context, query PurchaseQuery) (Result[int64], error) {
+	if !validIdentifier(query.BuyerID) || !validIdentifier(query.IntentID) {
+		return Result[int64]{}, errors.New("invalid payment purchase identity")
+	}
+	return call[int64](ctx, c, "/v1/purchases/refresh", query, false)
 }
 
 // ReadSubscription returns the SDK's buyer-scoped public recurring observation snapshot.

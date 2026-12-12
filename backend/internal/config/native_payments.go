@@ -35,6 +35,10 @@ type NativeManualPaymentsConfig struct {
 	CallbackSecretEnv    string `yaml:"callback_secret_env"`
 	CatalogFile          string `yaml:"catalog_file"`
 	QualificationProfile string `yaml:"qualification_profile"`
+	// SimulatedSandboxCollection lets a NOWPayments sandbox payment that finished without
+	// receiving crypto grant its period. It is valid only with ManualNOWPaymentsSandboxProfile
+	// and must match the payment host's own simulation option; GetTok never trusts the host alone.
+	SimulatedSandboxCollection bool `yaml:"simulated_sandbox_collection"`
 }
 
 // NativePaymentsConfig supplies deployment identities without storing provider credentials in browser configuration.
@@ -67,9 +71,14 @@ func (c NativePaymentsConfig) Validate() error {
 			manual.CallbackSecretEnv == c.ServiceSecretEnv || manual.CallbackSecretEnv == c.CallbackSecretEnv {
 			return errors.New("native_payments.manual requires a separate sandbox scope with an admitted manual profile")
 		}
+		if c.Manual.SimulatedSandboxCollection && profile != ManualNOWPaymentsSandboxProfile {
+			return errors.New("native_payments.manual.simulated_sandbox_collection requires the NOWPayments sandbox evaluation profile")
+		}
 		if err := manual.validateProfile(profile); err != nil {
 			return err
 		}
+	} else if c.Manual.SimulatedSandboxCollection {
+		return errors.New("native_payments.manual.simulated_sandbox_collection requires an enabled manual scope")
 	}
 	return c.validateProfile("synthetic_usd_v1")
 }

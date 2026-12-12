@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,8 +45,9 @@ type nativeFinancialFixture struct {
 
 // nativeManualPaymentHostFixture returns stable synthetic transfer instructions for one-time dispatch tests.
 type nativeManualPaymentHostFixture struct {
-	calls      int    // Number of idempotent host dispatch attempts.
-	requestKey string // First native request identity observed by the fixture.
+	calls      int      // Number of idempotent host dispatch attempts.
+	requestKey string   // First native request identity observed by the fixture.
+	refreshed  []string // SDK intents read back by the lost-notification recovery.
 }
 
 // newNativeFinancialFixture seeds a distinct payer in the fully migrated test database.
@@ -921,6 +925,65 @@ func TestNativePaymentsManualCustody(t *testing.T) {
 	}
 }
 
+// TestNativePaymentsSimulatedCollectionRequiresOptIn keeps the payment host's sandbox
+// simulation flag from granting by itself. A receipt whose collection the sandbox only
+// simulated is held unless this store opted in, and the opt-in exists only for the
+// NOWPayments sandbox transfer policy. An admitted grant leaves an audit line.
+func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	paddle := f.scope
+	paddle.Provider = "paddle"
+	production := f.scope
+	production.Environment = "production"
+	for name, build := range map[string]func() (*NativeStore, error){
+		"synthetic transfers": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, f.scope, f.producer, WithSimulatedSandboxCollection())
+		},
+		"another provider": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, paddle, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+		},
+		"production": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, production, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+		},
+	} {
+		if _, err := build(); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+			t.Fatalf("%s admitted simulated collection: %v", name, err)
+		}
+	}
+
+	simulated := f.manualCompletion(t, 0, 1)
+	simulated.Completion.Source.APIProfile = "nowpayments-direct-sandbox-simulated-v1"
+	if got := f.receive(t, simulated); got.Disposition != "held" {
+		t.Fatalf("simulated collection granted without opt-in: %+v", got)
+	}
+	var reason string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`, f.producer, simulated.MessageID).Scan(&reason); err != nil || reason != "simulated_collection_disabled" {
+		t.Fatalf("simulated receipt reason=%q err=%v", reason, err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
+		t.Fatalf("simulated collection created %d grants", got)
+	}
+
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	opted, err := NewNativeStore(f.db, f.scope, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revised := f.manualCompletion(t, 0, 2)
+	revised.Completion.Source.APIProfile = "nowpayments-direct-sandbox-simulated-v1"
+	raw, digest := evidenceBytes(t, revised)
+	got, err := opted.Receive(f.ctx, raw, digest, f.purchase.RequestKey)
+	if err != nil || got.Disposition != "applied" {
+		t.Fatalf("opted-in sandbox evaluation refused simulated collection: %+v %v", got, err)
+	}
+	if !strings.Contains(audit.String(), "sandbox-simulated collection") || !strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("simulated grant left no audit line: %s", audit.String())
+	}
+}
+
 // TestNativePaymentsManualRenewalFactIsTerminal holds a renewal-classified fact on a
 // one-time purchase as a profile mismatch. It must not wait as awaiting_initial_cycle,
 // which would replay it on every later applied receipt, and it must never grant.
@@ -1027,7 +1090,7 @@ func TestNativePaymentsManualTransferPolicy(t *testing.T) {
 	issued := payment.NativeCheckout{
 		State:    "succeeded",
 		IntentID: "intent-" + f.purchase.ID,
-		Transfer: &payment.NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Asset: "usdttrc20", Amount: "20.000000"},
+		Transfer: &payment.NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z", Asset: "usdttrc20", Amount: "20.000000"},
 	}
 	if err := f.store.SaveCheckout(f.ctx, *f.purchase, issued); !errors.Is(err, payment.ErrNativePurchaseConflict) {
 		t.Fatalf("synthetic store retained a payable address: %v", err)
@@ -1053,7 +1116,7 @@ func TestNativePaymentsManualTransferPolicy(t *testing.T) {
 		t.Fatalf("sandbox transfer not retained exactly: purchase=%+v err=%v", saved, err)
 	}
 	typo := issued
-	typo.Transfer = &payment.NativeTransfer{Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u", Asset: "usdttrc20", Amount: "20.000000"}
+	typo.Transfer = &payment.NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD61", Asset: "usdttrc20", Amount: "20.000000"}
 	if err := sandbox.SaveCheckout(f.ctx, *f.purchase, typo); !errors.Is(err, payment.ErrNativePurchaseConflict) {
 		t.Fatalf("checksum-invalid address replaced or joined retained custody: %v", err)
 	}
@@ -1081,6 +1144,12 @@ func (h *nativeManualPaymentHostFixture) Start(_ context.Context, purchase payme
 		IntentID: "intent-" + strconv.FormatInt(purchase.UserID, 10),
 		Transfer: &payment.NativeTransfer{Address: "syntheticTRONaddress123456789", Asset: "usdttrc20", Amount: "0.25"},
 	}, nil
+}
+
+// Refresh records which waiting purchase the recovery asked the host to read again.
+func (h *nativeManualPaymentHostFixture) Refresh(_ context.Context, purchase payment.NativePurchase) error {
+	h.refreshed = append(h.refreshed, purchase.SDKIntentID)
+	return nil
 }
 
 // Manage rejects every recurring action because this fixture represents a one-time payment with no provider binding.
@@ -1119,10 +1188,32 @@ func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 		*repeated.CheckoutTransfer != *purchase.CheckoutTransfer {
 		t.Fatalf("manual retry changed its original intent: calls=%d first=%+v repeated=%+v", host.calls, purchase, repeated)
 	}
+	// A lost provider notification is recovered by reading the waiting purchase again, never by granting directly.
+	// The scope is shared with other fixtures, so only this purchase's intent is asserted.
+	if report, err := service.RefreshPending(f.ctx, 100); err != nil || report.Refreshed < 1 || !slices.Contains(host.refreshed, purchase.SDKIntentID) {
+		t.Fatalf("waiting purchase was not read back: report=%+v intents=%v err=%v", report, host.refreshed, err)
+	}
+	// The cursor continues strictly after the last handled ID, so the same purchase is not listed again in one sweep.
+	after, err := f.store.PendingCollection(f.ctx, purchase.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pending := range after {
+		if pending.ID <= purchase.ID {
+			t.Fatalf("cursor listed %q at or before %q", pending.ID, purchase.ID)
+		}
+	}
+	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`) != 0 {
+		t.Fatal("recovery read created a paid allowance")
+	}
 	if got := f.receive(t, f.manualCompletion(t, 0, 1)); got.Disposition != "applied" {
 		t.Fatalf("manual paid receipt: %+v", got)
 	}
 	if f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`) != 1 {
 		t.Fatal("verified one-time payment did not create exactly one native paid cycle")
+	}
+	host.refreshed = nil
+	if _, err := service.RefreshPending(f.ctx, 100); err != nil || slices.Contains(host.refreshed, purchase.SDKIntentID) {
+		t.Fatalf("paid purchase was read again: intents=%v err=%v", host.refreshed, err)
 	}
 }

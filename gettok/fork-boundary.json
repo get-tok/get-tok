@@ -70,6 +70,8 @@
     "backend/internal/app/native_client_scenario_integration_test.go": "A",
     "backend/internal/app/native_gateway.go": "A",
     "backend/internal/app/native_gateway_test.go": "A",
+    "backend/internal/app/native_payment_refresh.go": "A",
+    "backend/internal/app/native_payment_refresh_test.go": "A",
     "backend/internal/app/native_payments.go": "A",
     "backend/internal/app/native_payments_host.go": "A",
     "backend/internal/app/native_payments_test.go": "A",
@@ -214,8 +216,11 @@
     "backend/internal/payment/httpapi/native_payments.go": "A",
     "backend/internal/payment/httpapi/routes_test.go": "M",
     "backend/internal/payment/native_evidence.go": "A",
+    "backend/internal/payment/native_evidence_test.go": "A",
     "backend/internal/payment/native_lifecycle.go": "A",
     "backend/internal/payment/native_recurring.go": "A",
+    "backend/internal/payment/native_refresh.go": "A",
+    "backend/internal/payment/native_refresh_test.go": "A",
     "backend/internal/payment/native_transfer.go": "A",
     "backend/internal/payment/native_transfer_test.go": "A",
     "backend/internal/payment/nativehost/client.go": "A",
@@ -472,6 +477,7 @@
     "integrations/payments-host/src/main.ts": "A",
     "integrations/payments-host/src/runtime.ts": "A",
     "integrations/payments-host/src/test/catch-up.test.ts": "A",
+    "integrations/payments-host/src/test/config.test.ts": "A",
     "integrations/payments-host/src/test/service.integration.test.ts": "A",
     "integrations/payments-host/src/test/synthetic-host.ts": "A",
     "integrations/payments-host/src/test/transport.test.ts": "A",
@@ -489,7 +495,10 @@
     "plugin-sdk/go/go.mod": "M",
     "plugin-sdk/go/go.sum": "M",
     "tools/architecture/catalog.go": "M",
+    "tools/architecture/go.mod": "M",
     "tools/architecture/policy.go": "M",
-    "tools/architecture/policy_test.go": "M"
+    "tools/architecture/policy_test.go": "M",
+    "tools/clientlab/Dockerfile": "M",
+    "tools/declorder/go.mod": "M"
   }
 }

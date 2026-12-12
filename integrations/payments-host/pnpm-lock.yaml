@@ -17,6 +17,9 @@ importers:
       '@agent-teams/payments-core':
         specifier: file:vendor/agent-teams-payments-core-0.5.1.tgz
         version: file:vendor/agent-teams-payments-core-0.5.1.tgz
+      '@agent-teams/payments-nowpayments':
+        specifier: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz
+        version: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz
       '@agent-teams/payments-paddle':
         specifier: file:vendor/agent-teams-payments-paddle-0.5.1.tgz
         version: file:vendor/agent-teams-payments-paddle-0.5.1.tgz
@@ -33,9 +36,6 @@ importers:
       '@agent-teams/engineering-foundation':
         specifier: 4.2.2
         version: 4.2.2
-      '@agent-teams/payments-nowpayments':
-        specifier: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz
-        version: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz
       '@types/node':
         specifier: 24.13.3
         version: 24.13.3
@@ -60,12 +60,12 @@ packages:
     engines: {node: ^24.18.0 || ^26.0.0, pnpm: '>=11.17.0 <12'}
 
   '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.5.1.tgz':
-    resolution: {integrity: sha512-lv+3LCpzmbG3i/ebaKIo4jBLrO5tl6NlZfNMsnVIZYgepx4ALlkzw4sOv15kpHvYTvZKt856N7lVqlnemi0dPA==, tarball: file:vendor/agent-teams-payments-core-0.5.1.tgz}
+    resolution: {integrity: sha512-yO+XKWc9GAiW/NnkjpyDJEwW6UpHS9tF5SkbL5cmSG2KEZ6z7CL7R0MFhWzUuXAualhO0pTLdhL+NLOsYyJFCQ==, tarball: file:vendor/agent-teams-payments-core-0.5.1.tgz}
     version: 0.5.1
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
   '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz':
-    resolution: {integrity: sha512-/3Gtg9nhHVFe2h5+6Dsva6Ji40K0Tr+TVAsBlbIjI9i8A9Cy4OWgjoQTLIQXFb2LEuMqjNHwLLld8/UqndbnFQ==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz}
+    resolution: {integrity: sha512-lMboQDRYvYeufNIGnn+a+UKUJoJGS87i5RpNmYHG61jpdKzlcNv1mkn5WExY+6ePfqYSuR3AOVA+R2s7mIDORA==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz}
     version: 0.5.1
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 

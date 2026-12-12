@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { MockAgent, getGlobalDispatcher, install, setGlobalDispatcher } from 'undici';
-import { createNowPaymentsProvider, verifySandboxIpn } from '@agent-teams/payments-nowpayments';
+import { createNowPaymentsProvider, createNowPaymentsSandboxProvider, verifySandboxIpn } from '@agent-teams/payments-nowpayments';
 import { adjustmentFixture, eventFixture, fixturePeriod, responseFixture, transactionFixture } from '@agent-teams/payments-paddle/testing';
 import { createPostgresPaymentStore, PaymentRecoveryBlockedError, recoveryCheckpointDigest } from '@agent-teams/payments-postgres';
 import { inputRoutes } from '@agent-teams/payments-core/store';
@@ -93,11 +93,16 @@ async function bridgeCall<T>(info: BridgeInfo, path: string, body?: unknown): Pr
 
 /** startBridge launches the actual Go test binary under the same disposable database process tree.
  * Its profile selects recurring Paddle or one-time NOWPayments. Readiness contains native identities without
- * credentials, while parent cleanup joins the process before removing fixture archives.
+ * credentials, while parent cleanup joins the process before removing fixture archives. A live sandbox run
+ * opts the Go owner into simulated collection, because GetTok never trusts the host's simulation flag alone.
  */
-async function startBridge(binary: string, profile: 'monthly' | 'one_time' = 'monthly') {
+async function startBridge(binary: string, profile: 'monthly' | 'one_time' = 'monthly', simulatedCollection = false) {
   const child = spawn(binary, ['-test.run=^TestNativePaymentsServiceBridge$'], {
-    env: { ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true', GETTOK_NATIVE_SERVICE_BRIDGE_PROFILE: profile }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env, GETTOK_NATIVE_SERVICE_BRIDGE: 'true', GETTOK_NATIVE_SERVICE_BRIDGE_PROFILE: profile,
+      ...(simulatedCollection ? { GETTOK_NATIVE_SERVICE_BRIDGE_SIMULATED_COLLECTION: 'true' } : {}),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   const lines = createInterface({ input: child.stdout });
   let diagnostic = '';
@@ -665,3 +670,115 @@ await test('NOWPayments fixed quote reaches one native paid cycle through the in
     }
   }
 });
+
+
+/** liveSandbox reads the opt-in real NOWPayments sandbox inputs; secrets come only from the environment. */
+function liveSandbox() {
+  const apiKey = process.env['NOWPAYMENTS_SANDBOX_API_KEY'];
+  const ipnSecret = process.env['NOWPAYMENTS_SANDBOX_IPN_SECRET'];
+  const ipnCallbackUrl = process.env['GETTOK_NOWPAYMENTS_IPN_PUBLIC_URL'];
+  const relay = process.env['GETTOK_NOWPAYMENTS_IPN_RELAY_DIR'];
+  if (process.env['GETTOK_NOWPAYMENTS_SANDBOX_LIVE'] !== 'true' || !apiKey || !ipnSecret || !ipnCallbackUrl || !relay) return undefined;
+  return { apiKey, ipnSecret, ipnCallbackUrl, relay };
+}
+
+/** runLiveSandbox drives one real sandbox payment from the Go facade to a native paid cycle.
+ * The public HTTPS relay forwards genuine signed IPN bytes to this host, or drops all of them
+ * when loseNotifications is set, so the buyer-scoped refresh route must recover the payment.
+ */
+async function runLiveSandbox(t: { diagnostic: (message: string) => void }, loseNotifications: boolean) {
+  const live = liveSandbox();
+  const binary = process.env['GETTOK_NATIVE_SERVICE_BINARY'];
+  const connectionString = process.env['GETTOK_PAYMENTS_TEST_DATABASE_URL'];
+  assert.ok(live && binary && connectionString, 'Live sandbox qualification needs its launcher inputs');
+  const bridge = await startBridge(binary, 'one_time', true);
+  const { info } = bridge;
+  const pool = new Pool({ connectionString, max: 8 });
+  const database = createNodePostgresPaymentDatabase(pool);
+  const prefix = `native_live_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const workerErrors: string[] = [];
+  const onError = (error: Error) => { workerErrors.push(error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message); };
+  const primaryNamespace: HostNamespace = { database, paymentSchema: prefix + '_primary_payments', jobSchema: prefix + '_primary_jobs',
+    scope: { ...info.scope, provider: 'paddle', paymentAccountId: 'unused-paddle-manual-fixture' },
+    producerNamespace: info.producerNamespace + '-paddle', consumerId: consumerId + '-paddle', onError };
+  const manualNamespace: HostNamespace = { database, paymentSchema: prefix + '_manual_payments', jobSchema: prefix + '_manual_jobs',
+    scope: info.scope, producerNamespace: info.producerNamespace, consumerId, onError };
+  const { fixedQuote, ...paddleOffer } = info.offer;
+  assert.ok(fixedQuote);
+  const provider = createNowPaymentsSandboxProvider({
+    scope: info.scope, apiKey: live.apiKey, ipnCallbackUrl: live.ipnCallbackUrl, feePaidByUser: false, simulatedSandboxCollection: true,
+    webhook: { endpointId: 'gettok-a0-live-ipn', secret: live.ipnSecret },
+  });
+  let host: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  try {
+    await migrateHost(primaryNamespace);
+    await migrateHost(manualNamespace);
+    host = await startRuntime({
+      ...primaryNamespace,
+      offers: [{ ...paddleOffer, offerId: 'unused-paddle-monthly', profile: 'monthly', lines: [{ providerPriceRef: 'price_unused', benefitSlotId: 'native_allowance', quantity: 1 }] }],
+      serviceSecret, callbackSecret, callbackUrl: info.url + '/internal/payments/evidence',
+      paddle: { apiKey: 'synthetic-unused-paddle-key', apiVersion: 1, webhook: { endpointId: 'synthetic-unused-paddle-endpoint', secret: webhookSecret, apiVersion: 1 } },
+      manual: { ...manualNamespace, offers: [info.offer], serviceSecret: manualServiceSecret, callbackSecret: manualCallbackSecret,
+        callbackUrl: info.url + '/internal/payments/evidence/nowpayments', provider },
+    });
+    const hostUrl = `http://127.0.0.1:${host.port}`;
+    await writeFile(join(live.relay, 'upstream.txt'), hostUrl);
+    const checkout = await bridgeCall<{ kind: string; value?: { intentId: string; transactionRef: string; checkout: { transfer?: { address: string; asset: string; amount: string } } } }>(
+      info, '/purchase', { hostUrl });
+    assert.equal(checkout.kind, 'succeeded', JSON.stringify(checkout.kind));
+    assert.ok(checkout.value?.checkout.transfer);
+    const { intentId, transactionRef } = checkout.value;
+    assert.equal(checkout.value.checkout.transfer.asset, 'usdttrc20');
+    assert.match(checkout.value.checkout.transfer.address, /^T[1-9A-HJ-NP-Za-km-z]{33}$/u);
+    await writeFile(join(live.relay, 'plan.json'), JSON.stringify(loseNotifications ? { [transactionRef]: 99 } : {}));
+    t.diagnostic(`LIVE sandbox payment ${transactionRef} for intent ${intentId}, ${checkout.value.checkout.transfer.amount} USDT TRC20, notifications ${loseNotifications ? 'dropped' : 'relayed'}`);
+    let paid: NativeState;
+    if (loseNotifications) {
+      // Wait until the sandbox finishes the payment; every IPN delivery is answered 500 by the relay.
+      const deadline = Date.now() + 240_000;
+      for (;;) {
+        const read = await provider.readTransactionInput!(transactionRef);
+        if (read.kind === 'succeeded' && read.value.observation.kind === 'transaction' && read.value.observation.status === 'finished') break;
+        assert.ok(Date.now() < deadline, 'Sandbox payment did not finish');
+        await setTimeout(10_000);
+      }
+      const before = await bridgeCall<NativeState>(info, '/state');
+      assert.equal(before.grants, 0, 'Dropped notifications must not grant');
+      const refresh = await fetch(hostUrl + '/v1/purchases/refresh', { method: 'POST', body: JSON.stringify({ buyerId: info.buyerId, intentId }),
+        headers: { authorization: `Bearer ${manualServiceSecret}`, 'content-type': 'application/json', 'x-payments-contract': '1',
+          'x-payments-application': info.scope.applicationId, 'x-payments-account': info.scope.paymentAccountId, 'x-payments-environment': info.scope.environment } });
+      const refreshed = await refresh.json() as { kind: string; value?: number };
+      assert.equal(refreshed.kind, 'succeeded', JSON.stringify(refreshed));
+      paid = await waitState(info, (state) => state.grants === 1, 120_000);
+    } else {
+      paid = await waitState(info, (state) => state.grants === 1, 300_000);
+    }
+    assert.equal(paid.orders, 1);
+    assert.equal(paid.cycles.length, 1);
+    assert.equal(paid.sdkIntentId, intentId);
+    assert.equal(paid.heldGrants, 0);
+    t.diagnostic(`LIVE grant: state=${paid.state} receipts=${paid.receipts} deliveries=${paid.deliveries} cycle=${JSON.stringify(paid.cycles[0])}`);
+  } catch (error) {
+    t.diagnostic(`Live worker observations: ${JSON.stringify(workerErrors)}`);
+    throw error;
+  } finally {
+    await writeFile(join(live.relay, 'upstream.txt'), '');
+    try { if (host !== undefined) await host.close(); }
+    finally {
+      try { await pool.end(); }
+      finally { await bridge.close(); }
+    }
+  }
+}
+
+/** Real NOWPayments sandbox: a genuine signed IPN relayed through public HTTPS reaches one native paid cycle. */
+await test('LIVE NOWPayments sandbox payment reaches one native paid cycle through a genuine IPN', {
+  skip: liveSandbox() === undefined || process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 420_000,
+}, async (t) => runLiveSandbox(t, false));
+
+/** Real NOWPayments sandbox: with every IPN lost, the buyer-scoped refresh recovers the same single paid cycle. */
+await test('LIVE NOWPayments sandbox payment is recovered by refresh after every IPN is lost', {
+  skip: liveSandbox() === undefined || process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 420_000,
+}, async (t) => runLiveSandbox(t, true));

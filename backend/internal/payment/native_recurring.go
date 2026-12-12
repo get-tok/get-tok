@@ -95,6 +95,10 @@ type NativePaymentHost interface {
 	// Manage uses the original buyer and recurring binding for one supported
 	// operation. Cancellation is period-end only; payment updates grant no allowance.
 	Manage(context.Context, NativePurchase, string, string) (NativeCheckout, error)
+	// Refresh asks the host for authenticated provider reads of the purchase's own
+	// transactions. It recovers a lost notification; any resulting quota still
+	// arrives only through the independently validated evidence callback.
+	Refresh(context.Context, NativePurchase) error
 }
 
 // NativePurchaseRepository owns native order snapshots and payer serialization.
@@ -120,6 +124,10 @@ type NativePurchaseRepository interface {
 	// SaveManagementResult retains a management outcome without changing purchased
 	// allowance or accepted usage. Unknown outcomes preserve their original request key.
 	SaveManagementResult(context.Context, NativePurchase, string, string, NativeCheckout) error
+	// PendingCollection lists this scope's recent one-time purchases that still wait
+	// for provider evidence and already have an SDK intent to read, ordered by ID
+	// after the given ID. An empty ID starts from the beginning. It is bounded.
+	PendingCollection(ctx context.Context, afterID string, limit int) ([]NativePurchase, error)
 }
 
 // NativePaymentConnection binds one trusted catalog to its existing scoped SDK host and receipt store.
@@ -138,6 +146,7 @@ type NativeRecurring struct {
 	routes  map[NativePaymentScope]NativePaymentConnection
 	catalog map[string]NativeCatalogOffer
 	offers  map[string]NativePaymentScope
+	refresh nativeRefreshSchedule // Recovery cursor and backoff shared by refresh passes.
 }
 
 // ValidNativePaymentScope reports whether the configured financial connection is admitted.

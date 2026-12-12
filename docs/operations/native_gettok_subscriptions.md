@@ -536,21 +536,50 @@ owner must decide whether the commercial period uses a provider-authoritative
 paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
-The current NOWPayments candidate is pinned to Payments SDK revision
-`c69b004d5822c34c4ce11966333745eeddb24b45`. Its package remains private and
-accepts only an injected synthetic transport. The installed-service E2E uses
-`ManualScopeOptions` and intercepted sandbox HTTP to verify the fixed USD quote,
-USDT TRC20 transfer instructions, signed IPN, independent authenticated payment
-read, SDK PostgreSQL custody, native receipt, lost-ACK retry and one paid cycle.
-It uses no live provider credential or real transaction.
+The NOWPayments provider is pinned to Payments SDK revision
+`2b73bf2e039f125c90330246f3986115ea2da7ae`. Its package remains private. The
+synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
+HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
+independent authenticated payment read, SDK PostgreSQL custody, native receipt,
+lost-ACK retry and one paid cycle.
 
 When the native manual scope is enabled, GetTok registers the separate
 `/internal/payments/evidence/nowpayments` callback with its own secret and
-receiver. The normal `integrations/payments-host/src/main.ts` entrypoint still
-composes Paddle only; it does not deploy this manual provider scope. Keep manual
-checkout disabled. External NOWPayments A0 sandbox and production qualification
-remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
-merchant, network, fee or finality behavior.
+receiver, and a lifecycle worker asks the host every 30 seconds to re-read recent
+waiting one-time purchases through `/v1/purchases/refresh`. The normal
+`integrations/payments-host/src/main.ts` entrypoint composes the NOWPayments
+sandbox provider when its configuration has a `manual` block. Keep manual
+checkout disabled outside a reviewed sandbox evaluation.
+
+| Refresh worker | Behavior |
+| --- | --- |
+| Order | A per-scope cursor walks waiting purchases from the last two days in ID order, so abandoned checkouts cannot starve a newer paid purchase |
+| Backoff | Each purchase waits 30 seconds after its first read, then twice as long after every read, up to 30 minutes |
+| Budget | At most 20 reads per scope and pass; each read waits up to 20 seconds, above the host's 15 second provider timeout; a pass stops before a read it cannot finish within 60 seconds |
+| Logs | `native payment refresh pass failed` with counts and `failed_passes`, then up to five `native payment refresh failed` lines with `purchase_id`, `stage` and `error_kind`; no error text, provider body or credential |
+
+The cursor and backoff live in memory. A restart reads every waiting purchase
+once more, which is harmless because a read never grants by itself.
+
+`native_payments.manual.simulated_sandbox_collection` must be `true` before a
+receipt with a `nowpayments-direct-sandbox-simulated` profile can grant. The
+setting is valid only with `nowpayments_sandbox_evaluation_v1`, and the store
+refuses it for any other provider, environment or transfer policy. Without it,
+such a receipt is held as `simulated_collection_disabled`, even when the payment
+host's own `simulatedSandboxCollection` is on. Every simulated grant logs
+`native payment granted a sandbox-simulated collection` with the purchase,
+transaction and message identities.
+
+Two opt-in live tests in `service.integration.test.ts`
+(`GETTOK_NOWPAYMENTS_SANDBOX_LIVE=true` with a sandbox API key, IPN secret and a
+public HTTPS relay) passed on 11 December 2026 against the real NOWPayments
+sandbox: a genuine signed IPN reached one native paid cycle, and with every IPN
+dropped the refresh route recovered the same single paid cycle. The sandbox
+reports zero collected value for its simulated payments, so these runs use the
+sandbox-only `simulatedSandboxCollection` setting. Production qualification is
+**NOT QUALIFIED**: the real authenticated payment read has no
+`actually_paid_at_fiat`, so the strict rule cannot complete a payment from that
+read until the owner decides how to prove paid value.
 
 | Manual profile | Retained transfer destination | Meaning |
 | --- | --- | --- |

@@ -8,10 +8,10 @@ governedRoots:
 boundaries:
   - id: native.host
     roots: [src]
-    entrypoints: [src/index.ts, src/runtime.ts, src/http.ts, src/transport.ts, src/catch-up.ts]
+    entrypoints: [src/index.ts, src/main.ts, src/runtime.ts, src/http.ts, src/transport.ts, src/catch-up.ts]
     allow:
       boundaries: []
-      packages: ['@agent-teams/payments-core', '@agent-teams/payments-paddle', '@agent-teams/payments-postgres', pg]
+      packages: ['@agent-teams/payments-core', '@agent-teams/payments-nowpayments', '@agent-teams/payments-paddle', '@agent-teams/payments-postgres', pg]
       builtins: [node:crypto, node:http, node:fs/promises, node:path, node:url]
       runtimeReferences: []
   - id: native.qualification

@@ -176,6 +176,23 @@ func TestNativePaymentsConfigSeparateManualScope(t *testing.T) {
 	if err := production.Validate(); err == nil {
 		t.Fatal("NOWPayments sandbox evaluation admitted outside sandbox")
 	}
+	// Simulated sandbox collection grants periods no crypto paid for, so only the explicit
+	// NOWPayments sandbox evaluation may enable it.
+	simulated := evaluation
+	simulated.Manual.SimulatedSandboxCollection = true
+	if err := simulated.Validate(); err != nil {
+		t.Fatalf("simulated collection refused for the NOWPayments sandbox evaluation: %v", err)
+	}
+	synthetic := cfg
+	synthetic.Manual.SimulatedSandboxCollection = true
+	if err := synthetic.Validate(); err == nil {
+		t.Fatal("simulated collection admitted for the synthetic profile")
+	}
+	disabled := simulated
+	disabled.Manual.Enabled = false
+	if err := disabled.Validate(); err == nil {
+		t.Fatal("simulated collection admitted without a manual scope")
+	}
 	unknown := cfg
 	unknown.Manual.QualificationProfile = "nowpayments_production_v1"
 	if err := unknown.Validate(); err == nil {

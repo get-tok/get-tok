@@ -51,6 +51,7 @@ type NativeStore struct {
 	scope     payment.NativePaymentScope   // Configured verified financial connection.
 	producer  string                       // Configured immutable SDK publisher.
 	transfers payment.NativeTransferPolicy // Admitted direct-transfer destinations.
+	simulated bool                         // Sandbox-simulated collection may grant.
 }
 
 // NativeStoreOption adjusts one store before it is exposed to callers.
@@ -69,6 +70,13 @@ func WithTransferPolicy(policy payment.NativeTransferPolicy) NativeStoreOption {
 	return func(s *NativeStore) { s.transfers = policy }
 }
 
+// WithSimulatedSandboxCollection lets receipts whose collection the NOWPayments sandbox
+// only simulated grant a paid period. It is valid only with the NOWPayments sandbox
+// transfer policy; every other store holds such receipts as simulated_collection_disabled.
+func WithSimulatedSandboxCollection() NativeStoreOption {
+	return func(s *NativeStore) { s.simulated = true }
+}
+
 // NewNativeStore binds native custody to one configured provider namespace.
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
@@ -80,7 +88,8 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 	for _, option := range options {
 		option(store)
 	}
-	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") {
+	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") ||
+		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	return store, nil
@@ -253,6 +262,32 @@ func (s *NativeStore) FindRequest(ctx context.Context, userID int64, key string)
 // Current returns the latest native purchase while preserving pending and expired history.
 func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.NativePurchase, error) {
 	return scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1 ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
+}
+
+// PendingCollection returns this scope's waiting one-time purchases created in the last two days.
+// Only purchases with an SDK intent can be read back from the provider. Rows come in ID order
+// after afterID, so a caller's cursor reaches every waiting purchase however many stay abandoned.
+func (s *NativeStore) PendingCollection(ctx context.Context, afterID string, limit int) ([]payment.NativePurchase, error) {
+	if limit <= 0 || limit > 100 {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
+WHERE p.financial_scope=$1 AND p.offer->>'profile'='one_time' AND p.state IN ('pending','unknown')
+AND p.sdk_intent_id IS NOT NULL AND p.created_at>clock_timestamp()-interval '2 days' AND p.id>$3
+ORDER BY p.id LIMIT $2`, payment.NativeFinancialScope(s.scope), limit, afterID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var pending []payment.NativePurchase
+	for rows.Next() {
+		purchase, err := scanNativePurchase(rows)
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, *purchase)
+	}
+	return pending, rows.Err()
 }
 
 // FindOrder maps the payer's original or renewal order back to its retained recurring terms.

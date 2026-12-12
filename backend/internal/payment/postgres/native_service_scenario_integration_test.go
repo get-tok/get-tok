@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/payment/nativehost"
 )
 
@@ -84,6 +85,14 @@ func TestNativePaymentsServiceBridge(t *testing.T) {
 		t.Fatalf("unsupported native service bridge profile %q", profile)
 	}
 	f := newNativeFinancialProfileFixture(t, profile)
+	if os.Getenv("GETTOK_NATIVE_SERVICE_BRIDGE_SIMULATED_COLLECTION") == "true" {
+		// The live NOWPayments sandbox finishes payments without crypto; opt in as a sandbox evaluation deployment would.
+		store, err := NewNativeStore(f.db, f.scope, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron), WithSimulatedSandboxCollection())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.store = store
+	}
 	bridge := &nativeServiceBridge{fixture: f, stop: make(chan struct{})}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

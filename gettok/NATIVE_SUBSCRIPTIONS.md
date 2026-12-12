@@ -13,7 +13,7 @@ payment and inference transports. It does not authorize production activation.
 | --- | --- | --- |
 | `get-tok/get-tok` | `3cf5b613627c5e5ee793dd2871d2bd559d656252` | Native identity, keys, subscriptions, financial settlement and portal |
 | `777genius/agent-teams-ai` | `ece8522d7768e25fcc68de63dbb96ccba68c28f6` | Existing Desktop main, preload, renderer, runtime launch and Usage |
-| `agent-teams-ai/payments-sdk` | `c69b004d5822c34c4ce11966333745eeddb24b45` | Embedded payment implementation; Paddle and private synthetic NOWPayments candidate |
+| `agent-teams-ai/payments-sdk` | `2b73bf2e039f125c90330246f3986115ea2da7ae` | Embedded payment implementation; Paddle and private NOWPayments sandbox provider |
 
 The open Desktop runtime migration and Payments SDK adoption PRs are related
 work, not assumed merged dependencies. The host vendors reproducible public SDK
@@ -148,16 +148,16 @@ The actual DeepInfra route is **NOT RUN / NOT QUALIFIED** until an authorized te
 credential, exact model/group mapping and accepted numerical exposure budget are
 available. No production credential or customer data is required for local work.
 
-### NOWPayments synthetic candidate
+### NOWPayments sandbox provider
 
-The private `@agent-teams/payments-nowpayments` candidate is pinned to SDK
-revision `c69b004d5822c34c4ce11966333745eeddb24b45`. GetTok's installed-service
-test uses intercepted sandbox HTTP and the existing manual one-time scope to
-exercise the fixed USD quote, signed IPN, authenticated API read, SDK custody,
-native paid-cycle transaction and lost-ACK replay. The normal payment-host
-entrypoint still composes Paddle only. External NOWPayments A0 sandbox and
-production qualification remain **NOT RUN / NOT QUALIFIED**; keep manual checkout
-disabled until the separate provider evaluation and runtime composition are reviewed.
+The private `@agent-teams/payments-nowpayments` package is pinned to SDK
+revision `2b73bf2e039f125c90330246f3986115ea2da7ae`. The payment-host entrypoint
+composes the NOWPayments sandbox provider when the host configuration has a
+`manual` block, and GetTok re-reads recent waiting one-time purchases to recover
+lost IPNs. The installed-service suite covers the synthetic path and, when its
+live inputs are set, the real sandbox path including a lost-IPN recovery. Keep
+manual checkout disabled outside a reviewed sandbox evaluation; production
+qualification remains **NOT QUALIFIED**.
 The first-receipt month anchor remains a synthetic fixture assumption; production
 paid-time policy (provider-authoritative time versus first accepted receipt time)
 has not been selected by the owner.
