@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 333 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -25,56 +25,62 @@
 
 ## 未发布与近期升级
 
-### Migration 334: native early renewal ends the current paid grant
+### 迁移 334：原生订阅提前续费结束当前付费授权
 
-The native paid-grant guard now permits two changes to a grant end, and only inside the evidence transaction that sets the transaction-local marker `gettok.native_grant_end_cycle` to the grant's own paid cycle:
+- 变更要点：
+  - `334_gettok_native_early_renewal.sql` 替换 `gettok_guard_native_paid_grant()`。原生付费授权的条款仍不可修改，唯一例外是授权结束时间：只有证据事务把事务级标记 `gettok.native_grant_end_cycle` 设为该授权自身的付费周期，且新的结束时间仍在该周期之内时才允许修改。
+    - 提前结束：同一购买、同一提供商订阅的后继付费周期必须已经保存，恰好从新的结束时间开始，并在旧结束时间之后结束。对应在 Paddle 中以 `proration_billing_mode` `do_not_bill` 提前账单日。
+    - 延后结束：后继续费被退款、争议或冲突持有时，前一授权恢复到其付费周期的结束时间，但不得与付款人其他可用原生授权重叠。
+    - 其他任何修改，或没有该标记的修改，仍然失败。
+  - 修改结束时间时同步 `status`：结束时间已到的 `active` / `pending` 授权立即变为 `expired`；恢复后结束时间仍在未来、且已被定时过期任务标记为 `expired` 的授权重新变为 `active`，否则准入与资金切换会继续拒绝它。
+  - 结算改为按不可变的付费周期（`gettok_native_paid_cycles`）而不是授权结束时间校验已接受请求的时间，因此提前续费生效前已经接受的请求仍可结算。
+  - 无数据迁移，无需停机。
+- 回退：
+  1. 旧版本按授权结束时间校验已接受的请求，会把等待在已缩短授权上的请求持有。回退前下列查询必须没有结果：
 
-- An earlier end at the start of a successor paid cycle of the same purchase and provider subscription that runs past the old end. This is an early renewal: Paddle billing date moved earlier with `proration_billing_mode` `do_not_bill`.
-- A later end, up to the grant's own paid cycle end, that overlaps no other usable native grant of the payer. A refund, dispute or conflict on the successor uses it to give the predecessor its paid time back.
+     ```sql
+     SELECT a.id FROM gettok_native_admissions a JOIN user_subscriptions s ON s.id = a.grant_id
+     WHERE a.state IN ('accepted', 'held') AND a.accepted_at >= s.expires_at;
+     ```
 
-Every other paid-term edit still fails. Settlement now checks the accepted time of native work against the immutable paid cycle instead of the grant end, so work accepted just before an early renewal is applied still settles. No data migration or downtime is required.
+  2. 部署旧版本，并在同一事务中恢复旧守卫函数、删除迁移记录：
 
-Rollback: first make sure no accepted work waits on a shortened grant, because the previous binary checks it against the grant end and would hold it. This query must return no rows:
+     ```sql
+     BEGIN;
+     CREATE OR REPLACE FUNCTION gettok_guard_native_paid_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN
+         IF OLD.native_paid_cycle_id IS NOT NULL AND
+            (NEW.native_paid_cycle_id IS DISTINCT FROM OLD.native_paid_cycle_id OR
+             NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.plan_id IS DISTINCT FROM OLD.plan_id OR
+             NEW.source_order_id IS DISTINCT FROM OLD.source_order_id OR
+             NEW.starts_at IS DISTINCT FROM OLD.starts_at OR NEW.expires_at IS DISTINCT FROM OLD.expires_at OR
+             NEW.funding_policy IS DISTINCT FROM OLD.funding_policy OR NEW.paid_terms IS DISTINCT FROM OLD.paid_terms OR
+             NEW.monthly_limit_usd IS DISTINCT FROM OLD.monthly_limit_usd OR
+             NEW.daily_limit_usd IS DISTINCT FROM OLD.daily_limit_usd OR
+             NEW.weekly_limit_usd IS DISTINCT FROM OLD.weekly_limit_usd OR
+             NEW.monthly_window_start IS DISTINCT FROM OLD.monthly_window_start) THEN
+             RAISE EXCEPTION 'externally paid grant terms are immutable';
+         END IF;
+         RETURN NEW;
+     END;
+     $$;
+     DELETE FROM schema_migrations WHERE filename = '334_gettok_native_early_renewal.sql';
+     COMMIT;
+     ```
 
-```sql
-SELECT a.id FROM gettok_native_admissions a JOIN user_subscriptions s ON s.id = a.grant_id
-WHERE a.state IN ('accepted', 'held') AND a.accepted_at >= s.expires_at;
-```
+  3. 已缩短的授权保留较短的结束时间，后继授权也保留。回退后后继被退款不会再自动恢复前一授权，需要人工恢复：先确认恢复后的结束时间不晚于前一授权付费周期的 `ends_at`，且不与付款人其他可用授权重叠，然后在 psql 中设置变量 `restored_end` 与 `predecessor_grant_id` 并执行下列语句。`ALTER TABLE` 的锁会阻塞该表其他写入直到事务结束，请立即提交：
 
-Then deploy the previous binary and restore the previous guard in one transaction:
-
-```sql
-BEGIN;
-CREATE OR REPLACE FUNCTION gettok_guard_native_paid_grant() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF OLD.native_paid_cycle_id IS NOT NULL AND
-       (NEW.native_paid_cycle_id IS DISTINCT FROM OLD.native_paid_cycle_id OR
-        NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.plan_id IS DISTINCT FROM OLD.plan_id OR
-        NEW.source_order_id IS DISTINCT FROM OLD.source_order_id OR
-        NEW.starts_at IS DISTINCT FROM OLD.starts_at OR NEW.expires_at IS DISTINCT FROM OLD.expires_at OR
-        NEW.funding_policy IS DISTINCT FROM OLD.funding_policy OR NEW.paid_terms IS DISTINCT FROM OLD.paid_terms OR
-        NEW.monthly_limit_usd IS DISTINCT FROM OLD.monthly_limit_usd OR
-        NEW.daily_limit_usd IS DISTINCT FROM OLD.daily_limit_usd OR
-        NEW.weekly_limit_usd IS DISTINCT FROM OLD.weekly_limit_usd OR
-        NEW.monthly_window_start IS DISTINCT FROM OLD.monthly_window_start) THEN
-        RAISE EXCEPTION 'externally paid grant terms are immutable';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-DELETE FROM schema_migrations WHERE filename = '334_gettok_native_early_renewal.sql';
-COMMIT;
-```
-
-Grants already shortened keep their shorter end, and their successor grants stay. After rollback a refund of such a successor no longer restores the predecessor. An operator restores it by hand, after checking that the restored end is not later than the predecessor's paid cycle `ends_at` and overlaps no other usable grant of the payer. The `ALTER TABLE` lock keeps other writers out until the transaction ends:
-
-```sql
-BEGIN;
-ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant;
-UPDATE user_subscriptions SET expires_at = :restored_end, updated_at = NOW() WHERE id = :predecessor_grant_id;
-ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant;
-COMMIT;
-```
+     ```sql
+     BEGIN;
+     ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant;
+     UPDATE user_subscriptions
+        SET expires_at = :'restored_end',
+            status = CASE WHEN status = 'expired' AND :'restored_end'::timestamptz > NOW() THEN 'active' ELSE status END,
+            updated_at = NOW()
+      WHERE id = :predecessor_grant_id;
+     ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant;
+     COMMIT;
+     ```
 
 ### 未发布：插件调用方用量票据的签发范围
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
@@ -81,11 +82,20 @@ ORDER BY g.starts_at LIMIT 2 FOR UPDATE OF g`, p.UserID, cycle.StartsAt, cycle.E
 // subscription, or a later end inside the grant's own paid cycle that overlaps
 // no other usable native grant of the payer. The marker is transaction-local
 // and cleared again, so no later statement in the transaction inherits it.
+//
+// The stored status follows the new end the same way the periodic expiry job
+// sets it: an end already reached expires an active or pending grant at once,
+// and a restored end still ahead reopens a grant that job already expired.
+// Admission and the funding handoff read the status, so without this a refund
+// of the renewal would give back paid time the payer still could not use.
 func nativeSetGrantEnd(ctx context.Context, tx *sql.Tx, grant int64, cycle string, end time.Time) error {
 	if _, err := tx.ExecContext(ctx, `SELECT set_config($1,$2,true)`, nativeGrantEndMarker, cycle); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE user_subscriptions SET expires_at=$2,updated_at=clock_timestamp() WHERE id=$1`, grant, end); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE user_subscriptions SET expires_at=$2,
+status=CASE WHEN status=$3::text AND $2>clock_timestamp() THEN $4::text WHEN status IN ($4::text,$5::text) AND $2<=clock_timestamp() THEN $3::text ELSE status END,
+updated_at=clock_timestamp() WHERE id=$1`, grant, end,
+		billing.SubscriptionStatusExpired, billing.SubscriptionStatusActive, billing.SubscriptionStatusPending); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `SELECT set_config($1,'',true)`, nativeGrantEndMarker)

@@ -585,13 +585,14 @@ func TestNativePaymentsEarlyRenewalAdverseRestoresPredecessor(t *testing.T) {
 			t.Fatalf("refund of renewal %d disposition %q", index, receipt.Disposition)
 		}
 	}
-	renew := func(t *testing.T, f *nativeFinancialFixture, index int, starts, ends string) {
+	renew := func(t *testing.T, f *nativeFinancialFixture, index int, starts, ends string) *payment.NativeEvidenceEnvelope {
 		t.Helper()
 		renewal := f.complete(t, index, 1)
 		renewal.Completion.Lines[0].Period = &payment.NativePaidInterval{StartsAt: starts, EndsAt: ends}
 		if receipt := f.receive(t, renewal); receipt.Disposition != "applied" {
 			t.Fatalf("early renewal %d disposition %q", index, receipt.Disposition)
 		}
+		return renewal
 	}
 	usableOverlaps := `SELECT COUNT(*) FROM user_subscriptions a JOIN user_subscriptions b ON a.user_id=b.user_id AND a.id<b.id
 WHERE a.user_id=$1 AND a.refund_hold_operation_id IS NULL AND b.refund_hold_operation_id IS NULL AND a.starts_at<b.expires_at AND b.starts_at<a.expires_at`
@@ -611,6 +612,23 @@ WHERE a.user_id=$1 AND a.refund_hold_operation_id IS NULL AND b.refund_hold_oper
 		refund(t, f, 1)
 		if got := f.grantEnds(t); !slices.Equal(got, want) {
 			t.Fatalf("grant ends after a replayed refund: %v", got)
+		}
+	})
+	t.Run("conflict", func(t *testing.T) {
+		f := newNativeFinancialFixture(t)
+		f.receive(t, f.complete(t, 0, 1))
+		renewal := renew(t, f, 1, "2026-10-15T00:00:00Z", "2026-11-15T00:00:00Z")
+		// The same renewal delivered for another purchase identity is a conflict:
+		// it holds the renewal grant and gives the predecessor its end back.
+		raw, digest := evidenceBytes(t, renewal)
+		if _, err := f.store.Receive(f.ctx, raw, digest, f.purchase.RequestKey+"-conflict"); !errors.Is(err, payment.ErrNativeEvidenceHeld) {
+			t.Fatalf("conflicting early renewal acknowledged: %v", err)
+		}
+		if got, want := f.grantEnds(t), []string{"2026-11-01T00:00:00.123456Z", "2026-11-15T00:00:00Z"}; !slices.Equal(got, want) {
+			t.Fatalf("grant ends after a conflicting early renewal: %v", got)
+		}
+		if f.count(t, `SELECT COUNT(*) FROM user_subscriptions WHERE user_id=$1 AND refund_hold_operation_id IS NOT NULL AND starts_at='2026-10-15T00:00:00Z'`) != 1 {
+			t.Fatal("conflicting early renewal kept a usable grant")
 		}
 	})
 	t.Run("double", func(t *testing.T) {
