@@ -10,7 +10,7 @@ separately and are out of scope here.
 
 | Item | Current state | Blocking reason |
 | --- | --- | --- |
-| 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; #27 is merged since, #26 is still an open draft, and the later review fixes to both are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
+| 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both are merged since, and their later review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
 | 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 merged in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
 | 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is still an unreleased candidate | No SDK release to pin; needs a reviewed production profile and live merchant inputs from the owner |
 
@@ -18,9 +18,10 @@ separately and are out of scope here.
 
 ### Current state
 
-- Native paid cycles keep exact provider bounds. A new cycle that overlaps any
+- Native paid cycles keep exact provider bounds. A new cycle that overlaps an
   existing native grant for the payer is held with `overlapping_paid_period`
-  ([native_evidence.go](../../backend/internal/payment/postgres/native_evidence.go), `applyEvidence`).
+  ([native_evidence.go](../../backend/internal/payment/postgres/native_evidence.go), `applyEvidence`),
+  except an early renewal of the same purchase and subscription since #26.
 - Paddle sandbox has no test clock. The webhook simulator sends events without a
   transaction. The dashboard and API can change `next_billed_at`
   ([Paddle: change billing dates](https://developer.paddle.com/build/subscriptions/change-billing-dates)),
@@ -40,15 +41,14 @@ On 11 December 2026 we ran our own GetTok server and payment host on a Linux hos
 against the Paddle sandbox, with a temporary tunnel as the notification destination,
 a separate API key and isolated databases. Every payment below is a real sandbox
 charge through the hosted checkout or a real Paddle renewal, not a simulator event.
-The stand ran the first draft builds of #26 and #27. #27 is merged since and #26 is
-still an open draft; the later review changes to both were checked with automated
-tests, not with another live run.
+The stand ran the first draft builds of #26 and #27. Both are merged since; their later
+review changes were checked with automated tests, not with another live run.
 
 | Case | Paddle | GetTok |
 | --- | --- | --- |
 | Purchase, `4242` card | `transaction.completed`, period 19:38:10 to 2027-01-11 | Pending until periodic catch-up scans were added (#27), then one grant with the exact period |
 | Purchase, `4000 0027 6000 3184` card | Simulated 3-D Secure, approved, completed | One grant with the exact period |
-| Early renewal: billing date moved to 20:32:15 with `do_not_bill` | Charged at 20:33, `origin: subscription_recurring` | With draft #26: old grant ends at 20:32:15, one new grant 20:32:15 to 2027-01-11 20:32:15, one `native_recurring` order; applied at 20:35:53 |
+| Early renewal: billing date moved to 20:32:15 with `do_not_bill` | Charged at 20:33, `origin: subscription_recurring` | With the first draft of #26: old grant ends at 20:32:15, one new grant 20:32:15 to 2027-01-11 20:32:15, one `native_recurring` order; applied at 20:35:53 |
 | Cancel at period end through GetTok | `scheduled_change: cancel` at the grant end | `cancel_scheduled`, `cancellationEffectiveAt` equals the grant end |
 | Full refund in the dashboard | Refund issued | Grant held with `refund_hold_operation_id` at once, from the refund request |
 | Declined renewal: same card, billing date moved to 20:46:41 | Payment `error` with `authentication_failed`, transaction and subscription `past_due` | Purchase `past_due`; no new cycle, grant or order; the paid grant keeps its original end |
@@ -63,12 +63,15 @@ Without #26 an earlier billing date makes Paddle charge a renewal whose period s
 inside the current native grant, and native custody holds it as
 `overlapping_paid_period`: the customer pays and gets no allowance until an operator
 acts. The same happens when a support agent changes a billing date. The owner chose to
-end the old access in that case. Draft #26 ends the current grant at the renewal start,
-but only after the successor paid cycle is stored, and keeps every other overlap held.
-Only a billing date moved earlier with `proration_billing_mode` `do_not_bill` is accepted
-automatically. Work accepted on the old grant after the renewal start still settles on
-its own paid cycle, and a refund or dispute of the renewal gives the old grant its paid
-end back. The stand result above is from the first draft of #26.
+end the old access in that case. #26 ends the current grant at the renewal start, but
+only after the successor paid cycle is stored, and keeps every other overlap held. The
+code does not see `proration_billing_mode`: it accepts any full-price renewal of the
+same purchase and subscription that starts inside the current unheld grant and ends
+after it. Moving the billing date earlier with `do_not_bill` is the only qualified
+operator action; other proration modes are expected, but not verified, to bring a
+separate charge or credit that goes to hold. Work accepted on the old grant after the
+renewal start still settles on its own paid cycle, and a refund or dispute of the
+renewal gives the old grant its paid end back. The stand result above is from the first draft of #26.
 
 ### Target
 
@@ -106,11 +109,19 @@ period end, whose new grant must start exactly at the previous end.
 - Existing PostgreSQL coverage stays the regression net:
   `TestNativePaymentsRenewalReorderAndAdverse`, `TestNativePaymentsPastDueDoesNotRenew`,
   `TestNativePaymentsImmutableGrantAndOverlap`, `TestNativePaymentsCalendarLengths`.
-- Draft #26 adds coverage for the early billing-date change: the guard probes in
-  `TestNativePaymentsImmutableGrantAndOverlap`, held overlaps (other purchase, two grants,
-  held grant), refund of one and of two stacked early renewals, and
-  `TestNativeEarlyRenewalSettlesDelayedWork` for work accepted before the renewal
-  evidence arrives.
+- #26 adds coverage for the early billing-date change:
+  - the guard probes in `TestNativePaymentsImmutableGrantAndOverlap`
+  - held overlaps in `TestNativePaymentsEarlyRenewalHoldsOtherOverlaps` and
+    `TestNativePaymentsEarlyRenewalOtherPurchaseHeld` (other purchase, two grants,
+    held grant)
+  - `TestNativePaymentsEarlyRenewalAdverseRestoresPredecessor`: refund of one early
+    renewal, a conflicting delivery of the renewal, and two stacked early renewals
+    refunded one by one
+  - `TestNativePaymentsEarlyRenewalRefundReopensPredecessor` on dates around now:
+    early renewal, the real expiry job, refund, then the funding handoff and an
+    admission on the restored grant
+  - `TestNativeEarlyRenewalSettlesDelayedWork` for work accepted before the renewal
+    evidence arrives
 
 ## 2. Desktop journey on the merchant offer terms
 
@@ -245,12 +256,12 @@ Node 24 scenarios described above.
 
 ## Risks
 
-- Billing-date changes strand paid renewals in a held state until #26 lands. The owner
-  chose to end the old grant at the new period start, which changes the immutable-period
-  rule. Draft get-tok/get-tok#26 implements it with a guarded migration that needs a real
+- Billing-date changes used to strand paid renewals in a held state. The owner chose to
+  end the old grant at the new period start, which changes the immutable-period rule.
+  get-tok/get-tok#26 implements it with a guarded migration that needs a real
   successor paid cycle and settles accepted work on the immutable paid cycle. When the
   renewal is refunded or disputed it restores the old end and, through the status fix
-  in the same PR, reopens a grant the expiry job already marked expired; without that
+  in the same change, reopens a grant the expiry job already marked expired; without that
   fix the restored time could not be used. The code cannot see the proration mode, so
   only `do_not_bill` is the qualified operator action; other modes are expected to
   bring a separate charge or credit that goes to hold.
@@ -259,7 +270,7 @@ Node 24 scenarios described above.
   interval and a 2 hour window one sandbox purchase collected over 300 identical
   revisions in 20 minutes. #27 scans each event type separately and chains windows
   from the stored previous end with the SDK `nextReconciliationWindow`, so each event is
-  read by two to four windows; draft #31 also retries gaps older than the chain head
+  read by two to four windows; #31 also retries gaps older than the chain head
   after a restart. The real fix is an SDK change that skips unchanged observations.
 - Any adjustment, including a refund that is only requested, holds the grant at once,
   and a later positive message cannot clear it. That is safe for money, but a rejected
@@ -279,14 +290,15 @@ Node 24 scenarios described above.
 
 ## Changes proposed alongside this plan
 
-#20, #23 and #27 are merged (merge commits `8c140ac88`, `b173ffae4` and `52806a479`).
-#26 and the review follow-ups #31 and #32 are draft PRs and are not merged.
+#20, #23, #26, #27 and #31 are merged (merge commits `8c140ac88`, `b173ffae4`,
+`796c036b9`, `52806a479` and `0354af315`). The review follow-up #32 is a draft PR and is
+not merged.
 
 | PR | Change |
 | --- | --- |
 | get-tok/get-tok#20 (merged) | Native orders are left out of the legacy order expiry query, so abandoned native checkouts no longer retry provider resolution and write a misleading cancellation-failure audit |
 | get-tok/get-tok#23 (merged) | Merchant 47300 sandbox offer version 2 replacing version 1, output capped at the 16,384 `gpt-4o-mini` limit (item 2, option A without the Desktop part) |
-| get-tok/get-tok#26 | An early renewal of the same subscription ends the current grant at the renewal start, bound to a stored successor cycle, with settlement on the paid cycle and restore after an adverse renewal (item 1 and the first risk) |
+| get-tok/get-tok#26 (merged) | An early renewal of the same subscription ends the current grant at the renewal start, bound to a stored successor cycle, with settlement on the paid cycle and restore after an adverse renewal (item 1 and the first risk) |
 | get-tok/get-tok#27 (merged) | The payment host runs periodic catch-up event scans per event type, chained from the stored previous window end, with gap retries; without them a real purchase whose event was not listed yet stayed pending |
-| get-tok/get-tok#31 | Follow-up to #27: after a restart the host tracks and retries every unfinished catch-up scan in the lookback, not only the chain head |
+| get-tok/get-tok#31 (merged) | Follow-up to #27: after a restart the host tracks and retries every unfinished catch-up scan in the lookback, not only the chain head |
 | get-tok/get-tok#32 | Follow-up to #23: a test that the startup output-limit check is registered, and its upgrade note |
