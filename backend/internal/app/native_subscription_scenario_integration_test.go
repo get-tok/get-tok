@@ -59,8 +59,11 @@ import (
 // reach their loopback listeners. PostgreSQL uses the existing migrated fixture,
 // Redis runs as an owned child, and production Initialize/Run serves every route.
 // Browser purchase commits before the payment SDK drains and Desktop authorizes.
-// After Desktop exhausts the allowance, the browser opens the upgrade link from
-// the refusal and must find the plan table with the exhausted current plan.
+// After Desktop exhausts the allowance, a fresh browser opens the plan link that
+// refusals publish (the configured origin plus nativeUpgradePath), signs in and
+// must land on the plan table with the exhausted current plan. Desktop revokes
+// its grants when it finishes, so the link is built from the same production
+// constant rather than read from a later refusal.
 // Other children finish before the application drains and disposable storage
 // closes. A missing real OS keychain fails qualification; the fixture never
 // substitutes an insecure credential store.
@@ -383,13 +386,14 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	// refusal and retained analytics. Keep each consumer operation's own deadline.
 	require.NoError(t, desktop.wait(t, 20*time.Minute), desktop.output.text())
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
-	// The exhausted payer follows the refusal's upgrade link into the cabinet.
-	// CI retains the screenshot beside the other qualification evidence.
+	// The exhausted payer follows the refusal's plan link into the cabinet; the
+	// policy test pins that refusals publish exactly this link. CI retains the
+	// screenshot beside the other qualification evidence.
 	screenshot := filepath.Join(directory, "native-upgrade-cabinet.png")
 	if evidence := os.Getenv("GETTOK_NATIVE_E2E_TMP"); evidence != "" {
 		screenshot = filepath.Join(evidence, "native-upgrade-cabinet.png")
 	}
-	upgrade := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + browserFile, "GETTOK_NATIVE_E2E_STEP=upgrade", "GETTOK_NATIVE_E2E_SCREENSHOT=" + screenshot, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
+	upgrade := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + browserFile, "GETTOK_NATIVE_E2E_STEP=upgrade", "GETTOK_NATIVE_E2E_UPGRADE_URL=" + cfg.NativeClient.Origin + nativeUpgradePath, "GETTOK_NATIVE_E2E_SCREENSHOT=" + screenshot, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
 	require.NoError(t, upgrade.wait(t, 2*time.Minute), upgrade.output.text())
 	require.Contains(t, upgrade.output.text(), `"nativeUpgradeBrowser":"passed"`)
 	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual","upgradePage":"exhausted"}`)

@@ -111,7 +111,7 @@
 
             <div class="flex shrink-0 items-center gap-2">
               <button
-                v-if="canRevokeChain(chain) && !chain.active?.externally_paid"
+                v-if="canRevokeChain(chain) && !chain.externally_paid"
                 type="button"
                 data-testid="revoke-subscription"
                 class="btn btn-danger btn-sm flex-1 sm:flex-none"
@@ -122,7 +122,7 @@
                 {{ t('userSubscriptions.revoke') }}
               </button>
               <button
-                v-if="!chain.active?.externally_paid"
+                v-if="!chain.externally_paid"
                 type="button"
                 class="btn btn-primary btn-sm flex-1 sm:flex-none"
                 @click="
@@ -337,6 +337,7 @@ type PlanChain = {
   expires_at: string // Last queued expiry timestamp.
   active?: UserSubscription // Active quota-bearing subscription record.
   pending_count: number // Queued subscription record count.
+  externally_paid: boolean // Any record is a native paid grant, which ordinary renewal and revoke do not manage.
   expiration: {
     primary: string // Relative expiration summary text.
     secondary: string // Precise expiration timestamp text.
@@ -392,6 +393,7 @@ const planChains = computed<PlanChain[]>(() => {
         expires_at: last.expires_at,
         active,
         pending_count: pending.length,
+        externally_paid: sorted.some((item) => item.externally_paid),
         expiration: getExpirationParts(last.expires_at),
       }
     })

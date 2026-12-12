@@ -74,9 +74,12 @@
       :current-offer-id="liveOfferId"
       :grant="grant"
       :can-purchase="enabled && canPurchase"
+      :renewing="renewing"
       :busy="submitting"
       :upgrade-intent="upgradeIntent"
+      :scroll="upgradeIntent && !scrolled"
       @purchase="purchaseOffer"
+      @scrolled="scrolled = true"
     />
     <a
       v-if="checkoutUrl"
@@ -121,7 +124,8 @@ import NativePlanTable from './NativePlanTable.vue'
 
 // The parent supplies the active native grant from its allowance list and the
 // upgrade intent of the exhausted-allowance link; the plan table shows both.
-defineProps<{
+// While that grant lasts the server refuses another purchase, so none is offered.
+const props = defineProps<{
   grant?: UserSubscription | null // Active externally paid grant, if any.
   upgradeIntent?: boolean // Opened through the gateway upgrade link.
 }>()
@@ -204,14 +208,24 @@ const error = ref('')
 const managementUrl = ref('')
 let controller: AbortController | undefined
 let disposed = false
+// The upgrade link scrolls to the plan table once per page visit, not on every refresh.
+const scrolled = ref(false)
 const canPurchase = computed(
-  () => !purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state),
+  () =>
+    !props.grant &&
+    (!purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state)),
 )
 // liveOfferId is the paid plan the payer holds. Unpaid and ended purchases hold none.
 const liveOfferId = computed(() =>
   ['active', 'past_due', 'cancel_scheduled'].includes(purchase.value?.state ?? '')
     ? purchase.value?.offerId
     : undefined,
+)
+// renewing is true while the live recurring purchase will bill the next period.
+const renewing = computed(
+  () =>
+    purchase.value?.profile !== 'one_time' &&
+    ['active', 'past_due'].includes(purchase.value?.state ?? ''),
 )
 const canRecoverPurchase = computed(() => {
   const retained = purchase.value

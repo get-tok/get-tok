@@ -11,9 +11,11 @@ import { chromium } from 'playwright'
 // portal may display an active purchased interval. No browser token is injected.
 //
 // GETTOK_NATIVE_E2E_STEP=upgrade runs the later step instead: after actual
-// Desktop work has exhausted the paid allowance, it opens the gateway's upgrade
-// link and requires the plan table, the marked current plan and the exhausted
-// notice, then saves one screenshot of that page when a path is supplied.
+// Desktop work has exhausted the paid allowance, it opens the upgrade link
+// given in GETTOK_NATIVE_E2E_UPGRADE_URL without a session, signs in on the
+// login page it is sent to, and requires the return to that link with the plan
+// table, the marked current plan and the exhausted notice. It saves one
+// screenshot of that page when a path is supplied.
 //
 // The surrounding Go fixture supplies an owner-readable credential file and
 // exact loopback origins. A disposable HTTPS checkout certificate is trusted
@@ -42,6 +44,8 @@ const step = process.env.GETTOK_NATIVE_E2E_STEP || 'purchase'
 assert.ok(['purchase', 'upgrade'].includes(step), 'Unknown browser step')
 const screenshot = process.env.GETTOK_NATIVE_E2E_SCREENSHOT
 assert.ok(!screenshot || isAbsolute(screenshot), 'Screenshot path must be absolute')
+const upgradeUrl = step === 'upgrade' ? new URL(process.env.GETTOK_NATIVE_E2E_UPGRADE_URL) : null
+assert.ok(!upgradeUrl || upgradeUrl.origin === origin.origin, 'The upgrade link must stay on GetTok')
 
 // The phase and bounded confirmation status are the only retained failure details.
 // This process closes its browser on completion, error, or parent cancellation.
@@ -101,16 +105,15 @@ async function purchase(context, page) {
   assert.ok(await active.isVisible(), 'Native payment fulfillment did not become active')
 }
 
-// upgrade opens the link published in the exhausted-allowance refusal and
-// requires the plan table with the current plan and the exhausted notice.
+// upgrade requires that sign-in returned to the upgrade link and that the page
+// shows the plan table with the current plan and the exhausted notice.
 async function upgrade(page) {
   phase = 'upgrade-page'
-  await page.goto(`${origin.origin}/subscriptions?intent=upgrade`, {
-    waitUntil: 'domcontentloaded',
-  })
+  const landed = new URL(page.url())
+  assert.equal(landed.pathname + landed.search, upgradeUrl.pathname + upgradeUrl.search)
   const plans = page.getByTestId('native-plans')
   await plans.locator('tbody tr[aria-current="true"]').waitFor({ state: 'visible' })
-  const notice = plans.getByRole('alert')
+  const notice = plans.getByRole('status')
   await notice.waitFor({ state: 'visible' })
   assert.match(await notice.textContent(), /has used its allowance for this period/)
   if (screenshot) await page.screenshot({ path: screenshot, fullPage: true })
@@ -134,7 +137,12 @@ try {
   })
   const page = await context.newPage()
   phase = 'password-login'
-  await page.goto(`${origin.origin}/login`, { waitUntil: 'domcontentloaded' })
+  // The upgrade link needs a session, so the cabinet sends a fresh browser to
+  // its login page and keeps the link as the place to return to.
+  await page.goto(upgradeUrl ? upgradeUrl.href : `${origin.origin}/login`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await page.waitForURL((url) => url.origin === origin.origin && url.pathname === '/login')
   await page.locator('#email').fill(fixture.email)
   await page.locator('#password').fill(fixture.password)
   await page.locator('form button[type="submit"]').click()

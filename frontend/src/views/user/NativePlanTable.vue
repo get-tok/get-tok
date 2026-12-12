@@ -8,7 +8,7 @@
     <p
       v-if="exhausted"
       class="rounded-control bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
-      role="alert"
+      role="status"
       >{{ exhausted }}</p
     >
     <dl v-if="grant" class="grid gap-3 text-sm sm:grid-cols-3">
@@ -18,7 +18,7 @@
           currentOffer ? `${currentOffer.name} · ${price(currentOffer)}` : grant.plan?.name
         }}</dd>
       </div>
-      <div>
+      <div v-if="remaining">
         <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('left') }}</dt>
         <dd class="mt-1 font-medium tabular-nums">{{ remaining }}</dd>
       </div>
@@ -71,7 +71,7 @@
                 >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
               >
               <button
-                v-else-if="currentOffer"
+                v-else-if="holdsPlan"
                 class="btn btn-secondary btn-sm"
                 type="button"
                 disabled
@@ -84,14 +84,10 @@
       </table>
     </div>
     <p
-      v-if="currentOffer && !canPurchase"
+      v-if="holdsPlan && !canPurchase"
       id="native-plan-change-note"
       class="text-xs text-gray-600 dark:text-gray-400"
-      >{{
-        grant
-          ? t('changeLater', { date: formatDateTimeToMinute(grant.expires_at) })
-          : t('changeSoon')
-      }}</p
+      >{{ changeNote }}</p
     >
   </div>
 </template>
@@ -108,23 +104,27 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 // commercial values in code. Rows are ordered by exact price. The current paid
 // plan is marked and summarized with the allowance left in its period.
 //
-// New buyers subscribe from the table. A payer with a live purchase sees which
-// plans are upgrades or downgrades; changing plans inside a paid period is not
-// available yet, so those actions stay disabled with a visible explanation.
-// The exhausted-allowance link from the gateway opens this table with
-// upgradeIntent, which scrolls to it and highlights it.
+// New buyers subscribe from the table. A payer with a live purchase or an
+// unexpired paid period sees which plans are upgrades or downgrades; changing
+// plans inside a paid period is not available yet, so those actions stay
+// disabled and a note says how to switch. The exhausted-allowance link from the
+// gateway opens this table with upgradeIntent, which highlights it; the parent
+// asks for one scroll to it.
 
 const props = defineProps<{
   offers: NativeOffer[] // Server catalog offers.
   currentOfferId?: string // Offer of the payer's live purchase.
   grant?: UserSubscription | null // Active native paid grant, if any.
   canPurchase: boolean // A new purchase is allowed for this payer.
+  renewing?: boolean // The live purchase renews by itself at the period end.
   busy: boolean // Another native operation is running.
   upgradeIntent?: boolean // Opened from the exhausted-allowance upgrade link.
+  scroll?: boolean // Scroll to the table when it mounts.
 }>()
 
 const emit = defineEmits<{
   purchase: [offer: NativeOffer] // Explicit new purchase of one offer.
+  scrolled: [] // The requested scroll ran; later remounts should not repeat it.
 }>()
 
 const { t } = useI18n({
@@ -151,10 +151,15 @@ const { t } = useI18n({
       of: '{left} of {total}',
       exhaustedMonthly:
         'Your {plan} plan has used its allowance for this period. The period ends on {date}.',
-      exhaustedDaily: 'Your {plan} plan reached its daily limit.',
-      exhaustedWeekly: 'Your {plan} plan reached its weekly limit.',
-      changeLater:
-        'Changing plans during a paid period is not available yet. Your current plan stays active until {date}.',
+      exhaustedDaily:
+        'Your {plan} plan reached its daily limit. The plan usage below shows when it resets.',
+      exhaustedWeekly:
+        'Your {plan} plan reached its weekly limit. The plan usage below shows when it resets.',
+      exhaustedDailyWeekly:
+        'Your {plan} plan reached its daily and weekly limits. The plan usage below shows when they reset.',
+      changeRenewing:
+        'Changing plans during a paid period is not available yet. To switch, cancel the renewal; you can choose another plan after the period ends on {date}.',
+      changeAfterPeriod: 'You can choose another plan after the current period ends on {date}.',
       changeSoon: 'Changing plans during a paid period is not available yet.',
     },
     zh: {
@@ -177,9 +182,12 @@ const { t } = useI18n({
       none: '无',
       of: '{left} / {total}',
       exhaustedMonthly: '你的 {plan} 套餐本周期额度已用完，本周期于 {date} 结束。',
-      exhaustedDaily: '你的 {plan} 套餐已达到每日限制。',
-      exhaustedWeekly: '你的 {plan} 套餐已达到每周限制。',
-      changeLater: '暂不支持在付费周期内更换套餐。当前套餐有效至 {date}。',
+      exhaustedDaily: '你的 {plan} 套餐已达到每日限制。下方的套餐用量显示重置时间。',
+      exhaustedWeekly: '你的 {plan} 套餐已达到每周限制。下方的套餐用量显示重置时间。',
+      exhaustedDailyWeekly: '你的 {plan} 套餐已达到每日和每周限制。下方的套餐用量显示重置时间。',
+      changeRenewing:
+        '暂不支持在付费周期内更换套餐。如需更换，请取消续订；本周期于 {date} 结束后即可选择其他套餐。',
+      changeAfterPeriod: '当前周期于 {date} 结束后即可选择其他套餐。',
       changeSoon: '暂不支持在付费周期内更换套餐。',
     },
   },
@@ -208,14 +216,20 @@ const currentOffer = computed(() =>
     ? props.offers.find((offer) => offer.id === props.currentOfferId)
     : undefined,
 )
-// remaining reports the period allowance left on the paid grant, never below zero.
+// holdsPlan is true while the payer has a paid plan that a new purchase cannot replace.
+const holdsPlan = computed(() => !!currentOffer.value || !!props.grant)
+// remaining reports the period allowance left on the paid grant, never below
+// zero; it is empty when the grant has no period allowance to report.
 const remaining = computed(() => {
   const grant = props.grant
-  if (!grant?.monthly_limit_usd) return t('none')
+  if (!grant?.monthly_limit_usd) return ''
   const left = Math.max(grant.monthly_limit_usd - (grant.monthly_usage_usd || 0), 0)
   return t('of', { left: usd(left), total: usd(grant.monthly_limit_usd) })
 })
-// exhausted names the window that stops requests, in the gateway's check order.
+// exhausted states which windows of the grant are full. A full paid period
+// blocks until the period ends. Full daily and weekly windows are only named:
+// the plan usage card on this page shows when each resets, and the gateway
+// refusal alone decides which of them refills last.
 const exhausted = computed(() => {
   const grant = props.grant
   if (!grant) return ''
@@ -223,9 +237,20 @@ const exhausted = computed(() => {
   const full = (limit: number | null, used: number) => !!limit && limit > 0 && used >= limit
   if (full(grant.monthly_limit_usd, grant.monthly_usage_usd))
     return t('exhaustedMonthly', { plan, date: formatDateTimeToMinute(grant.expires_at) })
-  if (full(grant.daily_limit_usd, grant.daily_usage_usd)) return t('exhaustedDaily', { plan })
-  if (full(grant.weekly_limit_usd, grant.weekly_usage_usd)) return t('exhaustedWeekly', { plan })
+  const daily = full(grant.daily_limit_usd, grant.daily_usage_usd)
+  const weekly = full(grant.weekly_limit_usd, grant.weekly_usage_usd)
+  if (daily && weekly) return t('exhaustedDailyWeekly', { plan })
+  if (daily) return t('exhaustedDaily', { plan })
+  if (weekly) return t('exhaustedWeekly', { plan })
   return ''
+})
+// changeNote says how a payer can move to another plan today: a renewing
+// purchase must be canceled first, any other paid period simply runs out.
+const changeNote = computed(() => {
+  const grant = props.grant
+  if (!grant) return t('changeSoon')
+  const date = formatDateTimeToMinute(grant.expires_at)
+  return t(props.renewing ? 'changeRenewing' : 'changeAfterPeriod', { date })
 })
 
 // usd formats a display allowance in whole cents.
@@ -249,16 +274,21 @@ function limits(offer: NativeOffer): string {
   return `${daily} / ${weekly}`
 }
 
-// direction compares exact prices with the current plan.
+// direction compares exact prices with the current plan of the same profile;
+// a monthly plan and a one-paid-period offer are not comparable by price.
 function direction(offer: NativeOffer): 'upgrade' | 'downgrade' | 'change' {
-  const current = currentOffer.value ? minor(currentOffer.value) : null
+  const plan = currentOffer.value
+  const current = plan && plan.profile === offer.profile ? minor(plan) : null
   const target = minor(offer)
   if (current === null || target === null || current === target) return 'change'
   return target > current ? 'upgrade' : 'downgrade'
 }
 
-// The upgrade link lands on this table, which mounts only after the catalog loads.
+// The upgrade link lands on this table, which mounts only after the catalog
+// loads. A refresh remounts it, so the parent asks for the scroll only once.
 onMounted(() => {
-  if (props.upgradeIntent) root.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+  if (!props.scroll) return
+  root.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+  emit('scrolled')
 })
 </script>

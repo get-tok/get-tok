@@ -1,17 +1,22 @@
 # Native plan changes
 
-This document fixes how a native subscriber moves between plans in the middle
-of a paid period. It is a design for review. The code does not change plans yet:
-a payer with a live purchase or an unexpired paid period cannot buy another
-plan, and the payment SDK has no subscription update command. The cabinet
-already lists every catalog plan and shows Upgrade and Downgrade as unavailable
-until this design is built.
+This document proposes how a native subscriber moves between plans in the
+middle of a paid period. It is a design for review. The code does not change
+plans yet: a payer with a live purchase or an unexpired paid period cannot buy
+another plan, and the payment SDK has no subscription update command. The
+cabinet already lists every catalog plan, shows Upgrade and Downgrade as
+unavailable and tells a renewing payer to cancel the renewal to switch.
 
 | Change | When it applies | Money | Allowance |
 | --- | --- | --- | --- |
-| Upgrade | Immediately, any time in the period | Prorated difference charged now; billing date unchanged | Current grant raised by the prorated allowance difference |
-| Downgrade | At the next renewal | Nothing now; next renewal at the lower price | Current grant unchanged; next grant uses the lower plan |
-| Cancel a scheduled downgrade | Before the renewal | Nothing | Nothing |
+| Upgrade | Immediately, except in the last 30 minutes before renewal and while payment is past due | Prorated difference charged now; billing date unchanged | Current grant raised by the prorated allowance difference |
+| Downgrade | Requested any time Paddle accepts a change; takes effect at the next renewal | Nothing now; next renewal at the lower price | Current grant unchanged; next grant uses the lower plan |
+| Cancel a scheduled downgrade | Before the renewal, with the same Paddle limits | Nothing | Nothing |
+
+Paddle refuses every subscription change in those two cases: "You can't make
+changes to a subscription if the next billing period is within 30 minutes, or
+the subscription status is `past_due`." The cabinet keeps Upgrade and Downgrade
+disabled then and says why; a past-due payer first updates the payment method.
 
 ## Decisions
 
@@ -27,7 +32,9 @@ the default until the owner overrides it.
 | Already used allowance | Kept on the same grant | Spend before the upgrade still counts against the period |
 | Daily and weekly limits, models, request limits | Switch to the new plan at the upgrade | The buyer paid for the new plan for the rest of the period |
 | Downgrade timing | At the next renewal | The current period is already paid; no refunds or credits to track |
-| Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Avoids prorating from a price the buyer is not really paying yet |
+| How Paddle schedules a downgrade | When the buyer asks, `PATCH /subscriptions/{id}` replaces the item with the lower price and `proration_billing_mode: do_not_bill`; GetTok records the pending downgrade and leaves the current grant alone | Paddle has no future-dated item change: `scheduled_change` only cancels, pauses or resumes, and "When updating, you may only set to `null`". With `do_not_bill`, "Paddle does not bill for the subscription changes", so the next renewal bills the lower price. Paddle shows the lower plan from the request on, while GetTok keeps the paid plan until the period ends |
+| Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill` | Nothing is billed either way |
+| Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
 | Refund or chargeback of an upgrade transaction | The added allowance is removed (never below what is already used) and the purchase is held for review | Same rule as other adverse evidence |
 | Taxes | Prices stay tax inclusive; Paddle prorates the inclusive total | Matches the existing one-line inclusive price rule |
 
@@ -72,7 +79,8 @@ early renewal already uses to shorten a grant.
 | Same upgrade transaction delivered twice | Unique `(financial_scope, transaction_ref)` returns the retained amendment; the limit grows once |
 | Payment fails | `prevent_change` leaves the Paddle subscription unchanged; no transaction completes, GetTok changes nothing |
 | Upgrade transaction arrives after the renewal | Held as `plan_change_period_mismatch` for an operator |
-| Money does not match `(newPrice - oldPrice) * rate` within one cent | Held as `plan_change_amount_mismatch` |
+| Proration lines of the transaction do not match the preview retained for the same request | Held as `plan_change_amount_mismatch`; the comparison uses Paddle's own line totals, because account credit and per-line rounding make a recomputed total differ |
+| Change requested in the last 30 minutes or while past due | Refused before Paddle is called; the cabinet shows why |
 | Two upgrades in one period | Each transaction adds its own prorated difference from the plan it started on |
 | Refund or chargeback of the upgrade | Added allowance removed, purchase held |
 
@@ -91,13 +99,15 @@ part alone would therefore hold every upgrade payment instead of granting it.
 
 ## Tests that must exist before enabling it
 
-1. Allowance math for upgrades at the start, middle and last minute of a period,
-   and for two upgrades in one period.
+1. Allowance math for upgrades at the start, middle and last allowed minute of
+   a period (31 minutes before renewal), and for two upgrades in one period;
+   refusal inside the last 30 minutes and while past due.
 2. A concurrent admission and an amendment on the same payer: total covered
    spend never exceeds `oldLimit + extra`.
 3. A duplicated upgrade delivery changes the limit once.
 4. Refund of the upgrade after part of the extra allowance is spent.
-5. A scheduled downgrade followed by renewal creates the lower-plan grant.
+5. A scheduled downgrade followed by renewal creates the lower-plan grant, and
+   a canceled one renews at the current plan.
 6. The full synthetic journey: buy Lite, exhaust it, get the 402 refusal, upgrade
    from the cabinet, and send a request that succeeds.
 

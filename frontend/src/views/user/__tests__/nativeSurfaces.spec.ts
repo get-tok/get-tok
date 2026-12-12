@@ -323,11 +323,56 @@ describe('native browser surfaces', () => {
     const upgrade = rows[1].find('button')
     expect(upgrade.text()).toBe('Upgrade')
     expect(upgrade.attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[role="alert"]').text()).toContain('Your Lite plan has used its allowance')
+    const plans = wrapper.get('[data-testid="native-plans"]')
+    expect(plans.get('[role="status"]').text()).toContain('Your Lite plan has used its allowance')
+    expect(plans.get('#native-plan-change-note').text()).toContain('cancel the renewal')
     expect(wrapper.text()).toContain('0.00 USD of 6.00 USD')
     expect(wrapper.text()).toContain('6.00 USD / month')
     expect(wrapper.text()).not.toContain('Subscribe')
     expect(wrapper.find('a').exists()).toBe(false)
     expect(controls.purchase).not.toHaveBeenCalled()
+  })
+
+  // A canceled purchase whose paid period is still running cannot buy another
+  // plan: the server refuses it, so the table offers no purchase. Full daily
+  // and weekly windows are both named without guessing which refills later.
+  it('offers no purchase while a canceled paid period still runs', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [{ id: 'lite', name: 'Lite', currency: 'USD', amountMinor: '600', allowanceUsd: 6 }],
+    })
+    controls.current.mockResolvedValue({
+      purchaseId: 'paid',
+      orderId: '4',
+      offerId: 'lite',
+      planName: 'Lite',
+      state: 'canceled',
+    })
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: {
+        grant: {
+          id: 2,
+          status: 'active',
+          starts_at: '2026-12-01T00:00:00Z',
+          expires_at: '2027-01-01T00:00:00Z',
+          monthly_limit_usd: 6,
+          monthly_usage_usd: 3,
+          daily_limit_usd: 1,
+          weekly_limit_usd: 2,
+          daily_usage_usd: 1,
+          weekly_usage_usd: 2,
+          externally_paid: true,
+        } as never,
+      },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    const plans = wrapper.get('[data-testid="native-plans"]')
+    expect(plans.get('[role="status"]').text()).toContain('reached its daily and weekly limits')
+    expect(plans.get('tbody tr button').attributes('disabled')).toBeDefined()
+    expect(plans.get('#native-plan-change-note').text()).toContain(
+      'You can choose another plan after the current period ends',
+    )
+    expect(wrapper.text()).not.toContain('Subscribe')
   })
 })
