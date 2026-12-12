@@ -21,6 +21,14 @@ Status: proposed maintenance policy; the upstream sync candidate requires native
 5. Keep a short change inventory: fork-only paths, existing upstream files changed by product, invariants, owners and verification commands. Prefer small forward-only PRs for isolation work. Use rerere locally only as a reviewed resolution cache, not automatic authorization. Periodically measure the number of hand-maintained shared files and repeated conflict hunks; remove obsolete patches when upstream supports the behavior.
 6. Treat upstream additions in auth-adjacent routes, plugin host calls, payments, usage, caching and API/MCP credentials as semantic review targets even when Git applies them cleanly.
 
+## Upstream fixes carried before the next sync
+
+These upstream security fixes are in GetTok ahead of a full sync. Their paths stay in the fork inventory until the pinned upstream anchor includes the fix.
+
+| Upstream commit | Carried paths | Action at the next sync |
+| --- | --- | --- |
+| `7fd785af0b99afb5001092939142d1d124225457` (MCP OAuth without Fosite, for GO-2026-6810, GO-2026-6812 and GO-2026-6813) | `backend/internal/identity/provider/mcp_oauth*.go`, `backend/internal/identity/postgres/mcp_oauth.go`, `backend/internal/mcp/httpapi/oauth_integration_test.go`, `docs/interfaces/mcp_management.md`; the Fosite removal in `backend/go.mod`, `backend/go.sum` and `tools/architecture/catalog.go` | The carried files match that commit exactly, so a conflict in them resolves to the upstream side. Remove their eight inventory entries once the new anchor includes the commit. |
+
 ## Current sync checkpoint (2026-12-09)
 
 - Merge base and previous upstream anchor: `9e84a29657efa8f75500dc45b6e71010db089b8d`.
