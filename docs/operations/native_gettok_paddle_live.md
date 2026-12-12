@@ -35,7 +35,7 @@ terms that buyers already purchased.
 | --- | --- |
 | [gettok config block](../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml) | Merge `native_payments` into the production `config.yaml` |
 | [native catalog](../../deploy/native-payments/paddle-production-285500-v1.catalog.example.json) | Copy to `/app/data/native-payments/paddle-production-285500-v1.catalog.json` once the plan terms are filled in |
-| [host configuration](../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json) | Payment host `GETTOK_PAYMENTS_CONFIG`; replace `webhookEndpointId` with the live destination ID |
+| [host configuration](../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json) | Payment host `GETTOK_PAYMENTS_CONFIG`; replace `webhookEndpointId` with the live destination ID. Keep it outside the GetTok data directory, read-only for the host, so GetTok cannot change the host scope or offers |
 | [host image](../../integrations/payments-host/Dockerfile) | Builds the payment host from the locked graph and vendored SDK archives |
 
 `checkout_enabled: ${GETTOK_NATIVE_CHECKOUT_ENABLED:-false}` keeps checkout closed
@@ -144,8 +144,9 @@ lists the protected file paths and the install commands.
 2. Deploy the payment host and the GetTok block with checkout closed. Run the host
    `migrate` command with the migration role, start the host, create the
    destination and confirm one simulator delivery.
-3. Set `GETTOK_NATIVE_CHECKOUT_ENABLED=true` in the GetTok environment and restart
-   GetTok. Make one owner-paid purchase on the smallest plan, check one paid cycle and
-   grant with the exact period, then cancel at period end through GetTok.
-4. To close checkout again, remove the variable (or set `false`) and restart GetTok.
-   Evidence custody, renewals and recovery keep running.
+3. Set `GETTOK_NATIVE_CHECKOUT_ENABLED=true` in the GetTok environment and recreate
+   the GetTok container (a plain restart does not reread environment files). Make
+   one owner-paid purchase on the smallest plan, check one paid cycle and grant with
+   the exact period, then cancel at period end through GetTok.
+4. To close checkout again, remove the variable (or set `false`) and recreate the
+   GetTok container. Evidence custody, renewals and recovery keep running.
