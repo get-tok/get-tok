@@ -26,6 +26,11 @@ import (
 // binding. The native paid grant and accepted usage survive cancellation of
 // future collection; this coordinator never adjusts balances or grant periods.
 
+// NativeManualRenewalWindow is how long before a running one-time period ends its payer may
+// pay for the next one. The next period starts where the running one ends, so paying early
+// neither shortens it nor leaves a gap. Seven days matches the first expiry reminder.
+const NativeManualRenewalWindow = 7 * 24 * time.Hour
+
 var (
 	// Native purchase errors preserve unavailable configuration, conflicting payer
 	// ownership and an existing recurring commitment as distinct application refusals.
@@ -66,10 +71,13 @@ type NativePurchase struct {
 	SDKOperationID          string             `json:"-"`                                 // original SDK operation
 	SDKBindingID            string             `json:"-"`                                 // stable recurring SDK binding
 	ProviderSubscriptionRef string             `json:"-"`                                 // original provider recurring stream
+	CheckoutTransactionRef  string             `json:"-"`                                 // provider transaction named at checkout
 	State                   string             `json:"state"`                             // authoritative native lifecycle state
 	CheckoutURL             string             `json:"checkoutUrl,omitempty"`             // verified checkout destination
 	CheckoutTransfer        *NativeTransfer    `json:"checkoutTransfer,omitempty"`        // exact direct-transfer instruction
 	PaidUntil               *time.Time         `json:"paidUntil,omitempty"`               // retained paid interval end
+	RenewalOpensAt          *time.Time         `json:"renewalOpensAt,omitempty"`          // earliest advance payment of the next one-time period
+	Renewal                 *NativePurchase    `json:"renewal,omitempty"`                 // latest unpaid advance purchase of the next period
 	CancellationEffectiveAt *time.Time         `json:"cancellationEffectiveAt,omitempty"` // scheduled collection end
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
 	SubscriptionVersion     string             `json:"-"`                                 // original provider lifecycle version
@@ -78,13 +86,14 @@ type NativePurchase struct {
 
 // NativeCheckout preserves a provider operation result without asserting payment.
 type NativeCheckout struct {
-	State       string          // succeeded, pending, rejected or unknown
-	IntentID    string          // original SDK purchase intent
-	OperationID string          // durable SDK operation identity
-	BindingID   string          // stable SDK recurring owner
-	CheckoutURL string          // trusted provider checkout URL
-	Transfer    *NativeTransfer // exact direct-transfer instruction
-	EffectiveAt *time.Time      // observed cancellation effective time
+	State          string          // succeeded, pending, rejected or unknown
+	IntentID       string          // original SDK purchase intent
+	OperationID    string          // durable SDK operation identity
+	BindingID      string          // stable SDK recurring owner
+	TransactionRef string          // provider transaction named by the checkout
+	CheckoutURL    string          // trusted provider checkout URL
+	Transfer       *NativeTransfer // exact direct-transfer instruction
+	EffectiveAt    *time.Time      // observed cancellation effective time
 }
 
 // NativePaymentHost owns external mutation dispatch for the bounded native profile.
