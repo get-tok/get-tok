@@ -228,6 +228,7 @@ describe('native browser surfaces', () => {
     controls.current.mockResolvedValue(retained)
     await render(NativeSubscriptionPanel)
     expect(wrapper?.text()).toContain('Synthetic test only — do not send funds.')
+    expect(wrapper?.text()).not.toContain('A second transfer is not added')
     expect(wrapper?.text()).toContain('10.123456 usdttrc20')
     expect(wrapper?.text()).toContain('syntheticDepositAddress')
     expect(wrapper?.find('a').exists()).toBe(false)
@@ -258,6 +259,9 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).toContain('Sandbox test only — do not send real funds.')
     expect(wrapper?.text()).not.toContain('Synthetic test only')
     expect(wrapper?.text()).toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    // The payer learns the fixed-rate quote window and that a second transfer is not added.
+    expect(wrapper?.text()).toContain('in one transfer within 10 minutes of starting the purchase')
+    expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
     controls.current.mockResolvedValue({
       ...retained,
       checkoutTransfer: {
@@ -268,5 +272,54 @@ describe('native browser surfaces', () => {
     await click('Refresh status')
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
+  })
+
+  it('stops showing the transfer request once the payment is held for review', async () => {
+    const retained = {
+      purchaseId: 'manual-held',
+      orderId: '3',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'held',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Needs review')
+    expect(wrapper?.text()).toContain(
+      'This payment needs a manual review before anything else happens',
+    )
+    expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    expect(wrapper?.text()).not.toContain('Waiting for payment confirmation')
+    const actions = wrapper?.findAll('button').map((button) => button.text())
+    expect(actions).not.toContain('Crypto (test)')
+  })
+
+  it('lets the payer buy again once an unpaid payment request expired', async () => {
+    const retained = {
+      purchaseId: 'manual-expired',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'expired',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain(
+      'This payment request is closed. Funds sent to it now are not credited automatically.',
+    )
+    expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    expect(wrapper?.text()).not.toContain('manual review')
   })
 })

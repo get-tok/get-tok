@@ -22,15 +22,14 @@
         }}</p>
         <p>{{ transferInstruction.amount }} {{ transferInstruction.asset }}</p>
         <p class="break-all">{{ transferInstruction.address }}</p>
+        <p v-if="!transferInstruction.synthetic">{{
+          t('transferRule', { minutes: quoteLockMinutes })
+        }}</p>
       </div>
       <p v-if="purchase.cancellationEffectiveAt" class="text-sm">{{
         t('ends', { date: formatDateTime(purchase.cancellationEffectiveAt) })
       }}</p>
-      <p
-        v-if="['pending', 'unknown', 'held'].includes(purchase.state)"
-        class="text-sm text-gray-600 dark:text-gray-400"
-        >{{ t('pending') }}</p
-      >
+      <p v-if="statusNote" class="text-sm text-gray-600 dark:text-gray-400">{{ statusNote }}</p>
       <div class="flex flex-wrap gap-3">
         <button
           class="btn btn-secondary"
@@ -160,6 +159,8 @@ const { t } = useI18n({
       paidUntil: 'Paid until {date}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
       sandboxWarning: 'Sandbox test only — do not send real funds.',
+      transferRule:
+        'Send exactly this amount in one transfer within {minutes} minutes of starting the purchase. After that the quote expires and you need to start a new purchase. A second transfer is not added to this payment.',
       expired: 'Expired',
       continue: 'Continue to secure payment',
       authority:
@@ -171,6 +172,10 @@ const { t } = useI18n({
       past_due: 'Payment overdue',
       canceled: 'Canceled',
       held: 'Needs review',
+      heldNote:
+        'This payment needs a manual review before anything else happens, for example because a partial amount arrived or the provider reported a problem. Do not send more funds to the old payment address; contact support.',
+      closedRequestNote:
+        'This payment request is closed. Funds sent to it now are not credited automatically. You can start a new purchase; if you already sent funds, contact support.',
       pendingState: 'Pending payment',
       unknownState: 'Unknown',
       rejected: 'Not completed',
@@ -193,6 +198,8 @@ const { t } = useI18n({
       paidUntil: '已付费至 {date}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
       sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
+      transferRule:
+        '请在发起购买后 {minutes} 分钟内一次性转入上述准确金额。超时后报价失效，需要重新购买。再次转账不会计入本次付款。',
       expired: '已过期',
       continue: '继续安全付款',
       authority: 'GetTok 管理订阅、付费周期和共享额度。返回此页面不代表付款成功。',
@@ -203,6 +210,10 @@ const { t } = useI18n({
       past_due: '付款逾期',
       canceled: '已取消',
       held: '需要审核',
+      heldNote:
+        '该付款需要人工审核后才能继续处理，例如收到的金额不足或支付服务商报告了问题。请勿再向原付款地址转账，请联系客服。',
+      closedRequestNote:
+        '该付款请求已关闭，现在向它转账不会自动入账。你可以重新购买；如果你已经转账，请联系客服。',
       pendingState: '等待付款',
       unknownState: '未知',
       rejected: '未完成',
@@ -234,10 +245,25 @@ const canRecoverPurchase = computed(() => {
     key.length <= 128
   )
 })
+// statusNote explains an unsettled purchase; a held one-time payment must not read as still payable.
+// An unpaid one-time request reaches expired when the provider expired it with nothing received or when
+// an operator released it, possibly after a refund, so its note claims neither and points to support.
+const statusNote = computed(() => {
+  const retained = purchase.value
+  if (retained?.profile === 'one_time' && retained.state === 'expired' && !retained.paidUntil)
+    return t('closedRequestNote')
+  if (!retained || !['pending', 'unknown', 'held'].includes(retained.state)) return ''
+  return t(retained.state === 'held' && retained.profile === 'one_time' ? 'heldNote' : 'pending')
+})
 const stateLabel = computed(() => {
   const state = purchase.value?.state ?? 'unknown'
   return t(state === 'pending' ? 'pendingState' : state === 'unknown' ? 'unknownState' : state)
 })
+// quoteLockMinutes is how long NOWPayments holds a fixed-rate quote. Its API documents
+// that a fixed-rate payment with no incoming funds in that time expires, and a later
+// deposit to the same address is a separate re-deposit, so the payer is told to send
+// the whole amount at once and to start a new purchase after the quote expires.
+const quoteLockMinutes = 10
 // transferInstruction shows a retained sandbox-only direct-transfer request. The
 // server admits either a synthetic fixture destination or, for the explicit
 // NOWPayments sandbox evaluation, a checksum-verified TRON address.

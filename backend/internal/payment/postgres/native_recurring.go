@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -42,7 +43,7 @@ p.expected_minor_units,p.allowance_usd,p.daily_limit_usd,p.weekly_limit_usd,
 COALESCE(p.sdk_intent_id,''),COALESCE(p.sdk_operation_id,''),COALESCE(p.sdk_binding_id,''),
 COALESCE(p.provider_subscription_ref,''),CASE WHEN ` + manualCycleElapsed + ` THEN 'expired' ELSE p.state END,COALESCE(p.checkout_url,''),p.cancellation_effective_at,
 p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_transfer,
-(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)`
+(SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id),COALESCE(p.checkout_transaction_ref,'')`
 )
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
@@ -104,7 +105,8 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	err := row.Scan(&p.ID, &p.UserID, &p.OrderID, &p.Catalog.PlanID, &p.RequestKey, &scope, &offer, &terms,
 		&p.Catalog.ExpectedMinorUnits, &p.Catalog.AllowanceUSD, &daily, &weekly,
 		&p.SDKIntentID, &p.SDKOperationID, &p.SDKBindingID, &p.ProviderSubscriptionRef, &p.State,
-		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil)
+		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil,
+		&p.CheckoutTransactionRef)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, payment.ErrNativePurchaseNotFound
 	}
@@ -301,7 +303,8 @@ WHERE p.user_id=$1 AND (p.order_id=$2 OR EXISTS(SELECT 1 FROM gettok_native_paid
 }
 
 // SaveCheckout atomically retains one SDK dispatch result without replacing a saved payment identity.
-// The update accepts only matching intent, operation, binding, URL, and transfer values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
+// The update accepts only matching intent, operation, binding, URL, transfer and transaction values, and it changes state only while the purchase is pending or unknown. A paid or held state written by concurrent evidence therefore remains authoritative when the checkout response arrives later. Transfer instructions are stored once as JSONB; repeated dispatch responses cannot replace them.
+// A one-time checkout that names its transaction also settles adverse evidence that arrived first, see settleEarlierAdverse.
 func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase, value payment.NativeCheckout) error {
 	if p.Scope != s.scope {
 		return payment.ErrNativePurchaseConflict
@@ -334,23 +337,139 @@ func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase
 	if state != "pending" && state != "unknown" && state != "rejected" {
 		return payment.ErrNativePurchaseConflict
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE gettok_native_purchases SET
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	settle := p.Catalog.Offer.Profile == "one_time" && value.TransactionRef != ""
+	if settle {
+		// Receive takes this transaction lock before it looks a purchase up by its checkout transaction, then
+		// the payer and purchase rows. Taking the same locks in that order means evidence either commits
+		// first and is settled below, or waits and then finds this checkout.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
+			nativeAggregateLock(payment.NativeFinancialScope(p.Scope), "transaction", value.TransactionRef)); err != nil {
+			return err
+		}
+		var userID int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, p.UserID).Scan(&userID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return payment.ErrNativePurchaseConflict
+		}
+		if err != nil {
+			return err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET
 sdk_intent_id=COALESCE(sdk_intent_id,NULLIF($3,'')),sdk_operation_id=COALESCE(sdk_operation_id,NULLIF($4,'')),
 sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($5,'')),checkout_url=COALESCE(NULLIF($6,''),checkout_url),
-checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),
+checkout_transfer=COALESCE(checkout_transfer,$8::jsonb),checkout_transaction_ref=COALESCE(checkout_transaction_ref,NULLIF($9,'')),
 state=CASE WHEN state IN ('pending','unknown') THEN $7 ELSE state END,updated_at=clock_timestamp()
 WHERE id=$1 AND user_id=$2 AND ($3='' OR sdk_intent_id IS NULL OR sdk_intent_id=$3)
 AND ($5='' OR sdk_binding_id IS NULL OR sdk_binding_id=$5)
 AND ($4='' OR sdk_operation_id IS NULL OR sdk_operation_id=$4)
-AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer)
+AND ($8::jsonb IS NULL OR checkout_transfer IS NULL OR checkout_transfer=$8::jsonb)
+AND ($9='' OR checkout_transaction_ref IS NULL OR checkout_transaction_ref=$9)`, p.ID, p.UserID, value.IntentID, value.OperationID, value.BindingID, value.CheckoutURL, state, transfer, value.TransactionRef)
 	if err != nil {
 		return err
 	}
 	changed, err := result.RowsAffected()
-	if err == nil && changed != 1 {
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
 		return payment.ErrNativePurchaseConflict
 	}
-	return err
+	var settled *payment.NativePurchase
+	if settle {
+		if settled, err = settleEarlierAdverse(ctx, tx, p.ID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if settled != nil {
+		// The same lines receive writes, so the runbook signals and alerts cover a purchase settled here too.
+		attributes := []any{"component", "repository.native_payments", "purchase_id", settled.ID, "transaction_ref", settled.CheckoutTransactionRef, "settled_at", "checkout"}
+		switch settled.State {
+		case "held":
+			slog.WarnContext(ctx, "native purchase held for operator review", append(attributes, "profile", settled.Catalog.Offer.Profile)...)
+		case "expired":
+			slog.WarnContext(ctx, "native one-time purchase expired without payment", attributes...)
+		}
+	}
+	return nil
+}
+
+// settleEarlierAdverse applies adverse evidence that reached GetTok before the checkout named its
+// transaction, for example when the start response was lost and the quote expired before the payer
+// recovered the purchase. That keyless evidence found no purchase, so it was only held. Without this
+// step the purchase would stay pending, show the transfer request of an expired quote and stay in the
+// refresh queue, where a repeated read of the same expiry is a duplicate that changes nothing.
+// It runs under the payer lock, so settleUnpaidOneTime keeps the rules receive uses: released only when
+// nothing was collected, otherwise held. A held receipt whose body no longer decodes holds the purchase.
+// It returns the purchase with its new state only when that state changed, so the caller logs after commit.
+func settleEarlierAdverse(ctx context.Context, tx *sql.Tx, id string) (*payment.NativePurchase, error) {
+	p, err := scanNativePurchase(tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.id=$1 FOR UPDATE`, id))
+	if err != nil {
+		return nil, err
+	}
+	if p.State != "pending" && p.State != "unknown" {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT producer_namespace,body_digest,body FROM gettok_native_payment_receipts
+WHERE financial_scope=$1 AND aggregate_type='transaction' AND aggregate_id=$2 AND disposition='held'
+AND reason IN ('adverse_evidence','adverse_unfunded') ORDER BY revision,message_id`, payment.NativeFinancialScope(p.Scope), p.CheckoutTransactionRef)
+	if err != nil {
+		return nil, err
+	}
+	var retained []*payment.NativeEvidenceEnvelope
+	undecodable := false
+	for rows.Next() {
+		var producer, digest string
+		var body []byte
+		if err := rows.Scan(&producer, &digest, &body); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		message, err := payment.DecodeNativeEvidence(body, digest, p.Scope, producer)
+		if err != nil {
+			undecodable = true
+			continue
+		}
+		retained = append(retained, message)
+	}
+	// The driver runs one statement at a time on a transaction, so the rows are closed before the updates below.
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if undecodable {
+		if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET state='held',updated_at=clock_timestamp() WHERE id=$1`, p.ID); err != nil {
+			return nil, err
+		}
+	} else {
+		for _, message := range retained {
+			if !nativeAdverse(message) {
+				continue
+			}
+			if err := settleUnpaidOneTime(ctx, tx, p, message); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var settled string
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM gettok_native_purchases WHERE id=$1`, p.ID).Scan(&settled); err != nil {
+		return nil, err
+	}
+	if settled == p.State {
+		return nil, nil
+	}
+	p.State = settled
+	return p, nil
 }
 
 // SaveManagement retains one user-requested action before the SDK can dispatch it.

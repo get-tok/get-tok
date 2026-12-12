@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 335 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -24,6 +24,44 @@
 4. 需要撤销数据库变更的回退必须停止新版本并恢复升级前备份（含对应的 Redis、配置与前端资源）；仅回退二进制或删除迁移记录不会撤销表结构变更。
 
 ## 未发布与近期升级
+
+### 迁移 335：原生加密货币结账记录提供商交易
+
+- 变更要点：
+  - `335_gettok_native_checkout_transaction.sql` 新增可空列 `gettok_native_purchases.checkout_transaction_ref`，并在每个财务范围内对其建立唯一索引。NOWPayments 结账会保存它创建的支付，因此没有完成事实的不利证据（过期、失败或少付）也能找到对应的一次性购买：
+    - 未收到任何款项就过期：购买变为 `expired`，付款人可以重新购买。
+    - 其他情况：购买变为 `held`，由运维人员核对后用 `backend/cmd/native-payments-release` 释放。
+  - 该关联只用于持有和释放，从不授予付费周期。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。升级前已结账的购买保持旧行为：其不利证据被持有，购买状态不变；只有付款人恢复购买、结账重新保存了该交易时，才按下一条处理。
+  - 结账响应丢失、报价在付款人恢复购买前已经过期时，不带购买键的过期证据先被持有；付款人恢复购买、结账保存交易时，系统按同样规则处理这些已持有的证据（未收到款项则释放，否则持有）。
+- 升级后检查：升级前结账、没有 `checkout_transaction_ref` 的一次性购买如果被付款人放弃，会一直占用付款人的购买名额，直到人工释放。下列查询列出超过两天仍未付款的此类购买，因此要在升级两天以后执行；升级后立即执行会漏掉升级前两天内创建的购买。结账响应丢失、付款人一直没有恢复的购买在升级后同样没有该列，所以建议把它保留为定期检查。在提供商后台确认没有收到款项后，逐个用 `native-payments-release` 释放：
+
+  ```sql
+  SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
+  WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL
+    AND p.state IN ('pending', 'unknown', 'held') AND p.created_at < NOW() - INTERVAL '2 days'
+    AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+  ORDER BY p.created_at;
+  ```
+
+- 回退：
+  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。旧版本的不利证据检查不认识本版本的 `adverse_unfunded` 原因，但已释放的购买保持 `expired`，所以之后对该交易的完成事实在旧版本中仍以 `late_one_time_payment` 被持有，不会授予付费周期。支付宿主（`integrations/payments-host`）保留本版本：它的 SDK 会把 `unfunded_terminal` 标志写入 SDK 存储，升级前的 SDK 不认识该值，处理过不利输入后不能再用旧 SDK 读取这些数据（见 Payments SDK 0.6 迁移指南的回退说明）。旧 GetTok 把带 `pending_adverse` 的消息视为不利证据，并且只从不带任何标志的消息授予周期；`unfunded_terminal` 总是与 `pending_adverse` 同时出现，所以带该标志的消息被持有，不会授予付费周期。如果必须同时回退支付宿主，按通用规则恢复升级前的支付数据库备份。
+  2. 如需同时回退表结构，删除该列（其索引随之删除）：
+
+     ```sql
+     BEGIN;
+     ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+     DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+     COMMIT;
+     ```
+
+### 未发布：支付宿主的 NOWPayments 收款策略默认值
+
+1. 支付宿主配置启用 `manual` 块（NOWPayments 沙盒范围）时，`feePaidByUser` 不再必填，省略时默认 `true`：NOWPayments 手续费加在付款人应付金额之上，商户到账约为套餐价格。显式写 `false` 表示手续费从到账金额中扣除。已有配置中写明的值保持不变。
+2. `underpaymentToleranceBps` 可以省略，默认 `100`，即付款人少付不超过报价加密货币金额的 1% 时仍算付清并标记复核；上限 `500`，超过时宿主启动失败。需要精确收款时显式写 `0`。依据与运维后果见[收款策略](native_gettok_subscriptions.md#native_collection_policy)。
+   - 注意：旧版本没有该字段，SDK 按精确金额收款。没有写该字段的现有 `manual` 配置升级后会从精确收款变为 1% 容差，少付不超过 1% 的付款会授予付费周期并标记复核。要保持升级前的行为，升级前在配置中显式写 `0`。
+3. 两个字段写成其他类型（包括 `null`）时宿主拒绝启动，错误为「Invalid manual payment fee or collection policy」。只影响配置了 `manual` 块的宿主；Paddle 范围不受影响。容差属于收款凭证的判定策略，修改它时不要有正在等待付款的一次性购买。
+4. 该变更不修改数据库结构。
 
 ### 未发布：原生订阅新结账校验模型输出上限
 
