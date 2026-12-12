@@ -531,10 +531,12 @@ func (s *SubscriptionExpiryService) sendExpiryReminderIfDue(parent context.Conte
 }
 
 // continuedAfter reports whether another usable grant of the same payer and
-// plan starts no later than sub expires and runs past it, such as a period paid
-// in advance. A grant of another plan does not continue this one, so its payer
-// still hears that this plan ends. A failed read keeps the reminder: a
-// redundant reminder costs less than a missed one.
+// plan starts no later than sub expires and runs past it, such as an ordinary
+// purchase queued as pending behind sub or a native period paid in advance. It
+// applies to every grant, native or not. A grant of another plan does not
+// continue this one, so its payer still hears that this plan ends. A failed
+// read keeps the reminder: a redundant reminder costs less than a missed one.
+// @project-doc docs/domains/payments_and_entitlements.md#subscription_expiry_reminders
 func (s *SubscriptionExpiryService) continuedAfter(ctx context.Context, sub *UserSubscription) bool {
 	grants, err := s.userSubRepo.ListByUserID(ctx, sub.UserID)
 	if err != nil {

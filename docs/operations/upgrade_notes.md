@@ -32,16 +32,33 @@
   - 唯一索引保证每个购买最多只有一个进行中的后继；「每个付款人只有一个进行中购买」的索引改为只覆盖不续费其他购买的购买。
   - 已有行保持 `NULL`；无数据迁移，无需停机。
 - 回退：
-  1. 先部署旧版本。旧版本不再提供提前付费，并仍拒绝付款人的第二个进行中购买。仍未付款的后继如果之后付款，会从收款时间开始，而不是从前一周期结束时开始；付款人已放弃的后继用 `backend/cmd/native-payments-release` 释放。
-  2. 再恢复表结构。旧索引只允许每个付款人有一个进行中购买，因此下列查询必须没有结果：
+  1. 在本版本上把 `native_payments` 的 `checkout_enabled` 设为 `false` 并重启。付款人不能再发起新的提前付费，收款证据的保管和恢复照常运行。
+  2. 处理还没付款的后继。旧版本把它当作普通的进行中购买：面板继续显示它的转账信息，周期从收款时间开始计算。前一周期还在进行时，这笔付款与前一周期重叠，收款凭证被持有（`overlapping_paid_period`），后继仍停在等待付款，付款人得不到付费周期，只能退款。前一周期结束后才到账的付款从收款时间开始发放周期。下列查询列出这些后继：
 
      ```sql
-     SELECT user_id FROM gettok_native_purchases
-     WHERE state NOT IN ('canceled', 'rejected', 'expired')
-     GROUP BY user_id HAVING count(*) > 1;
+     SELECT p.id, p.user_id, p.renews_purchase_id, p.state, p.created_at FROM gettok_native_purchases p
+     WHERE p.renews_purchase_id IS NOT NULL AND p.state IN ('pending', 'unknown', 'held')
+       AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+     ORDER BY p.created_at;
      ```
 
-     列出的付款人通常有一个正在运行的周期和它已付款的后继。等前一周期结束后，下面的第一条语句会把它标记为 `expired`，与新版本在付款人下次购买时的处理相同。付费周期和授权保持原有区间，只删除购买之间的关联。如果付款人仍有两个进行中购买，创建索引会失败，整个事务回滚。删除该列时，使用它的两个索引一并删除：
+     在提供商后台确认没有收到款项后，用本版本构建的 `backend/cmd/native-payments-release` 逐个释放。收到了款项的后继先与付款人结清再释放，`held` 状态的后继通常属于这种情况。`pending` 或 `unknown` 的后继也可以等提供商报告付款过期，本版本会把没有收到款项的后继自动标记为 `expired`。
+  3. 上述查询没有结果后，停止本版本并部署旧版本。旧版本不提供提前付费，并拒绝付款人的第二个进行中购买。
+  4. 再恢复表结构。旧索引只允许每个付款人有一个进行中购买。下面事务的第一条语句先把周期已结束、没有退款冻结或待审核收款凭证的一次性购买标记为 `expired`，与新版本在付款人下次购买时的处理相同，所以预检排除这些购买。下列查询必须没有结果：
+
+     ```sql
+     SELECT p.user_id FROM gettok_native_purchases p
+     WHERE p.state NOT IN ('canceled', 'rejected', 'expired')
+     AND (p.state = 'active' AND p.offer->>'profile' = 'one_time'
+       AND EXISTS (SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id = c.grant_id
+         WHERE c.purchase_id = p.id AND c.provider_subscription_ref IS NULL AND c.ends_at <= clock_timestamp()
+         AND g.native_paid_cycle_id = c.id AND g.expires_at = c.ends_at AND g.refund_hold_operation_id IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM gettok_native_payment_receipts r
+         WHERE r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key AND r.disposition = 'held')) IS NOT TRUE
+     GROUP BY p.user_id HAVING count(*) > 1;
+     ```
+
+     列出的付款人通常有一个正在运行的周期和它已付款的后继，前一周期结束后就不再列出。付费周期和授权保持原有区间，只删除购买之间的关联。如果付款人仍有两个进行中购买，创建索引会失败，整个事务回滚。删除该列时，使用它的两个索引一并删除：
 
      ```sql
      BEGIN;

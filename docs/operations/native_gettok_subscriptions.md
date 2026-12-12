@@ -595,10 +595,20 @@ starts exactly where the running one ends, so paying early neither shortens it
 nor leaves a gap. Calendar months count from the first period of an unbroken
 chain, so a chain that starts on January 31 runs to February 28 and then
 March 31 instead of drifting to the 28th. Paid after the running period ended,
-it starts at the accepted receipt time as before. Only one advance purchase can
-wait for a running purchase, and a running period with a refund hold or a held
-receipt (including keyless adverse evidence for its paid transaction) cannot be
-renewed early; the panel then shows no renewal either.
+it starts at the accepted receipt time as before.
+
+The renewal stays closed while any of the following is true:
+
+- the running period has a refund hold or a held receipt, including keyless
+  adverse evidence for its paid transaction;
+- another purchase of the payer is live, such as an advance purchase already
+  waiting for the running one, or an earlier purchase that a refund hold keeps
+  active after its period ended;
+- another paid grant of the payer has not expired yet. A paid advance period
+  therefore offers its own renewal only after the period before it ends.
+
+The purchase panel and the purchase request check the same rule, so the panel
+does not offer a renewal that the request would refuse.
 
 Until the advance purchase is paid, the purchase view keeps showing the running
 period and attaches the advance purchase as `renewal`, with its transfer request
@@ -617,9 +627,11 @@ The payer has no usable paid access between the hold and that start, at most
 the seven-day renewal window. Look at such a payer together with the hold; the
 held receipts query below lists the running period's payment.
 
-GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. A
-grant whose access continues into another usable grant of the same payer and
-plan, such as a period paid in advance, gets no expiry email.
+GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. Once
+the next period is paid in advance, the running period gets no expiry email,
+because another usable grant of the same plan continues it. That rule covers
+every grant, ordinary subscriptions included; see
+[expiry reminders](../domains/payments_and_entitlements.md#subscription_expiry_reminders).
 
 <a id="native_collection_policy"></a>
 ### Collection policy
