@@ -40,8 +40,12 @@ WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r
 	// manualRenewalOpen holds for a one-time purchase q, its paid period c and grant g when the
 	// period may be renewed in advance: the grant keeps its paid end and has no refund hold, no
 	// receipt of the purchase or of its paid transaction waits for review, and nothing else
-	// occupies the payer. Any other live purchase occupies the payer, including a follower of
-	// q or an earlier purchase kept active by a refund hold after its period ended. The one
+	// occupies the payer. A keyless receipt of the paid transaction held as
+	// purchase_correlation_unavailable needs no review once q's own receipt for that transaction is
+	// applied: applyEvidence gives that reason only to evidence with neither a paid fact nor an adverse
+	// one, such as the provider's read of a payment still waiting for funds. Any other live purchase
+	// occupies the payer, including a follower of q or an earlier purchase kept active by a refund
+	// hold after its period ended. The one
 	// exception is a one-time purchase whose period elapsed, which Prepare retires before
 	// admission and the view already reports as expired; its subquery names that purchase p
 	// because manualCycleElapsed reads that alias. Any other unexpired native grant occupies the
@@ -50,7 +54,11 @@ WHERE r.financial_scope=p.financial_scope AND r.purchase_key=p.request_key AND r
 	manualRenewalOpen = `q.state='active' AND q.offer->>'profile'='one_time' AND c.provider_subscription_ref IS NULL
 AND g.expires_at=c.ends_at AND g.refund_hold_operation_id IS NULL
 AND NOT EXISTS(SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope=q.financial_scope AND r.disposition='held'
-AND (r.purchase_key=q.request_key OR (r.aggregate_type='transaction' AND r.aggregate_id=c.transaction_ref)))
+AND (r.purchase_key=q.request_key OR (r.aggregate_type='transaction' AND r.aggregate_id=c.transaction_ref))
+AND NOT (r.reason='purchase_correlation_unavailable' AND r.purchase_key='' AND r.aggregate_type='transaction'
+AND r.aggregate_id=c.transaction_ref AND EXISTS(SELECT 1 FROM gettok_native_payment_receipts a
+WHERE a.financial_scope=r.financial_scope AND a.aggregate_type='transaction' AND a.aggregate_id=r.aggregate_id
+AND a.purchase_key=q.request_key AND a.disposition='applied')))
 AND NOT EXISTS(SELECT 1 FROM gettok_native_purchases p WHERE p.user_id=q.user_id AND p.id<>q.id
 AND p.state NOT IN ('canceled','rejected','expired') AND (` + manualCycleElapsed + `) IS NOT TRUE)
 AND NOT EXISTS(SELECT 1 FROM user_subscriptions o WHERE o.user_id=q.user_id AND o.native_paid_cycle_id IS NOT NULL
