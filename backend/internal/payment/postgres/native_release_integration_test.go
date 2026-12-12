@@ -7,13 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
@@ -138,16 +136,10 @@ func TestNativePaymentsReleaseRequiresSchema(t *testing.T) {
 	if err := RequireNativeReleaseSchema(f.ctx, f.db); err != nil {
 		t.Fatalf("migrated database refused: %v", err)
 	}
-	older, err := postgresinfra.Open(os.Getenv("GETTOK_NATIVE_DATABASE_URL"), false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	older := openNativeTestDatabase(t)
 	older.SetMaxOpenConns(1)
 	schema := "release_check_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	t.Cleanup(func() {
-		if err := older.Close(); err != nil {
-			t.Errorf("close older database: %v", err)
-		}
 		if _, err := f.db.ExecContext(f.ctx, `DROP SCHEMA IF EXISTS `+schema+` CASCADE`); err != nil {
 			t.Errorf("drop %s: %v", schema, err)
 		}
