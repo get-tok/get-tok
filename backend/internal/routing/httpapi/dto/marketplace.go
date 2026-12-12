@@ -17,7 +17,8 @@ import (
 // may carry a numeric zero before HTTP conversion. ImagePriceSizes retains
 // which sizes were quoted; the mapper emits a pointer for a known free size
 // and leaves an unavailable size absent from JSON.
-// Flat priced token quotes likewise retain explicit zero Standard text amounts;
+// Flat priced token quotes retain effective Standard text amounts, including
+// resolver defaults of zero; the quote does not retain raw-authored presence.
 // unavailable quotes and interval placeholders retain their existing omissions.
 //
 // Marketplace groups also carry optional observations and route display
@@ -395,7 +396,8 @@ func modelMarketplaceCapacityFromRouting(capacity *routing.GroupCapacitySummary)
 // declared free sizes remain encoded. A free video default retains its nonnil
 // pointer, while an unavailable default remains absent. Video dimension keys
 // pass through using the canonical labels supplied by the billing quote.
-// Standard text pointers preserve free sides of a flat priced token quote.
+// Standard text pointers preserve effective rates of a flat priced token quote,
+// including resolver-default zero amounts rather than inferring raw-card presence.
 // Existing nonzero amounts remain present in every mode, while unknown prices
 // and context-interval placeholders do not acquire a fabricated free base.
 func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) ModelMarketplacePricing {

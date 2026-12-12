@@ -39,6 +39,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
@@ -311,7 +312,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	root := nativeJoinedRoot(t)
 	node, err := exec.LookPath("node")
 	require.NoError(t, err)
-	port := freeServerPort(t)
+	port := nativeJoinedPort(t)
 	fixture, plan := nativeJoinedSeed(t, db)
 	require.Len(t, fixture.Profiles, 2)
 	fixture.Origin = fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -666,6 +667,19 @@ func nativeJoinedAssertTariff(t *testing.T, resolved *billing.ResolvedPricing, t
 		require.NoError(t, err)
 		require.Equal(t, expected, cost.TotalCost)
 		require.Equal(t, expected, cost.ActualCost)
+	}
+}
+
+// nativeJoinedPort picks a loopback port whose digits cannot turn the plan link
+// in an exhausted-allowance refusal into one OpenCode retries as a server error.
+// Production origins carry no port; this keeps the fixture just as terminal.
+func nativeJoinedPort(t *testing.T) int {
+	t.Helper()
+	for {
+		port := freeServerPort(t)
+		if !gatewayhttp.TriggersClientRetry(strconv.Itoa(port)) {
+			return port
+		}
 	}
 }
 

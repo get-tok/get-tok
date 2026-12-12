@@ -55,7 +55,7 @@ func TestImagePriceJSONPreservesFreeAndMissingSizes(t *testing.T) {
 }
 
 // TestMarketplaceTextPricePresenceJSON checks the serialized public quote boundary.
-// Flat priced token quotes retain each free side, while absent prices in other
+// Flat priced token quotes retain each effective zero side, while absent prices in other
 // modes and interval placeholders remain absent without dropping existing amounts.
 func TestMarketplaceTextPricePresenceJSON(t *testing.T) {
 	for _, test := range []struct {
@@ -67,6 +67,7 @@ func TestMarketplaceTextPricePresenceJSON(t *testing.T) {
 		{"free", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced"}, true, true},
 		{"free-input", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced", OutputPricePerToken: 2e-6}, true, true},
 		{"free-output", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced", InputPricePerToken: 1e-6}, true, true},
+		{"cache-only-effective-text-zero", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "priced", CacheReadPricePerToken: 1e-6}, true, true},
 		{"unpriced", pricing.ModelDisplayPricing{PricingMode: "token", PriceStatus: "unpriced"}, false, false},
 		{"image", pricing.ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}, false, false},
 		{"existing-non-token-amount", pricing.ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced", InputPricePerToken: 1e-6}, true, false},
@@ -88,6 +89,9 @@ func TestMarketplaceTextPricePresenceJSON(t *testing.T) {
 				require.Equal(t, test.quote.OutputPricePerToken, fields["output_price_per_token"])
 			} else {
 				require.NotContains(t, fields, "output_price_per_token")
+			}
+			if test.quote.CacheReadPricePerToken > 0 {
+				require.Equal(t, test.quote.CacheReadPricePerToken, fields["cache_read_price_per_token"])
 			}
 		})
 	}

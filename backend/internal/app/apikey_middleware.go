@@ -72,6 +72,7 @@ func newGatewayAuthorization(keys *apikey.APIKeyService, subscriptions *billing.
 		options.PrepareKey = native[0].prepare
 		options.AdmitKey = native[0].admit
 		options.FinishKey = native[0].finish
+		options.RefuseNativeAllowance = native[0].refuseExhausted
 	}
 	if subscriptions != nil {
 		reader = subscriptions

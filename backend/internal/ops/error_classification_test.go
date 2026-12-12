@@ -52,6 +52,7 @@ func TestNormalizeOpsErrorType(t *testing.T) {
 
 		{"nil with INSUFFICIENT_BALANCE code", "<nil>", "INSUFFICIENT_BALANCE", "billing_error"},
 		{"nil with USAGE_LIMIT_EXCEEDED code", "<nil>", "USAGE_LIMIT_EXCEEDED", "subscription_error"},
+		{"native allowance refusal code", "insufficient_quota", "native_subscription_allowance_exhausted", "subscription_error"},
 
 		{"empty type with balance code", "", "INSUFFICIENT_BALANCE", "billing_error"},
 		{"empty type with subscription code", "", "SUBSCRIPTION_NOT_FOUND", "subscription_error"},
@@ -70,9 +71,11 @@ func TestNormalizeOpsErrorType(t *testing.T) {
 // TestNativeAccountErrorsKeepTheirClassification passes native account and
 // group Fast tier rejection wording to the local recognition helpers. It checks
 // inactive-user text identifies client authentication, while insufficient
-// balance and group service-tier rejections identify local business limits.
+// balance, the exhausted native allowance code and group service-tier
+// rejections identify local business limits.
 func TestNativeAccountErrorsKeepTheirClassification(t *testing.T) {
 	require.True(t, isOpsClientAuthError("", "user account is not active"))
 	require.True(t, isOpsLocalBusinessLimitError("", "insufficient account balance"))
+	require.True(t, isOpsLocalBusinessLimitError("native_subscription_allowance_exhausted", ""))
 	require.True(t, isOpsLocalBusinessLimitError("", "openai service_tier=ultrafast is not allowed for this group"))
 }

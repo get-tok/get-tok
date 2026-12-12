@@ -2,14 +2,14 @@ import type { MarketplaceModel } from '@/api/marketplace.types'
 
 // marketplaceRelativeCost.ts compares public token quotes within one visible
 // marketplace group. Its fixed basket uses eighty percent ordinary text input
-// and twenty percent text output at the supplied standard-tier base prices,
+// and twenty percent text output at the resolved public standard-tier base prices,
 // without applying extra Max or time modifiers. Context intervals have no single
 // representative rate, so those cards
 // stay outside the comparison along with incomplete quotes and other billing
 // units. Provider costs never enter this calculation.
 //
 // The lowest positive basket in the whole group supplies the comparison base;
-// search and pagination do not select a different base. Explicit zero baskets
+// search and pagination do not select a different base. Resolved zero baskets
 // retain their distinct label without becoming the denominator. Stable ratio
 // thresholds label the comparison Low, Medium or High, while the capped bar
 // describes only this basket and cannot promise the cost of a real request.
@@ -30,8 +30,10 @@ const MEDIUM_COST_MAX_RATIO = 5
 // Callers pass group-adjusted prices before applying search or page filters, so
 // the same model retains its comparison while the user browses. Fewer than two
 // comparable cards return no indicators. Missing or interval-dependent prices
-// remain unavailable, and explicit zero text prices represent only a free base
-// basket. Standard-tier base prices exclude cache, media and extra modifiers;
+// remain unavailable, and effective zero text prices represent only a free base
+// basket, including resolver defaults for unconfigured ordinary text buckets.
+// Raw-authored price presence is unavailable here. Standard-tier base prices
+// exclude cache, media and extra modifiers;
 // catalog adjustments already present in the quote remain untouched. The UI
 // must disclose those limits beside the indicator.
 export function buildMarketplaceRelativeCosts(
