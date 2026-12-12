@@ -129,6 +129,33 @@ await test('gap checkpoints are retried with exponential backoff from the SDK fa
   assert.equal(store.retried.length, 3);
 });
 
+await test('a restart keeps retrying a gap older than the chain head', async () => {
+  const store = fakeScans();
+  let now = Date.parse('2026-12-11T19:52:10.000Z');
+  const first = createCatchUp(config, store.scans, () => undefined, () => now);
+  await first.tick();
+  now += 5 * minute;
+  await first.tick();
+  await first.stop();
+  // Every window finished except the older 19:50 adjustment window, which ended in a gap.
+  const oldGap = catchUpScanId('adjustment.created', '2026-12-11T19:50:00.000Z');
+  for (const [scanId, checkpoint] of store.saved) store.saved.set(scanId, { ...checkpoint, status: 'complete' });
+  store.saved.set(oldGap, {
+    ...store.saved.get(oldGap)!, status: 'gap', issue: 'source_read_failed', failureCount: 1,
+    lastFailure: { at: new Date(now).toISOString(), reason: 'source_read_failed' },
+  });
+
+  // The restarted chain head is the 19:55 window, yet the older gap keeps the same backoff.
+  now += minute;
+  const restarted = createCatchUp(config, store.scans, () => undefined, () => now);
+  await restarted.tick();
+  assert.deepEqual(store.retried, [], 'first retry still waits one interval');
+  now += 4 * minute;
+  await restarted.tick();
+  assert.deepEqual(store.retried, [oldGap]);
+  assert.equal(window(store.begun.at(-1)?.query).from, '2026-12-11T19:50:00.000Z');
+});
+
 await test('stop waits a bounded time for a stuck admission and ends future ticks', async () => {
   const store = fakeScans(true);
   const reports: string[] = [];

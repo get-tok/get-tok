@@ -13,7 +13,8 @@ import type { ReconciliationQuery, ScanCheckpoint } from '@agent-teams/payments-
 // cursor: it is the `to` of the newest saved SDK checkpoint in the chain, found
 // again after a restart by reading the deterministic window identities. Scans
 // only read provider history; they never dispatch a payment mutation or grant
-// anything by themselves. Gap checkpoints are redriven with bounded backoff.
+// anything by themselves. Gap checkpoints are redriven with bounded backoff,
+// including gaps within the lookback that a restart finds again.
 
 /** CatchUpScanConfig bounds the periodic windows in whole seconds. */
 export type CatchUpScanConfig = Readonly<{
@@ -84,37 +85,43 @@ export function createCatchUp(config: CatchUpScanConfig, scans: CatchUpScans,
   const tracked = new Set<string>(); // Admitted scans not yet seen complete.
   let stopped = false;
   let inFlight: Promise<void> | undefined;
+  let dropped = 0; // Unfinished scans evicted from tracking since the last report.
 
   const track = (scanId: string): void => {
     tracked.add(scanId);
     if (tracked.size > maxTrackedScans) {
       const oldest = tracked.values().next().value;
       if (oldest !== undefined) tracked.delete(oldest);
-      report('Catch-up stopped tracking its oldest unfinished scan; check SDK scan gaps\n');
+      dropped += 1;
     }
   };
 
-  // findHead reads the newest saved window of one chain after a restart, newest
-  // boundary first. Reads stop at the lookback, so a longer outage is reported.
-  const findHead = async (eventType: string, end: number): Promise<number | undefined> => {
+  // restore reads one chain back after a restart: every boundary within the
+  // lookback, newest first. The newest saved window is the chain head, and every
+  // unfinished window is tracked, so a gap older than the head is still retried.
+  // Reads stop at the lookback, so a longer outage is reported by admit.
+  const restore = async (eventType: string, end: number): Promise<number | undefined> => {
+    let head: number | undefined;
+    const unfinished: string[] = [];
     for (let offset = 0; offset <= lookback; offset += probeBatch * interval) {
       const ends: number[] = [];
       for (let step = offset; step < offset + probeBatch * interval && step <= lookback; step += interval) ends.push(end - step);
       const found = await Promise.all(ends.map((to) => scans.read(catchUpScanId(eventType, new Date(to).toISOString()))));
-      const index = found.findIndex((checkpoint) => checkpoint !== undefined);
-      const checkpoint = found[index];
-      if (checkpoint !== undefined) {
-        if (checkpoint.status !== 'complete') track(checkpoint.scanId);
-        return ends[index];
-      }
+      found.forEach((checkpoint, index) => {
+        if (checkpoint === undefined) return;
+        head ??= ends[index];
+        if (checkpoint.status !== 'complete') unfinished.push(checkpoint.scanId);
+      });
     }
-    return undefined;
+    // Oldest first, the same order later admissions are tracked in.
+    for (const scanId of unfinished.reverse()) track(scanId);
+    return head;
   };
 
   const admit = async (eventType: string, end: number): Promise<void> => {
     let previous = heads.get(eventType);
     if (previous === undefined) {
-      previous = await findHead(eventType, end);
+      previous = await restore(eventType, end);
       if (previous === undefined) {
         // A first start and an outage longer than the lookback look the same here,
         // so the whole lookback is read once rather than risking a silent hole.
@@ -171,6 +178,8 @@ export function createCatchUp(config: CatchUpScanConfig, scans: CatchUpScans,
       if (result.kind !== 'saved') report(`Catch-up gap retry returned ${result.kind}\n`);
     }
     if (gaps !== 0) report(`Catch-up scan gaps open: ${gaps}\n`);
+    if (dropped !== 0) report(`Catch-up stopped tracking ${dropped} oldest unfinished scans; check SDK scan gaps\n`);
+    dropped = 0;
   };
 
   const run = async (): Promise<void> => {
