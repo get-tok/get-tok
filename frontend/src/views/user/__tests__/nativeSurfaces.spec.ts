@@ -269,4 +269,62 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
   })
+
+  // The gateway's upgrade link lands here with an exhausted paid grant. The
+  // payer must see every catalog plan by price, the current one marked, what
+  // is left, and plan changes that cannot be bought by mistake.
+  it('shows the plan table to a payer whose allowance is exhausted', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'standard',
+          name: 'Standard',
+          currency: 'USD',
+          amountMinor: '1600',
+          allowanceUsd: 16,
+        },
+        { id: 'lite', name: 'Lite', currency: 'USD', amountMinor: '600', allowanceUsd: 6 },
+      ],
+    })
+    controls.current.mockResolvedValue({
+      purchaseId: 'paid',
+      orderId: '3',
+      offerId: 'lite',
+      planName: 'Lite',
+      state: 'active',
+    })
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: {
+        upgradeIntent: true,
+        grant: {
+          id: 1,
+          status: 'active',
+          starts_at: '2026-12-01T00:00:00Z',
+          expires_at: '2027-01-01T00:00:00Z',
+          monthly_limit_usd: 6,
+          monthly_usage_usd: 6.2,
+          daily_limit_usd: null,
+          weekly_limit_usd: null,
+          daily_usage_usd: 0,
+          weekly_usage_usd: 0,
+          externally_paid: true,
+        } as never,
+      },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows.map((row) => row.find('th').text())).toEqual(['Lite', 'Standard'])
+    expect(rows[0].attributes('aria-current')).toBe('true')
+    expect(rows[0].text()).toContain('Current plan')
+    const upgrade = rows[1].find('button')
+    expect(upgrade.text()).toBe('Upgrade')
+    expect(upgrade.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[role="alert"]').text()).toContain('Your Lite plan has used its allowance')
+    expect(wrapper.text()).toContain('0.00 USD of 6.00 USD')
+    expect(wrapper.text()).toContain('6.00 USD / month')
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(controls.purchase).not.toHaveBeenCalled()
+  })
 })

@@ -327,6 +327,17 @@ describe('SubscriptionsView', () => {
     const exhaustedWrapper = await mountView()
     await flushPromises()
     expect(exhaustedWrapper.find('[data-testid="revoke-subscription"]').exists()).toBe(true)
+
+    // A native paid grant is owned by payment evidence: the server refuses
+    // self-revoke and ordinary checkout cannot renew it, so neither is offered.
+    await exhaustedWrapper.unmount()
+    mockGetMySubscriptions.mockResolvedValue([
+      { ...subscription, monthly_usage_usd: 100, externally_paid: true },
+    ])
+    const nativeWrapper = await mountView()
+    await flushPromises()
+    expect(nativeWrapper.find('[data-testid="revoke-subscription"]').exists()).toBe(false)
+    expect(nativeWrapper.text()).not.toContain('Renew now')
   })
 
   // A revocation request remains pending after user confirmation. The test protects the

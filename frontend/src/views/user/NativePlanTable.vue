@@ -1,0 +1,260 @@
+<template>
+  <div
+    ref="root"
+    class="space-y-3 rounded-control"
+    :class="upgradeIntent ? 'ring-2 ring-primary-500 ring-offset-2 dark:ring-offset-dark-800' : ''"
+    data-testid="native-plans"
+  >
+    <p
+      v-if="exhausted"
+      class="rounded-control bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"
+      role="alert"
+      >{{ exhausted }}</p
+    >
+    <dl v-if="grant" class="grid gap-3 text-sm sm:grid-cols-3">
+      <div>
+        <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('currentPlan') }}</dt>
+        <dd class="mt-1 font-medium">{{
+          currentOffer ? `${currentOffer.name} · ${price(currentOffer)}` : grant.plan?.name
+        }}</dd>
+      </div>
+      <div>
+        <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('left') }}</dt>
+        <dd class="mt-1 font-medium tabular-nums">{{ remaining }}</dd>
+      </div>
+      <div>
+        <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('renews') }}</dt>
+        <dd class="mt-1 font-medium tabular-nums">{{ formatDateTime(grant.expires_at) }}</dd>
+      </div>
+    </dl>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="text-xs text-gray-500 dark:text-dark-400">
+          <tr>
+            <th scope="col" class="py-2 pr-3 font-medium">{{ t('plan') }}</th>
+            <th scope="col" class="py-2 pr-3 font-medium">{{ t('price') }}</th>
+            <th scope="col" class="py-2 pr-3 font-medium">{{ t('allowance') }}</th>
+            <th scope="col" class="py-2 pr-3 font-medium">{{ t('limits') }}</th>
+            <th scope="col" class="py-2 font-medium"
+              ><span class="sr-only">{{ t('action') }}</span></th
+            >
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="offer in sorted"
+            :key="offer.id"
+            class="border-t border-gray-100 dark:border-dark-700"
+            :aria-current="offer.id === currentOffer?.id ? 'true' : undefined"
+          >
+            <th scope="row" class="py-3 pr-3 font-medium">
+              {{ offer.name }}
+              <span v-if="offer.profile === 'one_time'" class="block text-xs font-normal">{{
+                t('manualRenewal')
+              }}</span>
+            </th>
+            <td class="py-3 pr-3 tabular-nums">{{ price(offer) }}</td>
+            <td class="py-3 pr-3 tabular-nums">{{ usd(offer.allowanceUsd) }}</td>
+            <td class="py-3 pr-3 tabular-nums">{{ limits(offer) }}</td>
+            <td class="py-3 text-right">
+              <span v-if="offer.id === currentOffer?.id" class="badge badge-success">{{
+                t('current')
+              }}</span>
+              <button
+                v-else-if="canPurchase"
+                class="btn btn-primary btn-sm"
+                type="button"
+                :disabled="busy"
+                @click="emit('purchase', offer)"
+                >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
+              >
+              <button
+                v-else-if="currentOffer"
+                class="btn btn-secondary btn-sm"
+                type="button"
+                disabled
+                aria-describedby="native-plan-change-note"
+                >{{ t(direction(offer)) }}</button
+              >
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p
+      v-if="currentOffer && !canPurchase"
+      id="native-plan-change-note"
+      class="text-xs text-gray-600 dark:text-gray-400"
+      >{{
+        grant ? t('changeLater', { date: formatDateTime(grant.expires_at) }) : t('changeSoon')
+      }}</p
+    >
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { formatDateTime } from '@/utils/format'
+import type { NativeOffer } from '@/api/nativeSubscriptions'
+import type { UserSubscription } from '@/api/subscriptions.types'
+
+// NativePlanTable.vue lists every native plan from the server catalog, the one
+// source of plan names, prices and allowances, so the cabinet never repeats
+// commercial values in code. Rows are ordered by exact price. The current paid
+// plan is marked and summarized with the allowance left in its period.
+//
+// New buyers subscribe from the table. A payer with a live purchase sees which
+// plans are upgrades or downgrades; changing plans inside a paid period is not
+// available yet, so those actions stay disabled with a visible explanation.
+// The exhausted-allowance link from the gateway opens this table with
+// upgradeIntent, which scrolls to it and highlights it.
+
+const props = defineProps<{
+  offers: NativeOffer[] // Server catalog offers.
+  currentOfferId?: string // Offer of the payer's live purchase.
+  grant?: UserSubscription | null // Active native paid grant, if any.
+  canPurchase: boolean // A new purchase is allowed for this payer.
+  busy: boolean // Another native operation is running.
+  upgradeIntent?: boolean // Opened from the exhausted-allowance upgrade link.
+}>()
+
+const emit = defineEmits<{
+  purchase: [offer: NativeOffer] // Explicit new purchase of one offer.
+}>()
+
+const { t } = useI18n({
+  useScope: 'local',
+  messages: {
+    en: {
+      currentPlan: 'Current plan',
+      left: 'Left this period',
+      renews: 'Period ends',
+      plan: 'Plan',
+      price: 'Price',
+      allowance: 'Allowance per period',
+      limits: 'Daily / weekly limit',
+      action: 'Action',
+      current: 'Current plan',
+      purchase: 'Subscribe',
+      cryptoPurchase: 'Crypto (test)',
+      manualRenewal: 'Manual renewal, one paid period',
+      upgrade: 'Upgrade',
+      downgrade: 'Downgrade',
+      change: 'Change plan',
+      perMonth: '{price} / month',
+      none: 'None',
+      of: '{left} of {total}',
+      exhaustedMonthly:
+        'Your {plan} plan has used its allowance for this period. It renews on {date}.',
+      exhaustedDaily: 'Your {plan} plan reached its daily limit.',
+      exhaustedWeekly: 'Your {plan} plan reached its weekly limit.',
+      changeLater:
+        'Changing plans during a paid period is not available yet. Your current plan stays active until {date}.',
+      changeSoon: 'Changing plans during a paid period is not available yet.',
+    },
+    zh: {
+      currentPlan: '当前套餐',
+      left: '本周期剩余',
+      renews: '周期结束',
+      plan: '套餐',
+      price: '价格',
+      allowance: '每个周期额度',
+      limits: '每日 / 每周限制',
+      action: '操作',
+      current: '当前套餐',
+      purchase: '订阅',
+      cryptoPurchase: '加密货币（测试）',
+      manualRenewal: '手动续订，单个付费周期',
+      upgrade: '升级',
+      downgrade: '降级',
+      change: '更换套餐',
+      perMonth: '{price} / 月',
+      none: '无',
+      of: '{left} / {total}',
+      exhaustedMonthly: '你的 {plan} 套餐本周期额度已用完，将于 {date} 续期。',
+      exhaustedDaily: '你的 {plan} 套餐已达到每日限制。',
+      exhaustedWeekly: '你的 {plan} 套餐已达到每周限制。',
+      changeLater: '暂不支持在付费周期内更换套餐。当前套餐有效至 {date}。',
+      changeSoon: '暂不支持在付费周期内更换套餐。',
+    },
+  },
+})
+
+const root = ref<HTMLElement | null>(null)
+
+// minor parses exact USD minor units; malformed values sort last and show the currency only.
+function minor(offer: NativeOffer): bigint | null {
+  return offer.currency === 'USD' && /^[0-9]{1,18}$/.test(offer.amountMinor)
+    ? BigInt(offer.amountMinor)
+    : null
+}
+
+const sorted = computed(() =>
+  [...props.offers].sort((a, b) => {
+    const left = minor(a)
+    const right = minor(b)
+    if (left === null || right === null)
+      return Number(left === null) - Number(right === null) || a.name.localeCompare(b.name)
+    return left === right ? a.name.localeCompare(b.name) : left < right ? -1 : 1
+  }),
+)
+const currentOffer = computed(() =>
+  props.currentOfferId
+    ? props.offers.find((offer) => offer.id === props.currentOfferId)
+    : undefined,
+)
+// remaining reports the period allowance left on the paid grant, never below zero.
+const remaining = computed(() => {
+  const grant = props.grant
+  if (!grant?.monthly_limit_usd) return t('none')
+  const left = Math.max(grant.monthly_limit_usd - (grant.monthly_usage_usd || 0), 0)
+  return t('of', { left: usd(left), total: usd(grant.monthly_limit_usd) })
+})
+// exhausted names the window that stops requests, in the gateway's check order.
+const exhausted = computed(() => {
+  const grant = props.grant
+  if (!grant) return ''
+  const plan = currentOffer.value?.name ?? grant.plan?.name ?? ''
+  const full = (limit: number | null, used: number) => !!limit && limit > 0 && used >= limit
+  if (full(grant.monthly_limit_usd, grant.monthly_usage_usd))
+    return t('exhaustedMonthly', { plan, date: formatDateTime(grant.expires_at) })
+  if (full(grant.daily_limit_usd, grant.daily_usage_usd)) return t('exhaustedDaily', { plan })
+  if (full(grant.weekly_limit_usd, grant.weekly_usage_usd)) return t('exhaustedWeekly', { plan })
+  return ''
+})
+
+// usd formats a display allowance in whole cents.
+function usd(value: number): string {
+  return `${value.toFixed(2)} USD`
+}
+
+// price formats exact USD minor units without floating-point conversion.
+function price(offer: NativeOffer): string {
+  const amount = minor(offer)
+  if (amount === null) return offer.currency
+  const text = `${amount / 100n}.${String(amount % 100n).padStart(2, '0')} USD`
+  return offer.profile === 'one_time' ? text : t('perMonth', { price: text })
+}
+
+// limits shows the optional daily and weekly ceilings of an offer.
+function limits(offer: NativeOffer): string {
+  if (!offer.dailyLimitUsd && !offer.weeklyLimitUsd) return t('none')
+  const daily = offer.dailyLimitUsd ? usd(offer.dailyLimitUsd) : '-'
+  const weekly = offer.weeklyLimitUsd ? usd(offer.weeklyLimitUsd) : '-'
+  return `${daily} / ${weekly}`
+}
+
+// direction compares exact prices with the current plan.
+function direction(offer: NativeOffer): 'upgrade' | 'downgrade' | 'change' {
+  const current = currentOffer.value ? minor(currentOffer.value) : null
+  const target = minor(offer)
+  if (current === null || target === null || current === target) return 'change'
+  return target > current ? 'upgrade' : 'downgrade'
+}
+
+// The upgrade link lands on this table, which mounts only after the catalog loads.
+onMounted(() => {
+  if (props.upgradeIntent) root.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+})
+</script>

@@ -10,6 +10,11 @@ import { chromium } from 'playwright'
 // The signed payment evidence must reach the native receipt owner before the
 // portal may display an active purchased interval. No browser token is injected.
 //
+// GETTOK_NATIVE_E2E_STEP=upgrade runs the later step instead: after actual
+// Desktop work has exhausted the paid allowance, it opens the gateway's upgrade
+// link and requires the plan table, the marked current plan and the exhausted
+// notice, then saves one screenshot of that page when a path is supplied.
+//
 // The surrounding Go fixture supplies an owner-readable credential file and
 // exact loopback origins. A disposable HTTPS checkout certificate is trusted
 // only inside this isolated test context, whose network access is restricted to
@@ -33,6 +38,10 @@ assert.equal(checkout.hostname, '127.0.0.1')
 assert.ok(fixture.email.endsWith('@example.invalid'))
 assert.ok(fixture.password.length >= 32)
 assert.ok(!process.env.DEBUG && !process.env.PWDEBUG, 'Secret diagnostics must be disabled')
+const step = process.env.GETTOK_NATIVE_E2E_STEP || 'purchase'
+assert.ok(['purchase', 'upgrade'].includes(step), 'Unknown browser step')
+const screenshot = process.env.GETTOK_NATIVE_E2E_SCREENSHOT
+assert.ok(!screenshot || isAbsolute(screenshot), 'Screenshot path must be absolute')
 
 // The phase and bounded confirmation status are the only retained failure details.
 // This process closes its browser on completion, error, or parent cancellation.
@@ -49,30 +58,9 @@ async function closeBrowser() {
 process.once('SIGINT', closeBrowser)
 process.once('SIGTERM', closeBrowser)
 
-try {
-  browser = await chromium.launch({
-    headless: true,
-    executablePath: process.env.GETTOK_NATIVE_E2E_BROWSER || undefined,
-  })
-  // The synthetic checkout owns a newly generated certificate. Trust is scoped
-  // to this context, and exact-origin routing prevents navigation outside it.
-  const context = await browser.newContext({ locale: 'en-US', ignoreHTTPSErrors: true })
-  await context.route('**/*', async (route) => {
-    const target = new URL(route.request().url())
-    if (target.origin === origin.origin || target.origin === checkout.origin) {
-      await route.continue()
-    } else {
-      await route.abort('blockedbyclient')
-    }
-  })
-  const page = await context.newPage()
-  phase = 'password-login'
-  await page.goto(`${origin.origin}/login`, { waitUntil: 'domcontentloaded' })
-  await page.locator('#email').fill(fixture.email)
-  await page.locator('#password').fill(fixture.password)
-  await page.locator('form button[type="submit"]').click()
-  await page.waitForURL((url) => url.origin === origin.origin && url.pathname !== '/login')
-
+// purchase buys the first catalog offer through the real checkout page and
+// waits until committed payment evidence shows the purchase as active.
+async function purchase(context, page) {
   phase = 'native-purchase'
   await page.goto(`${origin.origin}/subscriptions`, { waitUntil: 'domcontentloaded' })
   const panel = page
@@ -111,11 +99,57 @@ try {
     await setTimeout(300)
   }
   assert.ok(await active.isVisible(), 'Native payment fulfillment did not become active')
-  process.stdout.write(`${JSON.stringify({ nativePurchaseBrowser: 'passed' })}\n`)
+}
+
+// upgrade opens the link published in the exhausted-allowance refusal and
+// requires the plan table with the current plan and the exhausted notice.
+async function upgrade(page) {
+  phase = 'upgrade-page'
+  await page.goto(`${origin.origin}/subscriptions?intent=upgrade`, {
+    waitUntil: 'domcontentloaded',
+  })
+  const plans = page.getByTestId('native-plans')
+  await plans.locator('tbody tr[aria-current="true"]').waitFor({ state: 'visible' })
+  const notice = plans.getByRole('alert')
+  await notice.waitFor({ state: 'visible' })
+  assert.match(await notice.textContent(), /has used its allowance for this period/)
+  if (screenshot) await page.screenshot({ path: screenshot, fullPage: true })
+}
+
+try {
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.GETTOK_NATIVE_E2E_BROWSER || undefined,
+  })
+  // The synthetic checkout owns a newly generated certificate. Trust is scoped
+  // to this context, and exact-origin routing prevents navigation outside it.
+  const context = await browser.newContext({ locale: 'en-US', ignoreHTTPSErrors: true })
+  await context.route('**/*', async (route) => {
+    const target = new URL(route.request().url())
+    if (target.origin === origin.origin || target.origin === checkout.origin) {
+      await route.continue()
+    } else {
+      await route.abort('blockedbyclient')
+    }
+  })
+  const page = await context.newPage()
+  phase = 'password-login'
+  await page.goto(`${origin.origin}/login`, { waitUntil: 'domcontentloaded' })
+  await page.locator('#email').fill(fixture.email)
+  await page.locator('#password').fill(fixture.password)
+  await page.locator('form button[type="submit"]').click()
+  await page.waitForURL((url) => url.origin === origin.origin && url.pathname !== '/login')
+
+  if (step === 'upgrade') {
+    await upgrade(page)
+    process.stdout.write(`${JSON.stringify({ nativeUpgradeBrowser: 'passed' })}\n`)
+  } else {
+    await purchase(context, page)
+    process.stdout.write(`${JSON.stringify({ nativePurchaseBrowser: 'passed' })}\n`)
+  }
 } catch {
-  process.stderr.write(
-    `${JSON.stringify({ nativePurchaseBrowser: 'failed', phase, confirmationStatus })}\n`,
-  )
+  const result = step === 'upgrade' ? 'nativeUpgradeBrowser' : 'nativePurchaseBrowser'
+  process.stderr.write(`${JSON.stringify({ [result]: 'failed', phase, confirmationStatus })}\n`)
   process.exitCode = 1
 } finally {
   await closeBrowser()

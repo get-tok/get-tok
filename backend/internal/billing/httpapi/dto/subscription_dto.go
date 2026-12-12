@@ -102,6 +102,13 @@ type UserSubscription struct {
 	WeeklyUsageUSD  float64 `json:"weekly_usage_usd"`  // USD
 	MonthlyUsageUSD float64 `json:"monthly_usage_usd"` // USD
 
+	// ExternallyPaid marks a grant whose period and counters belong to recurring
+	// payment evidence, such as a native subscription. Such grants cannot be
+	// renewed through ordinary plan checkout or revoked by their owner; plan
+	// changes go through the native subscription controls instead. Ordinary
+	// grants omit the field, keeping their response unchanged.
+	ExternallyPaid bool `json:"externally_paid,omitempty"` // payment-evidence-owned grant
+
 	CreatedAt time.Time `json:"created_at"` // grant record creation time
 	UpdatedAt time.Time `json:"updated_at"` // grant record update time
 	// RevokedAt is mapped from the service record's soft-deletion timestamp. A

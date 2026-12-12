@@ -1,7 +1,11 @@
 <template>
   <AppLayout>
     <div class="space-y-4">
-      <NativeSubscriptionPanel @observed="loadSubscriptions" />
+      <NativeSubscriptionPanel
+        :grant="nativeGrant"
+        :upgrade-intent="route.query.intent === 'upgrade'"
+        @observed="loadSubscriptions"
+      />
       <div
         v-if="loading"
         class="grid gap-4 lg:grid-cols-2"
@@ -107,7 +111,7 @@
 
             <div class="flex shrink-0 items-center gap-2">
               <button
-                v-if="canRevokeChain(chain)"
+                v-if="canRevokeChain(chain) && !chain.active?.externally_paid"
                 type="button"
                 data-testid="revoke-subscription"
                 class="btn btn-danger btn-sm flex-1 sm:flex-none"
@@ -118,6 +122,7 @@
                 {{ t('userSubscriptions.revoke') }}
               </button>
               <button
+                v-if="!chain.active?.externally_paid"
                 type="button"
                 class="btn btn-primary btn-sm flex-1 sm:flex-none"
                 @click="
@@ -285,7 +290,7 @@ import { useLocaleRefresh } from '@/composables/useLocaleRefresh'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 import subscriptionsAPI, { type RevokeSubscriptionResponse } from '@/api/subscriptions'
@@ -319,6 +324,8 @@ import {
 // Native purchase observations request an independent allowance-list read. Each
 // list request supersedes earlier reads, so a delayed prepayment response cannot
 // hide a confirmed paid grant after the user refreshes native status.
+// Externally paid native grants keep their usage card but hide ordinary renewal
+// and self-revoke; the native panel shows their plan, remainder and plan table.
 
 // PlanChain groups active and queued subscriptions for one purchased plan in the account
 // list.
@@ -340,6 +347,7 @@ type PlanChain = {
 // supply plan-chain actions and their usage presentation.
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const appStore = useAppStore()
 const subscriptionStore = useSubscriptionStore()
 const { formatBalanceAmount } = useBalanceDisplay()
@@ -388,6 +396,17 @@ const planChains = computed<PlanChain[]>(() => {
       }
     })
     .sort((a, b) => new Date(a.expires_at).getTime() - new Date(b.expires_at).getTime())
+})
+
+// nativeGrant is the started active native paid grant the plan table summarizes.
+const nativeGrant = computed(() => {
+  const now = Date.now()
+  return subscriptions.value
+    .filter(
+      (item) =>
+        item.externally_paid && item.status === 'active' && Date.parse(item.starts_at) <= now,
+    )
+    .sort((a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at))[0]
 })
 
 // loadSubscriptions publishes the newest requested allowance-list observation.

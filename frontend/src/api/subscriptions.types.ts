@@ -23,6 +23,7 @@ export interface UserSubscription {
   daily_window_start: string | null // Daily window start.
   weekly_window_start: string | null // Weekly window start.
   monthly_window_start: string | null // Monthly window start.
+  externally_paid?: boolean // Native paid grant; plan checkout and self-revoke do not apply.
   created_at: string // Record creation timestamp.
   updated_at: string // Record update timestamp.
   revoked_at?: string | null // Subscription revocation timestamp.

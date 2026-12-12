@@ -58,6 +58,8 @@ import (
 // reach their loopback listeners. PostgreSQL uses the existing migrated fixture,
 // Redis runs as an owned child, and production Initialize/Run serves every route.
 // Browser purchase commits before the payment SDK drains and Desktop authorizes.
+// After Desktop exhausts the allowance, the browser opens the upgrade link from
+// the refusal and must find the plan table with the exhausted current plan.
 // Other children finish before the application drains and disposable storage
 // closes. A missing real OS keychain fails qualification; the fixture never
 // substitutes an insecure credential store.
@@ -353,9 +355,9 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	// The existing child owner retains forced reaping for unsuccessful drains.
 	t.Cleanup(func() { nativeJoinedStopPaymentHost(t, host) })
 	nativeJoinedReady(t, fixture.Origin)
-	fixtureFile := filepath.Join(directory, "browser-input.json")
-	nativeJoinedWrite(t, fixtureFile, fixture)
-	browser := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + fixtureFile, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
+	browserFile := filepath.Join(directory, "browser-input.json")
+	nativeJoinedWrite(t, browserFile, fixture)
+	browser := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + browserFile, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
 	require.NoError(t, browser.wait(t, 2*time.Minute), browser.output.text())
 	require.Contains(t, browser.output.text(), `"nativePurchaseBrowser":"passed"`)
 	require.NoError(t, db.QueryRow(`SELECT cycle.grant_id::text FROM gettok_native_paid_cycles cycle JOIN gettok_native_purchases purchase ON purchase.id=cycle.purchase_id WHERE purchase.user_id=$1 AND purchase.state='active'`, fixture.UserID).Scan(&fixture.SubscriptionID))
@@ -372,7 +374,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 		t.Fatal("payment host must finish draining before Desktop qualification")
 	}
 	t.Log(`{"nativePaymentHost":"stopped","phase":"before-desktop"}`)
-	fixtureFile = filepath.Join(directory, "desktop-input.json")
+	fixtureFile := filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
 	desktop := startTestProcess(t, node, desktopDirectory, nativeJoinedDesktopEnv(fixtureFile), "--", filepath.Join(desktopDirectory, "scripts/e2e/gettok-native-desktop.mts"))
@@ -380,7 +382,16 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	// refusal and retained analytics. Keep each consumer operation's own deadline.
 	require.NoError(t, desktop.wait(t, 20*time.Minute), desktop.output.text())
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
-	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual"}`)
+	// The exhausted payer follows the refusal's upgrade link into the cabinet.
+	// CI retains the screenshot beside the other qualification evidence.
+	screenshot := filepath.Join(directory, "native-upgrade-cabinet.png")
+	if evidence := os.Getenv("GETTOK_NATIVE_E2E_TMP"); evidence != "" {
+		screenshot = filepath.Join(evidence, "native-upgrade-cabinet.png")
+	}
+	upgrade := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + browserFile, "GETTOK_NATIVE_E2E_STEP=upgrade", "GETTOK_NATIVE_E2E_SCREENSHOT=" + screenshot, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
+	require.NoError(t, upgrade.wait(t, 2*time.Minute), upgrade.output.text())
+	require.Contains(t, upgrade.output.text(), `"nativeUpgradeBrowser":"passed"`)
+	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual","upgradePage":"exhausted"}`)
 }
 
 // nativeJoinedObserveInput observes only bytes the real handler consumes from

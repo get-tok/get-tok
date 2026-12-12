@@ -68,31 +68,16 @@
         >
       </div>
     </template>
-    <div v-if="enabled && canPurchase" class="grid gap-3 sm:grid-cols-2">
-      <article
-        v-for="offer in offers"
-        :key="offer.id"
-        class="rounded-control border border-gray-200 p-4 dark:border-dark-700"
-      >
-        <h3 class="font-medium">{{ offer.name }}</h3>
-        <p v-if="offer.profile === 'one_time'" class="mt-1 text-sm">{{ t('manualRenewal') }}</p>
-        <p class="mt-2 text-sm">{{ price(offer) }}</p>
-        <p class="mt-1 text-sm">{{ t('allowance', { value: offer.allowanceUsd }) }}</p>
-        <p v-if="offer.dailyLimitUsd" class="text-sm">{{
-          t('daily', { value: offer.dailyLimitUsd })
-        }}</p>
-        <p v-if="offer.weeklyLimitUsd" class="text-sm">{{
-          t('weekly', { value: offer.weeklyLimitUsd })
-        }}</p>
-        <button
-          class="btn btn-primary mt-3"
-          type="button"
-          :disabled="submitting"
-          @click="purchaseOffer(offer)"
-          >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
-        >
-      </article>
-    </div>
+    <NativePlanTable
+      v-if="offers.length"
+      :offers="offers"
+      :current-offer-id="liveOfferId"
+      :grant="grant"
+      :can-purchase="enabled && canPurchase"
+      :busy="submitting"
+      :upgrade-intent="upgradeIntent"
+      @purchase="purchaseOffer"
+    />
     <a
       v-if="checkoutUrl"
       class="btn btn-primary inline-flex"
@@ -118,6 +103,8 @@ import {
   type NativeOffer,
   type NativePurchaseView,
 } from '@/api/nativeSubscriptions'
+import type { UserSubscription } from '@/api/subscriptions.types'
+import NativePlanTable from './NativePlanTable.vue'
 
 // NativeSubscriptionPanel.vue adds recurring native purchases and management to
 // the existing subscriptions portal. It displays observed payment states and
@@ -131,6 +118,13 @@ import {
 // Local messages keep payment lifecycle labels distinct from allowance status.
 // Accepted native observations notify the surrounding page to reread allowance
 // independently; neither the event nor checkout navigation creates a grant.
+
+// The parent supplies the active native grant from its allowance list and the
+// upgrade intent of the exhausted-allowance link; the plan table shows both.
+defineProps<{
+  grant?: UserSubscription | null // Active externally paid grant, if any.
+  upgradeIntent?: boolean // Opened through the gateway upgrade link.
+}>()
 
 // Accepted observations belong to the current request controller. The parent
 // refreshes its allowance list from the server when this signal is emitted.
@@ -151,11 +145,6 @@ const { t } = useI18n({
       recover: 'Recover purchase',
       payment: 'Update payment method',
       cancel: 'Cancel renewal at period end',
-      allowance: '{value} USD of native allowance per paid period',
-      daily: 'Daily limit: {value} USD',
-      weekly: 'Weekly limit: {value} USD',
-      purchase: 'Subscribe',
-      cryptoPurchase: 'Crypto (test)',
       manualRenewal: 'Manual renewal — one paid period',
       paidUntil: 'Paid until {date}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
@@ -184,11 +173,6 @@ const { t } = useI18n({
       recover: '恢复购买',
       payment: '更新付款方式',
       cancel: '在本付费周期结束时取消续订',
-      allowance: '每个付费周期包含 {value} USD 原生额度',
-      daily: '每日限制：{value} USD',
-      weekly: '每周限制：{value} USD',
-      purchase: '订阅',
-      cryptoPurchase: '加密货币（测试）',
       manualRenewal: '手动续订 — 单个付费周期',
       paidUntil: '已付费至 {date}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
@@ -222,6 +206,12 @@ let controller: AbortController | undefined
 let disposed = false
 const canPurchase = computed(
   () => !purchase.value || ['canceled', 'rejected', 'expired'].includes(purchase.value.state),
+)
+// liveOfferId is the paid plan the payer holds. Unpaid and ended purchases hold none.
+const liveOfferId = computed(() =>
+  ['active', 'past_due', 'cancel_scheduled'].includes(purchase.value?.state ?? '')
+    ? purchase.value?.offerId
+    : undefined,
 )
 const canRecoverPurchase = computed(() => {
   const retained = purchase.value
@@ -274,13 +264,6 @@ const checkoutUrl = computed(() => {
   }
   return ''
 })
-
-// price formats exact USD minor units without floating-point conversion.
-function price(offer: NativeOffer): string {
-  if (offer.currency !== 'USD' || !/^[0-9]{1,18}$/.test(offer.amountMinor)) return offer.currency
-  const amount = BigInt(offer.amountMinor)
-  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')} USD`
-}
 
 // requestKey persists one account-scoped operation before any dispatch.
 function requestKey(kind: string, scope: string): string {
