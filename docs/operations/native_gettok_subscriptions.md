@@ -22,6 +22,22 @@ allowance does not itself revoke permission to read account status or open the
 existing portal. A revoked account or application grant still denies its scoped
 operations. Browser redirects and local timers are not payment evidence.
 
+## Native model catalog and product profiles
+
+The native model catalog lists only models that belong to the current paid
+grant's permitted Groups and the current account's native Group access. Each
+model retains its exact `groupId` for admission and may include `groupName`
+as a display label. The name is presentation metadata; authorization always
+uses the Group identity and the immutable purchased `GroupIDs`.
+
+A Desktop client may present one Group as its default without a selector, or
+offer a profile choice when more than one named Group is available. It must
+submit the selected model's exact `groupId` and `subscriptionId` when
+creating a managed recipient. The catalog never grants access to a Group that
+is absent from the purchased terms. Older clients may ignore the additive
+`groupName` field; clients that do not receive a usable label must not invent
+one from an identifier or an upstream provider name.
+
 The subscription portal rereads the allowance list after an accepted native
 purchase observation, including an explicit status refresh or purchase recovery.
 The allowance read independently determines which paid grants are displayed.

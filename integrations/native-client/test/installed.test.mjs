@@ -43,7 +43,7 @@ test('invalid amounts, unsafe revisions and foreign gateways stay unusable',asyn
  const invalid={...base,windows:[{...base.windows[0],remaining:'NaN'}]}
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply(invalid)}).status('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply({...connection,revision:9007199254740992})}).connection('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
- const models={contractVersion:1,observedAt:base.observedAt,models:[{id:'fixture/model',displayName:'Fixture',groupId:'1',subscriptionId:'1',runtimeId:'opencode',protocol:'openai-chat',endpoint:'https://foreign.invalid/v1',available:true,reason:null}]}
+ const models={contractVersion:1,observedAt:base.observedAt,models:[{id:'fixture/model',displayName:'Fixture',groupId:'1',groupName:'Economy',subscriptionId:'1',runtimeId:'opencode',protocol:'openai-chat',endpoint:'https://foreign.invalid/v1',available:true,reason:null}]}
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply(models)}).models('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
 })
 

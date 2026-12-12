@@ -226,6 +226,11 @@ func TestNativePaidSuccessorHandoffPreservesRecipient(t *testing.T) {
 	input := identity.NativeRecipientRequest{OperationID: strings.Repeat("o", 32), SubscriptionID: strconv.FormatInt(grants[0], 10), GroupID: strconv.FormatInt(group, 10), ModelID: "synthetic-text", RuntimeID: "opencode"}
 	original, err := service.EnsureRecipient(ctx, tokens.Connection, binding, input)
 	require.NoError(t, err)
+	catalog, err := resources.Models(ctx, tokens.Connection)
+	require.NoError(t, err)
+	require.Len(t, catalog.Models, 1)
+	require.Equal(t, "Native handoff", catalog.Models[0].GroupName)
+	require.Equal(t, strconv.FormatInt(group, 10), catalog.Models[0].GroupID)
 	keyID, err := strconv.ParseInt(original.KeyID, 10, 64)
 	require.NoError(t, err)
 	// This read/admission fixture begins with consumed original allowance. The
