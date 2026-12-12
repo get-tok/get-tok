@@ -46,6 +46,11 @@ func (h *nativeReplacementHostFixture) Manage(_ context.Context, purchase paymen
 	return payment.NativeCheckout{State: "succeeded", EffectiveAt: &h.effectAt}, nil
 }
 
+// Refresh is never needed here: only the one-time scope recovers lost notifications by provider reads.
+func (h *nativeReplacementHostFixture) Refresh(context.Context, payment.NativePurchase) error {
+	return errors.New("unexpected provider refresh in the recurring offer replacement scenario")
+}
+
 // TestNativePaymentsOfferReplacementKeepsSavedTerms switches the catalog to
 // version 2 after a version 1 purchase was prepared and its first response was
 // lost. Recovery, paid evidence and management keep version 1; another payer
