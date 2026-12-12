@@ -62,8 +62,10 @@ function approval(account: number) {
 }
 
 // render preserves production component behavior while replacing only its layout.
+// The purchase panel gets an open purchase gate, as after an empty allowance list.
 async function render(component: typeof NativeAuthorizeView | typeof NativeSubscriptionPanel) {
   wrapper = mount(component, {
+    props: component === NativeSubscriptionPanel ? { purchaseGate: 'open' } : {},
     global: {
       plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })],
       stubs: { AppLayout: { template: '<div><slot /></div>' } },
@@ -273,6 +275,218 @@ describe('native browser surfaces', () => {
     await click('Refresh status')
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
+  })
+
+  // The gateway's upgrade link lands here with an exhausted paid grant. The
+  // payer must see every catalog plan by price, the current one marked, what
+  // is left, and plan changes that cannot be bought by mistake. The paid
+  // purchase's old checkout link is no longer offered.
+  it('shows the plan table to a payer whose allowance is exhausted', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'standard',
+          name: 'Standard',
+          currency: 'USD',
+          amountMinor: '1600',
+          allowanceUsd: 16,
+        },
+        { id: 'lite', name: 'Lite', currency: 'USD', amountMinor: '600', allowanceUsd: 6 },
+      ],
+    })
+    controls.current.mockResolvedValue({
+      purchaseId: 'paid',
+      orderId: '3',
+      offerId: 'lite',
+      planName: 'Lite',
+      state: 'active',
+      checkoutUrl: 'https://checkout.example.invalid/already-paid',
+    })
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: {
+        upgradeIntent: true,
+        purchaseGate: 'held',
+        grant: {
+          id: 1,
+          status: 'active',
+          starts_at: '2026-12-01T00:00:00Z',
+          expires_at: '2027-01-01T00:00:00Z',
+          monthly_limit_usd: 6,
+          monthly_usage_usd: 6.2,
+          daily_limit_usd: null,
+          weekly_limit_usd: null,
+          daily_usage_usd: 0,
+          weekly_usage_usd: 0,
+          externally_paid: true,
+        } as never,
+      },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows.map((row) => row.find('th').text())).toEqual(['Lite', 'Standard'])
+    expect(rows[0].attributes('aria-current')).toBe('true')
+    expect(rows[0].text()).toContain('Current plan')
+    const upgrade = rows[1].find('button')
+    expect(upgrade.text()).toBe('Upgrade')
+    expect(upgrade.attributes('disabled')).toBeDefined()
+    const plans = wrapper.get('[data-testid="native-plans"]')
+    expect(plans.get('[role="status"]').text()).toContain('Your Lite plan has used its allowance')
+    expect(plans.get('#native-plan-change-note').text()).toContain('cancel the renewal')
+    expect(wrapper.text()).toContain('0.00 USD of 6.00 USD')
+    expect(wrapper.text()).toContain('6.00 USD / month')
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(controls.purchase).not.toHaveBeenCalled()
+  })
+
+  // A canceled purchase whose paid period is still running cannot buy another
+  // plan: the server refuses it, so the table offers no purchase and still marks
+  // the plan being used. Full daily and weekly windows are both named without
+  // guessing which refills later.
+  it('offers no purchase while a canceled paid period still runs', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        { id: 'lite', name: 'Lite', currency: 'USD', amountMinor: '600', allowanceUsd: 6 },
+        {
+          id: 'standard',
+          name: 'Standard',
+          currency: 'USD',
+          amountMinor: '1600',
+          allowanceUsd: 16,
+        },
+      ],
+    })
+    controls.current.mockResolvedValue({
+      purchaseId: 'paid',
+      orderId: '4',
+      offerId: 'lite',
+      planName: 'Lite',
+      state: 'canceled',
+    })
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: {
+        purchaseGate: 'held',
+        grant: {
+          id: 2,
+          status: 'active',
+          starts_at: '2026-12-01T00:00:00Z',
+          expires_at: '2027-01-01T00:00:00Z',
+          monthly_limit_usd: 6,
+          monthly_usage_usd: 3,
+          daily_limit_usd: 1,
+          weekly_limit_usd: 2,
+          daily_usage_usd: 1,
+          weekly_usage_usd: 2,
+          externally_paid: true,
+        } as never,
+      },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    const plans = wrapper.get('[data-testid="native-plans"]')
+    expect(plans.get('[role="status"]').text()).toContain('reached its daily and weekly limits')
+    const rows = plans.findAll('tbody tr')
+    expect(rows[0].attributes('aria-current')).toBe('true')
+    expect(rows[0].text()).toContain('Current plan')
+    expect(rows[1].get('button').text()).toBe('Upgrade')
+    expect(rows[1].get('button').attributes('disabled')).toBeDefined()
+    expect(plans.get('#native-plan-change-note').text()).toContain(
+      'You can choose another plan after the current period ends',
+    )
+    expect(wrapper.text()).not.toContain('Subscribe')
+  })
+
+  // Without a visible active grant the parent's purchase gate decides alone: no
+  // purchase while the list loads, after a failed read or while another native
+  // grant is unexpired, and a note says why in the last two cases.
+  it('offers a purchase only through an open gate', async () => {
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: { purchaseGate: 'loading' },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    const plans = () => wrapper!.get('[data-testid="native-plans"]')
+    expect(plans().text()).toContain('Synthetic plan')
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(plans().find('#native-plan-change-note').exists()).toBe(false)
+    await wrapper.setProps({ purchaseGate: 'held' })
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(plans().get('#native-plan-change-note').text()).toContain(
+      'has not started yet or is on hold',
+    )
+    await wrapper.setProps({ purchaseGate: 'unknown' })
+    expect(wrapper.text()).not.toContain('Subscribe')
+    expect(plans().get('#native-plan-change-note').text()).toContain('could not be loaded')
+    await wrapper.setProps({ purchaseGate: 'open' })
+    expect(wrapper.text()).toContain('Subscribe')
+    expect(plans().find('#native-plan-change-note').exists()).toBe(false)
+  })
+
+  // The running one-time period's own grant holds the purchase gate, yet the
+  // server opened its advance renewal. The table offers the next period on the
+  // one-time rows, including the current plan, and keeps monthly plans disabled.
+  it('offers the advance renewal although the running grant holds the gate', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'manual',
+          name: 'Manual sandbox',
+          profile: 'one_time',
+          currency: 'USD',
+          amountMinor: '2000',
+          allowanceUsd: 20,
+        },
+        {
+          id: 'synthetic',
+          name: 'Synthetic plan',
+          profile: 'monthly',
+          currency: 'USD',
+          amountMinor: '1000',
+          allowanceUsd: 10,
+        },
+      ],
+    })
+    controls.current.mockResolvedValue({
+      purchaseId: 'manual-running',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'active',
+      paidUntil: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      renewalOpensAt: new Date(Date.now() - 60_000).toISOString(),
+    })
+    wrapper = mount(NativeSubscriptionPanel, {
+      props: {
+        purchaseGate: 'held',
+        grant: {
+          id: 3,
+          status: 'active',
+          starts_at: new Date(Date.now() - 27 * 86_400_000).toISOString(),
+          expires_at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+          monthly_limit_usd: 20,
+          monthly_usage_usd: 4,
+          daily_limit_usd: null,
+          weekly_limit_usd: null,
+          daily_usage_usd: 0,
+          weekly_usage_usd: 0,
+          externally_paid: true,
+        } as never,
+      },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] },
+    })
+    await flushPromises()
+    const rows = wrapper.get('[data-testid="native-plans"]').findAll('tbody tr')
+    const manual = rows.find((row) => row.get('th').text().startsWith('Manual sandbox'))!
+    const monthly = rows.find((row) => row.get('th').text().startsWith('Synthetic plan'))!
+    expect(manual.text()).toContain('Current plan')
+    expect(manual.get('button').text()).toBe('Crypto (test)')
+    expect(monthly.get('button').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('Subscribe')
   })
 
   // A running one-time period offers the next period only once its renewal window starts. A

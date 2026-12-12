@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -25,4 +26,18 @@ func TestUserSubscriptionFromService_MapsRevokedAt(t *testing.T) {
 
 	require.NotNil(t, sub.RevokedAt)
 	require.Equal(t, ts, *sub.RevokedAt)
+}
+
+// TestUserSubscriptionFromService_MarksExternallyPaidGrant maps a native paid
+// grant and an ordinary grant. Only the native grant publishes externally_paid,
+// so ordinary responses keep their previous JSON shape.
+func TestUserSubscriptionFromService_MarksExternallyPaidGrant(t *testing.T) {
+	cycle := "native-cycle"
+	native, err := json.Marshal(UserSubscriptionFromService(&billing.UserSubscription{ID: 1, NativePaidCycleID: &cycle, FundingPolicy: billing.NativeSubscriptionOnlyV1}))
+	require.NoError(t, err)
+	require.Contains(t, string(native), `"externally_paid":true`)
+
+	ordinary, err := json.Marshal(UserSubscriptionFromService(&billing.UserSubscription{ID: 2}))
+	require.NoError(t, err)
+	require.NotContains(t, string(ordinary), "externally_paid")
 }

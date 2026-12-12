@@ -27,7 +27,7 @@ concurrency:
 
 env:
   # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: afe945688ce021f96087a7ef822d81ea2f539c96
+  GETTOK_DESKTOP_REVISION: 60bfccc5049993a23377fe56abcb522027ba7e44
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
@@ -218,6 +218,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-*-qualification.log
             ${{ runner.temp }}/native-*-source.txt
+            ${{ runner.temp }}/native-upgrade-cabinet.png
             integrations/payments-host/vendor/source.json
             integrations/payments-host/pnpm-lock.yaml
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json
