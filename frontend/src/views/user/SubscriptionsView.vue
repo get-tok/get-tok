@@ -1,7 +1,12 @@
 <template>
   <AppLayout>
     <div class="space-y-4">
-      <NativeSubscriptionPanel @observed="loadSubscriptions" />
+      <NativeSubscriptionPanel
+        :grant="nativeGrant"
+        :purchase-gate="purchaseGate"
+        :upgrade-intent="route.query.intent === 'upgrade'"
+        @observed="loadSubscriptions"
+      />
       <div
         v-if="loading"
         class="grid gap-4 lg:grid-cols-2"
@@ -107,7 +112,7 @@
 
             <div class="flex shrink-0 items-center gap-2">
               <button
-                v-if="canRevokeChain(chain)"
+                v-if="canRevokeChain(chain) && !chain.externally_paid"
                 type="button"
                 data-testid="revoke-subscription"
                 class="btn btn-danger btn-sm flex-1 sm:flex-none"
@@ -118,6 +123,7 @@
                 {{ t('userSubscriptions.revoke') }}
               </button>
               <button
+                v-if="!chain.externally_paid"
                 type="button"
                 class="btn btn-primary btn-sm flex-1 sm:flex-none"
                 @click="
@@ -285,10 +291,11 @@ import { useLocaleRefresh } from '@/composables/useLocaleRefresh'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 import subscriptionsAPI, { type RevokeSubscriptionResponse } from '@/api/subscriptions'
+import type { NativePurchaseGate } from '@/api/nativeSubscriptions'
 import type { SubscriptionPlan } from '@/api/payment.types'
 import type { UserSubscription } from '@/api/subscriptions.types'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -319,6 +326,8 @@ import {
 // Native purchase observations request an independent allowance-list read. Each
 // list request supersedes earlier reads, so a delayed prepayment response cannot
 // hide a confirmed paid grant after the user refreshes native status.
+// Externally paid native grants keep their usage card but hide ordinary renewal
+// and self-revoke; the native panel shows their plan, remainder and plan table.
 
 // PlanChain groups active and queued subscriptions for one purchased plan in the account
 // list.
@@ -330,6 +339,7 @@ type PlanChain = {
   expires_at: string // Last queued expiry timestamp.
   active?: UserSubscription // Active quota-bearing subscription record.
   pending_count: number // Queued subscription record count.
+  externally_paid: boolean // Any record is a native paid grant, which ordinary renewal and revoke do not manage.
   expiration: {
     primary: string // Relative expiration summary text.
     secondary: string // Precise expiration timestamp text.
@@ -340,6 +350,7 @@ type PlanChain = {
 // supply plan-chain actions and their usage presentation.
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const appStore = useAppStore()
 const subscriptionStore = useSubscriptionStore()
 const { formatBalanceAmount } = useBalanceDisplay()
@@ -348,6 +359,9 @@ const { formatBalanceAmount } = useBalanceDisplay()
 // revokeTarget and revoking own the exhausted-subscription confirmation flow.
 const subscriptions = ref<UserSubscription[]>([])
 const loading = ref(true)
+// listKnown is true only while the newest list read succeeded; a failed read
+// keeps the old records on screen but no longer proves that no grant exists.
+const listKnown = ref(false)
 const revokeTarget = ref<PlanChain | null>(null)
 const revoking = ref(false)
 // Every list refresh advances this generation, retaining only the newest
@@ -384,10 +398,37 @@ const planChains = computed<PlanChain[]>(() => {
         expires_at: last.expires_at,
         active,
         pending_count: pending.length,
+        externally_paid: sorted.some((item) => item.externally_paid),
         expiration: getExpirationParts(last.expires_at),
       }
     })
     .sort((a, b) => new Date(a.expires_at).getTime() - new Date(b.expires_at).getTime())
+})
+
+// nativeGrant is the started active native paid grant the plan table summarizes.
+// The server derives status from its own clock, so active already means started
+// and unexpired at the time of the read.
+const nativeGrant = computed(
+  () =>
+    subscriptions.value
+      .filter((item) => item.externally_paid && item.status === 'active')
+      .sort((a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at))[0],
+)
+
+// nativeOccupied mirrors the server purchase guard: any unexpired native paid
+// grant blocks another purchase, whether active, pending or suspended. Only the
+// server-derived expired and revoked statuses release it.
+const nativeOccupied = computed(() =>
+  subscriptions.value.some(
+    (item) => item.externally_paid && !['expired', 'revoked'].includes(item.status),
+  ),
+)
+
+// purchaseGate tells the native panel whether the newest list read allows a purchase.
+const purchaseGate = computed<NativePurchaseGate>(() => {
+  if (loading.value) return 'loading'
+  if (!listKnown.value) return 'unknown'
+  return nativeOccupied.value ? 'held' : 'open'
 })
 
 // loadSubscriptions publishes the newest requested allowance-list observation.
@@ -401,9 +442,13 @@ async function loadSubscriptions() {
   try {
     loading.value = true
     const observed = await subscriptionsAPI.getMySubscriptions()
-    if (generation === subscriptionLoadGeneration) subscriptions.value = observed
+    if (generation === subscriptionLoadGeneration) {
+      subscriptions.value = observed
+      listKnown.value = true
+    }
   } catch (error) {
     if (generation === subscriptionLoadGeneration) {
+      listKnown.value = false
       console.error('Failed to load subscriptions:', error)
       appStore.showError(t('userSubscriptions.failedToLoad'))
     }

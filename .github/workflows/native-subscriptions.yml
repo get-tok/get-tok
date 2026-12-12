@@ -208,6 +208,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-*-qualification.log
             ${{ runner.temp }}/native-*-source.txt
+            ${{ runner.temp }}/native-upgrade-cabinet.png
             integrations/payments-host/vendor/source.json
             integrations/payments-host/pnpm-lock.yaml
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json

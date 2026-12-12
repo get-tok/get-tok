@@ -141,7 +141,9 @@ The `X-GetTok-Error-Code` header repeats the code.
    authority has no configured origin.
 4. `upgrade_url` is the configured `native_client.origin` plus
    `/subscriptions?intent=upgrade`. It opens the plan page; changing plans
-   inside a paid period is not available yet. Clients open the URL as given.
+   inside a paid period is not available yet, see
+   [Native plan changes](native_gettok_plan_changes.md). Clients open the URL
+   as given.
 5. The message always contains the phrase `<window> usage limit exceeded`, with
    `monthly` for the paid period. Some runtimes pass only the message text to
    Desktop, and older Desktop builds match that phrase. A refusal without a

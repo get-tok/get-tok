@@ -71,31 +71,21 @@
         >
       </div>
     </template>
-    <div v-if="enabled && canPurchase" class="grid gap-3 sm:grid-cols-2">
-      <article
-        v-for="offer in purchasableOffers"
-        :key="offer.id"
-        class="rounded-control border border-gray-200 p-4 dark:border-dark-700"
-      >
-        <h3 class="font-medium">{{ offer.name }}</h3>
-        <p v-if="offer.profile === 'one_time'" class="mt-1 text-sm">{{ t('manualRenewal') }}</p>
-        <p class="mt-2 text-sm">{{ price(offer) }}</p>
-        <p class="mt-1 text-sm">{{ t('allowance', { value: offer.allowanceUsd }) }}</p>
-        <p v-if="offer.dailyLimitUsd" class="text-sm">{{
-          t('daily', { value: offer.dailyLimitUsd })
-        }}</p>
-        <p v-if="offer.weeklyLimitUsd" class="text-sm">{{
-          t('weekly', { value: offer.weeklyLimitUsd })
-        }}</p>
-        <button
-          class="btn btn-primary mt-3"
-          type="button"
-          :disabled="submitting"
-          @click="purchaseOffer(offer)"
-          >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
-        >
-      </article>
-    </div>
+    <NativePlanTable
+      v-if="offers.length"
+      :offers="offers"
+      :current-offer-id="liveOfferId"
+      :grant="grant"
+      :can-purchase="enabled && canPurchase"
+      :only-one-time="renewalOpen"
+      :purchase-gate="purchaseGate"
+      :renewing="renewsItself"
+      :busy="submitting"
+      :upgrade-intent="upgradeIntent"
+      :scroll="upgradeIntent && !scrolled"
+      @purchase="purchaseOffer"
+      @scrolled="scrolled = true"
+    />
     <a
       v-if="checkoutUrl"
       class="btn btn-primary inline-flex"
@@ -120,8 +110,11 @@ import {
   nativeOffers,
   purchaseNativeSubscription,
   type NativeOffer,
+  type NativePurchaseGate,
   type NativePurchaseView,
 } from '@/api/nativeSubscriptions'
+import type { UserSubscription } from '@/api/subscriptions.types'
+import NativePlanTable from './NativePlanTable.vue'
 
 // NativeSubscriptionPanel.vue adds recurring native purchases and management to
 // the existing subscriptions portal. It displays observed payment states and
@@ -135,6 +128,15 @@ import {
 // Local messages keep payment lifecycle labels distinct from allowance status.
 // Accepted native observations notify the surrounding page to reread allowance
 // independently; neither the event nor checkout navigation creates a grant.
+
+// The parent supplies the active native grant from its allowance list, the
+// purchase gate derived from that list and the upgrade intent of the
+// exhausted-allowance link. Only an open gate offers a new purchase.
+const props = defineProps<{
+  grant?: UserSubscription | null // Active externally paid grant, if any.
+  purchaseGate: NativePurchaseGate // Whether the allowance list allows a purchase.
+  upgradeIntent?: boolean // Opened through the gateway upgrade link.
+}>()
 
 // Accepted observations belong to the current request controller. The parent
 // refreshes its allowance list from the server when this signal is emitted.
@@ -155,11 +157,6 @@ const { t } = useI18n({
       recover: 'Recover purchase',
       payment: 'Update payment method',
       cancel: 'Cancel renewal at period end',
-      allowance: '{value} USD of native allowance per paid period',
-      daily: 'Daily limit: {value} USD',
-      weekly: 'Weekly limit: {value} USD',
-      purchase: 'Subscribe',
-      cryptoPurchase: 'Crypto (test)',
       manualRenewal: 'Manual renewal — one paid period',
       paidUntil: 'Paid until {date}',
       renewNow:
@@ -198,11 +195,6 @@ const { t } = useI18n({
       recover: '恢复购买',
       payment: '更新付款方式',
       cancel: '在本付费周期结束时取消续订',
-      allowance: '每个付费周期包含 {value} USD 原生额度',
-      daily: '每日限制：{value} USD',
-      weekly: '每周限制：{value} USD',
-      purchase: '订阅',
-      cryptoPurchase: '加密货币（测试）',
       manualRenewal: '手动续订 — 单个付费周期',
       paidUntil: '已付费至 {date}',
       renewNow: '现在即可支付下一个周期。它将于 {date} 当前周期结束时开始。',
@@ -243,6 +235,8 @@ const error = ref('')
 const managementUrl = ref('')
 let controller: AbortController | undefined
 let disposed = false
+// The upgrade link scrolls to the plan table once per page visit, not on every refresh.
+const scrolled = ref(false)
 // now is the browser clock, resampled every 30 seconds, so an open panel offers the renewal
 // once its window starts without a reload. The interval stops when the component unmounts.
 const now = useNow({ interval: 30_000 })
@@ -263,15 +257,38 @@ const liveRenewal = computed(() => {
   const renewal = purchase.value?.renewal
   return !!renewal && ['pending', 'unknown', 'held'].includes(renewal.state)
 })
+// canPurchase allows a new purchase only through an open purchase gate, with no
+// visible paid grant and no live purchase. The one exception is the advance
+// renewal the server reports for a running one-time period: that period's grant
+// keeps running until the paid next period starts where it ends.
 const canPurchase = computed(
   () =>
-    !purchase.value ||
-    (['canceled', 'rejected', 'expired'].includes(purchase.value.state) && !liveRenewal.value) ||
-    renewalOpen.value,
+    renewalOpen.value ||
+    (props.purchaseGate === 'open' &&
+      !props.grant &&
+      (!purchase.value ||
+        (['canceled', 'rejected', 'expired'].includes(purchase.value.state) &&
+          !liveRenewal.value))),
 )
 // purchasableOffers limits an advance renewal to one-time offers, the only kind it can follow.
 const purchasableOffers = computed(() =>
   renewalOpen.value ? offers.value.filter((offer) => offer.profile === 'one_time') : offers.value,
+)
+// liveOfferId is the paid plan the payer holds. Unpaid and ended purchases hold
+// none. A canceled purchase still holds its plan while its paid grant runs: the
+// server admits no other purchase until that grant expires, so it is the same one.
+const liveOfferId = computed(() => {
+  const state = purchase.value?.state ?? ''
+  const live =
+    ['active', 'past_due', 'cancel_scheduled'].includes(state) ||
+    (state === 'canceled' && !!props.grant)
+  return live ? purchase.value?.offerId : undefined
+})
+// renewsItself is true while the live recurring purchase will bill the next period.
+const renewsItself = computed(
+  () =>
+    purchase.value?.profile !== 'one_time' &&
+    ['active', 'past_due'].includes(purchase.value?.state ?? ''),
 )
 // renewalNote tells the payer of a running one-time period when the next one can be paid.
 const renewalNote = computed(() => {
@@ -335,7 +352,9 @@ const transferInstruction = computed(() => {
 })
 const checkoutUrl = computed(() => {
   if (purchase.value?.profile === 'one_time') return ''
-  const value = managementUrl.value || purchase.value?.checkoutUrl
+  // A retained checkout link only applies while that purchase still awaits payment.
+  const payable = ['pending', 'unknown'].includes(purchase.value?.state ?? '')
+  const value = managementUrl.value || (payable ? purchase.value?.checkoutUrl : '')
   if (!value) return ''
   try {
     const url = new URL(value)
@@ -350,13 +369,6 @@ const checkoutUrl = computed(() => {
   }
   return ''
 })
-
-// price formats exact USD minor units without floating-point conversion.
-function price(offer: NativeOffer): string {
-  if (offer.currency !== 'USD' || !/^[0-9]{1,18}$/.test(offer.amountMinor)) return offer.currency
-  const amount = BigInt(offer.amountMinor)
-  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')} USD`
-}
 
 // requestKey persists one account-scoped operation before any dispatch.
 function requestKey(kind: string, scope: string): string {
@@ -416,6 +428,7 @@ async function load() {
 async function purchaseOffer(offer: NativeOffer) {
   const current = controller
   if (!current || current.signal.aborted || submitting.value || !canPurchase.value) return
+  if (!purchasableOffers.value.some((item) => item.id === offer.id)) return
   submitting.value = true
   error.value = ''
   try {
