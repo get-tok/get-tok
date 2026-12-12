@@ -338,6 +338,7 @@
     "docs/operations/native_gettok_evidence/identity_review_manifest.json": "A",
     "docs/operations/native_gettok_evidence/payments_r8_review.md": "A",
     "docs/operations/native_gettok_evidence/qualification_r10_review.md": "A",
+    "docs/operations/native_gettok_paddle_completion_plan.md": "A",
     "docs/operations/native_gettok_paddle_handoff.md": "A",
     "docs/operations/native_gettok_subscriptions.md": "A",
     "docs/operations/observability_and_data_lifecycle.md": "M",
