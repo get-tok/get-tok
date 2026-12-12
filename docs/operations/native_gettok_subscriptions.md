@@ -31,7 +31,8 @@ An older list response cannot replace a newer accepted observation.
 
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
-   records alongside the existing owners; they do not create a second migrator.
+   records alongside the existing owners, and 335 retains the provider
+   transaction a crypto checkout names; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -471,11 +472,13 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`56374d7b8ebc0cdebe6708ea688e13e69e5ffa35`. Its package remains private. The
+`9c3c710f26c4c9eb8a4c4a98295dcab1cdc1d881`. Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
-lost-ACK retry and one paid cycle.
+lost-ACK retry and one paid cycle. Two more runs send keyless adverse evidence
+through the same path: an expiry with nothing received releases the purchase and
+a later deposit stays held, and a short payment holds the purchase.
 
 When the native manual scope is enabled, GetTok registers the separate
 `/internal/payments/evidence/nowpayments` callback with its own secret and
@@ -526,24 +529,46 @@ NOWPayments fee on top of the quote.
 | Collection | GetTok outcome | Operator signal | Operator action |
 | --- | --- | --- | --- |
 | Exactly the quoted crypto amount | One paid period | None | None |
-| More than the quote | One paid period, surplus not credited | `native payment granted a collection that needs review`, `review=overpaid` | Refund or keep the surplus in the NOWPayments dashboard |
-| Short, inside the tolerance | One paid period | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
-| Short beyond the tolerance, expired, failed or refunded | Receipt held as `adverse_evidence`; the purchase moves to `held` | `native one-time purchase held for operator review` | Decide outside GetTok: refund, or ask the buyer to pay again after the slot is released |
-| Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection` | `native payment granted a sandbox-simulated collection` | Sandbox only |
+| More than the quote | One paid period, surplus not credited; receipt reason `collection_overpaid` | `native payment granted a collection that needs review`, `review=overpaid` | Refund or keep the surplus in the NOWPayments dashboard |
+| Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
+| Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
+| Short beyond the tolerance, failed, refunded, or expired after funds arrived | Receipt held as `adverse_evidence`; the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
+| Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection`; receipt reason `collection_simulated` | `native payment granted a sandbox-simulated collection` | Sandbox only |
 
-A held one-time purchase no longer shows its transfer request, leaves the
-refresh queue, and cannot be granted by a later clean read of the same payment.
-It still reserves the payer slot: GetTok has no operator release command yet,
-so the payer cannot start another crypto purchase until an operator resolves
-it. Find held one-time purchases and their reasons with a read-only query:
+Adverse evidence without a completion, such as an expired or short payment,
+reaches GetTok without a purchase key. The provider transaction the checkout
+named (`checkout_transaction_ref`, migration 335) is how it finds the purchase.
+That link can only hold or release the purchase; a grant still needs the
+purchase key and a qualifying completion.
+
+A held or expired one-time purchase no longer shows its transfer request,
+leaves the refresh queue, and cannot be granted by a later clean read or a late
+deposit to the old address. A held purchase still reserves the payer slot until
+an operator settles the funds and releases it with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md),
+which records the operator and reason in `payment_audit_logs`
+(`NATIVE_PURCHASE_RELEASED`). Find held one-time purchases with a read-only
+query:
 
 ```sql
-SELECT p.id, p.user_id, p.updated_at, r.aggregate_id AS transaction_ref, r.reason
+SELECT p.id
 FROM gettok_native_purchases p
-JOIN gettok_native_payment_receipts r
-  ON r.financial_scope = p.financial_scope AND r.purchase_key = p.request_key
-WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held'
-ORDER BY p.updated_at;
+JOIN gettok_native_payment_receipts r ON r.financial_scope = p.financial_scope
+ AND r.aggregate_type = 'transaction' AND r.aggregate_id = p.checkout_transaction_ref
+WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held' AND p.user_id = $1
+GROUP BY p.id;
+```
+
+Drop the `p.user_id` condition to list every payer; `r.reason` and
+`r.aggregate_id` give the reason and the provider transaction. Granted
+collections that need a look carry a receipt reason starting with
+`collection_`:
+
+```sql
+SELECT r.reason
+FROM gettok_native_payment_receipts r
+JOIN gettok_native_paid_cycles c ON c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id
+WHERE r.disposition = 'applied' AND r.reason LIKE 'collection_%' AND c.purchase_id = $1;
 ```
 
 | Manual profile | Retained transfer destination | Meaning |

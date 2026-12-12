@@ -13,7 +13,7 @@ payment and inference transports. It does not authorize production activation.
 | --- | --- | --- |
 | `get-tok/get-tok` | `3cf5b613627c5e5ee793dd2871d2bd559d656252` | Native identity, keys, subscriptions, financial settlement and portal |
 | `777genius/agent-teams-ai` | `ece8522d7768e25fcc68de63dbb96ccba68c28f6` | Existing Desktop main, preload, renderer, runtime launch and Usage |
-| `agent-teams-ai/payments-sdk` | `56374d7b8ebc0cdebe6708ea688e13e69e5ffa35` | Embedded payment implementation; Paddle and private NOWPayments sandbox provider |
+| `agent-teams-ai/payments-sdk` | `9c3c710f26c4c9eb8a4c4a98295dcab1cdc1d881` | Embedded payment implementation; Paddle and private NOWPayments sandbox provider |
 
 The open Desktop runtime migration and Payments SDK adoption PRs are related
 work, not assumed merged dependencies. The host vendors reproducible public SDK
@@ -151,7 +151,7 @@ available. No production credential or customer data is required for local work.
 ### NOWPayments sandbox provider
 
 The private `@agent-teams/payments-nowpayments` package is pinned to SDK
-revision `56374d7b8ebc0cdebe6708ea688e13e69e5ffa35`. The payment-host entrypoint
+revision `9c3c710f26c4c9eb8a4c4a98295dcab1cdc1d881`. The payment-host entrypoint
 composes the NOWPayments sandbox provider when the host configuration has a
 `manual` block, and GetTok re-reads recent waiting one-time purchases to recover
 lost IPNs. The installed-service suite covers the synthetic path and, when its

@@ -293,4 +293,25 @@ describe('native browser surfaces', () => {
     const actions = wrapper?.findAll('button').map((button) => button.text())
     expect(actions).not.toContain('Crypto (test)')
   })
+
+  it('lets the payer buy again once an unpaid payment request expired', async () => {
+    const retained = {
+      purchaseId: 'manual-expired',
+      orderId: '4',
+      offerId: 'manual',
+      planName: 'Manual sandbox',
+      profile: 'one_time',
+      state: 'expired',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '20.000000',
+      },
+    }
+    controls.current.mockResolvedValue(retained)
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('expired before any payment arrived')
+    expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
+    expect(wrapper?.text()).not.toContain('manual review')
+  })
 })

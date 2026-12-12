@@ -7,7 +7,7 @@
   },
   "x-sdk-source": {
     "repository": "https://github.com/agent-teams-ai/payments-sdk",
-    "revision": "56374d7b8ebc0cdebe6708ea688e13e69e5ffa35",
+    "revision": "9c3c710f26c4c9eb8a4c4a98295dcab1cdc1d881",
     "version": "0.5.1",
     "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
     "kind": "unreleased_source_candidate"

@@ -25,6 +25,19 @@
 
 ## 未发布与近期升级
 
+### Migration 335: provider transaction named by a native crypto checkout
+
+`335_gettok_native_checkout_transaction.sql` adds the nullable `gettok_native_purchases.checkout_transaction_ref` and a unique index on it per financial scope. A NOWPayments checkout stores the payment it created, so adverse evidence without a completion (an expired, failed or short payment) finds its one-time purchase: an expiry with nothing received moves the purchase to `expired` and the payer can buy again, anything else moves it to `held` for an operator, who releases it with `backend/cmd/native-payments-release`. The link never grants a period. Existing rows keep `NULL`; no data migration or downtime is required. A purchase checked out before the upgrade keeps the previous behavior: its adverse evidence is held without changing the purchase.
+
+Rollback: the previous binary does not read the column, so deploy it first. Purchases this version expired or an operator released stay `expired`, which the previous binary also treats as finished. Then, if the schema must go too, drop the column, which also drops its index:
+
+```sql
+BEGIN;
+ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+COMMIT;
+```
+
 ### 未发布：插件调用方用量票据的签发范围
 
 1. 按单实例规则整体切换前后端。新宿主要求 `usage.self` 票据包含签发时获准的用量范围；升级前签发的普通票据仍可用于其他既有能力，调用方用量查询需通过正常鉴权的插件 HTTP 请求取得新票据。插件新增权限不会扩大旧票据的范围。

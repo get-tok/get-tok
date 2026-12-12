@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -232,6 +233,27 @@ func NativeCollectionReview(source NativeEvidenceSource) string {
 	default:
 		return ""
 	}
+}
+
+// NativeCollectionMarker is the durable receipt reason of a granted collection an operator
+// should look at: "collection_simulated", "collection_overpaid", "collection_underpaid_tolerated",
+// or "" for an exact collection.
+func NativeCollectionMarker(source NativeEvidenceSource) string {
+	if NativeSimulatedCollection(source) {
+		return "collection_simulated"
+	}
+	if review := NativeCollectionReview(source); review != "" {
+		return "collection_" + review
+	}
+	return ""
+}
+
+// NativeUnfundedExpiry reports adverse evidence whose every retained fact says the provider
+// collected nothing for the transaction, such as a crypto payment that expired unpaid. It may
+// release an order that can no longer be paid; it never grants, clears or refunds anything.
+func NativeUnfundedExpiry(message *NativeEvidenceEnvelope) bool {
+	return message != nil && message.Completion == nil && len(message.Adjustments) == 0 &&
+		slices.Contains(message.Flags, "pending_adverse") && slices.Contains(message.Flags, "unfunded_terminal")
 }
 
 // nativeCompletionFor applies the checks every paid profile shares: one version-one
