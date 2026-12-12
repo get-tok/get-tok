@@ -5,6 +5,8 @@ import { Pool } from 'pg';
 import { assertIdentifier, assertScope } from '@agent-teams/payments-core';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
 import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
+import { startCatchUpScans, validateCatchUpConfig } from './catch-up.js';
+import type { CatchUpScanConfig } from './catch-up.js';
 import { migrateHost, startRuntime, RuntimeStartupError } from './runtime.js';
 import type { HostNamespace } from './runtime.js';
 import { privateEndpoint, validSecret } from './transport.js';
@@ -35,6 +37,7 @@ export type HostConfig = Readonly<{
   hostname?: string; // Listener bind address override.
   port?: number; // Listener port; zero is dynamic.
   maxConcurrentMutations?: number; // Per-process external mutation ceiling.
+  catchUpScan?: CatchUpScanConfig; // Optional periodic event-type scan chains.
 }>;
 
 /** readConfig loads bounded configuration before any network listener or provider command is constructed.
@@ -75,6 +78,7 @@ export async function readConfig(path: string): Promise<HostConfig> {
   if (raw['maxConcurrentMutations'] !== undefined && (!Number.isSafeInteger(raw['maxConcurrentMutations']) || Number(raw['maxConcurrentMutations']) < 1 || Number(raw['maxConcurrentMutations']) > 32)) {
     throw new TypeError('Invalid payment mutation ceiling');
   }
+  if (raw['catchUpScan'] !== undefined) validateCatchUpConfig(raw['catchUpScan']);
   return structuredClone(raw) as HostConfig;
 }
 
@@ -144,11 +148,18 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     throw error;
   });
   process.stdout.write(`Payment host listening on port ${host.port}\n`);
+  // Without periodic windows, a completed payment whose event was not yet listed
+  // when its immediate webhook scan ran stays incomplete until an operator scan.
+  const stopCatchUp = config.catchUpScan === undefined || host.scans === undefined
+    ? undefined
+    : startCatchUpScans(config.catchUpScan, host.scans, (line) => process.stderr.write(line));
+  if (stopCatchUp === undefined) process.stderr.write('Periodic catch-up scans are disabled; schedule operator scans for delayed events\n');
   await new Promise<void>((resolve, reject) => {
     let shuttingDown: Promise<void> | undefined;
     const shutdown = (): void => {
       // Share termination work so later signals cannot close a database pool while accepted native callbacks still depend on it.
       shuttingDown ??= (async () => {
+        await stopCatchUp?.();
         await host.close();
         await pool.end();
         process.removeListener('SIGTERM', shutdown);
