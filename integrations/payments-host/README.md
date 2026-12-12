@@ -52,7 +52,7 @@ Native financial identity excludes application/SDK aliases: provider, canonical 
 
 ## Deployment and lifecycle
 
-`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations`.
+`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations` and `catchUpScan`.
 
 Environment secrets are `GETTOK_PAYMENTS_SERVICE_SECRET`, distinct `GETTOK_PAYMENTS_CALLBACK_SECRET`, `GETTOK_PAYMENTS_PADDLE_API_KEY` and `GETTOK_PAYMENTS_WEBHOOK_SECRET`. The two private bearer values require 32–1024 non-whitespace characters. `GETTOK_PAYMENTS_DATABASE_URL` supplies the normal pool; `GETTOK_PAYMENTS_MIGRATION_DATABASE_URL` supplies a separate migration role. None of these values belongs in browser/Desktop configuration or inference environments.
 
@@ -68,6 +68,19 @@ pnpm start
 Migration installs SDK correctness and worker schemas. Normal startup qualifies them and registers the original consumer before opening ingress. The listener defaults to loopback; deployments provide the HTTPS boundary. Clients allow cleartext only for explicit loopback fixtures. SIGTERM/SIGINT stop ingress and join both SDK drains before closing the borrowed pool. Failed physical cleanup retains its unresolved-work error and does not prematurely close that pool.
 
 Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event/adjustment scans. Their immutable queries/cursors belong to existing SDK custody and queue workers. Operators schedule overlapping required-type windows, wider retention sweeps and relevant adjustment scans only under a qualified API profile. Gaps remain visible; exhausted queries do not prove complete provider history. The default synthetic profile claims no live polling qualification.
+
+### Periodic catch-up scans
+
+`catchUpScan: {"intervalSeconds": 300, "windowSeconds": 600}` makes the host run read-only Paddle event scans at startup and once per interval. There is one chain of windows per event type: `transaction.completed`, which grants periods, and `adjustment.created` and `adjustment.updated`, which carry refunds and chargebacks. Each event type is its own SDK scan; nothing else is listed.
+
+- A window ends on an interval boundary. It starts one overlap (`windowSeconds - intervalSeconds`) before the previous window's end, computed with the SDK's `nextReconciliationWindow`. The window must cover at least two and at most four intervals, so every event is read by two to four windows. Keep the overlap small: Payments SDK 0.5.1 publishes a new evidence revision for every scan observation even when nothing changed, and GetTok retains a receipt for each.
+- The previous end is not stored separately. It is the `to` of the newest saved SDK checkpoint of the chain (scan ID `catch-up-<eventType>-<to>`). After a restart the host reads those deterministic IDs back from the newest boundary, so the next window starts from the saved end and covers the whole outage.
+- A checkpoint in `gap` (failed provider read) is logged and redriven with the SDK's `retryScan` after one interval, doubling with the SDK's own failure count up to six hours. Every tick with open gaps logs `Catch-up scan gaps open: N`. The SDK worker resumes running scans as usual.
+- A tick is skipped while the previous one is still running; the chain keeps its previous end. Shutdown waits at most ten seconds for a running tick; saved scans resume after restart.
+
+Retention and outages: Paddle keeps events for 90 days ("Events older than 90 days aren't retained", [list events](https://developer.paddle.com/api-reference/events/list-events)). `maxLookbackSeconds` (default 3 days, at most 80 days) bounds how far back the host looks for the previous end. When no earlier window is found within it, which is also what a first start looks like, the host reads the whole lookback once and logs it. After a longer outage the host logs that it skipped older history; an operator then admits a `retention_sweep` event scan through `reconcile(scanId,epoch,query)` for each event type over the missing range while it is still inside Paddle's 90 days. Webhook-triggered scans are not tracked here; the catch-up windows cover the same events.
+
+Without this setting the host only runs the immediate webhook scan below, and a payment whose event Paddle had not listed yet stays incomplete until an operator scan.
 
 After durable intake of a supported verified Paddle `transaction.completed` webhook, the host
 admits a bounded event scan before acknowledging the notification. Its stable
