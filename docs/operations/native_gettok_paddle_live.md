@@ -68,7 +68,8 @@ change for the GetTok project.
 
 The native catalog example is the single source of the plan list, prices and
 limits. The portal reads it through `GET /api/v1/subscriptions/native/offers`;
-nothing else should restate these numbers. Owner decisions of 12 December 2026:
+nothing else should restate these numbers. [Changing native plans](native_gettok_plan_changes.md)
+says how to change them. Owner decisions of 12 December 2026:
 
 | Plan | Price | Monthly allowance | Parallel requests | Input limit | Request ceiling |
 | --- | --- | --- | --- | --- | --- |

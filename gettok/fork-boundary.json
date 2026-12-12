@@ -342,6 +342,7 @@
     "docs/operations/native_gettok_paddle_completion_plan.md": "A",
     "docs/operations/native_gettok_paddle_handoff.md": "A",
     "docs/operations/native_gettok_paddle_live.md": "A",
+    "docs/operations/native_gettok_plan_changes.md": "A",
     "docs/operations/native_gettok_refunds.md": "A",
     "docs/operations/native_gettok_subscriptions.md": "A",
     "docs/operations/observability_and_data_lifecycle.md": "M",
