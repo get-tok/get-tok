@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -234,7 +236,8 @@ func TestNativeAdmissionCapacityRefusalKeeps429(t *testing.T) {
 
 // TestNativeLockedQuotaRefusalUsesPublicMessage verifies that bare final-admission
 // sentinels keep the terminal 402 code and public message with null details.
-// This is the fallback when a caller has no grant to describe.
+// This is the fallback when a caller has no grant to describe. Any other cause
+// gets a fixed phrase: the generic "internal error" text would be retried.
 func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
 	for _, tc := range []struct {
 		cause   error
@@ -243,6 +246,8 @@ func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
 		{billing.ErrMonthlyLimitExceeded, "monthly usage limit exceeded"},
 		{billing.ErrDailyLimitExceeded, "daily usage limit exceeded"},
 		{billing.ErrWeeklyLimitExceeded, "weekly usage limit exceeded"},
+		{fmt.Errorf("checking allowance: %w", billing.ErrWeeklyLimitExceeded), "weekly usage limit exceeded"},
+		{errors.New("unexpected cause"), "usage limit exceeded"},
 	} {
 		t.Run(tc.message, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -292,8 +297,9 @@ func TestNativeAllowanceRefusalPublishesPlanDetails(t *testing.T) {
 		require.False(t, TriggersClientRetry(recorder.Body.String()), recorder.Body.String())
 		return recorder
 	}
-	// The copied OpenCode list must keep catching its documented triggers.
-	for _, text := range []string{"HTTP 503", "Rate limit reached", "Internal server error", "socket hang up", "timeout", "read timed out", "RESOURCE_EXHAUSTED", "Try again later", "currently at capacity"} {
+	// The copied OpenCode lists must keep catching their documented triggers,
+	// including the 1.19.5 forms without word boundaries and context overflow.
+	for _, text := range []string{"HTTP 503", "Rate limit reached", "Internal server error", "socket hang up", "timeout", "read timed out", "thread timeout", "RESOURCE_EXHAUSTED", "Try again later", "try again inside", "currently at capacity", "Too many tokens", "Token limit exceeded", "maximum context length is 8192 tokens"} {
 		require.True(t, TriggersClientRetry(text), text)
 	}
 	require.False(t, TriggersClientRetry("Your Agent Teams Pro Plus plan reached its limit: weekly usage limit exceeded."))

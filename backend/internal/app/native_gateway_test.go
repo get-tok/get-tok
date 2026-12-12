@@ -320,7 +320,7 @@ func TestNativeOfferNamesStayTerminal(t *testing.T) {
 		return payment.NativeCatalogOffer{Offer: payment.NativeOffer{OfferID: "gettok-test"}, Terms: billing.NativePaidTerms{PlanName: name}}
 	}
 	require.NoError(t, validateNativeOfferNames([]payment.NativeCatalogOffer{offer("Agent Teams Lite"), offer("Agent Teams Pro Plus")}))
-	for _, name := range []string{"Pro 500", "Rate Limit Plus", "Overloaded"} {
+	for _, name := range []string{"Pro 500", "Rate Limit Plus", "Overloaded", "Too Many Tokens"} {
 		require.ErrorContains(t, validateNativeOfferNames([]payment.NativeCatalogOffer{offer("Agent Teams Lite"), offer(name)}), "retry automatically", name)
 	}
 }
