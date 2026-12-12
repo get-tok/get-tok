@@ -85,7 +85,7 @@ func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
 		want, known := nativeLivePlanLimits[offer.Offer.OfferID]
 		require.True(t, known, offer.Offer.OfferID)
 		require.Equal(t, offers[0].Terms.Models, offer.Terms.Models, "every plan admits the same models")
-		require.Equal(t, payment.NativeTaxModeInternal, offer.TaxMode)
+		require.Equal(t, payment.NativeTaxModeLocation, offer.TaxMode, "the live prices add or include tax by buyer location")
 		require.Nil(t, offer.DailyLimitUSD, "daily caps start disabled")
 		require.Nil(t, offer.WeeklyLimitUSD, "weekly caps start disabled")
 		require.Equal(t, want.allowanceUSD, offer.AllowanceUSD)
@@ -119,17 +119,17 @@ func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestNativeCatalogRefusesTaxOnTop loads one completed live offer with each tax
-// mode. Paid evidence carries only the tax-inclusive total, so a price that adds
-// tax on top would charge buyers and then hold their cycle; the catalog must
-// refuse such modes at startup while empty keeps the inclusive meaning.
-func TestNativeCatalogRefusesTaxOnTop(t *testing.T) {
+// TestNativeCatalogAcceptsOnlyCheckedTaxModes loads one completed live offer with each
+// tax mode. The evidence check compares the plan price before tax, so "internal" and
+// "location" load and empty keeps the inclusive meaning; "external" is not offered and
+// "account_setting" follows a changeable account default, so both are refused at startup.
+func TestNativeCatalogAcceptsOnlyCheckedTaxModes(t *testing.T) {
 	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
 	require.NoError(t, err)
 	offer := offers[0]
 	offer.PlanID = 1
 	offer.Terms.GroupIDs = []int64{1}
-	for mode, accepted := range map[string]bool{"": true, payment.NativeTaxModeInternal: true, "external": false, "location": false, "account_setting": false} {
+	for mode, accepted := range map[string]bool{"": true, payment.NativeTaxModeInternal: true, payment.NativeTaxModeLocation: true, "external": false, "account_setting": false, "Location": false} {
 		offer.TaxMode = mode
 		_, err := payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, nativeLiveScope, []payment.NativeCatalogOffer{offer}, false)
 		if accepted {

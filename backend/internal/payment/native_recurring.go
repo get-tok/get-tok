@@ -26,15 +26,21 @@ import (
 // binding. The native paid grant and accepted usage survive cancellation of
 // future collection; this coordinator never adjusts balances or grant periods.
 
-// NativeTaxModeInternal is the Paddle price tax mode "internal" ("Includes tax"):
-// the buyer pays exactly the listed price in every country and Paddle carves the
-// tax out of it. It is the only mode whose paid total the evidence check can match.
-const NativeTaxModeInternal = "internal"
-
-// NativeManualRenewalWindow is how long before a running one-time period ends its payer may
-// pay for the next one. The next period starts where the running one ends, so paying early
-// neither shortens it nor leaves a gap. Seven days matches the first expiry reminder.
-const NativeManualRenewalWindow = 7 * 24 * time.Hour
+const (
+	// NativeTaxModeInternal is the Paddle price tax mode "internal" ("Includes tax"):
+	// the buyer pays exactly the listed price in every country and Paddle carves the
+	// tax out of it.
+	NativeTaxModeInternal = "internal"
+	// NativeTaxModeLocation is the Paddle price tax mode "location" ("Automatic based
+	// on location"): Paddle includes tax in the price or adds it on top, depending on
+	// the buyer's country. The evidence check compares the plan price before tax, so
+	// both outcomes match the same catalog amount and grant the same allowance.
+	NativeTaxModeLocation = "location"
+	// NativeManualRenewalWindow is how long before a running one-time period ends its payer may
+	// pay for the next one. The next period starts where the running one ends, so paying early
+	// neither shortens it nor leaves a gap. Seven days matches the first expiry reminder.
+	NativeManualRenewalWindow = 7 * 24 * time.Hour
+)
 
 var (
 	// Native purchase errors preserve unavailable configuration, conflicting payer
@@ -56,13 +62,13 @@ type NativeCatalogOffer struct {
 	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
 	// TaxMode states how the provider price treats sales tax and must match the
 	// tax mode set on the Paddle price itself. Empty means NativeTaxModeInternal,
-	// so catalogs written before this field keep their meaning. Any other value,
-	// such as Paddle's "external" or "location", is refused when the catalog
-	// loads: paid evidence carries only the tax-inclusive total, which then
-	// varies by buyer country and would hold a paid cycle. The field only
-	// declares the Paddle setting and cannot see it, so the operator checks each
-	// price before opening checkout. Renewals never read it again, so a price
-	// whose tax mode changes needs a new offer version.
+	// so catalogs written before this field keep their meaning. The catalog
+	// accepts NativeTaxModeInternal and NativeTaxModeLocation; any other value is
+	// refused when it loads. Paddle's "external" (tax always on top) is not offered,
+	// and "account_setting" follows an account default that can change without a
+	// new price. The field only declares the Paddle setting and cannot see it, so
+	// the operator checks each price before opening checkout. Renewals never read
+	// it again, so a price whose tax mode changes needs a new offer version.
 	TaxMode string `json:"taxMode,omitempty"`
 }
 
@@ -219,7 +225,7 @@ func (s *NativeRecurring) addConnection(connection NativePaymentConnection) erro
 			!nativeOptionalLimit(offer.DailyLimitUSD) || !nativeOptionalLimit(offer.WeeklyLimitUSD) ||
 			offer.Terms.OfferID != offer.Offer.OfferID || offer.Terms.OfferVersion != offer.Offer.Version ||
 			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion ||
-			(offer.TaxMode != "" && offer.TaxMode != NativeTaxModeInternal) {
+			(offer.TaxMode != "" && offer.TaxMode != NativeTaxModeInternal && offer.TaxMode != NativeTaxModeLocation) {
 			return ErrNativePurchaseConflict
 		}
 		if _, exists := s.catalog[offer.Offer.OfferID]; exists {

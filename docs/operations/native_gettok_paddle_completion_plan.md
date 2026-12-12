@@ -14,7 +14,7 @@ separately and are out of scope here.
 | --- | --- | --- |
 | 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both are merged since, and their later review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
 | 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 merged in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
-| 3. Production checkout and SDK acceptance | Live merchant profile prepared and closed ([live merchant](native_gettok_paddle_live.md)); SDK pin was an unreleased candidate until the 0.7.0 pin on 13 December | SDK release pinned since 13 December; owner inputs for tax mode, plan terms, checkout destination and live credentials |
+| 3. Production checkout and SDK acceptance | Live merchant profile prepared and closed ([live merchant](native_gettok_paddle_live.md)); SDK pin was an unreleased candidate until the 0.7.0 pin on 13 December | SDK release pinned since 13 December; tax mode decided (`location`); owner inputs for plan bindings, checkout destination and live credentials |
 
 ## 1. Actual monthly renewal
 

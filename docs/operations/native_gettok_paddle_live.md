@@ -99,7 +99,16 @@ Owner decisions of 12 December 2026:
    ceiling is 1.5 times the guarded worst request of the dearest model
    (DeepSeek-V4-Pro-0813: every input byte as a token at USD 1.30 per million plus
    32,768 output tokens at USD 2.60 per million), rounded up to a cent.
-5. **Tax.** `taxMode: "internal"`; see the open input below.
+5. **Tax.** `taxMode: "location"`, matching the live prices ("Automatic based on
+   location"): Paddle includes tax in the price in some countries and adds it on top
+   in others, such as the United States. Native fulfillment compares the plan price
+   before tax, so both cases match the catalog amount and grant the same allowance;
+   tax never adds allowance. The catalog accepts `internal` and `location` and
+   refuses `external` and `account_setting` at startup. GetTok cannot read the
+   setting itself: before opening checkout, confirm `tax_mode: "location"`, the USD
+   base price and no USD entry in `unit_price_overrides` on each of the five prices
+   through the Paddle API. Changing the tax mode of a price that has subscribers
+   changes their renewal totals, so do it only with a new price and offer version.
 
 The upstream tariff and output limits live in the
 [DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json),
@@ -124,32 +133,20 @@ costs more than the allowance; see [refunds and abuse](native_gettok_refunds.md#
 
 These are decisions or account actions; this change does not make them.
 
-1. **Sales tax mode.** Each catalog offer has `taxMode`, which must match the tax
-   mode of its Paddle price. Native fulfillment compares the Paddle transaction
-   total (tax included) with the catalog amount exactly, so the catalog accepts
-   only `internal` ("Includes tax"); `external` and `location` are refused at
-   startup. The live prices currently use "Automatic based on location", which
-   adds tax on top in countries such as the United States: such a buyer would pay
-   more than the catalog amount and get a held cycle. Before opening checkout,
-   set the five prices to "Includes tax" and confirm `tax_mode: "internal"` on
-   each price through the Paddle API; GetTok cannot read the setting itself.
-   Selling with tax on top needs the Payments SDK to publish the pre-tax subtotal
-   in its evidence and the validator to compare that subtotal; until then keep
-   `internal`. Changing the tax mode of a price that has subscribers changes their
-   renewal totals, so do it only with a new price and offer version.
-2. **Deployment bindings.** `planId` (a `subscription_plans` row with
+The sales tax mode is decided ("Automatic based on location", see Tax above), and
+the payment host pins Payments SDK 0.7.0, which reports each line's tax split.
+
+1. **Deployment bindings.** `planId` (a `subscription_plans` row with
    `for_sale=true`), the DeepInfra routing group in `groupIds` and
    `groupRates: {"<group>": 1}` for each plan. The group's channels must send the
    exact model IDs above, without model mapping, and the group must have no price
    configuration for them.
-3. **Checkout destination.** Live Paddle needs a default payment link before it can
+2. **Checkout destination.** Live Paddle needs a default payment link before it can
    return a checkout URL for an automatic transaction, and that link must be on an
    approved website. On 12 December 2026 neither was set up for GetTok. Request
    hosted checkout access, or approve a GetTok domain and serve a Paddle.js page
    with a live client-side token, then set it as the default payment link.
-4. **Statement descriptor.** Confirm the name buyers see on card statements.
-5. **SDK release.** The host still pins an unreleased SDK candidate
-   ([completion plan, item 3](native_gettok_paddle_completion_plan.md#3-production-checkout-and-sdk-acceptance)).
+3. **Statement descriptor.** Confirm the name buyers see on card statements.
 
 ## Notification destination
 

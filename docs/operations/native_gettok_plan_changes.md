@@ -43,7 +43,7 @@ the default until the owner overrides it.
 | Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill`; the pending offer is cleared when Paddle confirms | Nothing is billed either way |
 | Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
 | Refund or chargeback of an upgrade transaction | The added allowance is removed (never below what is already used) and the purchase is held for review | Same rule as other adverse evidence |
-| Taxes | Prices stay tax inclusive; Paddle prorates the inclusive total | Matches the existing one-line inclusive price rule |
+| Taxes | Prices keep tax mode `location`; Paddle prorates the price and applies the buyer's tax to the prorated amount | The paid check compares the plan price before tax, so the upgrade check needs the prorated amount before tax as well |
 
 Sources: Paddle [proration](https://developer.paddle.com/concepts/subscriptions/proration)
 ("Paddle's subscription billing engine calculates proration to the minute"),

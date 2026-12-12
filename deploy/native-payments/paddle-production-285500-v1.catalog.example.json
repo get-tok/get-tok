@@ -40,7 +40,7 @@
     },
     "expectedMinorUnits": "600",
     "allowanceUsd": 3.5,
-    "taxMode": "internal"
+    "taxMode": "location"
   },
   {
     "planId": 0,
@@ -83,7 +83,7 @@
     },
     "expectedMinorUnits": "1600",
     "allowanceUsd": 10,
-    "taxMode": "internal"
+    "taxMode": "location"
   },
   {
     "planId": 0,
@@ -126,7 +126,7 @@
     },
     "expectedMinorUnits": "5000",
     "allowanceUsd": 33,
-    "taxMode": "internal"
+    "taxMode": "location"
   },
   {
     "planId": 0,
@@ -169,7 +169,7 @@
     },
     "expectedMinorUnits": "10000",
     "allowanceUsd": 68,
-    "taxMode": "internal"
+    "taxMode": "location"
   },
   {
     "planId": 0,
@@ -212,6 +212,6 @@
     },
     "expectedMinorUnits": "20000",
     "allowanceUsd": 140,
-    "taxMode": "internal"
+    "taxMode": "location"
   }
 ]
