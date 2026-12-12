@@ -61,20 +61,8 @@ func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 // newNativeFinancialProfileFixture retains a distinct payer and one selected sandbox catalog profile.
 func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinancialFixture {
 	t.Helper()
-	dsn := os.Getenv("GETTOK_NATIVE_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("run the native PostgreSQL qualification launcher")
-	}
-	db, err := postgresinfra.Open(dsn, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openNativeTestDatabase(t)
 	db.SetMaxOpenConns(6)
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close native financial fixture: %v", err)
-		}
-	})
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	t.Cleanup(cancel)
 	identity := uuid.NewString()
@@ -115,6 +103,26 @@ func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinan
 		t.Fatal(err)
 	}
 	return &nativeFinancialFixture{db: db, store: store, purchase: purchase, scope: scope, producer: producer, ctx: ctx}
+}
+
+// openNativeTestDatabase opens a pool on the migrated qualification database, closed when the test ends.
+// It skips outside the native PostgreSQL launcher.
+func openNativeTestDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("GETTOK_NATIVE_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("run the native PostgreSQL qualification launcher")
+	}
+	db, err := postgresinfra.Open(dsn, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close native test database: %v", err)
+		}
+	})
+	return db
 }
 
 // complete builds an independent synthetic paid fact with exact calendar-month boundaries.
@@ -981,6 +989,270 @@ func TestNativePaymentsSimulatedCollectionRequiresOptIn(t *testing.T) {
 	}
 	if !strings.Contains(audit.String(), "sandbox-simulated collection") || !strings.Contains(audit.String(), f.purchase.ID) {
 		t.Fatalf("simulated grant left no audit line: %s", audit.String())
+	}
+}
+
+// manualTransaction names the provider transaction of the fixture's first one-time payment.
+func (f *nativeFinancialFixture) manualTransaction(purchase *payment.NativePurchase) string {
+	return fmt.Sprintf("txn_%026d", purchase.UserID*100+1)
+}
+
+// checkout retains the transfer instruction and the provider transaction it names, as the host returns them.
+func (f *nativeFinancialFixture) checkout(t *testing.T, purchase *payment.NativePurchase, transaction string) {
+	t.Helper()
+	if err := f.store.SaveCheckout(f.ctx, *purchase, payment.NativeCheckout{
+		State: "succeeded", IntentID: "intent-" + purchase.ID, TransactionRef: transaction,
+		Transfer: &payment.NativeTransfer{Address: "syntheticTRONaddress123456789", Asset: "usdttrc20", Amount: "10.00"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkoutCompletion is the clean paid fact for a purchase saved by checkout: it carries the SDK
+// intent the checkout retained, so only the guard under test can hold it, never an identity mismatch.
+func (f *nativeFinancialFixture) checkoutCompletion(t *testing.T, purchase *payment.NativePurchase, index int, revision int64) *payment.NativeEvidenceEnvelope {
+	t.Helper()
+	message := f.manualCompletion(t, index, revision)
+	message.Completion.IntentID = "intent-" + purchase.ID
+	return message
+}
+
+// receiveHeld delivers a message that must be held for exactly the given receipt reason.
+func (f *nativeFinancialFixture) receiveHeld(t *testing.T, message *payment.NativeEvidenceEnvelope, reason string) {
+	t.Helper()
+	if got := f.receive(t, message); got.Disposition != "held" {
+		t.Fatalf("message %s was not held: %+v", message.MessageID, got)
+	}
+	var stored string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`,
+		f.producer, message.MessageID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != reason {
+		t.Fatalf("message %s held for %q, want %q", message.MessageID, stored, reason)
+	}
+}
+
+// receiveAdverseRead delivers the message the SDK publishes for adverse evidence that has no completion,
+// such as an expired or short payment: kind complete with flags only, and therefore no purchase key from
+// the host. unfunded adds the SDK mark of a payment that expired with nothing received.
+func (f *nativeFinancialFixture) receiveAdverseRead(t *testing.T, transaction string, revision int64, unfunded bool) payment.NativeEvidenceReceipt {
+	t.Helper()
+	flags := []string{"unsupported", "pending_adverse"}
+	if unfunded {
+		flags = []string{"unfunded_terminal", "unsupported", "pending_adverse"}
+	}
+	return f.receiveRead(t, transaction, revision, flags)
+}
+
+// receiveRead delivers a keyless SDK read of one transaction without a completion, carrying only the given flags.
+func (f *nativeFinancialFixture) receiveRead(t *testing.T, transaction string, revision int64, flags []string) payment.NativeEvidenceReceipt {
+	t.Helper()
+	aggregate := map[string]string{"type": "transaction", "id": transaction}
+	identity, err := json.Marshal([]any{f.producer, f.scope, aggregate, revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(identity)
+	raw, err := json.Marshal(map[string]any{
+		"envelopeVersion": 1, "schemaVersion": 1, "producerNamespace": f.producer, "scope": f.scope,
+		"aggregate": aggregate, "revision": revision, "messageId": hex.EncodeToString(sum[:]),
+		"kind": "complete", "adjustments": []any{}, "flags": flags,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(raw)
+	receipt, err := f.store.Receive(f.ctx, raw, hex.EncodeToString(digest[:]), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+// purchaseState reads the persisted state of one native purchase.
+func (f *nativeFinancialFixture) purchaseState(t *testing.T, id string) string {
+	t.Helper()
+	var state string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT state FROM gettok_native_purchases WHERE id=$1`, id).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// TestNativePaymentsManualAdverseHoldsPurchase holds a one-time purchase whose own payment
+// failed or arrived short, using the keyless message the SDK publishes for such evidence. The
+// checkout's transaction finds the purchase, the buyer no longer sees a payable transfer request,
+// the refresh worker stops reading it, a later clean read still cannot grant, the payer slot stays
+// reserved for the operator's decision, and the runbook query lists it.
+func TestNativePaymentsManualAdverseHoldsPurchase(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	if got := f.receiveAdverseRead(t, transaction, 1, false); got.Disposition != "held" || got.UserID != f.purchase.UserID {
+		t.Fatalf("adverse one-time evidence: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "held" {
+		t.Fatalf("one-time purchase state=%q", state)
+	}
+	if !strings.Contains(audit.String(), "held for operator review") || !strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("held purchase left no audit line: %s", audit.String())
+	}
+	pending, err := f.store.PendingCollection(f.ctx, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purchase := range pending {
+		if purchase.ID == f.purchase.ID {
+			t.Fatal("held purchase stayed in the refresh queue")
+		}
+	}
+	// A clean read for the same payment is held by the earlier adverse evidence.
+	f.receiveHeld(t, f.checkoutCompletion(t, f.purchase, 0, 2), "adverse_evidence")
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
+		t.Fatalf("held one-time purchase granted %d periods", got)
+	}
+	// A later expiry of the same payment does not release funds that arrived short.
+	if got := f.receiveAdverseRead(t, transaction, 3, true); got.Disposition != "held" {
+		t.Fatalf("expiry after a short payment: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "held" {
+		t.Fatalf("an expiry released a purchase that received funds: %q", state)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-retry", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("held purchase released the payer slot without review: %v", err)
+	}
+	// The runbook query in docs/operations/native_gettok_subscriptions.md.
+	var listed string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT p.id
+FROM gettok_native_purchases p
+JOIN gettok_native_payment_receipts r ON r.financial_scope = p.financial_scope
+ AND r.aggregate_type = 'transaction' AND r.aggregate_id = p.checkout_transaction_ref
+WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held' AND p.user_id = $1
+GROUP BY p.id`, f.purchase.UserID).Scan(&listed); err != nil || listed != f.purchase.ID {
+		t.Fatalf("runbook query missed the held purchase: %q %v", listed, err)
+	}
+}
+
+// TestNativePaymentsManualUnpaidExpiryReleasesPurchase releases a one-time purchase whose payment
+// the provider expired with nothing received. The payer can buy again at once, the release is in
+// the payment audit log, and a late deposit for the old checkout stays held and never grants.
+func TestNativePaymentsManualUnpaidExpiryReleasesPurchase(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	if got := f.receiveAdverseRead(t, transaction, 1, true); got.Disposition != "held" {
+		t.Fatalf("unpaid expiry: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "expired" {
+		t.Fatalf("unpaid expiry left the purchase %q", state)
+	}
+	var reason string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT reason FROM gettok_native_payment_receipts WHERE financial_scope=$1 AND aggregate_id=$2`,
+		payment.NativeFinancialScope(f.scope), transaction).Scan(&reason); err != nil || reason != "adverse_unfunded" {
+		t.Fatalf("unpaid expiry receipt reason %q %v", reason, err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM payment_audit_logs a JOIN gettok_native_purchases p ON a.order_id=p.order_id::text
+WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID' AND a.operator='system'`); got != 1 {
+		t.Fatalf("unpaid expiry audit rows: %d", got)
+	}
+	if !strings.Contains(audit.String(), "expired without payment") {
+		t.Fatalf("unpaid expiry left no audit line: %s", audit.String())
+	}
+	again, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-again", f.scope, f.purchase.Catalog)
+	if err != nil || again.State != "pending" {
+		t.Fatalf("payer cannot buy again after an unpaid expiry: %+v %v", again, err)
+	}
+
+	// A late deposit to the old address: funded adverse evidence, then even a clean completion.
+	// Neither changes the expired purchase, so the warning is the operator's only signal.
+	audit.Reset()
+	if got := f.receiveAdverseRead(t, transaction, 2, false); got.Disposition != "held" {
+		t.Fatalf("late funded evidence: %+v", got)
+	}
+	if !strings.Contains(audit.String(), "possibly collected funds") || !strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("late deposit left no operator signal: %s", audit.String())
+	}
+	f.receiveHeld(t, f.checkoutCompletion(t, f.purchase, 0, 3), "adverse_evidence")
+	if state := f.purchaseState(t, f.purchase.ID); state != "expired" {
+		t.Fatalf("late deposit moved the released purchase to %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`); got != 0 {
+		t.Fatalf("late deposit granted %d periods", got)
+	}
+}
+
+// TestNativePaymentsManualExpiryHoldsAnyFundedReceipt keeps an unfunded expiry from releasing a
+// one-time purchase whose payment was already seen with funds, whatever that receipt was held for:
+// here a paid fact that does not match the checkout's intent. The expiry holds the purchase for an
+// operator instead. A held read that carries no funds does not stop the release.
+func TestNativePaymentsManualExpiryHoldsAnyFundedReceipt(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	transaction := f.manualTransaction(f.purchase)
+	f.checkout(t, f.purchase, transaction)
+	f.receiveHeld(t, f.manualCompletion(t, 0, 1), "paid_profile_mismatch")
+	if state := f.purchaseState(t, f.purchase.ID); state != "pending" {
+		t.Fatalf("mismatched paid fact moved the purchase to %q", state)
+	}
+	if got := f.receiveAdverseRead(t, transaction, 2, true); got.Disposition != "held" {
+		t.Fatalf("expiry after a paid fact: %+v", got)
+	}
+	if state := f.purchaseState(t, f.purchase.ID); state != "held" {
+		t.Fatalf("an expiry after a paid fact left the purchase %q", state)
+	}
+	if got := f.count(t, `SELECT count(*) FROM payment_audit_logs a JOIN gettok_native_purchases p ON a.order_id=p.order_id::text
+WHERE p.user_id=$1 AND a.action='NATIVE_PURCHASE_EXPIRED_UNPAID'`); got != 0 {
+		t.Fatalf("an expiry after a paid fact was audited as unpaid: %d", got)
+	}
+	if _, err := f.store.Prepare(f.ctx, f.purchase.UserID, f.purchase.RequestKey+"-retry", f.scope, f.purchase.Catalog); !errors.Is(err, payment.ErrNativePurchaseExists) {
+		t.Fatalf("an expiry after a paid fact released the payer slot: %v", err)
+	}
+
+	unfunded := newNativeFinancialProfileFixture(t, "one_time")
+	other := unfunded.manualTransaction(unfunded.purchase)
+	unfunded.checkout(t, unfunded.purchase, other)
+	if got := unfunded.receiveRead(t, other, 1, []string{"unsupported"}); got.Disposition != "held" {
+		t.Fatalf("read without funds: %+v", got)
+	}
+	if got := unfunded.receiveAdverseRead(t, other, 2, true); got.Disposition != "held" {
+		t.Fatalf("expiry after a read without funds: %+v", got)
+	}
+	if state := unfunded.purchaseState(t, unfunded.purchase.ID); state != "expired" {
+		t.Fatalf("a held read without funds kept the purchase %q", state)
+	}
+}
+
+// TestNativePaymentsManualCollectionReviewIsAudited grants an overpaid collection the
+// quote it paid for and leaves a review line, so an operator can settle the surplus.
+func TestNativePaymentsManualCollectionReviewIsAudited(t *testing.T) {
+	f := newNativeFinancialProfileFixture(t, "one_time")
+	var audit bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&audit, nil)))
+	defer slog.SetDefault(previous)
+	overpaid := f.manualCompletion(t, 0, 1)
+	overpaid.Completion.Source.APIProfile = "nowpayments-direct-quoted-overpaid-v1"
+	if got := f.receive(t, overpaid); got.Disposition != "applied" {
+		t.Fatalf("overpaid collection: %+v", got)
+	}
+	if !strings.Contains(audit.String(), "collection that needs review") || !strings.Contains(audit.String(), `"review":"overpaid"`) ||
+		!strings.Contains(audit.String(), f.purchase.ID) {
+		t.Fatalf("overpaid grant left no review line: %s", audit.String())
+	}
+	// The receipt keeps a durable marker; the runbook query in docs/operations/native_gettok_subscriptions.md.
+	var marker string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT r.reason FROM gettok_native_payment_receipts r
+JOIN gettok_native_paid_cycles c ON c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id
+WHERE r.disposition = 'applied' AND r.reason LIKE 'collection_%' AND c.purchase_id = $1`, f.purchase.ID).Scan(&marker); err != nil || marker != "collection_overpaid" {
+		t.Fatalf("overpaid receipt marker %q %v", marker, err)
 	}
 }
 

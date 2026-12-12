@@ -26,11 +26,7 @@
       <p v-if="purchase.cancellationEffectiveAt" class="text-sm">{{
         t('ends', { date: formatDateTime(purchase.cancellationEffectiveAt) })
       }}</p>
-      <p
-        v-if="['pending', 'unknown', 'held'].includes(purchase.state)"
-        class="text-sm text-gray-600 dark:text-gray-400"
-        >{{ t('pending') }}</p
-      >
+      <p v-if="statusNote" class="text-sm text-gray-600 dark:text-gray-400">{{ statusNote }}</p>
       <div class="flex flex-wrap gap-3">
         <button
           class="btn btn-secondary"
@@ -171,6 +167,10 @@ const { t } = useI18n({
       past_due: 'Payment overdue',
       canceled: 'Canceled',
       held: 'Needs review',
+      heldNote:
+        'A payment arrived that does not match this order, for example a partial amount, so it is waiting for a manual review. Do not send more funds to the old payment address; contact support.',
+      expiredUnpaidNote:
+        'This payment request expired before any payment arrived. You can start a new purchase.',
       pendingState: 'Pending payment',
       unknownState: 'Unknown',
       rejected: 'Not completed',
@@ -203,6 +203,9 @@ const { t } = useI18n({
       past_due: '付款逾期',
       canceled: '已取消',
       held: '需要审核',
+      heldNote:
+        '收到的付款与该订单不符（例如金额不足），正在等待人工审核。请勿再向原付款地址转账，请联系客服。',
+      expiredUnpaidNote: '该付款请求在收到付款前已过期。你可以重新购买。',
       pendingState: '等待付款',
       unknownState: '未知',
       rejected: '未完成',
@@ -233,6 +236,15 @@ const canRecoverPurchase = computed(() => {
     key.length >= 16 &&
     key.length <= 128
   )
+})
+// statusNote explains an unsettled purchase; a held one-time payment must not read as still payable,
+// and a one-time request that expired unpaid says the payer can simply buy again.
+const statusNote = computed(() => {
+  const retained = purchase.value
+  if (retained?.profile === 'one_time' && retained.state === 'expired' && !retained.paidUntil)
+    return t('expiredUnpaidNote')
+  if (!retained || !['pending', 'unknown', 'held'].includes(retained.state)) return ''
+  return t(retained.state === 'held' && retained.profile === 'one_time' ? 'heldNote' : 'pending')
 })
 const stateLabel = computed(() => {
   const state = purchase.value?.state ?? 'unknown'

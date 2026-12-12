@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,9 +27,15 @@ import (
 // restored or credentials change. These value checks perform no external calls
 // and leave transaction ownership with the native payment store.
 
-// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
-// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
-const nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
+const (
+	// nativeSimulatedCollectionProfile prefixes the SDK receipt profiles whose paid value the
+	// NOWPayments sandbox only simulated: the payment finished without receiving any crypto.
+	nativeSimulatedCollectionProfile = "nowpayments-direct-sandbox-simulated"
+	// nativeOverpaidCollectionProfile and nativeToleratedCollectionProfile prefix SDK receipts
+	// that paid the full quote with a surplus or with a shortfall inside the configured tolerance.
+	nativeOverpaidCollectionProfile  = "nowpayments-direct-quoted-overpaid"
+	nativeToleratedCollectionProfile = "nowpayments-direct-quoted-underpaid-tolerated"
+)
 
 var (
 	// These errors distinguish malformed delivery identity from retained evidence
@@ -211,6 +218,42 @@ func DecodeNativeEvidence(raw []byte, digest string, scope NativePaymentScope, p
 // Such a receipt pays nothing, so it may grant only where the deployment explicitly opted in.
 func NativeSimulatedCollection(source NativeEvidenceSource) bool {
 	return strings.HasPrefix(source.APIProfile, nativeSimulatedCollectionProfile)
+}
+
+// NativeCollectionReview names why a granted receipt still needs an operator's look:
+// "overpaid" when the buyer sent more than the quote, "underpaid_tolerated" when the
+// shortfall stayed inside the configured tolerance, and "" for an exact collection.
+// Neither case changes the granted quote; the surplus or shortfall is settled outside GetTok.
+func NativeCollectionReview(source NativeEvidenceSource) string {
+	switch {
+	case strings.HasPrefix(source.APIProfile, nativeOverpaidCollectionProfile):
+		return "overpaid"
+	case strings.HasPrefix(source.APIProfile, nativeToleratedCollectionProfile):
+		return "underpaid_tolerated"
+	default:
+		return ""
+	}
+}
+
+// NativeCollectionMarker is the durable receipt reason of a granted collection an operator
+// should look at: "collection_simulated", "collection_overpaid", "collection_underpaid_tolerated",
+// or "" for an exact collection.
+func NativeCollectionMarker(source NativeEvidenceSource) string {
+	if NativeSimulatedCollection(source) {
+		return "collection_simulated"
+	}
+	if review := NativeCollectionReview(source); review != "" {
+		return "collection_" + review
+	}
+	return ""
+}
+
+// NativeUnfundedExpiry reports adverse evidence whose every retained fact says the provider
+// collected nothing for the transaction, such as a crypto payment that expired unpaid. It may
+// release an order that can no longer be paid; it never grants, clears or refunds anything.
+func NativeUnfundedExpiry(message *NativeEvidenceEnvelope) bool {
+	return message != nil && message.Completion == nil && len(message.Adjustments) == 0 &&
+		slices.Contains(message.Flags, "pending_adverse") && slices.Contains(message.Flags, "unfunded_terminal")
 }
 
 // nativeCompletionFor applies the checks every paid profile shares: one version-one
