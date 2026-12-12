@@ -1,14 +1,17 @@
 package app
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
@@ -115,6 +118,54 @@ func TestValidateNativeOfferOutputLimits(t *testing.T) {
 	require.ErrorContains(t, validateNativeOfferOutputLimits([]payment.NativeCatalogOffer{unknown}, catalog), "has no catalog output limit")
 	require.ErrorContains(t, validateNativeOfferOutputLimits(offers, nil), "has no catalog output limit")
 	require.NoError(t, validateNativeOfferOutputLimits(nil, nil), "disabled checkout has no purchasable offers")
+}
+
+// TestProvideNativePaymentsRegistersOutputLimitCheck builds the enabled
+// composition and starts its lifecycle, so removing the hook registration fails
+// here. With checkout enabled an oversized offer stops startup and the reviewed
+// example starts; with checkout disabled the oversized offer is not checked.
+func TestProvideNativePaymentsRegistersOutputLimitCheck(t *testing.T) {
+	t.Setenv("NATIVE_TEST_SERVICE_SECRET", strings.Repeat("s", 32))
+	t.Setenv("NATIVE_TEST_CALLBACK_SECRET", strings.Repeat("c", 32))
+	// The composition keeps the pool handle; no case opens a connection.
+	db, err := sql.Open("postgres", "postgres://native@127.0.0.1:1/unused?sslmode=disable")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	contents, err := os.ReadFile(nativeOfferV2Catalog)
+	require.NoError(t, err)
+	oversized := filepath.Join(t.TempDir(), "oversized.catalog.json")
+	require.NoError(t, os.WriteFile(oversized, []byte(strings.Replace(string(contents), `"maxOutputTokens": 16384`, `"maxOutputTokens": 32000`, 1)), 0o400))
+	embedded := &config.Config{}
+	embedded.Storage.Dir = t.TempDir()
+	models := nativeOfferV2ModelCatalog(t, embedded)
+
+	for _, tc := range []struct {
+		catalog  string
+		checkout bool
+		failure  string
+	}{
+		{catalog: oversized, checkout: true, failure: "exceeds the gpt-4o-mini output limit 16384"},
+		{catalog: nativeOfferV2Catalog, checkout: true},
+		{catalog: oversized, checkout: false},
+	} {
+		cfg := &config.Config{}
+		cfg.NativePayments = config.NativePaymentsConfig{
+			Enabled: true, CheckoutEnabled: tc.checkout, HostURL: "http://127.0.0.1:1",
+			ApplicationID: "gettok", PaymentAccountID: "47300", Environment: "sandbox", ProducerNamespace: "native-test",
+			ServiceSecretEnv: "NATIVE_TEST_SERVICE_SECRET", CallbackSecretEnv: "NATIVE_TEST_CALLBACK_SECRET",
+			CatalogFile: tc.catalog, QualificationProfile: "paddle_sandbox_evaluation_47300_v1",
+		}
+		manager := lifecycle.New()
+		runtime, err := provideNativePayments(cfg, db, models, manager)
+		require.NoError(t, err)
+		require.NotNil(t, runtime.Service)
+		err = manager.Start(t.Context())
+		if tc.failure == "" {
+			require.NoError(t, err, "catalog %s checkout %v", tc.catalog, tc.checkout)
+		} else {
+			require.ErrorContains(t, err, tc.failure)
+		}
+	}
 }
 
 // TestBoundNativeChatPaddleSandboxOfferV2 sends Desktop-sized output caps through
