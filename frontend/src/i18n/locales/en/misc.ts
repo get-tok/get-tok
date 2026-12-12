@@ -11,6 +11,17 @@ export default {
     backHome: 'Back Home',
     actualPricingNote:
       'Prices use the configured model rates and group multiplier. Unit: {unitName}',
+    relativeCost: 'Relative usage cost',
+    relativeCostFreeHint:
+      'The quoted base text input and output prices are zero. Cache, media, tools and optional request modifiers can still add costs.',
+    relativeCostHint:
+      'Approximate base text cost: {ratio}× the lowest paid model in this group. The basket is 80% input and 20% output at the quoted standard-tier prices, before extra Max or time adjustments. It excludes cache, media and context tiers. Low: up to 2×; medium: above 2× through 5×; high: above 5×. Actual request costs vary.',
+    relativeCostLevels: {
+      free: 'Free base tokens',
+      low: 'Low',
+      medium: 'Medium',
+      high: 'High',
+    },
     tokenPricing: 'Token Pricing',
     contextIntervalPricing: 'Context Interval Pricing',
     pricingDetail: 'Full Pricing Details',

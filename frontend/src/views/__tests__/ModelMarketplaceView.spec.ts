@@ -279,6 +279,88 @@ describe('ModelMarketplaceView', () => {
     copyToClipboard.mockClear()
   })
 
+  // Public and personal catalogs can repeat a model under different group prices.
+  // Each group's baseline survives search, and missing or interval-dependent quotes
+  // never acquire a cheaper-looking indicator from their neighboring cards.
+  it.each([true, false])(
+    'keeps group-relative cost labels stable through search (authenticated=%s)',
+    async (authenticated) => {
+      // quote supplies one complete standard text basket at a chosen group price.
+      const quote = (price: number): MarketplaceModelPricing => ({
+        pricing_mode: 'token',
+        price_status: 'priced',
+        input_price_per_token: price,
+        output_price_per_token: price,
+      })
+      const groups = [
+        marketplaceGroup(1, 'Economy', [
+          marketplaceModel('baseline', 'Baseline', quote(1)),
+          marketplaceModel('premium', 'Premium', quote(3)),
+          marketplaceModel('unknown', 'Unknown', unpricedPricing),
+          marketplaceModel('interval', 'Interval', {
+            ...quote(0.1),
+            context_intervals: [
+              { min_tokens: 0, input_price_per_token: 0.1, output_price_per_token: 0.1 },
+            ],
+          }),
+        ]),
+        marketplaceGroup(2, 'Standard', [
+          marketplaceModel('baseline', 'Baseline', quote(10)),
+          marketplaceModel('premium', 'Premium', quote(20)),
+        ]),
+        marketplaceGroup(3, 'Free base text', [
+          marketplaceModel('free-a', 'Free A', quote(0)),
+          marketplaceModel('free-b', 'Free B', quote(0)),
+        ]),
+      ]
+      authState.isAuthenticated = authenticated
+      authState.user = authenticated ? { id: 7 } : null
+      getAvailableMarketplaceModels.mockResolvedValue(groups)
+      getMarketplaceModels.mockResolvedValue(groups)
+      const wrapper = await mountMarketplace()
+      expect(wrapper.findAll('[data-testid="marketplace-relative-cost"]')).toHaveLength(6)
+      const freeIndicator = wrapper.get(
+        '[data-model-id="free-a"] [data-testid="marketplace-relative-cost"]',
+      )
+      expect(freeIndicator.text()).toContain('marketplace.relativeCostLevels.free')
+      expect(freeIndicator.find('[role="progressbar"]').exists()).toBe(false)
+      await freeIndicator.get('button').trigger('click')
+      expect(visibleTooltips().map((tooltip) => tooltip.textContent?.trim())).toContain(
+        'marketplace.relativeCostFreeHint',
+      )
+      await freeIndicator.get('button').trigger('click')
+      expect(
+        wrapper
+          .get('[data-model-id="unknown"]')
+          .find('[data-testid="marketplace-relative-cost"]')
+          .exists(),
+      ).toBe(false)
+      expect(
+        wrapper
+          .get('[data-model-id="interval"]')
+          .find('[data-testid="marketplace-relative-cost"]')
+          .exists(),
+      ).toBe(false)
+      const bars = wrapper.findAll('[data-model-id="premium"] [role="progressbar"]')
+      expect(bars.map((bar) => bar.attributes('aria-valuetext'))).toEqual([
+        'marketplace.relativeCostLevels.medium',
+        'marketplace.relativeCostLevels.low',
+      ])
+      expect(bars.map((bar) => bar.attributes('aria-valuenow'))).toEqual(['60', '40'])
+      await wrapper.get('[data-testid="marketplace-search"]').setValue('premium')
+      expect(wrapper.findAll('[data-model-id="baseline"]')).toHaveLength(0)
+      expect(
+        wrapper.findAll('[role="progressbar"]').map((bar) => bar.attributes('aria-valuenow')),
+      ).toEqual(['60', '40'])
+      expect(
+        authenticated ? getAvailableMarketplaceModels : getMarketplaceModels,
+      ).toHaveBeenCalledOnce()
+      expect(
+        authenticated ? getMarketplaceModels : getAvailableMarketplaceModels,
+      ).not.toHaveBeenCalled()
+    },
+  )
+
   // The global search palette opens the page with q set to a model ID. The page applies it
   // as the search text, scrolls to that model's first card, and highlights every group's
   // copy of the model, while other models are filtered out. Re-triggering q while cards

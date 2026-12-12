@@ -343,32 +343,48 @@
                     {{ t('marketplace.pricingUnavailable') }}
                   </p>
 
-                  <!-- The child panel owns disclosure and quote selectors while this page supplies the authorized model. -->
                   <div
                     v-if="card.relativeCost"
                     class="mb-3 space-y-1"
                     data-testid="marketplace-relative-cost"
-                    :title="t(
-                      'marketplace.relativeCostHint',
-                      'Relative estimate based on 80% input and 20% output. It excludes cache savings and uses the base price before context or effort adjustments.',
-                    )"
                   >
                     <div class="flex items-center justify-between gap-2 text-xs">
-                      <span class="text-gray-500 dark:text-dark-400">
-                        {{ t('marketplace.relativeCost', 'Relative usage cost') }}
-                      </span>
-                      <span class="font-medium tabular-nums text-gray-700 dark:text-gray-300">
-                        {{ card.relativeCost.isFree ? t('marketplace.free', 'Free') : `${card.relativeCost.ratio.toFixed(1)}×` }}
+                      <HelpTooltip
+                        trigger="both"
+                        width-class="w-72"
+                        :closable="false"
+                        :content="
+                          card.relativeCost.level === 'free'
+                            ? t('marketplace.relativeCostFreeHint')
+                            : t('marketplace.relativeCostHint', {
+                                ratio: card.relativeCost.ratio.toFixed(1),
+                              })
+                        "
+                      >
+                        <template #trigger>
+                          <button
+                            type="button"
+                            class="text-ink-secondary underline decoration-dotted underline-offset-2"
+                          >
+                            {{ t('marketplace.relativeCost') }}
+                          </button>
+                        </template>
+                      </HelpTooltip>
+                      <span class="font-medium text-ink">
+                        {{ t(`marketplace.relativeCostLevels.${card.relativeCost.level}`) }}
                       </span>
                     </div>
                     <div
-                      v-if="!card.relativeCost.isFree"
+                      v-if="card.relativeCost.level !== 'free'"
                       role="progressbar"
-                      :aria-label="t('marketplace.relativeCost', 'Relative usage cost')"
+                      :aria-label="t('marketplace.relativeCost')"
+                      :aria-valuetext="
+                        t(`marketplace.relativeCostLevels.${card.relativeCost.level}`)
+                      "
                       :aria-valuemin="0"
                       :aria-valuemax="100"
                       :aria-valuenow="Math.round(card.relativeCost.fillPercent)"
-                      class="h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
+                      class="h-1.5 overflow-hidden rounded-full bg-surface-strong"
                     >
                       <div
                         class="h-full rounded-full bg-primary-500"
@@ -376,6 +392,7 @@
                       />
                     </div>
                   </div>
+                  <!-- The child panel owns disclosure and quote selectors while this page supplies the authorized model. -->
                   <ModelPricingPanel :model="card.model" />
                 </div>
               </article>
@@ -453,10 +470,6 @@ import type {
   MarketplaceModelPricing,
   MarketplacePricingInterval,
 } from '@/api/marketplace.types'
-import {
-  buildMarketplaceRelativeCosts,
-  type MarketplaceRelativeCost,
-} from '@/utils/marketplaceRelativeCost'
 import {
   buildMarketplaceRelativeCosts,
   type MarketplaceRelativeCost,
@@ -664,8 +677,7 @@ const indexedGroups = computed<IndexedMarketplaceGroup[]>(() => {
       .filter((value): value is string => Boolean(value))
       .map((value) => value.toLowerCase())
 
-    const relativeCosts = buildMarketplaceRelativeCosts(group.models);
-    const relativeCosts = buildMarketplaceRelativeCosts(group.models);
+    const relativeCosts = buildMarketplaceRelativeCosts(group.models)
     const models: IndexedMarketplaceModel[] = group.models.map((model) => ({
       model,
       pricingMode: pricingKind(model.pricing),
@@ -819,7 +831,6 @@ const filteredGroups = computed<VisibleMarketplaceGroup[]>(() => {
         model: item.model,
         hasAttributeDetails: item.hasAttributeDetails,
         compactRows: getCompactPricingRows(pricingCache, item.model.pricing),
-        relativeCost: item.relativeCost,
         relativeCost: item.relativeCost,
       })
     }

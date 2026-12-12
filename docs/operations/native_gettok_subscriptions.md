@@ -38,6 +38,53 @@ is absent from the purchased terms. Older clients may ignore the additive
 `groupName` field; clients that do not receive a usable label must not invent
 one from an identifier or an upstream provider name.
 
+The current catalog resolves one paid grant for the account. It refuses
+overlapping usable grants rather than combining their models. Multiple profiles
+therefore share that grant's `subscriptionId`, paid period and allowance. The
+same model may appear under several Groups; its model ID alone is not a profile
+identity. Group names are read from the current authorized Groups, so a rename
+appears on the next refresh without rewriting purchased terms. Disabled Groups
+and private Groups outside the account's current access disappear even if their
+IDs remain in the original purchase.
+
+### Configuring Economy and Standard
+
+Use the existing Group, shared price configuration and subscription offer
+owners. These names are operator choices, not reserved values or a new profile
+registry:
+
+1. Create the intended Groups and give them customer-facing names, such as
+   Economy and Standard. Associate each with the existing eligible providers,
+   models and shared retail price configuration. Keep private Groups restricted
+   through the ordinary Group access rules.
+2. Configure provider procurement estimates in `ProviderStatsPricingRules` and
+   customer prices in `PricingConfig`. A provider cost rule does not set the
+   customer's retail quote. Review input, output, cache and any request-specific
+   units separately; margin depends on the actual workload and provider route.
+3. Configure the native offer catalog with every intended Group in
+   `terms.groupIds` and an explicit `terms.groupRates` entry for each Group
+   (`GroupIDs` and `GroupRates` in the paid-terms contract). Both profiles belong to one paid
+   grant and consume its common allowance; changing the selected profile does
+   not reset counters or permit wallet fallback. A verified purchase snapshots
+   these multipliers. Later Group multiplier edits cannot change that grant's
+   retained rates or an accepted completion's attribution.
+4. Read the native catalog using the actual account's connection. Confirm the
+   labels, repeated model IDs under distinct Groups, exact Group/subscription
+   identities and expected unavailable states. A catalog label does not confer
+   permission to bind an unpurchased or currently inaccessible Group.
+5. Inspect the customer marketplace quote after configuration. Its relative
+   cost indicator compares the public text basket within one Group, before
+   filtering, and never uses provider costs or discloses margin. The
+   [comparison rules](../interfaces/model_catalog_and_marketplace.md#价格展示)
+   describe excluded cards and fixed qualitative thresholds.
+
+Existing paid terms with an omitted Group multiplier retain the established
+`1.0` fallback. This change does not make legacy terms invalid or rewrite them.
+New multi-profile offers should include every multiplier explicitly so their
+commercial configuration is reviewable before purchase. Retail tariffs still
+follow the deployment qualification and draining rules below; this profile
+display does not introduce immutable tariff snapshots or automated repricing.
+
 The subscription portal rereads the allowance list after an accepted native
 purchase observation, including an explicit status refresh or purchase recovery.
 The allowance read independently determines which paid grants are displayed.

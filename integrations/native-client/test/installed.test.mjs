@@ -47,6 +47,24 @@ test('invalid amounts, unsafe revisions and foreign gateways stay unusable',asyn
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply(models)}).models('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
 })
 
+// Named profiles carry display metadata beside exact, precision-safe identities.
+// The installed client retains labels and accepts older catalogs while rejecting malformed optional metadata.
+test('installed model catalogs preserve profile labels and older unlabeled responses',async()=>{
+ const model={id:'fixture/model',displayName:'Fixture',groupId:'9007199254740993',groupName:'Эконом',subscriptionId:'9007199254740995',runtimeId:'opencode',protocol:'openai-chat',endpoint:'https://native.invalid/v1',available:true,reason:null}
+ const catalog={contractVersion:1,observedAt:'2026-12-12T00:00:00Z',models:[model,{...model,groupId:'9007199254740994',groupName:'Standard'}]}
+ // reply emits one native success envelope through the installed consumer transport.
+ const reply=data=>async()=>new Response(JSON.stringify({code:0,data}),{headers:{'Content-Type':'application/json'}})
+ const client=createNativeClient({baseUrl:'https://native.invalid',transport:reply(catalog)})
+ assert.deepEqual((await client.models('synthetic')).models,catalog.models)
+ const {groupName:_label,...legacy}=model
+ const oldClient=createNativeClient({baseUrl:'https://native.invalid',transport:reply({...catalog,models:[legacy]})})
+ assert.equal((await oldClient.models('synthetic')).models[0].groupName,undefined)
+ for(const groupName of [null,1,'','x'.repeat(4097)]) {
+  const invalid=createNativeClient({baseUrl:'https://native.invalid',transport:reply({...catalog,models:[{...model,groupName}]})})
+  await assert.rejects(invalid.models('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
+ }
+})
+
 test('response bounds, redirect refusal, cancellation and package isolation are real',async()=>{
  const huge=createNativeClient({baseUrl:'https://native.invalid',transport:async(_url,options)=>{assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');return new Response('x'.repeat(1_048_577))}})
  await assert.rejects(huge.connection('synthetic'),error=>error.reason==='NATIVE_RESPONSE_TOO_LARGE')
