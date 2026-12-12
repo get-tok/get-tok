@@ -75,8 +75,10 @@ var (
 	}
 	// gettokUnpublishedMigrations names product SQL that neither pinned history
 	// contains yet. Both upgrade fixtures omit it, so the merged suffix applies it
-	// on top of the populated native schema.
+	// after the immutable native migrations it replaces functions from, on top of
+	// the populated native schema.
 	gettokUnpublishedMigrations = []string{
+		"334_gettok_native_early_renewal.sql",
 		"335_gettok_native_checkout_transaction.sql",
 	}
 )

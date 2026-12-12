@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 333 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 334 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -25,18 +25,91 @@
 
 ## 未发布与近期升级
 
-### Migration 335: provider transaction named by a native crypto checkout
+### 迁移 335：原生加密货币结账记录提供商交易
 
-`335_gettok_native_checkout_transaction.sql` adds the nullable `gettok_native_purchases.checkout_transaction_ref` and a unique index on it per financial scope. A NOWPayments checkout stores the payment it created, so adverse evidence without a completion (an expired, failed or short payment) finds its one-time purchase: an expiry with nothing received moves the purchase to `expired` and the payer can buy again, anything else moves it to `held` for an operator, who releases it with `backend/cmd/native-payments-release`. The link never grants a period. Existing rows keep `NULL`; no data migration or downtime is required. A purchase checked out before the upgrade keeps the previous behavior: its adverse evidence is held without changing the purchase.
+- 变更要点：
+  - `335_gettok_native_checkout_transaction.sql` 新增可空列 `gettok_native_purchases.checkout_transaction_ref`，并在每个财务范围内对其建立唯一索引。NOWPayments 结账会保存它创建的支付，因此没有完成事实的不利证据（过期、失败或少付）也能找到对应的一次性购买：
+    - 未收到任何款项就过期：购买变为 `expired`，付款人可以重新购买。
+    - 其他情况：购买变为 `held`，由运维人员核对后用 `backend/cmd/native-payments-release` 释放。
+  - 该关联只用于持有和释放，从不授予付费周期。
+  - 已有行保持 `NULL`；无数据迁移，无需停机。升级前已结账的购买保持旧行为：其不利证据被持有，购买状态不变。
+- 升级后一次性检查：升级前结账、没有 `checkout_transaction_ref` 的一次性购买如果被付款人放弃，会一直占用付款人的购买名额，直到人工释放。下列查询列出超过两天仍未付款的此类购买。在提供商后台确认没有收到款项后，逐个用 `native-payments-release` 释放：
 
-Rollback: the previous binary does not read the column, so deploy it first. Purchases this version expired or an operator released stay `expired`, which the previous binary also treats as finished. Then, if the schema must go too, drop the column, which also drops its index:
+  ```sql
+  SELECT p.id, p.user_id, p.state, p.created_at FROM gettok_native_purchases p
+  WHERE p.offer->>'profile' = 'one_time' AND p.checkout_transaction_ref IS NULL
+    AND p.state IN ('pending', 'unknown', 'held') AND p.created_at < NOW() - INTERVAL '2 days'
+    AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id = p.id)
+  ORDER BY p.created_at;
+  ```
 
-```sql
-BEGIN;
-ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
-DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
-COMMIT;
-```
+- 回退：
+  1. 旧版本不读取该列，因此先部署旧版本。本版本标记为过期或由运维释放的购买保持 `expired`，旧版本同样视为已结束。
+  2. 如需同时回退表结构，删除该列（其索引随之删除）：
+
+     ```sql
+     BEGIN;
+     ALTER TABLE gettok_native_purchases DROP COLUMN checkout_transaction_ref;
+     DELETE FROM schema_migrations WHERE filename = '335_gettok_native_checkout_transaction.sql';
+     COMMIT;
+     ```
+
+### 迁移 334：原生订阅提前续费结束当前付费授权
+
+- 变更要点：
+  - `334_gettok_native_early_renewal.sql` 替换 `gettok_guard_native_paid_grant()`。原生付费授权的条款仍不可修改，唯一例外是授权结束时间：只有证据事务把事务级标记 `gettok.native_grant_end_cycle` 设为该授权自身的付费周期，且新的结束时间仍在该周期之内时才允许修改。
+    - 提前结束：同一购买、同一提供商订阅的后继付费周期必须已经保存，恰好从新的结束时间开始，并在旧结束时间之后结束。对应在 Paddle 中以 `proration_billing_mode` `do_not_bill` 提前账单日。
+    - 延后结束：后继续费被退款、争议或冲突持有时，前一授权恢复到其付费周期的结束时间，但不得与付款人其他可用原生授权重叠。
+    - 其他任何修改，或没有该标记的修改，仍然失败。
+  - 修改结束时间时同步 `status`：结束时间已到的 `active` / `pending` 授权立即变为 `expired`；恢复后结束时间仍在未来、且已被定时过期任务标记为 `expired` 的授权重新变为 `active`，否则准入与资金切换会继续拒绝它。
+  - 结算改为按不可变的付费周期（`gettok_native_paid_cycles`）而不是授权结束时间校验已接受请求的时间，因此提前续费生效前已经接受的请求仍可结算。
+  - 无数据迁移，无需停机。
+- 回退：
+  1. 旧版本按授权结束时间校验已接受的请求，会把等待在已缩短授权上的请求持有。回退前下列查询必须没有结果：
+
+     ```sql
+     SELECT a.id FROM gettok_native_admissions a JOIN user_subscriptions s ON s.id = a.grant_id
+     WHERE a.state IN ('accepted', 'held') AND a.accepted_at >= s.expires_at;
+     ```
+
+  2. 部署旧版本，并在同一事务中恢复旧守卫函数、删除迁移记录：
+
+     ```sql
+     BEGIN;
+     CREATE OR REPLACE FUNCTION gettok_guard_native_paid_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN
+         IF OLD.native_paid_cycle_id IS NOT NULL AND
+            (NEW.native_paid_cycle_id IS DISTINCT FROM OLD.native_paid_cycle_id OR
+             NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.plan_id IS DISTINCT FROM OLD.plan_id OR
+             NEW.source_order_id IS DISTINCT FROM OLD.source_order_id OR
+             NEW.starts_at IS DISTINCT FROM OLD.starts_at OR NEW.expires_at IS DISTINCT FROM OLD.expires_at OR
+             NEW.funding_policy IS DISTINCT FROM OLD.funding_policy OR NEW.paid_terms IS DISTINCT FROM OLD.paid_terms OR
+             NEW.monthly_limit_usd IS DISTINCT FROM OLD.monthly_limit_usd OR
+             NEW.daily_limit_usd IS DISTINCT FROM OLD.daily_limit_usd OR
+             NEW.weekly_limit_usd IS DISTINCT FROM OLD.weekly_limit_usd OR
+             NEW.monthly_window_start IS DISTINCT FROM OLD.monthly_window_start) THEN
+             RAISE EXCEPTION 'externally paid grant terms are immutable';
+         END IF;
+         RETURN NEW;
+     END;
+     $$;
+     DELETE FROM schema_migrations WHERE filename = '334_gettok_native_early_renewal.sql';
+     COMMIT;
+     ```
+
+  3. 已缩短的授权保留较短的结束时间，后继授权也保留。回退后后继被退款不会再自动恢复前一授权，需要人工恢复：先确认恢复后的结束时间不晚于前一授权付费周期的 `ends_at`，且不与付款人其他可用授权重叠，然后在 psql 中设置变量 `restored_end` 与 `predecessor_grant_id` 并执行下列语句。`ALTER TABLE` 的锁会阻塞该表其他写入直到事务结束，请立即提交：
+
+     ```sql
+     BEGIN;
+     ALTER TABLE user_subscriptions DISABLE TRIGGER gettok_guard_native_paid_grant;
+     UPDATE user_subscriptions
+        SET expires_at = :'restored_end',
+            status = CASE WHEN status = 'expired' AND :'restored_end'::timestamptz > NOW() THEN 'active' ELSE status END,
+            updated_at = NOW()
+      WHERE id = :predecessor_grant_id;
+     ALTER TABLE user_subscriptions ENABLE TRIGGER gettok_guard_native_paid_grant;
+     COMMIT;
+     ```
 
 ### 未发布：插件调用方用量票据的签发范围
 
