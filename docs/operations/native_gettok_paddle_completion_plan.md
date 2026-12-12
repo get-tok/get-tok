@@ -2,7 +2,9 @@
 
 Status: in progress, updated 12 December 2026 with real sandbox results and review fixes. Baselines: GetTok `5bc50e618e274da63540fa6d56bf1cdb672984ad`,
 Desktop `feat/provider-migration-stage-1` at `bc1554bc7e5fbe3dc6eb6ea5c5d5a9d15ce793fc`,
-pinned Payments SDK `c69b004d5822c34c4ce11966333745eeddb24b45`.
+pinned Payments SDK `c69b004d5822c34c4ce11966333745eeddb24b45`. On 13 December 2026 the
+payments host moved to the released Payments SDK 0.7.0 (`b6eb7318fe`); see the update note in
+section 3. The rest of this plan records the 12 December state.
 
 This plan covers the three Paddle items that are still open after the merchant 47300
 sandbox evaluation. NOWPayments and the Desktop binding-restore defect are tracked
@@ -12,7 +14,7 @@ separately and are out of scope here.
 | --- | --- | --- |
 | 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both are merged since, and their later review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
 | 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 merged in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
-| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin is still an unreleased candidate | No SDK release to pin; needs a reviewed production profile and live merchant inputs from the owner |
+| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin was an unreleased candidate until the 0.7.0 pin on 13 December | SDK release pinned since 13 December; needs a reviewed production profile and live merchant inputs from the owner |
 
 ## 1. Actual monthly renewal
 
@@ -238,6 +240,11 @@ The pinned SDK revision `c69b004` passed all SDK checks, but it lives only on th
 SDK draft PR branch `fix/paddle-webhook-completeness`, whose later head has the red
 Node 24 scenarios described above.
 
+Update 13 December 2026: the table above records the 12 December state. Payments SDK
+0.7.0 is released (tag `v0.7.0`, revision `b6eb7318fe`, published to npm), and the
+payments host now pins it as `kind: release_source`, `npmPublished: true`, so the SDK
+part of step 1 below is done.
+
 ### Steps
 
 1. SDK: make the draft SDK PR green on both Node lines, merge it, and cut a tagged
@@ -265,8 +272,9 @@ Node 24 scenarios described above.
   fix the restored time could not be used. The code cannot see the proration mode, so
   only `do_not_bill` is the qualified operator action; other modes are expected to
   bring a separate charge or credit that goes to hold.
-- Payments SDK 0.5.1 publishes a new evidence revision for every scan observation, even
-  when nothing changed, and GetTok keeps a receipt for each. With a 60 second catch-up
+- The Payments SDK publishes a new evidence revision for every scan observation, even
+  when nothing changed, and GetTok keeps a receipt for each (measured on 0.5.1; the 0.6.0
+  and 0.7.0 changelogs leave it unchanged). With a 60 second catch-up
   interval and a 2 hour window one sandbox purchase collected over 300 identical
   revisions in 20 minutes. #27 scans each event type separately and chains windows
   from the stored previous end with the SDK `nextReconciliationWindow`, so each event is

@@ -31,6 +31,127 @@ func simulatedOneTimeEvidence(scope NativePaymentScope) (*NativeEvidenceEnvelope
 	return message, NativePaymentExpectation{UserID: 42, Offer: offer, ExpectedMinorUnits: "1000", SDKIntentID: "intent-1"}
 }
 
+// paddleTaxedCycleEvidence returns a valid monthly completion for a 6.00 USD plan whose one
+// paid line carries the given split and paid total.
+func paddleTaxedCycleEvidence(split *NativeLineBreakdown, paid string) (*NativeEvidenceEnvelope, NativePaymentExpectation) {
+	scope := NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "merchant", Environment: "sandbox"}
+	offer := NativeOffer{
+		ApplicationID: "gettok", OfferID: "lite-v1", Version: "1", PolicyVersion: "q4a-1", Profile: "monthly", Currency: "USD",
+		Lines: []NativeOfferLine{{ProviderPriceRef: "pri_01j00000000000000000000001", BenefitSlotID: "native_allowance", Quantity: 1}},
+	}
+	message := &NativeEvidenceEnvelope{
+		EnvelopeVersion: 1, SchemaVersion: 1, Scope: scope, Revision: 1, Kind: "complete",
+		MessageID: strings.Repeat("a", 64), Flags: []string{}, Adjustments: []json.RawMessage{},
+	}
+	message.Aggregate.Type, message.Aggregate.ID = "transaction", "txn_01j00000000000000000000001"
+	total := NativeMoney{Currency: "USD", MinorUnits: paid}
+	message.Completion = &NativeCompletion{
+		FactID: "fact-1", Scope: scope, TransactionRef: message.Aggregate.ID, IntentID: "intent-1", BuyerID: "42",
+		SubscriptionBasisID: "binding-1", ProviderSubscriptionRef: "sub_01j00000000000000000000001", Classification: "initial",
+		Offer: offer, Total: total, Source: NativeEvidenceSource{
+			Kind: "verified_webhook", ReceiptID: "receipt-1", RepresentationDigest: strings.Repeat("b", 64),
+			DecoderVersion: "paddle-supported-profile/4", APIProfile: "paddle-billing-api-1",
+		},
+		Lines: []NativeCompletionLine{{
+			ProviderLineRef: "txnitm_01j00000000000000000000001", BenefitSlotID: "native_allowance", Amount: total, Breakdown: split, Quantity: 1,
+			Period: &NativePaidInterval{StartsAt: "2026-12-12T10:00:00.123456Z", EndsAt: "2027-01-12T10:00:00.123456Z"},
+		}},
+	}
+	return message, NativePaymentExpectation{UserID: 42, Offer: offer, ExpectedMinorUnits: "600", SDKIntentID: "intent-1"}
+}
+
+// usd builds a test split part.
+func usd(minor string) NativeMoney { return NativeMoney{Currency: "USD", MinorUnits: minor} }
+
+// TestNativeCycleChecksThePlanPriceBeforeTax grants a 6.00 plan for exactly one paid line
+// whether Paddle added tax on top or kept it inside the price, and keeps every other money
+// mismatch held. Only a decoder from before the split may omit it, and then only the exact
+// price qualifies. The cycle identity ignores money, so a redelivered or recovered receipt
+// names the same single cycle and grant.
+func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
+	split := func(subtotal, discount, tax string) *NativeLineBreakdown {
+		return &NativeLineBreakdown{Subtotal: usd(subtotal), Discount: usd(discount), Tax: usd(tax)}
+	}
+	decoder := func(version string) func(*NativeEvidenceEnvelope) {
+		return func(m *NativeEvidenceEnvelope) { m.Completion.Source.DecoderVersion = version }
+	}
+	granted := map[string]struct {
+		split   *NativeLineBreakdown
+		paid    string
+		decoder string
+	}{
+		"tax on top":                {split("600", "0", "120"), "720", ""},
+		"tax included":              {split("500", "0", "100"), "600", ""},
+		"no tax":                    {split("600", "0", "0"), "600", ""},
+		"splitless legacy decoder":  {nil, "600", "paddle-supported-profile/3"},
+		"legacy decoder with split": {split("600", "0", "120"), "720", "paddle-supported-profile/1"},
+	}
+	var cycleID string
+	for name, vector := range granted {
+		message, expected := paddleTaxedCycleEvidence(vector.split, vector.paid)
+		if vector.decoder != "" {
+			decoder(vector.decoder)(message)
+		}
+		cycle, err := ValidateNativeCycle(message, expected)
+		if err != nil {
+			t.Fatalf("%s: paid plan held: %v", name, err)
+		}
+		if cycle.MinorUnits != vector.paid || (cycleID != "" && cycle.CycleID != cycleID) {
+			t.Fatalf("%s: cycle %+v does not keep the collected total and one identity", name, cycle)
+		}
+		cycleID = cycle.CycleID
+	}
+	recovered, expected := paddleTaxedCycleEvidence(split("600", "0", "120"), "720")
+	recovered.Revision, recovered.MessageID = 2, strings.Repeat("c", 64)
+	recovered.Completion.Source.Kind, recovered.Completion.Source.ReceiptID = "authenticated_api", "receipt-2"
+	if cycle, err := ValidateNativeCycle(recovered, expected); err != nil || cycle.CycleID != cycleID {
+		t.Fatalf("recovered receipt did not name the same cycle: %+v %v", cycle, err)
+	}
+	euro := func(m *NativeEvidenceEnvelope) {
+		m.Completion.Total.Currency = "EUR"
+		m.Completion.Lines[0].Amount.Currency = "EUR"
+	}
+	// missing marks the vectors held as a missing split; every other one is an ordinary hold.
+	for name, vector := range map[string]struct {
+		split   *NativeLineBreakdown
+		paid    string
+		change  func(*NativeEvidenceEnvelope)
+		missing bool
+	}{
+		"short inclusive payment":           {split: split("499", "0", "100"), paid: "599"},
+		"cheaper price with tax on top":     {split: split("550", "0", "110"), paid: "660"},
+		"dearer price":                      {split: split("700", "0", "0"), paid: "700"},
+		"split missing from decoder 4":      {split: nil, paid: "600", missing: true},
+		"split missing, unknown decoder":    {split: nil, paid: "600", change: decoder("synthetic-1"), missing: true},
+		"split missing in another currency": {split: nil, paid: "600", change: euro},
+		"legacy decoder with tax":           {split: nil, paid: "720", change: decoder("paddle-supported-profile/3")},
+		"discount below the price":          {split: split("600", "100", "100"), paid: "600"},
+		"discount hidden by tax":            {split: split("700", "100", "120"), paid: "720"},
+		"discount beside a full price":      {split: split("600", "100", "120"), paid: "720"},
+		"split not adding up":               {split: split("600", "0", "120"), paid: "700"},
+		"split in another currency":         {split: &NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: NativeMoney{Currency: "EUR", MinorUnits: "120"}}, paid: "720"},
+		"another currency":                  {split: split("600", "0", "120"), paid: "720", change: euro},
+		"another price": {split: split("600", "0", "120"), paid: "720", change: func(m *NativeEvidenceEnvelope) {
+			m.Completion.Offer.Lines = []NativeOfferLine{{ProviderPriceRef: "pri_01j00000000000000000000002", BenefitSlotID: "native_allowance", Quantity: 1}}
+		}},
+		"line short of the total": {split: split("600", "0", "120"), paid: "720", change: func(m *NativeEvidenceEnvelope) {
+			m.Completion.Total.MinorUnits = "820"
+		}},
+	} {
+		message, expected := paddleTaxedCycleEvidence(vector.split, vector.paid)
+		if vector.change != nil {
+			vector.change(message)
+		}
+		_, err := ValidateNativeCycle(message, expected)
+		if !errors.Is(err, ErrNativeEvidenceHeld) {
+			t.Fatalf("%s: mismatched money was granted: %v", name, err)
+		}
+		if errors.Is(err, ErrNativeEvidenceSplitMissing) != vector.missing {
+			t.Fatalf("%s: held as %v, want split missing %t", name, err, vector.missing)
+		}
+	}
+}
+
 // TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn keeps a sandbox-simulated receipt,
 // which no crypto paid for, from granting on the payment host's flag alone. Only the
 // NOWPayments sandbox with GetTok's own opt-in admits it; real profiles are unaffected.

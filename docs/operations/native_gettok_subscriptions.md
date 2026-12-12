@@ -391,7 +391,7 @@ for the final sandbox capture.
 Actual monthly renewal and the complete Desktop paid-usage journey remain
 **NOT RUN / NOT QUALIFIED**. A separate evaluation requires an authorized
 Paddle sandbox merchant and canonical account ID, sandbox API key, immutable
-monthly USD price with quantity one and inclusive total, an owned test-customer
+monthly USD price with quantity one and no USD override, an owned test-customer
 email, a working sandbox checkout destination, and an HTTPS notification
 destination with its endpoint ID and signing secret. The test deployment also
 needs isolated native/SDK databases, independent private command and receipt
@@ -514,7 +514,7 @@ actual sandbox checkout or recurring collection.
    card. Retain redacted provider transaction/subscription/notification IDs.
 5. Verify SDK intake custody, original intent/request-key correlation, delivery
    identity and native receipt ACK. Require one native purchase, paid cycle and
-   grant with the exact provider period, buyer, inclusive money and saved offer.
+   grant with the exact provider period, buyer, pre-tax price and saved offer.
    A checkout return or HTTP 200 alone is not the acceptance condition. Redeliver
    the same notification and lose one consumer ACK; the original effect must
    remain single. Restart both owners and confirm pending work resumes.
@@ -603,7 +603,7 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`dbe8fcc8e3017afa54bc163b22d86f333a1c74e2`. Its package remains private. The
+`b6eb7318fe9ea9dae87384a63fc715dcba68cc2b` (`v0.7.0`). Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
