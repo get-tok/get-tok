@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 // Source and artifact hashes remain available for independent review.
 
 /** sdkRevision, sdkVersion and packageNames identify the reviewed SDK source and exact host package boundary. */
-const sdkRevision = '2b73bf2e039f125c90330246f3986115ea2da7ae';
+const sdkRevision = 'dbe8fcc8e3017afa54bc163b22d86f333a1c74e2';
 const sdkVersion = '0.5.1';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 

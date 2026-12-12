@@ -140,11 +140,11 @@ func TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn(t *testing.T) {
 	sandbox := NativePaymentScope{ApplicationID: "gettok", Provider: "nowpayments", PaymentAccountID: "merchant", Environment: "sandbox"}
 	accepted := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 	message, expected := simulatedOneTimeEvidence(sandbox)
-	if _, err := ValidateNativeOneTimeCycle(message, expected, "purchase-1", accepted); !errors.Is(err, ErrNativeEvidenceHeld) {
+	if _, err := ValidateNativeOneTimeCycle(message, expected, "purchase-1", accepted, time.Time{}); !errors.Is(err, ErrNativeEvidenceHeld) {
 		t.Fatalf("simulated collection granted without opt-in: %v", err)
 	}
 	expected.SimulatedCollection = true
-	if cycle, err := ValidateNativeOneTimeCycle(message, expected, "purchase-1", accepted); err != nil || !cycle.StartsAt.Equal(accepted) {
+	if cycle, err := ValidateNativeOneTimeCycle(message, expected, "purchase-1", accepted, time.Time{}); err != nil || !cycle.StartsAt.Equal(accepted) {
 		t.Fatalf("opted-in sandbox evaluation refused simulated collection: %+v %v", cycle, err)
 	}
 	for name, change := range map[string]func(*NativeEvidenceEnvelope){
@@ -165,5 +165,40 @@ func TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn(t *testing.T) {
 	}
 	if _, ok := nativeCompletionFor(real, expected); !ok {
 		t.Fatal("a real collection profile was held by the simulation gate")
+	}
+}
+
+// TestNativePaidMonthAfterKeepsTheChainAnchor walks a chain of advance renewals that starts on
+// January 31. Each period ends on the 31st or the month's last day, never drifting to the 28th,
+// and an anchor that the period's start does not follow neither shortens nor stretches it.
+func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
+	anchor := time.Date(2027, time.January, 31, 10, 30, 0, 0, time.UTC)
+	start := anchor
+	for _, want := range []time.Time{
+		time.Date(2027, time.February, 28, 10, 30, 0, 0, time.UTC),
+		time.Date(2027, time.March, 31, 10, 30, 0, 0, time.UTC),
+		time.Date(2027, time.April, 30, 10, 30, 0, 0, time.UTC),
+		time.Date(2027, time.May, 31, 10, 30, 0, 0, time.UTC),
+	} {
+		end := nativePaidMonthAfter(anchor, start)
+		if !end.Equal(want) {
+			t.Fatalf("period from %s ends %s, want %s", start, end, want)
+		}
+		start = end
+	}
+	// A period that does not continue a chain counts from its own start.
+	if end := nativePaidMonthAfter(time.Time{}, time.Date(2027, time.February, 28, 9, 0, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.March, 28, 9, 0, 0, 0, time.UTC)) {
+		t.Fatalf("unchained period ends %s", end)
+	}
+	if end := nativePaidMonthAfter(time.Date(2027, time.December, 31, 0, 0, 0, 0, time.UTC), time.Date(2028, time.January, 31, 0, 0, 0, 0, time.UTC)); !end.Equal(time.Date(2028, time.February, 29, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("leap-year period ends %s", end)
+	}
+	// An anchor that does not fit the period never shortens it below one calendar month.
+	if end := nativePaidMonthAfter(time.Date(2027, time.March, 3, 0, 0, 0, 0, time.UTC), time.Date(2027, time.March, 31, 0, 0, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.April, 30, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("misaligned anchor period ends %s", end)
+	}
+	// Nor does it lengthen one: a start off the anchor's monthly schedule pays one month from that start.
+	if end := nativePaidMonthAfter(anchor, time.Date(2027, time.March, 15, 10, 30, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.April, 15, 10, 30, 0, 0, time.UTC)) {
+		t.Fatalf("off-schedule start stretched the period to %s", end)
 	}
 }

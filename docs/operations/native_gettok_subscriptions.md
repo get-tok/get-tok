@@ -31,7 +31,9 @@ An older list response cannot replace a newer accepted observation.
 
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
-   records alongside the existing owners; they do not create a second migrator.
+   records alongside the existing owners, 335 retains the provider transaction
+   a crypto checkout names, and 336 links an advance one-time purchase to the
+   one it renews; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -80,6 +82,7 @@ retain their existing behavior.
 | Pending or failed renewal | No new paid grant | Retain the prior paid interval and show the observed lifecycle state |
 | Early renewal of the same subscription | The successor paid cycle is stored, the current grant then ends at the renewal start, and one grant covers the exact renewal period | The code accepts any full-price renewal of the same purchase and provider subscription whose period starts inside the current unheld grant and ends after it. It does not see Paddle's `proration_billing_mode`. The qualified operator action is moving the billing date earlier with `do_not_bill`: the full price is charged on the new date and the unused old time is not credited. Other proration modes are expected, but not verified, to add a separate proration charge or credit adjustment; that evidence goes to hold for review. Work accepted before the renewal evidence arrived settles against its own paid cycle. Any other overlap stays held as `overlapping_paid_period` |
 | Refund, dispute or conflict on an early renewal | Hold the successor grant and give the predecessor grant its paid end back, with an active status while that end is ahead | The restored end never passes the start of another usable grant of the payer, so a later paid renewal keeps the only allowance for its period. After a conflict the purchase itself is `held`, so the restored predecessor is not usable until an operator resolves the conflict |
+| Adverse subscription evidence or an evidence conflict on a canceled subscription (a refund or dispute of one period only holds that period's grant, see "Old-period refund or dispute") | The purchase moves to `held`. If the payer already bought again, `held` would collide with the newer live purchase, so the purchase stays `canceled`; its grants, and any grant a later renewal fact of it creates, get the refund hold instead | `native canceled purchase restricted for operator review` names the purchase whenever it restricts a grant. The held-purchase query below only covers one-time purchases; find these with `SELECT p.id FROM gettok_native_purchases p WHERE p.state = 'canceled' AND EXISTS (SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope = p.financial_scope AND r.disposition = 'held' AND r.reason IN ('adverse_subscription_evidence', 'evidence_conflict') AND (r.purchase_key = p.request_key OR (r.aggregate_type = 'subscription' AND r.aggregate_id = p.provider_subscription_ref)))`. `native-payments-release` does not handle monthly purchases. Settle the case with the provider first; the review receipts stay held, so every later grant of the purchase is restricted again and any hold cleared by hand applies only to grants that exist |
 | Renewal overlapping a held grant | Held as `overlapping_paid_period`, even though the overlapping grant itself is on hold | Known manual-review case, for example when a refund and a renewal arrive out of order; resolve it by hand |
 | Period-end cancellation | Future collection stops through the SDK | Existing paid interval and accepted work retain their facts |
 | Duplicate delivery | Return the retained matching result | Do not issue another grant or reset counters |
@@ -537,11 +540,13 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`2b73bf2e039f125c90330246f3986115ea2da7ae`. Its package remains private. The
+`dbe8fcc8e3017afa54bc163b22d86f333a1c74e2`. Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
-lost-ACK retry and one paid cycle.
+lost-ACK retry and one paid cycle. Two more runs send keyless adverse evidence
+through the same path: an expiry with nothing received releases the purchase and
+a later deposit stays held, and a short payment holds the purchase.
 
 When the native manual scope is enabled, GetTok registers the separate
 `/internal/payments/evidence/nowpayments` callback with its own secret and
@@ -577,9 +582,170 @@ sandbox: a genuine signed IPN reached one native paid cycle, and with every IPN
 dropped the refresh route recovered the same single paid cycle. The sandbox
 reports zero collected value for its simulated payments, so these runs use the
 sandbox-only `simulatedSandboxCollection` setting. Production qualification is
-**NOT QUALIFIED**: the real authenticated payment read has no
-`actually_paid_at_fiat`, so the strict rule cannot complete a payment from that
-read until the owner decides how to prove paid value.
+**NOT QUALIFIED**: no real production payment has been observed yet.
+
+### Paying the next period in advance
+
+A one-time period does not renew by itself. During the last seven days of a
+running one-time period (`NativeManualRenewalWindow`), the purchase panel shows
+when the next period can be paid and offers the one-time offer again. The
+payer can then start one more one-time purchase in the same scope, and that
+purchase records the running one in `renews_purchase_id` (migration 336). When
+its payment is accepted while the running period still lasts, the new period
+starts exactly where the running one ends, so paying early neither shortens it
+nor leaves a gap. Calendar months count from the first period of an unbroken
+chain, so a chain that starts on January 31 runs to February 28 and then
+March 31 instead of drifting to the 28th. Paid after the running period ended,
+it starts at the accepted receipt time as before.
+
+The renewal stays closed while any of the following is true:
+
+- the running period has a refund hold or a held receipt, including keyless
+  adverse evidence for its paid transaction;
+- another purchase of the payer is live, such as an advance purchase already
+  waiting for the running one, or an earlier purchase that a refund hold keeps
+  active after its period ended;
+- another paid grant of the payer has not expired yet. A paid advance period
+  therefore offers its own renewal only after the period before it ends.
+
+The purchase panel and the purchase request check the same rule, so the panel
+does not offer a renewal that the request would refuse.
+
+Until the advance purchase is paid, the purchase view keeps showing the running
+period and attaches the advance purchase as `renewal`, with its transfer request
+or review state. An advance purchase that expires with nothing received is
+released automatically, and a stuck one can be released with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md);
+either way the renewal reopens, and once the running period ends the payer can
+buy again. A late deposit for an abandoned advance purchase is held and never
+granted.
+
+Known limitation: the renewal rule is checked when the advance purchase is
+bought, not when it is paid. If the running period gets a refund hold after
+that (for example its payment is disputed) and the advance purchase is paid
+anyway, the new period still starts where the held period would have ended.
+The payer has no usable paid access between the hold and that start, at most
+the seven-day renewal window. Look at such a payer together with the hold; the
+held receipts query below lists the running period's payment.
+
+GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. Once
+the next period is paid in advance, the running period gets no expiry email,
+because another usable grant of the same plan continues it. That rule covers
+every grant, ordinary subscriptions included; see
+[expiry reminders](../domains/payments_and_entitlements.md#subscription_expiry_reminders).
+
+<a id="native_collection_policy"></a>
+### Collection policy
+
+One fixed-quote crypto period follows the usual crypto checkout rules. The
+payment host applies the defaults below when its `manual` block leaves a field
+out; an explicit value wins.
+
+| Question | GetTok rule | NOWPayments basis |
+| --- | --- | --- |
+| Who pays the fees | The buyer. `feePaidByUser` defaults to `true`, so `pay_amount` includes the NOWPayments service fee and estimated network fee, and the merchant receives about the USD tariff | `is_fee_paid_by_user`: "Required for fixed-rate exchanges with all fees paid by users" |
+| Exchange rate | Always fixed (`is_fixed_rate`). An unpaid quote expires after 10 minutes, the purchase is released, and the next purchase gets a new quote. The panel tells the buyer to pay in one transfer within that time | "the rate of exchange will be frozen for 10 minutes. If there are no incoming payments during this period, the payment status changes to "expired"" |
+| Shortfall tolerance | Up to 1% of the quoted crypto amount (`underpaymentToleranceBps` 100, at most 500) still pays the quote, flagged for review | The dashboard Payment cover example: a 1% cover accepts a payment where the buyer "forgets to include the network fee" |
+| Overpayment | One paid period; the surplus never becomes quota or balance and is refunded on request | No automatic credit exists |
+| Shortfall beyond the tolerance | No paid period and no top-up window; the purchase is held for an operator | `partially_paid` "Appears when the funds have arrived in your wallet"; a later deposit to the same address is a separate re-deposit, and NOWPayments does "not recommend configuring your system to automatically provide services" from it |
+| Payer slot | Reserved while the quote can still be paid. Released automatically only when the provider expires the payment with nothing received; otherwise an operator releases it after settling the funds | `failed` does not say whether funds arrived, and `refunded` follows a refund the operator already handles |
+
+Sources: the NOWPayments [API reference](https://documenter.getpostman.com/view/7907941/2s93JusNJt)
+(create payment, payment statuses, "Repeated Deposits and Wrong-Asset Deposits")
+and the [Payment cover](https://nowpayments.io/blog/nowpayments-tech-update)
+announcement. The SDK's own tolerance default stays exact; 1% is GetTok's
+choice because the buyer already pays the estimated network fee and the
+remaining gap is rounding or a wallet fee.
+
+NOWPayments sends no IPN after a payment expires, while deposits can still
+arrive. A deposit to an expired quote may therefore never reach GetTok, and the
+held receipts query below cannot show it. Review expired payments with funds,
+re-deposits and wrong-asset deposits in the NOWPayments dashboard as well, and
+keep its repeated and wrong-asset deposit statuses at Partially paid.
+
+### Paid value and review
+
+The real authenticated payment read has no `actually_paid_at_fiat`, and the IPN
+reports it as 0, so the SDK proves the fixed USD quote from the fixed-rate
+payment itself: the read must report the quoted `price_amount` in USD,
+`usdttrc20`, the same order and payment, and `actually_paid` of at least
+`pay_amount` less the host's `underpaymentToleranceBps` (see
+[Collection policy](#native_collection_policy)).
+
+| Collection | GetTok outcome | Operator signal | Operator action |
+| --- | --- | --- | --- |
+| Exactly the quoted crypto amount | One paid period | None | None |
+| More than the quote | One paid period, surplus not credited; receipt reason `collection_overpaid` | `native payment granted a collection that needs review`, `review=overpaid` | Refund the surplus from the NOWPayments dashboard when the payer asks |
+| Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
+| Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
+| Expired with nothing received, but GetTok gets a later revision of the payment first: any later read or notification, such as GetTok's own refresh, withdraws the SDK's unfunded mark for good | Receipt held as `adverse_evidence`; the purchase moves to `held`, and the marked expiry, if it still arrives, no longer releases it | `native purchase held for operator review` | Check the payment in the NOWPayments dashboard; if nothing arrived, release the purchase |
+| Short beyond the tolerance, failed, refunded, or expired after an earlier held receipt of the purchase showed funds (whatever it was held for) | Receipt held as `adverse_evidence` (`adverse_unfunded` for the expiry); the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
+| Late deposit to an expired or released purchase, a paid transaction the checkout did not name, or any other held paid fact | Receipt held (for example `adverse_evidence`, `late_one_time_payment` or `checkout_transaction_mismatch`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
+| Evidence for a payment no checkout named | Receipt held; no purchase changes | `native payment evidence held without a matching purchase` | Look the payment up in the NOWPayments dashboard |
+| Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection`; receipt reason `collection_simulated` | `native payment granted a sandbox-simulated collection` | Sandbox only |
+
+Adverse evidence without a completion, such as an expired or short payment,
+reaches GetTok without a purchase key. The provider transaction the checkout
+named (`checkout_transaction_ref`, migration 335) is how it finds the purchase.
+That link can only hold or release the purchase; a grant still needs the
+purchase key and a qualifying completion. Evidence can arrive before the
+checkout saved its transaction, for example when the start response was lost
+and the quote expired before the payer recovered the purchase. It is held
+without a purchase at first, and saving the checkout applies it with the same
+rules, so the recovered purchase is released or held instead of showing the
+expired quote. Once the checkout saved its transaction, a paid fact for a
+different transaction never grants the one-time purchase, even with its key.
+
+A held or expired one-time purchase no longer shows its transfer request,
+leaves the refresh queue, and cannot be granted by a later clean read or a late
+deposit to the old address. A held purchase still reserves the payer slot until
+an operator settles the funds and releases it with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md),
+which records the operator and reason in `payment_audit_logs`
+(`NATIVE_PURCHASE_RELEASED`). Find held one-time purchases with a read-only
+query:
+
+```sql
+SELECT p.id
+FROM gettok_native_purchases p
+JOIN gettok_native_payment_receipts r ON r.financial_scope = p.financial_scope
+ AND r.aggregate_type = 'transaction'
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held' AND p.user_id = $1
+GROUP BY p.id;
+```
+
+Drop the `p.user_id` condition to list every payer; `r.reason` and
+`r.aggregate_id` give the reason and the provider transaction.
+
+That query only finds purchases that are still `held`. A deposit that arrives
+after the purchase expired or was released leaves the purchase as it is, so
+review every held payment receipt as well, together with the NOWPayments
+dashboard check in [Collection policy](#native_collection_policy) for deposits
+the provider never reported. Receipts for an expiry with nothing
+received (`adverse_unfunded`) and recurring renewals that wait for their first
+cycle (`awaiting_initial_cycle`) need no action:
+
+```sql
+SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
+FROM gettok_native_payment_receipts r
+LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
+  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
+ORDER BY r.created_at DESC;
+```
+
+Granted
+collections that need a look carry a receipt reason starting with
+`collection_`:
+
+```sql
+SELECT r.reason
+FROM gettok_native_payment_receipts r
+JOIN gettok_native_paid_cycles c ON c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id
+WHERE r.disposition = 'applied' AND r.reason LIKE 'collection_%' AND c.purchase_id = $1;
+```
 
 | Manual profile | Retained transfer destination | Meaning |
 | --- | --- | --- |
