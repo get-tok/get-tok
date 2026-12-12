@@ -231,7 +231,7 @@ Only the owner can do these:
 | Admitted profiles | same | `synthetic_usd_v1`, and `paddle_sandbox_evaluation_47300_v1` for application `gettok` and merchant `47300` only |
 | Production custody | [native_recurring.go](../../backend/internal/payment/native_recurring.go), `ValidNativePaymentScope` | Production Paddle evidence custody is already accepted |
 | Host scope | [payments-host main.ts](../../integrations/payments-host/src/main.ts) | Core `assertScope`; Paddle production is not refused by the host |
-| SDK artifacts | [vendor/source.json](../../integrations/payments-host/vendor/source.json) | `kind: unreleased_source_candidate`, `npmPublished: false`, version `0.5.1` |
+| SDK artifacts | [vendor/source.json](../../integrations/payments-host/vendor/source.json) | `kind: release_source`, `npmPublished: true`, version `0.7.0` (release `v0.7.0`) |
 | Production origin | `https://gettok.org` | Native routes answered 404 on 11 December 2026; native payments are not deployed there |
 
 The pinned SDK revision `c69b004` passed all SDK checks, but it lives only on the

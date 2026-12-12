@@ -44,6 +44,16 @@ var (
 	ErrNativeEvidenceHeld    = errors.New("native payment evidence requires reconciliation")
 	nativeMoneyPattern       = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
 	nativeDigestPattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// nativeSplitlessPaddleDecoders are the Paddle decoders from before the SDK reported each
+	// line's tax split. A completion they retained never gains one, yet it can still arrive
+	// after the upgrade through the outbox, API recovery or a renewal awaiting its initial
+	// cycle, so it keeps the exact total rule. Every other decoder must report the split.
+	// Remove this set once no such evidence is pending (see upgrade notes).
+	nativeSplitlessPaddleDecoders = map[string]bool{
+		"paddle-supported-profile/1": true,
+		"paddle-supported-profile/2": true,
+		"paddle-supported-profile/3": true,
+	}
 )
 
 // NativePaymentScope identifies the canonical merchant and environment namespace.
@@ -318,7 +328,7 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 	}
 	line := fact.Lines[0]
 	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != expected.Offer.Lines[0].BenefitSlotID ||
-		line.Amount != fact.Total || !nativeLinePaysPrice(line, expected.ExpectedMinorUnits) || line.Period == nil ||
+		line.Amount != fact.Total || !nativeLinePaysPrice(line, expected.ExpectedMinorUnits, fact.Source.DecoderVersion) || line.Period == nil ||
 		(fact.Source.Kind != "verified_webhook" && fact.Source.Kind != "authenticated_api") {
 		return nil, ErrNativeEvidenceHeld
 	}
@@ -351,12 +361,13 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 // subtotal and total both miss the price fails. Amounts cannot tell a tax-inclusive plan price
 // from a lower price with the same tax on top, which the exact total rule accepted too, so the
 // pinned price must charge the plan price in USD with no USD override. Tax never adds
-// allowance: a cycle grants the plan's fixed terms. Evidence from an SDK that reports no split
-// keeps the exact total rule; upgrade notes record when that fallback goes.
-func nativeLinePaysPrice(line NativeCompletionLine, price string) bool {
+// allowance: a cycle grants the plan's fixed terms. A line without a split is held unless its
+// decoder predates the split (nativeSplitlessPaddleDecoders); that evidence keeps the exact
+// total rule.
+func nativeLinePaysPrice(line NativeCompletionLine, price, decoder string) bool {
 	split := line.Breakdown
 	if split == nil {
-		return line.Amount.MinorUnits == price
+		return nativeSplitlessPaddleDecoders[decoder] && line.Amount.MinorUnits == price
 	}
 	var units [2]uint64
 	for i, part := range []NativeMoney{split.Subtotal, split.Tax} {

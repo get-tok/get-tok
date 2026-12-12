@@ -142,11 +142,14 @@ func (f *nativeFinancialFixture) complete(t *testing.T, index int, revision int6
 		classification = "renewal"
 	}
 	money := payment.NativeMoney{Currency: "USD", MinorUnits: "1000"}
+	// The current SDK decoder reports each line's tax split; this synthetic line has no tax.
+	zero := payment.NativeMoney{Currency: "USD", MinorUnits: "0"}
+	split := &payment.NativeLineBreakdown{Subtotal: money, Discount: zero, Tax: zero}
 	message.Completion = &payment.NativeCompletion{
 		FactID: "synthetic-fact-" + transaction, Scope: f.scope, TransactionRef: transaction,
 		IntentID: "intent-" + strconv.FormatInt(f.purchase.UserID, 10), BuyerID: strconv.FormatInt(f.purchase.UserID, 10), SubscriptionBasisID: "binding-" + strconv.FormatInt(f.purchase.UserID, 10),
 		ProviderSubscriptionRef: fmt.Sprintf("sub_%026d", f.purchase.UserID), Classification: classification, Offer: f.purchase.Catalog.Offer, Total: money,
-		Lines:  []payment.NativeCompletionLine{{ProviderLineRef: "line-initial", BenefitSlotID: "native_allowance", Amount: money, Quantity: 1, Period: &payment.NativePaidInterval{StartsAt: starts.Format(time.RFC3339Nano), EndsAt: ends.Format(time.RFC3339Nano)}}},
+		Lines:  []payment.NativeCompletionLine{{ProviderLineRef: "line-initial", BenefitSlotID: "native_allowance", Amount: money, Breakdown: split, Quantity: 1, Period: &payment.NativePaidInterval{StartsAt: starts.Format(time.RFC3339Nano), EndsAt: ends.Format(time.RFC3339Nano)}}},
 		Source: payment.NativeEvidenceSource{Kind: "verified_webhook", ReceiptID: "receipt-" + transaction, RepresentationDigest: message.MessageID, DecoderVersion: "synthetic-1", APIProfile: "paddle-api1"},
 	}
 	return message

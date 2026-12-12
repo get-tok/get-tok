@@ -65,24 +65,33 @@ func usd(minor string) NativeMoney { return NativeMoney{Currency: "USD", MinorUn
 
 // TestNativeCycleChecksThePlanPriceBeforeTax grants a 6.00 plan for exactly one paid line
 // whether Paddle added tax on top or kept it inside the price, and keeps every other money
-// mismatch held. The cycle identity ignores money, so a redelivered or recovered receipt
+// mismatch held. Only a decoder from before the split may omit it, and then only the exact
+// price qualifies. The cycle identity ignores money, so a redelivered or recovered receipt
 // names the same single cycle and grant.
 func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
 	split := func(subtotal, discount, tax string) *NativeLineBreakdown {
 		return &NativeLineBreakdown{Subtotal: usd(subtotal), Discount: usd(discount), Tax: usd(tax)}
 	}
+	decoder := func(version string) func(*NativeEvidenceEnvelope) {
+		return func(m *NativeEvidenceEnvelope) { m.Completion.Source.DecoderVersion = version }
+	}
 	granted := map[string]struct {
-		split *NativeLineBreakdown
-		paid  string
+		split   *NativeLineBreakdown
+		paid    string
+		decoder string
 	}{
-		"tax on top":       {split("600", "0", "120"), "720"},
-		"tax included":     {split("500", "0", "100"), "600"},
-		"no tax":           {split("600", "0", "0"), "600"},
-		"unreported split": {nil, "600"},
+		"tax on top":                {split("600", "0", "120"), "720", ""},
+		"tax included":              {split("500", "0", "100"), "600", ""},
+		"no tax":                    {split("600", "0", "0"), "600", ""},
+		"splitless legacy decoder":  {nil, "600", "paddle-supported-profile/3"},
+		"legacy decoder with split": {split("600", "0", "120"), "720", "paddle-supported-profile/1"},
 	}
 	var cycleID string
 	for name, vector := range granted {
 		message, expected := paddleTaxedCycleEvidence(vector.split, vector.paid)
+		if vector.decoder != "" {
+			decoder(vector.decoder)(message)
+		}
 		cycle, err := ValidateNativeCycle(message, expected)
 		if err != nil {
 			t.Fatalf("%s: paid plan held: %v", name, err)
@@ -103,15 +112,17 @@ func TestNativeCycleChecksThePlanPriceBeforeTax(t *testing.T) {
 		paid   string
 		change func(*NativeEvidenceEnvelope)
 	}{
-		"short inclusive payment":       {split: split("499", "0", "100"), paid: "599"},
-		"cheaper price with tax on top": {split: split("550", "0", "110"), paid: "660"},
-		"dearer price":                  {split: split("700", "0", "0"), paid: "700"},
-		"unreported split with tax":     {split: nil, paid: "720"},
-		"discount below the price":      {split: split("600", "100", "100"), paid: "600"},
-		"discount hidden by tax":        {split: split("700", "100", "120"), paid: "720"},
-		"discount beside a full price":  {split: split("600", "100", "120"), paid: "720"},
-		"split not adding up":           {split: split("600", "0", "120"), paid: "700"},
-		"split in another currency":     {split: &NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: NativeMoney{Currency: "EUR", MinorUnits: "120"}}, paid: "720"},
+		"short inclusive payment":        {split: split("499", "0", "100"), paid: "599"},
+		"cheaper price with tax on top":  {split: split("550", "0", "110"), paid: "660"},
+		"dearer price":                   {split: split("700", "0", "0"), paid: "700"},
+		"split missing from decoder 4":   {split: nil, paid: "600"},
+		"split missing, unknown decoder": {split: nil, paid: "600", change: decoder("synthetic-1")},
+		"legacy decoder with tax":        {split: nil, paid: "720", change: decoder("paddle-supported-profile/3")},
+		"discount below the price":       {split: split("600", "100", "100"), paid: "600"},
+		"discount hidden by tax":         {split: split("700", "100", "120"), paid: "720"},
+		"discount beside a full price":   {split: split("600", "100", "120"), paid: "720"},
+		"split not adding up":            {split: split("600", "0", "120"), paid: "700"},
+		"split in another currency":      {split: &NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: NativeMoney{Currency: "EUR", MinorUnits: "120"}}, paid: "720"},
 		"another currency": {split: split("600", "0", "120"), paid: "720", change: func(m *NativeEvidenceEnvelope) {
 			m.Completion.Total.Currency = "EUR"
 			m.Completion.Lines[0].Amount.Currency = "EUR"
