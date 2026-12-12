@@ -1395,8 +1395,15 @@ func TestNativePaymentsCanceledSubscriptionHold(t *testing.T) {
 			if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND refund_hold_operation_id IS NULL`); got != 0 {
 				t.Fatalf("the hold left %d grants of the canceled purchase unrestricted", got)
 			}
-			if !strings.Contains(audit.String(), "held for operator review") || !strings.Contains(audit.String(), f.purchase.ID) {
+			if !strings.Contains(audit.String(), "canceled purchase restricted for operator review") || !strings.Contains(audit.String(), f.purchase.ID) {
 				t.Fatalf("restricted grants left no operator line: %s", audit.String())
+			}
+			// A renewal fact that arrives later for the canceled purchase must not fund usage either.
+			if got := f.receive(t, f.complete(t, 2, 1)); got.Disposition != "applied" {
+				t.Fatalf("late renewal of the canceled purchase: %+v", got)
+			}
+			if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL AND refund_hold_operation_id IS NULL`); got != 0 {
+				t.Fatalf("a later renewal of the canceled purchase left %d usable grants", got)
 			}
 		})
 	}
