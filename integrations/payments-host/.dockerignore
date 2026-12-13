@@ -1,3 +1,6 @@
+# Local environment files can hold credentials and must never reach an image.
+.env
+.env.*
 # Local build outputs and installs are rebuilt inside the image.
 node_modules/
 dist/
