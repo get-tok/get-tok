@@ -33,8 +33,9 @@ An older list response cannot replace a newer accepted observation.
    324 through 326 add native authority, recurring-payment and manual-cycle
    records alongside the existing owners, 335 retains the provider transaction
    a crypto checkout names, 336 links an advance one-time purchase to the
-   one it renews, and 337 adds plan change requests, the pending plan and the
-   upgrade amendment record; they do not create a second migrator.
+   one it renews, and 337 adds plan change requests with their confirmation
+   time, the pending plan and the upgrade amendment record; they do not create
+   a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -52,7 +53,11 @@ An older list response cannot replace a newer accepted observation.
 6. Keep `plan_changes` false (the default) until
    [Native plan changes](native_gettok_plan_changes.md) says they may be enabled.
    It opens mid-period plan changes only while `checkout_enabled` is also true
-   and the payment host has `planChanges: true`.
+   and the payment host has `planChanges: true`. On the evidence side it alone
+   decides whether upgrade charges are granted, lifecycle observations schedule
+   downgrades and a renewal at the pending plan is granted. With it off, those
+   charges and renewals stay held as `paid_profile_mismatch` and observations
+   schedule nothing.
 
 The native inference profile uses a payer-wide outstanding-admission bound, finite
 input/output limits and a single upstream attempt. A disconnected or timed-out
@@ -147,8 +152,8 @@ The `X-GetTok-Error-Code` header repeats the code.
    refusal has no grant to describe. `upgrade_url` is `null` when native
    authority has no configured origin.
 4. `upgrade_url` is the configured `native_client.origin` plus
-   `/subscriptions?intent=upgrade`. It opens the plan page; changing plans
-   inside a paid period is not available yet, see
+   `/subscriptions?intent=upgrade`. It opens the plan page, which offers an
+   upgrade inside the paid period only while `plan_changes` is on, see
    [Native plan changes](native_gettok_plan_changes.md). Clients open the URL
    as given.
 5. The message always contains the phrase `<window> usage limit exceeded`, with
@@ -817,7 +822,12 @@ as `purchase_correlation_unavailable` for a payment whose purchase receipt was
 applied: they carry neither a paid fact nor an adverse one, like the read of a
 waiting payment right after checkout. A keyless read of a payment that was
 never applied stays listed, because it may be the only trace of funds, and so
-does a paid fact without a key (`uncorrelated_paid_evidence`):
+does a paid fact without a key (`uncorrelated_paid_evidence`). Plan change holds
+`plan_change_unconfirmed`, `plan_change_pending_mismatch` and
+`plan_change_awaiting_source` are listed too: they usually resolve on their own
+when the next receipt of the purchase replays them, so look at one only when it
+stays held after the lifecycle observation or upgrade charge it waits for
+([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)):
 
 ```sql
 SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at

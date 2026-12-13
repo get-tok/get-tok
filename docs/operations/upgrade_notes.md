@@ -44,15 +44,19 @@
 
 - 变更要点：
   - `337_gettok_native_plan_changes.sql`：
-    - `gettok_native_management_requests` 允许新类型 `change_plan`，新增可空列 `target_catalog`（发送给支付宿主之前保存的目标套餐目录快照）和 `billing`（支付宿主选择的 `prorated_now` 或 `next_renewal`）。
-    - `gettok_native_purchases` 新增可空列 `plan_catalog`（升级授予后当前付费的套餐）、`pending_catalog`、`pending_effective_at` 和 `pending_request_key`（已确认、在下次续费生效的降级及安排它的请求）。
+    - `gettok_native_management_requests` 允许新类型 `change_plan`，新增可空列 `target_catalog`（发送给支付宿主之前保存的目标套餐目录快照）、`billing`（支付宿主选择的 `prorated_now` 或 `next_renewal`）和 `confirmed_at`（付款证据确认该变更的时间，只能出现在已成功的 `change_plan` 请求上）。
+    - `gettok_native_purchases` 新增可空列 `plan_catalog`（升级授予后，或按降级后的套餐续费后，当前付费的套餐）、`pending_catalog`、`pending_effective_at` 和 `pending_request_key`（生命周期观察已确认、在下次续费生效的降级及安排它的请求）。
     - 新表 `gettok_native_plan_changes`：每笔已授予的升级收费一行，`(financial_scope, transaction_ref)` 唯一，`(purchase_id, request_key)` 也唯一，所以一个 `change_plan` 请求最多资助一笔收费；额外额度由检查约束按两个套餐快照和比例重新计算。
     - 替换 `gettok_guard_native_paid_grant()`：保留迁移 334 的结束时间例外，新增两个例外。只有事务级标记 `gettok.native_plan_change` 指向同一事务写入的套餐变更行时，才允许把月度额度精确提高该行的额外额度并切换套餐、条款和日、周限额；或在同一事务记录撤回时，把月度额度精确降低仍未使用的额外额度。其他修改仍然失败。
   - 新配置 `native_payments.plan_changes`，默认 `false`。关闭时 `POST /api/v1/subscriptions/native/change-plan` 与结账关闭时一样返回 503，`GET /api/v1/subscriptions/native/offers` 返回 `planChanges: false`，GetTok 不调用支付宿主的套餐变更路由，`plan_change` 完成事实继续被持有。付款人能发起套餐变更还需要 `checkout_enabled: true` 和支付宿主的 `planChanges: true`。
   - 打开 `plan_changes` 时，GetTok 为升级收费授予额度。`plan_change` 完成事实必须对应本购买的一个 `change_plan` 请求：未被拒绝、未按 `next_renewal` 计费、尚未资助其他收费，目标套餐与请求保存的快照一致（宿主响应丢失、请求仍为 `unknown` 或 `pending` 时也算）；来源套餐必须是当前付费的套餐。收费行和抵扣行必须等于两个套餐的目录价格乘以 Paddle 报告的比例，每行在税前小计或含税金额上最多相差 1 个最小货币单位，不允许折扣，合计为正。不匹配时分别以 `plan_change_unrecorded`、`plan_change_amount_mismatch` 持有；按比例区间不在当前付费周期结束时结束，或下一周期已经授予时，以 `plan_change_period_mismatch` 持有。
   - 授予在收据事务中、付款人和购买的锁之下完成：为收取的合计创建已完成订单，写入套餐变更行，把当前授权的月度额度提高 `floor((目标额度 - 来源额度) × 比例, 8 位小数)`，把套餐、条款和日、周限额切换为目标，已用额度、结束时间和付费周期不变；购买的 `plan_catalog` 设为目标，之后的续费按该套餐核对价格并授予。同一交易重复投递或新修订不再改变额度。
   - 升级交易被退款或拒付时，撤回仍未使用的额外额度（月度额度不低于向上取整到 8 位小数的已用额度），并像其他退款交易一样冻结该授权待人工审核；部分退款也撤回全部未使用的额外额度。已批准的 `proration` 抵扣（Paddle 为旧套餐未使用部分记在支付旧套餐的交易上）只有在能对应一笔已授予且未撤回的升级时才不视为不利证据：被抵扣的交易必须支付了该升级的来源套餐（本期付费周期，或同一授权上更早的升级），抵扣合计不超过来源价格乘以比例、按本期实付税额放大后再加 1 个最小货币单位。其他情况，包括升级授予之前到达的抵扣，仍按不利证据持有并冻结授权。
-  - 续费时切换到降级后的套餐尚未实现：已安排降级的购买在下次续费时按较低价格收费，GetTok 会持有该续费。因此不要在生产中打开 `plan_changes`。关闭 `plan_changes` 后，尚未授予的升级收费以 `paid_profile_mismatch` 持有，重新打开不会自动重放已持有的回执。
+  - 降级和取消降级只在 Paddle 中替换价格（`do_not_bill`），宿主返回成功不证明 Paddle 之后持有哪个价格，因此 GetTok 不据此安排任何变更。打开 `plan_changes` 时，只有订阅生命周期观察才安排降级：SDK 绑定的 `planChanges` 中最后一条已确认（带 `confirmedVersion`）且按 `next_renewal` 计费的变更，其周期结束时间必须等于当前付费周期的结束时间。目标是当前付费的套餐时清除待生效套餐（取消降级）；目标是某个未被拒绝的请求所保存的套餐时，把该快照设为待生效套餐，生效时间为当前周期结束。被确认的请求记录 `confirmed_at`，宿主响应丢失时同时改为成功。最后一条已确认变更在其他订阅流上或周期结束时间无法读取时，该观察以 `subscription_plan_change_invalid` 持有。
+  - 续费按一个套餐核对：从 `pending_effective_at` 开始、按待生效套餐收费的续费，按该套餐的额度、限额、条款和套餐 ID 授予，并在同一事务中把它设为当前付费的套餐、清除待生效列；有待生效降级时按当前套餐收费、且不早于生效时间的续费以 `plan_change_pending_mismatch` 持有；按某个请求目标价格收费、但该变更尚未被升级收费或生命周期观察确认的续费以 `plan_change_unconfirmed` 持有；其他价格以 `plan_change_unrecorded_price` 持有，需人工处理。第二笔升级收费先于第一笔到达、且其来源套餐是第一笔尚未授予的升级目标时，以 `plan_change_awaiting_source` 持有。`plan_change_unconfirmed`、`plan_change_pending_mismatch` 和 `plan_change_awaiting_source` 像 `awaiting_initial_cycle` 一样，在同一购买的下一个已应用或已观察回执之后重放，每次重放都从头核对。降级后续费被退款或拒付时按普通续费处理：冻结该续费资助的授权并保留已用额度，较低的套餐仍是当前付费的套餐。
+  - 任何未被拒绝、尚未确认的 `change_plan` 请求（包括结果为 `unknown` 或 `pending` 的请求）存在时，新的请求键以 `change_pending` 拒绝，`GET /api/v1/subscriptions/native/current` 的 `planChangeBlocked` 也返回 `change_pending`；同一请求键的重试不受影响。该限制在请求最后一次应答后 72 小时结束：Paddle 正式环境的通知最多在约两天内重试 60 次，第三天留给支付宿主自身的投递。
+  - 购买快照不带 `planRank`、目录后来才加上排序的旧购买：取消降级时，SDK 确认的目标是带排序的目录套餐，与购买快照不完全相同，GetTok 会把它作为待生效套餐，而不是清除待生效套餐。续费按该套餐收费并授予，金额正确；在续费之前，用户中心把同一套餐显示为已计划，升级需等到续费之后。
+  - 生产中打开 `plan_changes` 之前，需在 Paddle 沙盒中实际完成一次升级、一次降级及其续费和一次取消降级，并确认确认降级的生命周期观察确实到达。关闭 `plan_changes` 后，尚未授予的升级收费以及按其他价格收费的续费以 `paid_profile_mismatch` 持有，生命周期观察不再安排降级，重新打开不会自动重放关闭期间持有的回执。
   - 已有行保持 `NULL`，新表为空；无数据迁移，无需停机。
 - 回退：
   1. 先在本版本上把 `plan_changes` 设为 `false` 并重启，同时关闭支付宿主的 `planChanges`。
@@ -73,7 +77,7 @@
      ALTER TABLE gettok_native_purchases DROP COLUMN pending_request_key, DROP COLUMN pending_effective_at,
          DROP COLUMN pending_catalog, DROP COLUMN plan_catalog;
      DELETE FROM gettok_native_management_requests WHERE kind = 'change_plan';
-     ALTER TABLE gettok_native_management_requests DROP COLUMN billing, DROP COLUMN target_catalog,
+     ALTER TABLE gettok_native_management_requests DROP COLUMN confirmed_at, DROP COLUMN billing, DROP COLUMN target_catalog,
          DROP CONSTRAINT gettok_native_management_requests_kind_check,
          ADD CONSTRAINT gettok_native_management_requests_kind_check CHECK (kind IN ('cancel','payment_update'));
      \i migrations/334_gettok_native_early_renewal.sql
