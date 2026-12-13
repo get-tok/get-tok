@@ -7,8 +7,8 @@
   },
   "x-sdk-source": {
     "repository": "https://github.com/agent-teams-ai/payments-sdk",
-    "revision": "b6eb7318fe9ea9dae87384a63fc715dcba68cc2b",
-    "version": "0.7.0",
+    "revision": "9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8",
+    "version": "0.8.0",
     "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
     "kind": "release_source"
   },
@@ -679,6 +679,101 @@
         }
       }
     },
+    "/v1/subscriptions/change-plan": {
+      "post": {
+        "operationId": "changePlan",
+        "description": "Change the buyer binding to another monthly catalog offer mid-period. The host picks the billing from catalog plan ranks: a higher rank is charged the prorated difference now, the same or a lower rank switches at the next renewal. A retried request key repeats its first billing. Success means the provider accepted the change, never paid quota; a one-time scope answers unsupported.",
+        "security": [
+          {
+            "NativeServiceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Payments-Contract",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Payments-Application",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Account",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Payments-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanChangeCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Typed SDK result; never proof of paid quota.",
+            "headers": {
+              "X-Payments-Contract": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded request shape."
+          },
+          "401": {
+            "description": "Private service authentication refused."
+          },
+          "409": {
+            "description": "Contract version or financial scope mismatch."
+          },
+          "413": {
+            "description": "Request exceeds 16KiB."
+          },
+          "503": {
+            "description": "Transport or custody unavailable; a mutation outcome may be unknown."
+          }
+        }
+      }
+    },
     "/internal/payments/evidence": {
       "post": {
         "operationId": "receiveNativeEvidence",
@@ -1005,6 +1100,12 @@
                 }
               }
             }
+          },
+          "planRank": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Optional plan order for plan changes; a higher rank costs more. Must match the native catalog exactly."
           }
         },
         "oneOf": [
@@ -1154,6 +1255,38 @@
           }
         }
       },
+      "PlanChangeCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "buyerId",
+          "bindingId",
+          "requestKey",
+          "offerId"
+        ],
+        "properties": {
+          "buyerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "bindingId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "requestKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
       "Result": {
         "oneOf": [
           {
@@ -1247,6 +1380,10 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 256
+              },
+              "retryAt": {
+                "type": "string",
+                "description": "Absolute retry advice, never permission to redispatch."
               }
             }
           },

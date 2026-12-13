@@ -25,6 +25,14 @@
 
 ## 未发布与近期升级
 
+### 未发布：支付宿主固定 Payments SDK 0.8.0，新增套餐变更路由与 `planRank`
+
+1. 支付宿主固定 Payments SDK `0.8.0`（发布 `v0.8.0`，提交 `9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8`）。由该提交源码构建的三个公开包与发布附件逐字节一致（见发布的 `SHA256SUMS`），也与 npm 上已发布包的完整性校验值一致；私有 NOWPayments 包由同一提交构建。0.8 新增月付套餐中途变更（`changePlan`：`prorated_now` 立即按比例收取差价，`next_renewal` 在下次续费按新价格收费）、`plan_change` 完成事实和套餐排序 `planRank`。解码器 `paddle-supported-profile/5` 读取 Paddle `subscription_update` 收费，每行仍带税额拆分，GetTok 对它的核对与 `/4` 相同。解码器版本属于 API 回执的标识，所以升级后对每个对象的第一次认证读取会生成新回执，并可能多发布一个证据修订；周期标识不含金额，GetTok 只授予一次。SDK 不修改数据库结构，其他变更见 SDK 变更日志和 0.8 迁移指南。
+2. 支付宿主新增私有路由 `/v1/subscriptions/change-plan`，计费方式由宿主按目录 `planRank` 决定，不接受调用方传入（见[支付宿主说明](../../integrations/payments-host/README.md#private-rest-boundary)）。本版本 GetTok 不调用该路由，也不因 `plan_change` 完成事实授予或修改额度：这类事实既不是 `initial` 也不是 `renewal`，继续被持有。用户中心的升级、降级按钮保持不可用。
+3. 月付套餐可选 `planRank`（非负整数，越高越贵，同价套餐同级）。原生目录的 `offer` 与支付宿主 `offers` 必须带相同的值或都不带；只有一边设置时，该套餐的新结账以 `catalog_mismatch` 拒绝。为现有套餐补充 `planRank` 不需要新版本或数据迁移，已有订单保留不带排序的快照。步骤见[原生订阅运维](native_gettok_subscriptions.md)中的套餐替换说明：关闭结账，同时修改两个文件，重启两个服务。值不在 0 到 2^53-1 之间时两个服务都拒绝启动。
+4. 升级顺序：先按任意顺序部署支付宿主与 GetTok，两个目录都不带 `planRank`；两者都升级后再按上一条补充 `planRank`。旧版 GetTok 读取目录时拒绝未知字段，带 `planRank` 的原生目录会使其无法启动；旧版 GetTok 也不会把 `planRank` 发给支付宿主，宿主目录带排序时新结账会被拒绝。
+5. 回退：回退 GetTok 前先从两个目录删除 `planRank`。支付宿主可以回退到 SDK 0.7.0，前提是 `/v1/subscriptions/change-plan` 从未被调用过：只有该路由会写入 `plan_change` 操作、绑定上的套餐变更记录和 `plan_change` 完成事实，0.7 不认识这些数据。在 Paddle 后台手动改套餐产生的 `subscription_update` 交易没有对应记录，SDK 将其持有，不会写成 `plan_change` 完成事实。路由被调用过后，按通用规则恢复升级前的支付数据库备份。
+
 ### 未发布：原生订阅额度用尽的拒绝码
 
 1. 原生密钥在 `POST /v1/chat/completions` 上额度用尽时仍返回 402 与 `insufficient_quota`，但 `error.code` 由 `USAGE_LIMIT_EXCEEDED` 改为 `native_subscription_allowance_exhausted`，并新增 `error.gettok` 对象与 `X-GetTok-Error-Code` 响应头，格式见[原生订阅运维](native_gettok_subscriptions.md#native_allowance_refusal)。按旧代码统计或告警的看板需同时匹配新代码；Ops 错误分类已把新代码视为本地订阅限额。

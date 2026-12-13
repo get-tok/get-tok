@@ -9,8 +9,8 @@ import { join, resolve } from 'node:path';
 // Source and artifact hashes remain available for independent review.
 
 /** sdkRevision, sdkVersion and packageNames identify the reviewed SDK source and exact host package boundary. */
-const sdkRevision = 'b6eb7318fe9ea9dae87384a63fc715dcba68cc2b';
-const sdkVersion = '0.7.0';
+const sdkRevision = '9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8';
+const sdkVersion = '0.8.0';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
 /** command invokes one native build tool with the supplied directory and environment, returning bounded standard output. It propagates process failures so an unsuccessful build cannot produce package archives. */
