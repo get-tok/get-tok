@@ -137,8 +137,13 @@ jobs:
         run: |
           image="$IMAGE"
           digest="$DIGEST"
-          # A successful attestation action alone does not qualify deployment.
+          # Verify both GitHub's attestation and the copy published to the OCI registry.
+          # The GitHub API check retains the binding to the current repository.
           gh attestation verify "oci://$image@$digest" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/payments-host-image.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
+          gh attestation verify "oci://$image@$digest" --repo "$GITHUB_REPOSITORY" \
+            --bundle-from-oci \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/payments-host-image.yml" \
             --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
           {
