@@ -103,6 +103,17 @@ func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
 	}
 }
 
+// PinsLocalTariff reports whether native admission requires every model price to
+// stay the local tariff the plans were sold on. Production plans are priced from
+// a local supplement, so admission and startup refuse a model whose price a
+// catalog refresh or a group card has taken over. Sandbox evaluation sells
+// against ordinary catalog prices and keeps them. Only the environment counts, so
+// a production deployment that switches the payment profile off still guards the
+// grants it already sold.
+func (c NativePaymentsConfig) PinsLocalTariff() bool {
+	return c.Environment == "production"
+}
+
 // validateProfile admits private custody and checks the selected checkout scope.
 // Only recurring custody can use the reviewed Paddle merchants, the sandbox one
 // in sandbox and the live one in production; manual custody must match its own

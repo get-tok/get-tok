@@ -1,12 +1,16 @@
 package app
 
 import (
+	"context"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
@@ -35,6 +39,26 @@ const (
 	// ceiling over the most expensive admitted request, so a moderate upstream price
 	// rise does not lock paying subscribers out of a model.
 	nativeLiveCeilingHeadroom = 1.5
+
+	// nativeLiveCoveredTariff is a downloaded models.dev catalog in which a
+	// provider starts listing the sold GLM-5.3 ID at its own lower price.
+	nativeLiveCoveredTariff = `{
+  "openai": {
+    "id": "openai",
+    "models": {
+      "zai-org/GLM-5.3": {
+        "id": "zai-org/GLM-5.3", "canonical_id": "openai/glm-5.3-relay", "type": "chat", "name": "Covered GLM-5.3",
+        "capabilities": {"tools": {"supported": true}},
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 1048576, "output": 131072},
+        "cost": {"text": {
+          "input": {"price": 0.5, "cache": {"read": 0.1, "write": 0}},
+          "output": {"price": 2}
+        }}
+      }
+    }
+  }
+}`
 )
 
 var (
@@ -58,6 +82,18 @@ var (
 		"gettok-max-monthly-usd200":      {140, 20, 1048576, 2.18},
 	}
 )
+
+// nativeGroupCard prices every model of one group with an explicit card, the way
+// an operator's group price override does.
+type nativeGroupCard struct{ groupID int64 }
+
+func (c nativeGroupCard) GetEffectiveConfigModelPricing(_ context.Context, groupID int64, model string) *billing.ModelPricingEntry {
+	if groupID != c.groupID {
+		return nil
+	}
+	input := 9e-07
+	return &billing.ModelPricingEntry{Models: []string{model}, BillingMode: pricing.BillingModeToken, InputPrice: &input}
+}
 
 // TestNativeLivePlanTermsMatchTheTariff loads the live catalog and the DeepInfra
 // tariff the way a deployment does and binds a placeholder plan row and group.
@@ -102,9 +138,9 @@ func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
 
 		dearest := 0.0
 		for _, model := range offer.Terms.Models {
-			pricing := catalog.PricingView().GetModelPricing(model)
-			require.NotNil(t, pricing, model)
-			require.Equal(t, "local_supplement", pricing.Source, model)
+			listed := catalog.PricingView().GetModelPricing(model)
+			require.NotNil(t, listed, model)
+			require.Equal(t, billing.NativePinnedTariffSource, listed.Source, model)
 			resolved := resolver.Resolve(t.Context(), billing.PricingInput{Model: model, GroupID: &groupID})
 			bound, err := billing.NativeTextCostUpperBound(resolved, offer.Terms, groupID)
 			require.NoError(t, err, model)
@@ -138,4 +174,60 @@ func TestNativeCatalogAcceptsOnlyCheckedTaxModes(t *testing.T) {
 			require.ErrorIs(t, err, payment.ErrNativePurchaseConflict, mode)
 		}
 	}
+}
+
+// TestNativeLiveTariffStaysPinned runs the live startup price check and the
+// production admission check on the live offers and the DeepInfra tariff. Both
+// pass as shipped. When the model catalog starts listing a sold model ID at
+// another price, its record wins over the fill-only supplement; the live checks
+// then refuse that model, and admission returns only the bare sentinel, while the
+// sandbox check still admits the catalog price. A group price card and a missing
+// resolver are refused as well.
+func TestNativeLiveTariffStaysPinned(t *testing.T) {
+	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
+	require.NoError(t, err)
+	groupID := int64(1)
+	for i := range offers {
+		offers[i].PlanID = int64(i + 1)
+		offers[i].Terms.GroupIDs = []int64{groupID}
+	}
+	shipped, calculator := nativeLiveResolver(t, "")
+	require.NoError(t, validateNativeOfferTariffs(t.Context(), offers, shipped))
+	live := &nativeGatewayPolicy{prices: shipped, pinnedTariff: true}
+	for _, model := range offers[0].Terms.Models {
+		require.NoError(t, live.checkPrice(t.Context(), offers[0].Terms, groupID, model), model)
+	}
+
+	covered, _ := nativeLiveResolver(t, nativeLiveCoveredTariff)
+	live.prices = covered
+	require.ErrorIs(t, validateNativeOfferTariffs(t.Context(), offers, covered), errNativeTariffUnpinned)
+	require.Equal(t, billing.ErrNativeAdmissionInvalid, live.checkPrice(t.Context(), offers[0].Terms, groupID, "zai-org/GLM-5.3"))
+	sandbox := &nativeGatewayPolicy{prices: covered}
+	require.NoError(t, sandbox.checkPrice(t.Context(), offers[0].Terms, groupID, "zai-org/GLM-5.3"), "sandbox admission keeps catalog prices")
+
+	carded := billing.NewPriceResolver(nativeGroupCard{groupID: groupID}, calculator, nil, nil)
+	require.ErrorIs(t, validateNativeOfferTariffs(t.Context(), offers, carded), errNativeTariffUnpinned)
+	require.ErrorIs(t, validateNativeOfferTariffs(t.Context(), offers, nil), billing.ErrNativeAdmissionInvalid)
+}
+
+// nativeLiveResolver loads the DeepInfra tariff over the embedded model catalog,
+// or over the given models.dev catalog body as the downloaded cache, and returns
+// the ordinary price resolver and its calculator. With a cache it also checks that
+// the covered GLM-5.3 record now comes from the catalog, not the supplement.
+func nativeLiveResolver(t *testing.T, cache string) (*billing.PriceResolver, *billing.Calculator) {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Storage.Dir = t.TempDir()
+	cfg.ModelCatalog.SupplementFile = nativeLiveTariff
+	if cache != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Storage.Dir, "models_dev_catalog_v2.json"), []byte(cache), 0o400))
+	}
+	catalog := nativeOfferV2ModelCatalog(t, cfg)
+	if cache != "" {
+		listed := catalog.PricingView().GetModelPricing("zai-org/GLM-5.3")
+		require.NotNil(t, listed)
+		require.NotEqual(t, billing.NativePinnedTariffSource, listed.Source)
+	}
+	calculator := billing.NewCalculator(catalog, billing.CalculatorOptions{})
+	return billing.NewPriceResolver(nil, calculator, nil, nil), calculator
 }

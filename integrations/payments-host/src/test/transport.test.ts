@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { test } from 'node:test';
 import { digest } from '@agent-teams/payments-core';
 import type { EvidenceMessage, OfferSnapshot, PaymentScope, VerifiedInput } from '@agent-teams/payments-core';
@@ -137,6 +138,35 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
     const refreshed = await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: headers(), body: refreshBody });
     assert.deepEqual(await refreshed.json(), { kind: 'succeeded', value: 1 });
     assert.deepEqual(refreshes, [{ buyerId: 'payer-a', intentId: 'intent-a' }]);
+  } finally {
+    await host.close();
+  }
+});
+
+// A listener opened on every interface, as the shared-namespace deployment does for
+// its published webhook port, still serves commands only to a loopback peer. Another
+// peer reaches the webhook path, while a command with a valid bearer gets 404.
+await test('private commands require a loopback peer on an all-interface listener', async (t) => {
+  const peer = Object.values(networkInterfaces()).flat().find((address) => address?.family === 'IPv4' && !address.internal)?.address;
+  if (peer === undefined) {
+    t.skip('no non-loopback IPv4 interface');
+    return;
+  }
+  const commands: unknown[] = [];
+  const payments = {
+    async startPurchase(command: unknown) { commands.push(command); return { kind: 'pending', operationId: 'retained-operation' }; },
+  } as unknown as HttpPayments;
+  let verified = 0;
+  const host = await startHttpHost({ payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer, verifyWebhook: async () => { verified += 1; return { kind: 'rejected', code: 'validation' }; }, hostname: '0.0.0.0' });
+  const body = JSON.stringify({ buyerId: 'payer-a', offerId: 'fixed-v1', requestKey: 'order-a', expectedOffer: offer });
+  try {
+    assert.equal((await fetch(`http://${peer}:${host.port}/v1/purchases`, { method: 'POST', headers: headers(), body })).status, 404);
+    assert.equal(commands.length, 0);
+    assert.equal((await fetch(`http://${peer}:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+    assert.equal(verified, 1);
+    const local = await fetch(`http://127.0.0.1:${host.port}/v1/purchases`, { method: 'POST', headers: headers(), body });
+    assert.deepEqual(await local.json(), { kind: 'pending', operationId: 'retained-operation' });
+    assert.equal(commands.length, 1);
   } finally {
     await host.close();
   }

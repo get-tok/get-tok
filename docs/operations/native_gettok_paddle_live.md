@@ -63,6 +63,16 @@ HTTPS or loopback HTTP for the private bearer traffic. The production compose
 therefore runs both containers in one network namespace; see the platform-infra
 change for the GetTok project.
 
+The host configuration sets `hostname` to `0.0.0.0` on purpose. The platform
+publishes the namespace's port 8787 on host loopback `127.0.0.1:14203` for the
+Caddy webhook route, and Docker forwards a published port to the container
+interface, not to its loopback, so a `127.0.0.1` listener would never receive
+Paddle webhooks there. That wider listener does not open the private API: the host
+serves `/v1/*` only to a loopback peer, which is GetTok in the same namespace, and
+still requires the bearer, so any other peer gets 404 and can reach only
+`/webhooks/paddle`. Caddy forwards only the webhook paths. A deployment without a
+published port should keep the default `127.0.0.1`.
+
 <a id="plan_terms"></a>
 ## Plan terms
 
@@ -134,6 +144,18 @@ loaders and fails when a tariff edit breaks a plan's ceiling or output cap, or
 when a catalog record starts pricing one of these IDs instead of the supplement.
 It reads the repository files; a deployment that merges the entries into its own
 supplement repeats that check by hand.
+
+The running service enforces the same rule. With `environment: production`, every
+native request and its dispatch require each model's price to be the supplement
+record: a remote catalog record for the model (the catalog refreshes from
+models.dev every 10 minutes by default) or a group price card makes GetTok refuse
+that model's paid requests and log `native request refused: the model price is no
+longer the pinned local tariff`, instead of charging a different price. With
+checkout open, the same check runs at startup for every offer, model and bound
+group, and GetTok does not start when it fails. If that happens, close checkout
+first: GetTok starts again and keeps serving retained grants on the other models.
+A model the catalog has taken over needs a reviewed tariff change before it is
+sold again.
 
 Approximate margins with every allowance fully used, after the Paddle fee of
 5% + USD 0.50: Lite 1.70, Standard 4.70, Pro 14, Pro Plus 26.50, Max 49.50 USD

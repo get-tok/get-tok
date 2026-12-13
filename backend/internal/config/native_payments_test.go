@@ -188,20 +188,27 @@ func TestNativePaymentsConfigLiveProfile(t *testing.T) {
 // TestNativePaymentsLiveExampleOpensWithOneVariable decodes the live example
 // block through environment interpolation and configuration validation. Without
 // the switch variable checkout stays closed, and the variable alone flips it.
-// Startup still needs a filled-in catalog file either way.
+// An empty value falls back to the closed default and "0" is false, while a
+// value such as "yes" stops config loading instead of guessing either way. The
+// live example always pins the local model tariff. Startup still needs a
+// filled-in catalog file either way.
 func TestNativePaymentsLiveExampleOpensWithOneVariable(t *testing.T) {
 	contents, err := os.ReadFile("../../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name string            // Subtest deployment state.
-		env  map[string]string // GetTok process environment.
-		open bool              // Expected checkout admission.
+		name    string            // Subtest deployment state.
+		env     map[string]string // GetTok process environment.
+		open    bool              // Expected checkout admission.
+		refused bool              // Expected config loading failure.
 	}{
 		{name: "switch unset", env: map[string]string{}},
+		{name: "switch empty", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": ""}},
 		{name: "switch false", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "false"}},
+		{name: "switch zero", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "0"}},
 		{name: "switch true", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "true"}, open: true},
+		{name: "switch yes", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "yes"}, refused: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc, _, err := parseConfigDocument(contents, "live.yaml")
@@ -213,8 +220,14 @@ func TestNativePaymentsLiveExampleOpensWithOneVariable(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := defaultConfig()
-			if _, err := decodeConfigNode(resolved, &cfg); err != nil {
-				t.Fatal(err)
+			if _, err := decodeConfigNode(resolved, &cfg); tt.refused || err != nil {
+				if tt.refused != (err != nil) {
+					t.Fatalf("decode error = %v, want refused=%v", err, tt.refused)
+				}
+				return
+			}
+			if !cfg.NativePayments.PinsLocalTariff() {
+				t.Fatal("the live example must pin the local model tariff")
 			}
 			if !cfg.NativePayments.Enabled || cfg.NativePayments.CheckoutEnabled != tt.open {
 				t.Fatalf("enabled=%v checkout=%v, want custody with checkout=%v", cfg.NativePayments.Enabled, cfg.NativePayments.CheckoutEnabled, tt.open)

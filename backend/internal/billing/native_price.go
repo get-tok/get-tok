@@ -19,6 +19,23 @@ import (
 // Qualification also requires a stable tariff until accepted work has drained,
 // because the existing completion owner resolves its cost after provider work.
 
+// NativePinnedTariffSource is the label the model catalog writes on a price
+// record that a local supplement introduced. The upstream catalog code keeps it
+// as a literal, so the native check names it here.
+const NativePinnedTariffSource = "local_supplement"
+
+// NativeTariffPinned reports whether resolved pricing is the local tariff a live
+// plan was sold on: catalog resolution of a record that a local supplement
+// introduced, with no group price card. A supplement only fills fields that a
+// remote catalog record lacks, and that record keeps its own source, so a catalog
+// refresh that starts covering a sold model fails here instead of changing what
+// each request costs. A group card inherits its unset buckets from the same
+// record, so it fails as well.
+func NativeTariffPinned(resolved *ResolvedPricing) bool {
+	return resolved != nil && resolved.Source == PricingSourceCatalog && resolved.BasePricing != nil &&
+		resolved.BasePricing.CatalogSource == NativePinnedTariffSource
+}
+
 // NativeTextCostUpperBound returns the largest qualified fixed-price request cost.
 // Callers supply resolved ordinary pricing and immutable purchased terms. Missing,
 // dynamic or non-token pricing fails closed before upstream dispatch.
