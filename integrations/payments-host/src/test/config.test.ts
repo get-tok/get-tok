@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,6 +120,29 @@ await test('a production NOWPayments scope is refused until the SDK ships a qual
     (error: unknown) => error instanceof ProviderUnavailableError && /no qualified production NOWPayments provider/u.test(error.message));
   // A production block may not carry the sandbox simulation switch at all, even switched off.
   await assert.rejects(load({ ...production, manual: { ...block, simulatedSandboxCollection: false } }), TypeError);
+  // Exercise the compiled entrypoint, not only its config reader. Neither command
+  // receives database or provider credentials, so a later failure cannot pass
+  // as the explicit production refusal. The child has no payment secrets.
+  const directory = await mkdtemp(join(tmpdir(), 'payments-production-refusal-'));
+  try {
+    const path = join(directory, 'config.json');
+    await writeFile(path, JSON.stringify({ ...production, manual: block }));
+    for (const command of ['serve', 'migrate']) {
+      const child = spawnSync(process.execPath, [join(import.meta.dirname, '../main.js'), command], {
+        env: { GETTOK_PAYMENTS_ENABLE: 'true', GETTOK_PAYMENTS_CONFIG: path },
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      assert.ifError(child.error);
+      assert.equal(child.signal, null);
+      assert.equal(child.status, 1, command);
+      assert.equal(child.stdout, '', command);
+      assert.match(child.stderr, /no qualified production NOWPayments provider/u, command);
+      assert.match(child.stderr, /Payment host failed/u, command);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
   // The sandbox provider refuses the production scope as well, so it can never stand in for the missing one.
   const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
   assert.throws(() => createNowPaymentsSandboxProvider(manualProviderOptions(block, 'nowpayments-api-key-fixture', 'nowpayments-ipn-secret-fixture-0123456789')));
