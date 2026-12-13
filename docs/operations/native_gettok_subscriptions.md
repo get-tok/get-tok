@@ -519,6 +519,18 @@ The [example catalog](../../deploy/native-payments/paddle-sandbox-47300-v2.catal
 and [host offers](../../deploy/native-payments/paddle-sandbox-47300-v2.host-offers.example.json)
 use placeholder plan and group IDs; replace them with the deployment's records.
 
+A monthly offer may carry `planRank`, the plan order the Payments SDK uses for
+[plan changes](native_gettok_plan_changes.md); a higher rank costs more and
+plans at the same price share a rank. The native catalog's `offer` and the host
+`offers` must carry the same rank or none. The host compares the complete
+snapshot, so a rank in only one of them refuses every fresh checkout of that
+offer with `catalog_mismatch`. Adding a rank to an existing offer needs no new
+version and no data migration: orders keep the snapshot saved without a rank,
+and the SDK reads ranks from the current catalog by offer ID. Change both files
+with checkout disabled, as below. After that, do not renumber or reorder ranks
+in place; the SDK 0.8 migration guide explains why. A rank outside 0 to 2^53-1
+stops both services at startup.
+
 Both the native catalog and the host `offers` list hold one revision per offer
 ID, and each refuses a repeated ID at startup. Version 2 therefore replaces
 version 1 instead of being added beside it:
@@ -680,7 +692,7 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`b6eb7318fe9ea9dae87384a63fc715dcba68cc2b` (`v0.7.0`). Its package remains private. The
+`9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,

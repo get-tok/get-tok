@@ -29,6 +29,11 @@ Every offer is version `1` with policy `gettok-live-text-v1`, benefit slot
 version or policy in both the native catalog and the host offers; never edit
 terms that buyers already purchased.
 
+The offers carry `planRank` 10, 20, 30, 40 and 50 from Lite to Max, the same in
+both files. The rank orders plans for [plan changes](native_gettok_plan_changes.md),
+which are not offered yet. The gaps of ten leave room for a plan between two
+existing ones without renumbering them.
+
 ## Files
 
 | File | Use |
@@ -184,7 +189,7 @@ costs more than the allowance; see [refunds and abuse](native_gettok_refunds.md#
 These are decisions or account actions; this change does not make them.
 
 The sales tax mode is decided ("Automatic based on location", see Tax above), and
-the payment host pins Payments SDK 0.7.0, which reports each line's tax split.
+the payment host pins Payments SDK 0.8.0, which reports each line's tax split.
 
 1. **Deployment bindings.** `planId` (a `subscription_plans` row with
    `for_sale=true`), the DeepInfra routing group in `groupIds` and

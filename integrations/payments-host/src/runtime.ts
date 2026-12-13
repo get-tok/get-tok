@@ -1,6 +1,7 @@
-import { assertIdentifier, createPaymentReconciler, createPayments, sameScope } from '@agent-teams/payments-core';
-import type { EvidenceMessage, OfferSnapshot, PaymentScope, Payments, ReconciliationQuery, ScanCheckpoint, VerifiedInput } from '@agent-teams/payments-core';
+import { assertIdentifier, createPaymentReconciler, createPayments, paidOffer, sameScope } from '@agent-teams/payments-core';
+import type { ErrorCode, EvidenceMessage, OfferSnapshot, PaidPlanSource, PaymentScope, Payments, PlanChangeBilling, ReconciliationQuery, ScanCheckpoint, VerifiedInput } from '@agent-teams/payments-core';
 import type { PaymentProvider, ProviderResult } from '@agent-teams/payments-core/provider';
+import type { PaymentOperation } from '@agent-teams/payments-core/store';
 import { createPaddleProvider, createPaddleReconciliationSource } from '@agent-teams/payments-paddle';
 import type { PaddleProviderOptions } from '@agent-teams/payments-paddle';
 import { createPostgresPaymentJobs, createPostgresPaymentRecovery, createPostgresPaymentStore, migratePaymentSchema } from '@agent-teams/payments-postgres';
@@ -22,6 +23,11 @@ import type { HttpOptions } from './http.js';
 // SDK admission and workers, then joins both drains while the caller retains its
 // borrowed database pool. Recovery is a separate administration capability with
 // the SDK's existing external-fence and checkpoint requirements.
+//
+// A plan change takes its billing from this file, not from the caller:
+// resolvePlanChangeBilling compares catalog plan ranks with the plan the binding
+// is paid for now and repeats a retried request's first billing, so the SDK sees
+// the same command it already answered.
 
 /** HostNamespace identifies the durable database owner and its existing worker transport namespace. */
 export type HostNamespace = Readonly<{
@@ -53,6 +59,7 @@ export type ManualScopeOptions = ScopedOptions & Readonly<{
 /** RuntimeOptions preserves the original Paddle deployment and admits at most one explicit synthetic manual scope. */
 export type RuntimeOptions = ScopedOptions & Readonly<{
   paddle: Omit<PaddleProviderOptions, 'scope'>;
+  planChanges?: boolean; // Opens the recurring change-plan route; omitted means unsupported.
   manual?: ManualScopeOptions;
   port?: number;
   hostname?: string;
@@ -61,6 +68,8 @@ export type RuntimeOptions = ScopedOptions & Readonly<{
 /** validOffer is the single host admission rule for catalog offers of either collection profile.
  * Recurring offers carry exactly one provider price line; one-time offers carry no line and an exact
  * positive fixed USD quote. Both deployment parsing and runtime composition use this same check.
+ * An optional planRank must be a non-negative safe integer, the SDK's own rule, so a bad rank stops
+ * startup instead of making the SDK treat the offer as invalid at checkout or plan change time.
  */
 export function validOffer(value: unknown, applicationId: string, profile: 'monthly' | 'one_time'): value is OfferSnapshot {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -68,7 +77,8 @@ export function validOffer(value: unknown, applicationId: string, profile: 'mont
   try {
     for (const field of ['applicationId', 'offerId', 'version', 'policyVersion'] as const) assertIdentifier(offer[field]);
     if (offer.applicationId !== applicationId || offer.profile !== profile || offer.currency !== 'USD' ||
-        offer.allowZeroTotal !== false || !Array.isArray(offer.lines)) {
+        offer.allowZeroTotal !== false || !Array.isArray(offer.lines) ||
+        (offer.planRank !== undefined && !(Number.isSafeInteger(offer.planRank) && offer.planRank >= 0))) {
       return false;
     }
     if (profile === 'monthly') {
@@ -86,6 +96,61 @@ export function validOffer(value: unknown, applicationId: string, profile: 'mont
   } catch {
     return false;
   }
+}
+
+/** PlanChangeSources reads the retained request and the buyer's binding for one plan change. */
+export type PlanChangeSources = Readonly<{
+  findRequest: (buyerId: string, requestKey: string) => Promise<PaymentOperation | undefined>; // Buyer-scoped SDK request lookup.
+  // readBinding returns the binding only when it belongs to the named buyer. Undefined, for a
+  // missing binding or one of another buyer, makes the plan change ownership_mismatch.
+  readBinding: (buyerId: string, bindingId: string) => Promise<PaidPlanSource | undefined>;
+}>;
+
+/** planChangeSources reads plan change inputs through the same SDK store and buyer read the SDK's
+ * own changePlan admission uses, so the host and the SDK judge one request from the same records.
+ * The store lookup is fixed to the scope; the binding read returns nothing for another buyer.
+ */
+export function planChangeSources(
+  store: Readonly<{ findRequest: (scope: PaymentScope, buyerId: string, requestKey: string) => Promise<PaymentOperation | undefined> }>,
+  payments: Pick<Payments, 'readObservedSubscription'>,
+  scope: PaymentScope,
+): PlanChangeSources {
+  return {
+    findRequest: (buyerId, requestKey) => store.findRequest(scope, buyerId, requestKey),
+    readBinding: async (buyerId, bindingId) => (await payments.readObservedSubscription(buyerId, bindingId))?.binding,
+  };
+}
+
+/** PlanChangeCommand names one buyer's requested plan change before the host picks its billing. */
+export type PlanChangeCommand = Readonly<{ buyerId: string; bindingId: string; requestKey: string; offerId: string }>;
+
+/** resolvePlanChangeBilling chooses the billing of one recurring plan change, or the refusal to
+ * return without calling the SDK.
+ *
+ * A known request key repeats the billing stored with its operation. After an upgrade the paid
+ * plan is the target, so recomputing would turn a retry into next_renewal, and the SDK, which
+ * compares billing on replay, would answer conflict instead of the original result. A key used
+ * by another command gets that same conflict. A new key reads the buyer's own binding, and a
+ * binding of another buyer is ownership_mismatch before any rank is looked at.
+ *
+ * The paid plan is the SDK's paidOffer at the given time: it starts from the plan before the first
+ * recorded change and follows every confirmed immediate change and every confirmed renewal-time
+ * change whose period has ended. A higher target rank is an upgrade billed
+ * now; the same or a lower rank waits for the renewal, which also cancels a pending downgrade when
+ * the target is the paid plan. Ranks come from the current catalog by offer ID, as the SDK reads
+ * them, and only a plan the catalog no longer has falls back to the rank in its own snapshot.
+ * A plan without a rank on either side is catalog_mismatch, the SDK's answer for the same case.
+ */
+export async function resolvePlanChangeBilling(sources: PlanChangeSources, catalog: ReadonlyMap<string, OfferSnapshot>, command: PlanChangeCommand, at: string): Promise<PlanChangeBilling | ErrorCode> {
+  const retained = await sources.findRequest(command.buyerId, command.requestKey);
+  if (retained !== undefined) return retained.kind === 'plan_change' && retained.planChange !== undefined ? retained.planChange.billing : 'conflict';
+  const binding = await sources.readBinding(command.buyerId, command.bindingId);
+  if (binding === undefined) return 'ownership_mismatch';
+  const paid = paidOffer(binding, at);
+  const paidRank = catalog.has(paid.offerId) ? catalog.get(paid.offerId)?.planRank : paid.planRank;
+  const targetRank = catalog.get(command.offerId)?.planRank;
+  if (paidRank === undefined || targetRank === undefined) return 'catalog_mismatch';
+  return targetRank > paidRank ? 'prorated_now' : 'next_renewal';
 }
 
 /** RuntimeCloseError retains every failed cleanup and the SDK's unresolved-work report for operators. */
@@ -193,6 +258,7 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
   }
   privateEndpoint(options.callbackUrl);
   const manual = 'provider' in options;
+  const planChanges = !('provider' in options) && options.planChanges === true;
   const offers = new Map<string, OfferSnapshot>();
   for (const offer of options.offers) {
     if (!validOffer(offer, options.scope.applicationId, manual ? 'one_time' : 'monthly') || offers.has(offer.offerId)) {
@@ -267,6 +333,13 @@ async function startScope(options: RuntimeOptions | ManualScopeOptions) {
         // immutable saved terms before the SDK returns that same operation without dispatch.
         return purchase.intent.offer.offerId === offerId ? purchase.intent.offer : undefined;
       },
+      // Only the recurring scope changes plans, and only once the deployment opts in. A one-time
+      // NOWPayments profile has no subscription, and a deployment without planChanges keeps every
+      // change away from Paddle; without this resolver the route answers unsupported before the SDK.
+      ...(!planChanges ? {} : {
+        resolvePlanChangeBilling: (buyerId: string, bindingId: string, requestKey: string, offerId: string) => resolvePlanChangeBilling(
+          planChangeSources(store, payments, options.scope), offers, { buyerId, bindingId, requestKey, offerId }, new Date().toISOString()),
+      }),
       verifyWebhook: provider.verifyWebhook.bind(provider),
       ...(reconciler === undefined ? {} : {
         /** scheduleWebhookReconciliation persists a read-only SDK scan after raw custody.

@@ -84,6 +84,11 @@ await test('the live Paddle merchant example parses as a production recurring co
     'pri_01m9knmc41ty0bxp01axxa4fjc', 'pri_01m9knp6xx4k3vmw7eb3ks8dvb', 'pri_01m9knqgnem8nedbtq771vad8f',
     'pri_01m9knrntphe0aec2gdsk67hmk', 'pri_01m9knsw2enq6ywjctcth5t2dx',
   ]);
+  assert.deepEqual(config.offers.map((offer) => offer.planRank), [10, 20, 30, 40, 50]);
+  // Plan changes stay closed unless the document opts in with a real boolean.
+  assert.equal(config.planChanges, undefined);
+  assert.equal((await load({ ...recurring, planChanges: true })).planChanges, true);
+  await assert.rejects(load({ ...recurring, planChanges: 'true' }));
 });
 
 await test('the NOWPayments provider is built with the collection policy the host resolved', async () => {

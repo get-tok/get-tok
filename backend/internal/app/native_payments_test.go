@@ -95,6 +95,35 @@ func TestReadNativePaymentCatalogPaddleSandboxOfferV2(t *testing.T) {
 	require.Equal(t, []payment.NativeOffer{offer.Offer}, hostOffers)
 }
 
+// TestReadNativePaymentCatalogPlanRank loads a ranked copy of the example through the strict
+// production loader. The loader rejects unknown fields, so it must accept planRank inside the
+// offer, and catalog validation must refuse a rank the Payments SDK would treat as invalid.
+func TestReadNativePaymentCatalogPlanRank(t *testing.T) {
+	offers, err := readNativePaymentCatalog(nativeOfferV2Catalog)
+	require.NoError(t, err)
+	scope := payment.NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "47300", Environment: "sandbox"}
+	for _, test := range []struct {
+		rank  int64 // Plan rank written into the catalog file.
+		valid bool  // Whether catalog validation admits it.
+	}{{rank: 0, valid: true}, {rank: 3, valid: true}, {rank: -1, valid: false}} {
+		ranked := offers[0]
+		ranked.Offer.PlanRank = &test.rank
+		contents, err := json.Marshal([]payment.NativeCatalogOffer{ranked})
+		require.NoError(t, err)
+		path := filepath.Join(t.TempDir(), "catalog.json")
+		require.NoError(t, os.WriteFile(path, contents, 0o600))
+		loaded, err := readNativePaymentCatalog(path)
+		require.NoError(t, err)
+		require.Equal(t, test.rank, *loaded[0].Offer.PlanRank)
+		_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, loaded, false)
+		if test.valid {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, payment.ErrNativePurchaseConflict)
+		}
+	}
+}
+
 // TestValidateNativeOfferOutputLimits checks purchasable offers against the
 // embedded model catalog the startup hook reads. The reviewed example fits the
 // gpt-4o-mini output limit; a larger maximum, an unknown model and a model

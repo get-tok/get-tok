@@ -32,7 +32,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 10
     },
     {
       "applicationId": "gettok",
@@ -48,7 +49,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 20
     },
     {
       "applicationId": "gettok",
@@ -64,7 +66,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 30
     },
     {
       "applicationId": "gettok",
@@ -80,7 +83,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 40
     },
     {
       "applicationId": "gettok",
@@ -96,7 +100,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 50
     }
   ]
 }
