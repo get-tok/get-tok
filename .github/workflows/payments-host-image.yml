@@ -2,7 +2,8 @@
 # locked graph and checks that it starts the host entrypoint as a non-root
 # user and refuses to serve without explicit enablement.
 #
-# Pull requests, and manual runs on other branches, only build and check. A push
+# Pull requests and manual runs on other branches build, check and round-trip
+# through a disposable local registry without publishing remotely. A push
 # to main, or a manual run on main, builds and checks the same way and then
 # publishes that exact checked image as
 # ghcr.io/<owner>/gettok-payments-host:sha-<commit> with a signed build
@@ -68,6 +69,40 @@ jobs:
           test "$status" -eq 1
           grep -q 'Payment host failed' disabled.log
 
+      - name: Start an isolated local registry
+        id: registry
+        run: |
+          # The disposable registry is pinned, listens only on loopback, and has no credentials.
+          docker run --detach --rm --name gettok-payment-host-ci-registry \
+            --publish 127.0.0.1::5000 \
+            registry@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c > /dev/null
+          address="$(docker port gettok-payment-host-ci-registry 5000/tcp)"
+          [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "http://$address/v2/" > /dev/null
+          echo "image=$address/gettok-payments-host" >> "$GITHUB_OUTPUT"
+      - name: Round-trip the checked image through the local registry
+        id: push
+        env:
+          REGISTRY_IMAGE: ${{ steps.registry.outputs.image }}
+        run: &push_checked_image |
+          image="$REGISTRY_IMAGE"
+          checked_id="$(docker image inspect --format '{{.Id}}' "$LOCAL_TAG")"
+          docker tag "$LOCAL_TAG" "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA" | tee push.log
+          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' push.log | tail -n 1)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          # A registry pull by digest must return the image that passed the checks.
+          docker pull "$image@$digest"
+          test "$(docker image inspect --format '{{.Id}}' "$image@$digest")" = "$checked_id"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Remove the disposable registry
+        if: always()
+        run: |
+          if docker container inspect gettok-payment-host-ci-registry > /dev/null 2>&1; then
+            docker rm --force gettok-payment-host-ci-registry
+          fi
+
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -104,25 +139,20 @@ jobs:
           set -e
           test "$status" -eq 1
           grep -q 'Payment host failed' disabled.log
-      - name: Push the checked image
-        id: push
+      - name: Authenticate to GHCR
+        id: registry
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gettok-payments-host"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker tag "$LOCAL_TAG" "$image:sha-$GITHUB_SHA"
-          docker push "$image:sha-$GITHUB_SHA" | tee push.log
-          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' push.log | tail -n 1)"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          # Pull by registry digest and compare the image ID to the checked local image.
-          checked_id="$(docker image inspect --format '{{.Id}}' "$LOCAL_TAG")"
-          docker pull "$image@$digest"
-          test "$(docker image inspect --format '{{.Id}}' "$image@$digest")" = "$checked_id"
-          # The login stays: the attest step reads it to push the attestation to
-          # the registry. The runner and the job token end with this job.
+          # Keep the login for the attestation action; credentials expire with the job.
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Push the checked image
+        id: push
+        env:
+          REGISTRY_IMAGE: ${{ steps.registry.outputs.image }}
+        run: *push_checked_image
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
