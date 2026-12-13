@@ -883,14 +883,14 @@ does not qualify the provider or permit production checkout.
 ## NOWPayments production profile
 
 Status on 13 December 2026: `nowpayments_production_v1` is prepared and closed.
-GetTok admits the profile with checkout off by default, the payment host refuses
-it, and no real payment has been made. The pinned SDK revision already has a
+GetTok admits closed custody but refuses open checkout. The payment host refuses
+the production scope, and no real payment has been made. The pinned SDK revision already has a
 separate production factory, but it is unqualified and the host does not compose
 it.
 
 | Layer | Behavior |
 | --- | --- |
-| GetTok configuration | `native_payments.manual` with this profile is a production NOWPayments scope. It needs enabled recurring custody in `production` (the live Paddle block), its own `payment_account_id`, producer namespace and both secrets. `checkout_enabled` opens it; the example ties it to `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED`, absent means closed |
+| GetTok configuration | `native_payments.manual` with this profile is a production NOWPayments scope. It needs enabled recurring custody in `production` (the live Paddle block), its own `payment_account_id`, producer namespace and both secrets. GetTok rejects `checkout_enabled: true` until production qualification and integration; the example keeps the switch off |
 | Sandbox separation | The synthetic and sandbox evaluation profiles cannot sit next to production custody, this profile cannot sit next to sandbox custody, and `simulated_sandbox_collection` is refused |
 | Custody | Only this profile's store uses the `production_tron` transfer policy: a provider-issued TRON address with a valid checksum, USDT TRC20 only. A sandbox-simulated receipt is held as `simulated_collection_disabled` |
 | Payment host | Checks a production `manual` block like a sandbox one, then `serve` and `migrate` stop with `Production NOWPayments is not available: the Payments SDK has no qualified production NOWPayments provider yet`. The sandbox provider refuses a production scope too |
@@ -909,10 +909,9 @@ catalog. `nowpayments-production` is GetTok's name for the one NOWPayments
 production account, not a dashboard value; keep it fixed, because it is part of
 every receipt's financial scope.
 
-Leave `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED` unset until step 8. While the host
-refuses the scope, a purchase cannot get a payment request: it stays `unknown`,
-holds the buyer's purchase slot and needs
-[`native-payments-release`](../../backend/cmd/native-payments-release/README.md).
+Leave `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED` unset until the qualified host and
+GetTok release in step 7 are installed. The current GetTok rejects an open switch
+during configuration validation, before admitting a purchase.
 
 Owner steps, in order:
 
@@ -950,8 +949,8 @@ Owner steps, in order:
    sandbox; production stays unqualified until a real payment confirms it and
    the owner enables the production profile". After that GetTok moves to the SDK
    release that carries the factory, composes it in the payment host with the
-   production secrets, and replaces the host refusal and the sandbox-only
-   namespace check.
+   production secrets, and replaces the host refusal, the sandbox-only
+   namespace check and the GetTok checkout refusal together.
 8. **Enable decision.** With the host running, set
    `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED=true` and recreate the GetTok
    container. Pay once on the smallest plan and check one paid cycle and grant

@@ -21,8 +21,8 @@ const (
 	// It is a bounded external sandbox evaluation, not provider qualification or production admission.
 	ManualNOWPaymentsSandboxProfile = "nowpayments_sandbox_evaluation_v1"
 	// ManualNOWPaymentsProductionProfile admits provider-issued NOWPayments TRC20 destinations on
-	// mainnet for real one-time payments. Its checkout stays closed until checkout_enabled is set, and
-	// the payment host refuses its scope until the Payments SDK ships a qualified production provider.
+	// mainnet for real one-time payments. Checkout and the host both refuse the profile
+	// until a qualified production provider is integrated.
 	ManualNOWPaymentsProductionProfile = "nowpayments_production_v1"
 	// PaddleProductionProfile admits live Paddle checkout for application gettok
 	// and the live merchant (Paddle seller 285500) in the production environment.
@@ -170,7 +170,7 @@ func (c NativePaymentsConfig) validateProfile(profile string) error {
 	}
 	if c.Environment == "production" {
 		if profile == ManualNOWPaymentsProductionProfile && c.QualificationProfile == profile {
-			return nil
+			return errors.New("native_payments.manual.checkout_enabled requires a qualified NOWPayments production provider")
 		}
 		if profile != recurringFixtureProfile || c.QualificationProfile != PaddleProductionProfile {
 			return errors.New("native_payments production checkout requires the live Paddle profile")

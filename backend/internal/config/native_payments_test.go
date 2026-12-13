@@ -357,15 +357,22 @@ func TestNativePaymentsConfigSeparateManualScope(t *testing.T) {
 
 // TestNativePaymentsConfigProductionManualProfile checks the NOWPayments production
 // profile next to production recurring custody. The manual profile requires its own
-// financial identities and credentials, and it rejects simulated collection and
-// a sandbox neighbor.
+// financial identities and credentials. It refuses checkout until the provider
+// qualifies, as well as simulated collection and a sandbox neighbor.
 func TestNativePaymentsConfigProductionManualProfile(t *testing.T) {
 	tests := []struct {
 		name      string                      // Subtest admission case.
 		configure func(*NativePaymentsConfig) // Selected deployment input mutation.
 		wantError string                      // Expected refusal or empty success.
 	}{
-		{name: "open production manual checkout"},
+		{
+			name:      "open production manual checkout",
+			wantError: "requires a qualified NOWPayments production provider",
+		},
+		{
+			name:      "closed production manual checkout",
+			configure: func(c *NativePaymentsConfig) { c.Manual.CheckoutEnabled = false },
+		},
 		{
 			name:      "closed production manual checkout without a catalog",
 			configure: func(c *NativePaymentsConfig) { c.Manual.CheckoutEnabled = false; c.Manual.CatalogFile = "" },
@@ -434,11 +441,10 @@ func TestNativePaymentsConfigProductionManualProfile(t *testing.T) {
 	}
 }
 
-// TestNativePaymentsNOWPaymentsProductionExampleOpensWithOneVariable decodes the
-// production example through environment interpolation and validation. Without the
-// manual switch variable crypto checkout stays closed, the variable alone opens it,
-// and the recurring checkout it sits next to stays closed in every case.
-func TestNativePaymentsNOWPaymentsProductionExampleOpensWithOneVariable(t *testing.T) {
+// TestNativePaymentsNOWPaymentsProductionExampleRefusesOpenCheckout decodes the
+// example through environment interpolation. The manual switch cannot open
+// unqualified production checkout; closed recurring custody remains valid.
+func TestNativePaymentsNOWPaymentsProductionExampleRefusesOpenCheckout(t *testing.T) {
 	contents, err := os.ReadFile("../../../deploy/native-payments/nowpayments-production-v1.gettok-config.example.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -446,7 +452,7 @@ func TestNativePaymentsNOWPaymentsProductionExampleOpensWithOneVariable(t *testi
 	for _, tt := range []struct {
 		name string            // Subtest deployment state.
 		env  map[string]string // GetTok process environment.
-		open bool              // Expected manual checkout admission.
+		open bool              // Requested manual checkout state before validation.
 	}{
 		{name: "switch unset", env: map[string]string{}},
 		{name: "switch false", env: map[string]string{"GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED": "false"}},
@@ -470,7 +476,14 @@ func TestNativePaymentsNOWPaymentsProductionExampleOpensWithOneVariable(t *testi
 				native.Manual.QualificationProfile != ManualNOWPaymentsProductionProfile || native.Manual.SimulatedSandboxCollection {
 				t.Fatalf("native payments %+v, want production custody with manual checkout=%v", native, tt.open)
 			}
-			if err := native.Validate(); err != nil {
+			err = native.Validate()
+			if tt.open {
+				if err == nil || !strings.Contains(err.Error(), "requires a qualified NOWPayments production provider") {
+					t.Fatalf("Validate() = %v, want unqualified production checkout refusal", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("Validate() refused the production example: %v", err)
 			}
 		})
@@ -478,7 +491,7 @@ func TestNativePaymentsNOWPaymentsProductionExampleOpensWithOneVariable(t *testi
 }
 
 // nativePaymentsProductionManualConfig returns production recurring custody with closed
-// recurring checkout and an open NOWPayments production manual scope.
+// recurring checkout and a requested (not yet admitted) production manual checkout.
 func nativePaymentsProductionManualConfig() NativePaymentsConfig {
 	cfg := nativePaymentsEvaluationConfig()
 	cfg.CheckoutEnabled = false

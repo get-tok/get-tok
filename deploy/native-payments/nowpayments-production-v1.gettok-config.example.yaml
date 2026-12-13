@@ -3,10 +3,9 @@
 # above it repeat the live Paddle block (paddle-production-285500-v1), because
 # the manual scope needs enabled recurring custody in the same environment.
 #
-# Manual checkout stays closed until GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED=true is
-# set in the GetTok environment. Do not set it yet: the payment host refuses a
-# production NOWPayments scope until the Payments SDK ships a qualified production
-# provider, so an open switch would only leave buyers with unconfirmed purchases.
+# Leave GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED unset. GetTok rejects true until a
+# qualified production provider is integrated, and the current payment host
+# refuses a production NOWPayments scope.
 # GetTok loads both catalog files at startup whether checkout is open or closed,
 # and a missing or unfilled catalog stops it from starting.
 # The *_secret_env values name environment variables; the values themselves live
