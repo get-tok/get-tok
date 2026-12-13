@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { assertIdentifier, canonicalJson } from '@agent-teams/payments-core';
-import type { OfferSnapshot, PaymentsCheckout, PaymentsRead, PaymentsManagement, PaymentsProcessing, PaymentScope, VerifiedInput } from '@agent-teams/payments-core';
+import type { ErrorCode, OfferSnapshot, PaymentsCheckout, PaymentsRead, PaymentsManagement, PaymentsProcessing, PaymentScope, PlanChangeBilling, VerifiedInput } from '@agent-teams/payments-core';
 import type { ProviderResult } from '@agent-teams/payments-core/provider';
 import { authenticated, commandBodyLimit, contractVersion, evidenceBodyLimit, PaymentTransportError, readBoundedBody, validSecret } from './transport.js';
 
@@ -11,6 +11,10 @@ import { authenticated, commandBodyLimit, contractVersion, evidenceBodyLimit, Pa
 // financial namespace and passes stable request identities to the SDK, which owns
 // provider mutation admission, uncertainty and deduplication.
 //
+// A plan change carries no billing from the caller: the host picks it from its
+// catalog's plan ranks, so an upgrade is charged now and a downgrade waits for the
+// renewal. The SDK applies the same rule again before it calls the provider.
+//
 // Buyer reads require the buyer identity even when an operation identifier is
 // known. Worker, recovery and broad customer-portal authority never appear on
 // this HTTP surface. The webhook path delegates signature verification and
@@ -19,7 +23,7 @@ import { authenticated, commandBodyLimit, contractVersion, evidenceBodyLimit, Pa
 
 /** HttpPayments gives the private server only commands, scoped reads and verified custody capabilities. */
 export type HttpPayments = PaymentsCheckout & PaymentsRead &
-  Pick<PaymentsManagement, 'requestCancellation' | 'openPaymentUpdate'> &
+  Pick<PaymentsManagement, 'requestCancellation' | 'openPaymentUpdate' | 'changePlan'> &
   Pick<PaymentsProcessing, 'ingestVerifiedInput' | 'refreshPurchase'>;
 
 /** HttpOptions binds the listener to one owner and an independently verified provider ingress. */
@@ -28,6 +32,10 @@ export type HttpOptions = Readonly<{
   scope: PaymentScope; // Fixed merchant application namespace.
   serviceSecret: string; // Private native-service bearer credential.
   resolvePurchaseOffer: (buyerId: string, offerId: string, requestKey: string) => Promise<OfferSnapshot | undefined>; // Original intent or immutable catalog lookup.
+  // resolvePlanChangeBilling returns the billing the server chose for one plan change, or the
+  // refusal to answer without calling the SDK. Only the recurring scope supplies it; without
+  // it the route answers unsupported, because a one-time profile has no plan to change.
+  resolvePlanChangeBilling?: (buyerId: string, bindingId: string, requestKey: string, offerId: string) => Promise<PlanChangeBilling | ErrorCode>;
   verifyWebhook: (body: Uint8Array, signature: string) => Promise<ProviderResult<VerifiedInput>> | ProviderResult<VerifiedInput>; // SDK-owned raw webhook verification.
   webhookPath?: '/webhooks/nowpayments'; // Explicit synthetic manual ingress; default is Paddle.
   signatureHeader?: 'x-nowpayments-sig'; // Provider-specific verification header; default is Paddle.
@@ -45,6 +53,7 @@ const commandFields: Readonly<Record<string, readonly string[]>> = {
   '/v1/subscriptions/read': ['buyerId', 'bindingId'],
   '/v1/subscriptions/cancel': ['buyerId', 'bindingId', 'requestKey'],
   '/v1/subscriptions/payment-update': ['buyerId', 'bindingId', 'requestKey'],
+  '/v1/subscriptions/change-plan': ['buyerId', 'bindingId', 'requestKey', 'offerId'],
 };
 
 /** commandRecord accepts only the route's exact identifier fields before entering a buyer capability.
@@ -98,6 +107,20 @@ async function executeCommand(path: string, fields: Record<string, string>, paym
     default:
       throw new PaymentTransportError(404, 'Unknown payment route');
   }
+}
+
+/** changePlan sends one buyer plan change with the billing this host chose, never one from the caller.
+ * The SDK accepts only the billing its rank rule gives and refuses any other with validation, so the
+ * host must pick that billing for the command to pass; the caller cannot ask for another one.
+ * A refusal from the billing choice is returned in the SDK's own rejected shape without a mutation,
+ * and a scope without plan changes answers unsupported with the plain plan_change capability.
+ */
+async function changePlan(fields: Record<string, string>, options: HttpOptions): Promise<unknown> {
+  if (options.resolvePlanChangeBilling === undefined) return { kind: 'unsupported', capability: 'plan_change' };
+  const command = { buyerId: fields['buyerId']!, bindingId: fields['bindingId']!, requestKey: fields['requestKey']!, offerId: fields['offerId']! };
+  const billing = await options.resolvePlanChangeBilling(command.buyerId, command.bindingId, command.requestKey, command.offerId);
+  if (billing !== 'prorated_now' && billing !== 'next_renewal') return { kind: 'rejected', code: billing };
+  return options.payments.changePlan({ ...command, billing });
 }
 
 /** handlePaymentRequest authenticates private commands and admits provider events through durable SDK custody.
@@ -154,6 +177,7 @@ export async function handlePaymentRequest(request: Request, options: HttpOption
         return Response.json({ kind: 'rejected', code: 'catalog_mismatch' }, { headers });
       }
     }
+    if (path === '/v1/subscriptions/change-plan') return Response.json(await changePlan(command, options), { headers });
     return Response.json(await executeCommand(path, command, options.payments), { headers });
   } catch (error) {
     const status = error instanceof PaymentTransportError ? error.status : 503;

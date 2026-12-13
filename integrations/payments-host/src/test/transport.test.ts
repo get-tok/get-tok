@@ -110,6 +110,7 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
     async readSubscriptionSelection() { return undefined; },
     async requestCancellation() { return { kind: 'succeeded', value: { kind: 'scheduled', effectiveAt: '2027-01-01T00:00:00Z' } }; },
     async openPaymentUpdate() { return { kind: 'unsupported', capability: 'payment_update' }; },
+    async changePlan() { throw new Error('Unexpected plan change'); },
     async ingestVerifiedInput() { throw new Error('Unexpected webhook'); },
     async refreshPurchase(buyerId, intentId) { refreshes.push({ buyerId, intentId }); return { kind: 'succeeded', value: 1 }; },
   };
@@ -198,6 +199,7 @@ await test('webhook ACK follows raw custody and durable reconciliation admission
     async readSubscriptionSelection() { return undefined; },
     async requestCancellation() { throw new Error('Unexpected mutation'); },
     async openPaymentUpdate() { throw new Error('Unexpected mutation'); },
+    async changePlan() { throw new Error('Unexpected mutation'); },
     async ingestVerifiedInput(value) {
       assert.equal(value, input);
       phases.push('custody');

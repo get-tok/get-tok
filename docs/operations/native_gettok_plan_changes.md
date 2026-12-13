@@ -1,11 +1,18 @@
 # Native plan changes
 
 This document proposes how a native subscriber moves between plans in the
-middle of a paid period. It is a design for review. The code does not change
+middle of a paid period. It is a design for review. GetTok does not change
 plans yet: a payer with a live purchase or an unexpired paid period cannot buy
-another plan, and the payment SDK has no subscription update command. The
-cabinet already lists every catalog plan, shows Upgrade and Downgrade as
-unavailable and tells a renewing payer to cancel the renewal to switch.
+another plan. The cabinet already lists every catalog plan, shows Upgrade and
+Downgrade as unavailable and tells a renewing payer to cancel the renewal to
+switch.
+
+| Part | State |
+| --- | --- |
+| Payments SDK 0.8.0 | `changePlan` with `prorated_now` and `next_renewal`, `plan_change` completions, plan ranks |
+| Payment host | `/v1/subscriptions/change-plan`; billing chosen from catalog `planRank` ([host README](../../integrations/payments-host/README.md#private-rest-boundary)) |
+| Catalogs | Optional `planRank`, identical in both ([catalog rules](native_gettok_subscriptions.md)) |
+| GetTok | Nothing calls the route; no grant changes on `plan_change` evidence, which stays held |
 
 | Change | When it applies | Money | Allowance |
 | --- | --- | --- | --- |
@@ -39,7 +46,7 @@ the default until the owner overrides it.
 | Daily and weekly limits, models, request limits | Switch to the new plan at the upgrade | The buyer paid for the new plan for the rest of the period |
 | Downgrade timing | At the next renewal | The current period is already paid; no refunds or credits to track |
 | How Paddle schedules a downgrade | When the buyer asks, `PATCH /subscriptions/{id}` replaces the item with the lower price and `proration_billing_mode: do_not_bill`; GetTok records the pending downgrade and leaves the current grant alone | Paddle has no future-dated item change: `scheduled_change` only cancels, pauses or resumes, and "When updating, you may only set to `null`". With `do_not_bill`, "Paddle does not bill for the subscription changes", so the next renewal bills the lower price. Paddle shows the lower plan from the request on, while GetTok keeps the paid plan until the period ends |
-| Where the scheduled downgrade lives | The SDK subscription binding moves to the lower offer when Paddle confirms the item change. The GetTok purchase keeps its paid offer and gets a `pending_offer`; the renewal at the lower price completes against that pending offer and creates the lower-plan grant | The current grant stays on the plan that was paid for, and a renewal at the new price is expected, not held |
+| Where the scheduled downgrade lives | When Paddle confirms the item change, the SDK subscription binding records it in `planChanges`; `binding.offer` stays on the paid plan until a period that starts after the change is observed. The GetTok purchase keeps its paid offer and gets a `pending_offer`; the renewal at the lower price completes against that pending offer and creates the lower-plan grant | The current grant stays on the plan that was paid for, and a renewal at the new price is expected, not held |
 | Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill`; the pending offer is cleared when Paddle confirms | Nothing is billed either way |
 | Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
 | Refund or chargeback of an upgrade transaction | The added allowance is removed (never below what is already used) and the purchase is held for review | Same rule as other adverse evidence |
@@ -99,14 +106,14 @@ early renewal already uses to shorten a grant.
 
 | Owner | Work |
 | --- | --- |
-| Payments SDK | Preview and change-plan commands; the Paddle adapter calls `PATCH /subscriptions/{id}/preview` and `PATCH /subscriptions/{id}`; classify `subscription_update` transactions with proration lines as plan-change completions carrying the rate, the old and new offer and the period; report a confirmed `do_not_bill` item change (a `subscription.updated` event with no transaction) as a scheduled downgrade; move the subscription binding to the new offer after a confirmed change; synthetic Paddle fixtures |
-| Payment host | `/v1/subscriptions/change-plan` and its preview route; resolve the target offer from the host offers |
+| Payments SDK | Done in 0.8.0 except the preview: no `PATCH /subscriptions/{id}/preview` command yet, so a confirm dialog can only show an estimate from GetTok's own prices |
+| Payment host | Done: `/v1/subscriptions/change-plan`. A preview route waits for the SDK preview |
 | GetTok | Migration for the plan-change table, the purchase `pending_offer`, the `change_plan` management kind and the guard exception; amendment under payer and purchase locks; purchase offer switch (now for upgrades, at renewal for downgrades); browser routes; Upgrade action in the cabinet |
 | Desktop | Nothing beyond the [exhausted allowance refusal](native_gettok_subscriptions.md#native_allowance_refusal) |
 
-Today the SDK evidence path does not turn a `subscription_update` transaction
-into a completion for the new plan, so GetTok would hold it. Shipping the GetTok
-part alone would therefore hold every upgrade payment instead of granting it.
+The SDK turns a matching `subscription_update` transaction into a `plan_change`
+completion, but GetTok holds every such completion until its own part ships.
+The cabinet therefore keeps Upgrade and Downgrade unavailable.
 
 ## Tests that must exist before enabling it
 

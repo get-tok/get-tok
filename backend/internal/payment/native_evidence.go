@@ -36,6 +36,8 @@ const (
 	// that paid the full quote with a surplus or with a shortfall inside the configured tolerance.
 	nativeOverpaidCollectionProfile  = "nowpayments-direct-quoted-overpaid"
 	nativeToleratedCollectionProfile = "nowpayments-direct-quoted-underpaid-tolerated"
+	// nativeMaxPlanRank is the largest plan rank the Payments SDK accepts, its largest safe integer.
+	nativeMaxPlanRank = 1<<53 - 1
 )
 
 var (
@@ -96,6 +98,10 @@ type NativeOffer struct {
 	AllowZeroTotal bool              `json:"allowZeroTotal"`       // explicit zero-payment policy
 	Lines          []NativeOfferLine `json:"lines"`                // purchased commercial lines
 	FixedQuote     *NativeFixedQuote `json:"fixedQuote,omitempty"` // local one-time quote; absent for recurring
+	// PlanRank orders plans for the SDK's plan change rule; a higher rank costs more. It is nil
+	// on snapshots saved before ranks existed. The payment host's offer must carry the same
+	// value, because a fresh purchase compares the complete snapshot with the host catalog.
+	PlanRank *int64 `json:"planRank,omitempty"`
 }
 
 // NativeMoney preserves exact minor units until validation and SQL conversion.
@@ -478,10 +484,12 @@ func NativeFinancialScope(scope NativePaymentScope) string {
 // sameNativeOffer compares the retained complete offer without consulting current catalog prices.
 // Recurring orders require one external quantity-one line; manual orders require an exact local quote.
 // The two profiles cannot substitute for one another, even if their displayed prices match.
+// The plan rank is part of the snapshot: both sides lack it, or both carry the same valid rank.
 func sameNativeOffer(actual, expected NativeOffer) bool {
 	if actual.ApplicationID != expected.ApplicationID || actual.OfferID != expected.OfferID || actual.Version != expected.Version ||
 		actual.PolicyVersion != expected.PolicyVersion || actual.Profile != expected.Profile || actual.Currency != "USD" ||
-		actual.Currency != expected.Currency || actual.AllowZeroTotal || expected.AllowZeroTotal {
+		actual.Currency != expected.Currency || actual.AllowZeroTotal || expected.AllowZeroTotal ||
+		!sameNativePlanRank(actual.PlanRank, expected.PlanRank) {
 		return false
 	}
 	if actual.Profile == "one_time" {
@@ -494,4 +502,14 @@ func sameNativeOffer(actual, expected NativeOffer) bool {
 	return actual.Profile == "monthly" && actual.FixedQuote == nil && expected.FixedQuote == nil &&
 		len(actual.Lines) == 1 && len(expected.Lines) == 1 && actual.Lines[0].Quantity == 1 &&
 		actual.Lines[0].ProviderPriceRef != "" && actual.Lines[0].BenefitSlotID != "" && actual.Lines[0] == expected.Lines[0]
+}
+
+// sameNativePlanRank reports whether two offer snapshots agree on their optional plan rank. A rank
+// outside the SDK's non-negative safe integer range never matches, so ValidNativeOfferScope, which
+// compares an offer with itself, refuses such a catalog entry at startup.
+func sameNativePlanRank(actual, expected *int64) bool {
+	if actual == nil || expected == nil {
+		return actual == nil && expected == nil
+	}
+	return *actual == *expected && *actual >= 0 && *actual <= nativeMaxPlanRank
 }
