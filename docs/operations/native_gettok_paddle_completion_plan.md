@@ -14,7 +14,7 @@ separately and are out of scope here.
 | --- | --- | --- |
 | 1. Actual monthly renewal | Real early renewal and real declined renewal observed on an isolated stand that ran the first drafts of #26 and #27; both are merged since, and their later review fixes are covered by tests only; natural month-end renewal not observed | Paddle sandbox has no clock control; the shortest real renewal is a billing date 30 minutes ahead |
 | 2. Desktop journey on merchant terms | NOT QUALIFIED; offer version 2 merged in #23, capped at the 16,384 `gpt-4o-mini` output limit | Desktop OpenCode requests exceed the version 1 limits on every call, and its 32,000 output cap also exceeds version 2 |
-| 3. Production checkout and SDK acceptance | Refused by configuration; SDK pin was an unreleased candidate until the 0.7.0 pin on 13 December | SDK release pinned since 13 December; needs a reviewed production profile and live merchant inputs from the owner |
+| 3. Production checkout and SDK acceptance | Live merchant profile prepared and closed ([live merchant](native_gettok_paddle_live.md)); SDK pin was an unreleased candidate until the 0.7.0 pin on 13 December | SDK release pinned since 13 December; tax mode decided (`location`); owner inputs for plan bindings, checkout destination and live credentials |
 
 ## 1. Actual monthly renewal
 
@@ -229,8 +229,8 @@ Only the owner can do these:
 
 | Gate | Location | Behavior |
 | --- | --- | --- |
-| Checkout environment | [native_payments.go](../../backend/internal/config/native_payments.go), `validateProfile` | `checkout_enabled` requires `environment: sandbox` and an admitted profile |
-| Admitted profiles | same | `synthetic_usd_v1`, and `paddle_sandbox_evaluation_47300_v1` for application `gettok` and merchant `47300` only |
+| Checkout environment | [native_payments.go](../../backend/internal/config/native_payments.go), `validateProfile` | `checkout_enabled` requires a catalog and an admitted profile for the environment |
+| Admitted profiles | same | Sandbox: `synthetic_usd_v1`, and `paddle_sandbox_evaluation_47300_v1` for application `gettok` and merchant `47300`. Production: only `paddle_production_285500_v1` for application `gettok` and merchant `285500` |
 | Production custody | [native_recurring.go](../../backend/internal/payment/native_recurring.go), `ValidNativePaymentScope` | Production Paddle evidence custody is already accepted |
 | Host scope | [payments-host main.ts](../../integrations/payments-host/src/main.ts) | Core `assertScope`; Paddle production is not refused by the host |
 | SDK artifacts | [vendor/source.json](../../integrations/payments-host/vendor/source.json) | `kind: unreleased_source_candidate`, `npmPublished: false`, version `0.5.1` |
@@ -251,15 +251,17 @@ part of step 1 below is done.
    0.x release with archives built from the tag. Then update `vendor/source.json`
    (released kind, tag revision, digests), the SDK checkout revision in
    `native-subscriptions.yml`, and the host lockfile in one GetTok change.
-2. Live merchant: owner completes Paddle live onboarding, creates the live product and
-   price for the approved offer, a live notification destination with the SDK event
-   set, and an API key with the required permissions including `notification.read`.
-3. Code: add one production profile in `validateProfile` bound to application, live
-   merchant ID and `environment: production`, with tests for wrong merchant, wrong
-   environment and missing catalog. `checkout_enabled` stays false by default.
+2. Live merchant: the five live products and prices exist (seller 285500), the live
+   notification destination and the host API key exist, and the tax mode is decided
+   (`location`). Still open: the checkout destination and the deployment bindings
+   ([live merchant](native_gettok_paddle_live.md)).
+3. Code: done. `paddle_production_285500_v1` binds application `gettok`, merchant
+   `285500` and `environment: production`; the live examples carry the five prices,
+   and `checkout_enabled` follows `GETTOK_NATIVE_CHECKOUT_ENABLED`, false by default.
 4. Deploy native routes and the host on the production origin with checkout disabled
    and periodic catch-up scans enabled (`catchUpScan`, get-tok/get-tok#27), run custody
-   and recovery checks, then open checkout for a small allowlist first.
+   and recovery checks, then open checkout and make one owner-paid purchase first.
+   There is no allowlist: the switch opens checkout for every signed-in user.
 
 ## Risks
 

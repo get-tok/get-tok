@@ -105,7 +105,9 @@ An older list response cannot replace a newer accepted observation.
 4. Keep new checkout disabled until the selected merchant, catalog and request
    profile have been reviewed for the intended test. Select only an admitted
    sandbox profile under [Paddle sandbox evaluation](#paddle_sandbox_evaluation).
-   Production checkout remains unavailable.
+   Production checkout admits only the live merchant profile described in
+   [Live Paddle merchant](native_gettok_paddle_live.md) and stays closed until
+   its switch is set.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
@@ -358,6 +360,17 @@ export GETTOK_NATIVE_SERVICE_BINARY="$RUNNER_TEMP/native-financial.test"
     pnpm test:packed
   '
 ) 2>&1 | tee "$RUNNER_TEMP/native-payments-qualification.log"
+```
+
+Before continuing, run the `Prepare the pinned consumer's test-only denial witness`
+step from the [Native subscription qualification workflow](../../.github/workflows/native-subscriptions.yml)
+from the repository root. It verifies the two permitted fixture paths and their
+clean state, checks and applies the patch from the pinned `desktop-fixture/`,
+records its digest, and rebuilds the payments host. This preparation must finish
+before compiling the joined fixture; the pinned Desktop consumer requires that
+witness.
+
+```bash
 (
   cd integrations/native-client
   pnpm install --frozen-lockfile
@@ -380,8 +393,8 @@ node frontend/scripts/test-native-checkout-tls.mjs 2>&1 | tee "$RUNNER_TEMP/nati
 (
   cd desktop-fixture
   node scripts/ci/install-dependencies-with-retry.mjs
-  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
   pnpm typecheck:workspace
+  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
   pnpm build
   export GETTOK_NATIVE_E2E_PNPM="$(command -v pnpm)"
   test -x "$GETTOK_NATIVE_E2E_PNPM"
@@ -465,7 +478,8 @@ or customer data is an acceptable substitute.
 | --- | --- | --- |
 | `synthetic_usd_v1` | Sandbox with a native catalog | Existing controlled fixture qualification |
 | `paddle_sandbox_evaluation_47300_v1` | Sandbox, application `gettok`, merchant `47300`, with a native catalog | Explicit permission for the bounded external evaluation only |
-| Other profiles or production checkout | Refused | No admitted collection profile |
+| `paddle_production_285500_v1` | Production, application `gettok`, merchant `285500`, with a native catalog | Live merchant; see [Live Paddle merchant](native_gettok_paddle_live.md) |
+| Other profiles, or any other production checkout | Refused | No admitted collection profile |
 
 Both `enabled` and `checkout_enabled` default to false. Keep
 `checkout_enabled:false` until the native deployment configuration and catalog
