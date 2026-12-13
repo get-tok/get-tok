@@ -73,6 +73,14 @@ const (
 	// purchased input admission; neither the real handler nor its limit uses it.
 	nativeJoinedInputCaptureLimit = 1 << 20
 
+	// nativeJoinedDesktopBudget bounds how long the parent test waits for the
+	// actual Desktop child to exit. Desktop team launch runs five sequential
+	// OpenCode model probes of about 95 seconds each, so a passing journey takes
+	// 25 minutes or more. The budget stays below the 80-minute -test.timeout in
+	// native-subscriptions.yml, so an expired wait fails with captured Desktop
+	// output and still runs test cleanup instead of aborting the binary.
+	nativeJoinedDesktopBudget = 70 * time.Minute
+
 	// nativeJoinedModelCatalog fixes the synthetic tariff in the ordinary catalog
 	// source. Explicit free output and cache buckets cannot inherit commercial rates.
 	nativeJoinedModelCatalog = `{
@@ -382,9 +390,10 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
 	desktop := startTestProcess(t, node, desktopDirectory, nativeJoinedDesktopEnv(fixtureFile), "--", filepath.Join(desktopDirectory, "scripts/e2e/gettok-native-desktop.mts"))
-	// This aggregate test budget covers actual CLI launches, restart, cancellation,
-	// refusal and retained analytics. Keep each consumer operation's own deadline.
-	require.NoError(t, desktop.wait(t, 20*time.Minute), desktop.output.text())
+	// This aggregate test budget covers actual CLI launches with their model
+	// probes, restart, cancellation, refusal and retained analytics. Keep each
+	// consumer operation's own deadline.
+	require.NoError(t, desktop.wait(t, nativeJoinedDesktopBudget), desktop.output.text())
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
 	// The exhausted payer follows the refusal's plan link into the cabinet; the
 	// policy test pins that refusals publish exactly this link. CI retains the
