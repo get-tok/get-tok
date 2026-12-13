@@ -15,7 +15,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 10
     },
     "terms": {
       "planName": "Agent Teams Lite",
@@ -58,7 +59,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 20
     },
     "terms": {
       "planName": "Agent Teams Standard",
@@ -101,7 +103,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 30
     },
     "terms": {
       "planName": "Agent Teams Pro",
@@ -144,7 +147,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 40
     },
     "terms": {
       "planName": "Agent Teams Pro Plus",
@@ -187,7 +191,8 @@
           "benefitSlotId": "native_allowance",
           "quantity": 1
         }
-      ]
+      ],
+      "planRank": 50
     },
     "terms": {
       "planName": "Agent Teams Max",

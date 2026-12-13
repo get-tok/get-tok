@@ -29,6 +29,11 @@ Every offer is version `1` with policy `gettok-live-text-v1`, benefit slot
 version or policy in both the native catalog and the host offers; never edit
 terms that buyers already purchased.
 
+The offers carry `planRank` 10, 20, 30, 40 and 50 from Lite to Max, the same in
+both files. The rank orders plans for [plan changes](native_gettok_plan_changes.md),
+which are not offered yet. The gaps of ten leave room for a plan between two
+existing ones without renumbering them.
+
 ## Files
 
 | File | Use |

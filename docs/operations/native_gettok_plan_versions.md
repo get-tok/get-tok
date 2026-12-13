@@ -41,10 +41,15 @@ added.
 - **Routing change with the same model IDs.** Channels can move between upstream
   accounts freely. The final request must still use the exact model ID in the
   terms, because native requests do not allow model mapping.
+- **First plan rank.** Adding `planRank` to an offer that has none, in the native
+  catalog and the host offers alike, needs no new version; see the
+  [catalog rules](native_gettok_subscriptions.md).
 
 ## Changes that need a new version
 
-New limits, models, allowance, ceiling, tax mode or price:
+New limits, models, allowance, ceiling, tax mode, price or a changed plan rank.
+A rank never changes so that two existing plans swap order, because the Payments
+SDK judges every subscription, including older ones, by the current ranks:
 
 1. Copy the offer, raise `version` and `policyVersion`, and set the new terms.
    A new price needs a new Paddle price ID and `expectedMinorUnits`.
