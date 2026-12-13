@@ -70,7 +70,7 @@ type NativeValidatedPlanChange struct {
 	StartsAt                time.Time // inclusive proration start
 	EndsAt                  time.Time // exclusive proration end, the paid period end
 	Rate                    string    // Paddle proration rate as reported
-	MinorUnits              string    // exact collected total, charge plus credit
+	PriceMinorUnits         string    // order amount: the prorated plan prices, charge less credit (nativeProrated)
 	ExtraUSD                string    // added allowance, eight decimals, rounded down
 }
 
@@ -102,7 +102,9 @@ type nativeAdjustment struct {
 // difference or a malformed rate are ErrNativePlanChangeAmountMismatch: the charge
 // must be the target price times the rate and a credit line the negative source
 // price times the rate, each within one minor unit on its subtotal or amount,
-// without discount, and the collected total their positive sum.
+// without discount, and the collected total their positive sum. The order amount
+// is the charge less the credit, each on the side that matched its price, so it
+// leaves out tax added on top like a cycle order, which records the plan price.
 func ValidateNativePlanChange(message *NativeEvidenceEnvelope, expected NativePaymentExpectation, source, target NativeCatalogOffer) (*NativeValidatedPlanChange, error) {
 	if message == nil || message.Completion == nil {
 		return nil, ErrNativeEvidenceHeld
@@ -137,19 +139,28 @@ func ValidateNativePlanChange(message *NativeEvidenceEnvelope, expected NativePa
 		return nil, ErrNativePlanChangeAmountMismatch
 	}
 	charge, ok := nativeProrationSplit(line.Amount, line.Breakdown, 1)
-	if !ok || !nativeProrated(charge, target.ExpectedMinorUnits, rate) {
+	if !ok {
+		return nil, ErrNativePlanChangeAmountMismatch
+	}
+	price, ok := nativeProrated(charge, target.ExpectedMinorUnits, rate)
+	if !ok {
 		return nil, ErrNativePlanChangeAmountMismatch
 	}
 	total := new(big.Int).Set(charge.amount)
 	if credit := change.Credit; credit != nil {
 		parts, ok := nativeProrationSplit(credit.Amount, credit.Breakdown, -1)
-		if credit.ProviderLineRef == "" || credit.BenefitSlotID != source.Offer.Lines[0].BenefitSlotID ||
-			!ok || !nativeProrated(parts, source.ExpectedMinorUnits, rate) {
+		if credit.ProviderLineRef == "" || credit.BenefitSlotID != source.Offer.Lines[0].BenefitSlotID || !ok {
+			return nil, ErrNativePlanChangeAmountMismatch
+		}
+		credited, ok := nativeProrated(parts, source.ExpectedMinorUnits, rate)
+		if !ok {
 			return nil, ErrNativePlanChangeAmountMismatch
 		}
 		total.Sub(total, parts.amount)
+		price.Sub(price, credited)
 	}
-	if fact.Total.Currency != "USD" || !nativeMoneyPattern.MatchString(fact.Total.MinorUnits) || total.Sign() <= 0 || total.String() != fact.Total.MinorUnits {
+	if fact.Total.Currency != "USD" || !nativeMoneyPattern.MatchString(fact.Total.MinorUnits) || total.Sign() <= 0 || total.String() != fact.Total.MinorUnits ||
+		price.Sign() <= 0 {
 		return nil, ErrNativePlanChangeAmountMismatch
 	}
 	extra, ok := NativePlanChangeExtra(source.AllowanceUSD, target.AllowanceUSD, change.Rate)
@@ -158,7 +169,7 @@ func ValidateNativePlanChange(message *NativeEvidenceEnvelope, expected NativePa
 	}
 	return &NativeValidatedPlanChange{
 		TransactionRef: fact.TransactionRef, OperationID: change.OperationID, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(),
-		Rate: change.Rate, MinorUnits: fact.Total.MinorUnits, ExtraUSD: extra,
+		Rate: change.Rate, PriceMinorUnits: price.String(), ExtraUSD: extra,
 	}, nil
 }
 
@@ -274,18 +285,24 @@ func nativeProrationSplit(amount NativeMoney, split *NativeLineBreakdown, sign i
 
 // nativeProrated reports whether a proration line is the plan price times the rate,
 // within one minor unit of rounding, on its pre-tax subtotal (tax on top) or on its
-// amount (tax included). A malformed or zero price never matches.
-func nativeProrated(line nativeSplit, price string, rate *big.Rat) bool {
+// amount (tax included), and returns a copy of that matching part, the subtotal when
+// both match. A malformed or zero price never matches.
+func nativeProrated(line nativeSplit, price string, rate *big.Rat) (*big.Int, bool) {
 	units, ok := new(big.Int).SetString(price, 10)
 	if !nativeMoneyPattern.MatchString(price) || !ok || units.Sign() <= 0 {
-		return false
+		return nil, false
 	}
 	want := new(big.Rat).Mul(new(big.Rat).SetInt(units), rate)
 	within := func(value *big.Int) bool {
 		gap := new(big.Rat).Sub(new(big.Rat).SetInt(value), want)
 		return gap.Abs(gap).Cmp(big.NewRat(1, 1)) <= 0
 	}
-	return within(line.subtotal) || within(line.amount)
+	for _, part := range []*big.Int{line.subtotal, line.amount} {
+		if within(part) {
+			return new(big.Int).Set(part), true
+		}
+	}
+	return nil, false
 }
 
 // nativeJSONRat parses an allowance from its JSON text, the form stored snapshots keep.

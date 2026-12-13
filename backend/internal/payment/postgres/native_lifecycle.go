@@ -26,9 +26,11 @@ import (
 // The binding may name the plan paid for now, the pending plan or the target of any
 // change_plan request of the purchase that was not refused. With plan changes on, a
 // newer observation applies the renewal-time change it confirms
-// (payment.ScheduleNativePlanChange) in the same transaction, and a malformed
-// confirmation holds the observation as subscription_plan_change_invalid before
-// anything is written.
+// (payment.ScheduleNativePlanChange) in the same transaction. A malformed
+// confirmation schedules nothing and holds the observation for an operator as
+// subscription_plan_change_invalid, but its status, cancellation and version still
+// apply: the SDK repeats the confirmation in every later observation, which would
+// otherwise keep a past_due or canceled subscription looking active.
 func (s *NativeStore) applyLifecycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (string, string, error) {
 	recorded, err := nativeRecordedPlanChanges(ctx, tx, p.ID)
 	if err != nil {
@@ -61,15 +63,17 @@ func (s *NativeStore) applyLifecycle(ctx context.Context, tx *sql.Tx, message *p
 			return "held", "subscription_revision_regressed", nil
 		}
 	}
+	invalid := false
 	if s.planChanges {
 		schedule, err := payment.ScheduleNativePlanChange(message, *p, recorded)
-		if errors.Is(err, payment.ErrNativeEvidenceHeld) {
-			return "held", "subscription_plan_change_invalid", nil
-		}
-		if err != nil {
+		switch {
+		case errors.Is(err, payment.ErrNativeEvidenceHeld):
+			// Every later observation lists the same confirmed change, so holding the
+			// whole observation would freeze the status too; only the plan waits.
+			invalid = true
+		case err != nil:
 			return "", "", err
-		}
-		if schedule != nil {
+		case schedule != nil:
 			if err := schedulePlanChange(ctx, tx, p, schedule); err != nil {
 				return "", "", err
 			}
@@ -80,6 +84,9 @@ provider_subscription_ref=COALESCE(provider_subscription_ref,$4),subscription_re
 cancellation_effective_at=$7,state=CASE WHEN state='held' THEN state WHEN $8='canceled' THEN $8
 WHEN EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=gettok_native_purchases.id AND c.grant_id IS NOT NULL) THEN $8 ELSE state END,
 updated_at=clock_timestamp() WHERE id=$1`, p.ID, observation.IntentID, observation.BindingID, observation.SubscriptionRef, message.Revision, observation.Version, observation.Cancellation, observation.State)
+	if invalid {
+		return "held", "subscription_plan_change_invalid", err
+	}
 	return "observed", "", err
 }
 

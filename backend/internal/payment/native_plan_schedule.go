@@ -108,7 +108,12 @@ func ScheduleNativePlanChange(message *NativeEvidenceEnvelope, purchase NativePu
 // exactly there must bill the pending offer, and switches is true. A renewal at the
 // plan paid for now from that point on is plan_change_pending_mismatch, because
 // Paddle was confirmed to hold the pending price; an earlier one keeps the paid
-// plan. Another offer that a recorded request targets is plan_change_unconfirmed:
+// plan. A renewal at the pending offer that starts before PendingEffectiveAt is
+// plan_change_period_mismatch: no later evidence moves that boundary, so it stays
+// held for an operator instead of being replayed after every receipt. One that
+// starts later waits like any requested price, for the renewal at the boundary to
+// make the pending plan the plan paid for now.
+// Another offer that a recorded request targets is plan_change_unconfirmed:
 // the evidence that makes it the plan paid for now or the pending plan, an upgrade
 // charge or a lifecycle confirmation, has not been applied yet. Any other offer is
 // plan_change_unrecorded_price. Other classifications and a fact without one
@@ -128,6 +133,8 @@ func NativeRenewalPlan(p NativePurchase, fact *NativeCompletion, recorded []Nati
 	switch {
 	case scheduled && sameNativeOffer(fact.Offer, pending.Offer) && start.Equal(*effective):
 		return *pending, true, ""
+	case scheduled && sameNativeOffer(fact.Offer, pending.Offer) && start.Before(*effective):
+		return paid, false, "plan_change_period_mismatch"
 	case sameNativeOffer(fact.Offer, paid.Offer) && scheduled && !start.Before(*effective):
 		return paid, false, "plan_change_pending_mismatch"
 	case sameNativeOffer(fact.Offer, paid.Offer):

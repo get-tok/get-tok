@@ -129,7 +129,7 @@ newer lifecycle observation reads that entry:
 | `next_renewal` to the plan paid for now | Cancel: the pending plan is cleared and the request that asked for it is confirmed |
 | `next_renewal` to another plan that a stored request targets | The pending plan becomes that request's target snapshot, effective at the entry's period end; the request is confirmed |
 | `next_renewal` to a plan no stored request targets | Nothing; a renewal at that price stays held as `plan_change_unrecorded_price` |
-| On another stream, with an unknown billing or an unreadable period end | The observation is held as `subscription_plan_change_invalid` |
+| On another stream, with an unknown billing or an unreadable period end | Nothing is scheduled and the observation is held as `subscription_plan_change_invalid` for an operator. Its status, cancellation and version still apply: every later observation repeats the entry, so holding all of it would keep a past due or canceled subscription looking active |
 
 The entry counts only when its period ends where the current paid period ends.
 A change of a period that already renewed has done its work, so repeating its
@@ -146,7 +146,8 @@ A renewal of a monthly purchase is checked against one plan:
 | Pending plan's offer, starting exactly at `pending_effective_at` | Granted with the pending plan's allowance, limits, terms and plan ID; in the same transaction the pending plan becomes the plan paid for now and the pending columns clear |
 | Plan paid for now, starting at or after `pending_effective_at` | Held as `plan_change_pending_mismatch`: Paddle was confirmed to hold the lower price |
 | Plan paid for now, before `pending_effective_at` or with nothing pending | Granted as before |
-| Another offer that a stored request targets | Held as `plan_change_unconfirmed`: its upgrade charge or lifecycle confirmation has not been applied yet |
+| Pending plan's offer, starting before `pending_effective_at` | Held as `plan_change_period_mismatch` for an operator: no later evidence moves that boundary, so it is not replayed |
+| Another offer that a stored request targets, or the pending plan's offer starting after `pending_effective_at` | Held as `plan_change_unconfirmed`: its upgrade charge, its lifecycle confirmation or the renewal at the boundary has not been applied yet |
 | Any other offer | Held as `plan_change_unrecorded_price` for an operator |
 
 A later revision of a transaction that already paid a cycle is checked against
@@ -155,12 +156,19 @@ observation and an upgrade charge as separate notifications in no guaranteed
 order. Receipts held as `plan_change_unconfirmed`,
 `plan_change_pending_mismatch`, `plan_change_awaiting_source` and
 `plan_change_credit_awaiting_upgrade` (below) are therefore replayed, like `awaiting_initial_cycle`, after the next applied or observed
-receipt of the same purchase, and while `plan_changes` is on only. A renewal at
+receipt of the same purchase, and while `plan_changes` is on only; a waiting
+credit also has its own deadline worker (below). A renewal at
 the lower price that arrives before the confirmation is granted when the
 confirmation arrives; a renewal at the old price after a confirmed cancel is
 granted once the cancel's observation clears the pending plan. Each replay checks
 the receipt again from the start, so it grants nothing the original delivery
-could not.
+could not. Apart from the credit, these replays have no deadline: a receipt whose
+evidence never comes stays held and is replayed again after each receipt of the
+purchase. Each receipt replays at most 32 of them, oldest first, and a failed one
+does not stop the rest, but more than 32 that never resolve on one purchase delay
+newer ones until an operator settles the old ones. Each needs a Paddle anomaly,
+such as a change made in the dashboard or a lost notification, so this is not
+expected in practice.
 
 ## Decisions
 
@@ -182,7 +190,7 @@ the default until the owner overrides it.
 | Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
 | Refund or chargeback of an upgrade transaction | The unused added allowance is removed (the limit never drops below usage rounded up to eight decimals) and the grant is held for review; a partial refund removes the whole unused extra | Same rule as other adverse evidence on a paid transaction |
 | Paddle's proration credit for the unused old plan | An approved credit of the transaction itself, with only `proration` allocations, is not adverse when that transaction paid the old plan of a granted, not withdrawn upgrade (the period's paid cycle, or an earlier upgrade of the same grant) and the credited total is at most the old price times the rate, scaled by the tax paid on the period, plus one minor unit. A credit that arrives before its upgrade charge waits as `plan_change_credit_awaiting_upgrade` (below) without restricting the grant. Any other adjustment still holds | Paddle books that credit on the transaction that paid for the old plan; it is not a refund, but GetTok only accepts it when it can tie it to an upgrade it granted |
-| Taxes | Prices keep tax mode `location` | The paid check compares the plan price before tax, so the upgrade check needs the prorated amount before tax as well. Assumption to confirm in the sandbox: Paddle taxes the prorated charge by the buyer's location like any other transaction; the proration page does not mention tax |
+| Taxes | Prices keep tax mode `location` | The paid check compares the plan price before tax, so the upgrade check needs the prorated amount before tax as well. The completed order of an upgrade records the charge less the credit, each on the side that matched its price, so tax added on top is left out just as a cycle order records the plan price. Assumption to confirm in the sandbox: Paddle taxes the prorated charge by the buyer's location like any other transaction; the proration page does not mention tax |
 
 Sources: Paddle [proration](https://developer.paddle.com/concepts/subscriptions/proration)
 ("Paddle's subscription billing engine calculates proration to the minute"),
@@ -217,15 +225,19 @@ hold:
   but approved credits of its own transaction with only `proration`
   allocations;
 - that transaction paid the plan paid for now in the current, unexpired period
-  that no later period follows (the period's paid cycle, or a granted, not
-  withdrawn upgrade of its grant);
+  that no later period follows: the period's paid cycle while its plan is still
+  the plan paid for now, or the granted, not withdrawn upgrade to that plan. Only
+  that plan can be the source of an upgrade still to be charged, so a credit on
+  the transaction of a plan an earlier upgrade replaced never waits;
 - the credit is at most that plan's full price, scaled by the tax paid on the
   period, plus one minor unit;
 - the purchase has a `change_plan` request that the host accepted as an
   immediate upgrade (`succeeded` with `prorated_now`) or still reports
-  `pending`, that has funded no charge yet and was created less than 72 hours
-  ago. A request whose host response was lost (`unknown`) is not known to have
-  reached Paddle and does not count;
+  `pending` for an upgrade (a target ranked above the plan paid for now or,
+  when either has no rank, dearer), that has funded no charge yet and was
+  created less than 72 hours ago. A pending downgrade never brings a credit,
+  and a request whose host response was lost (`unknown`) is not known to have
+  reached Paddle; neither counts;
 - the credit's first receipt, the earliest receipt of the transaction held for
   it, is less than 72 hours old.
 
@@ -237,11 +249,17 @@ The upgrade charge's receipt replays the held credit, and the granted upgrade
 then checks it against the usual bound (the old price times the rate). Once a
 deadline has passed, a replay holds the credit as `adverse_evidence` and
 restricts the grant like any other adjustment. Besides the next applied or
-observed receipt of the purchase, a worker that runs every five minutes while
-`plan_changes` is on replays every credit first received more than 72 hours ago,
-so the hold comes at most a few minutes after the deadline even when no other
-receipt arrives. With `plan_changes` off nothing replays it and it waits for an
-operator. The cost of waiting: a credit that belongs to no upgrade leaves the
+observed receipt of the purchase, a worker that runs every five minutes replays
+every credit first received more than 72 hours ago, so the hold comes at most a
+few minutes after the deadline even when no other receipt arrives. A replay that
+fails does not stop the others, and the next run tries it again. The worker runs
+whenever native payments are on, with `plan_changes` on or off: turning the switch
+off, the first rollback step, keeps the deadline of a credit that was already
+waiting, and the replay then holds it without waiting further. With the switch off
+the ordinary replays leave such a credit alone until that deadline, and a new
+credit no granted upgrade explains is adverse at once. A later revision of a
+credit that a granted upgrade already released waits again only for another
+request that has funded nothing, inside that request's own 72 hours. The cost of waiting: a credit that belongs to no upgrade leaves the
 grant usable for at most those 72 hours. Paddle books such a credit only for an
 item change it applied; with `prevent_change` an upgrade whose charge fails
 applies nothing, so a credit without its charge needs a change made outside
@@ -278,6 +296,14 @@ once. This follows the transaction-local marker the early renewal already uses
 to shorten a grant. The row also keeps the SDK's `operationId` of the charge,
 for reconciliation with the payment host.
 
+A repeated delivery of an applied upgrade charge checks, as for a paid cycle,
+that its plan change row, the grant it names and its completed order still
+exist, so a restore that lost them is held as `native_restore_gap`. It does not
+check the amendment itself: later upgrades and refunds change the same limit and
+plan, so no stored value proves it. The row, the order and the amendment commit
+in one database transaction, so only restoring tables separately could split
+them; restore the native tables together.
+
 ## Idempotency and failure cases
 
 | Case | Result |
@@ -304,7 +330,10 @@ for reconciliation with the payment host.
 | Retry of an `unknown` request answered `unsupported` or `unavailable` | Stays `unknown`; its charge is still granted, and the next retry returns `succeeded` without calling the host |
 | Change requested after a cancel was scheduled | Refused with `unavailable`; `GET /current` reports the same block |
 | Renewal at a price no request names, for example after a change in the Paddle dashboard | Held as `plan_change_unrecorded_price` for an operator; the current grant still ends at its period end |
-| Lifecycle observation whose last confirmed change is on another stream or unreadable | Held as `subscription_plan_change_invalid`; nothing is scheduled |
+| Lifecycle observation whose last confirmed change is on another stream or unreadable | Held as `subscription_plan_change_invalid`; nothing is scheduled, but its status still applies |
+| Renewal at the pending plan that starts before `pending_effective_at` | Held as `plan_change_period_mismatch` for an operator |
+| Two changes sent at the same moment under different keys, for example from two tabs | Both can pass the `change_pending` check, which reads the purchase without a lock, and both reach the host. Each request funds at most one charge, a charge from the other's target waits as `plan_change_awaiting_source`, and a charge no request explains stays held, so nothing is granted twice; at worst an operator looks at a held charge. The cabinet sends one change at a time |
+| A `pending` or `unknown` request after the host stopped receiving its retries | Once `change_pending` ends, the cabinet stops offering its retry and lets the payer start a new change; the request's charge is still granted if it arrives |
 | Cancel of a scheduled downgrade after the old price was archived in Paddle | Refused; the downgrade stays and the cabinet says so |
 | Refund or chargeback of a renewal after a downgrade | Same rule as any other renewal ("Old-period refund or dispute" in the [subscription operations](native_gettok_subscriptions.md)): the grant that renewal funded gets the refund hold and keeps its usage; the lower plan stays the plan paid for now |
 
@@ -359,9 +388,12 @@ of in-flight work to the operator.
    Proration credits: `TestNativePaymentsPlanChangeProrationCreditNeedsAGrantedUpgrade`
    (taxed bound, credit on the upgrade itself, after a refund),
    `TestNativePaymentsPlanChangeEarlyProrationCreditWaitsForItsUpgrade` (the
-   charge releases the wait; the sweep holds it after 72 hours) and
+   charge releases the wait; the sweep holds it after 72 hours, also with
+   `plan_changes` turned off) and
    `TestNativePaymentsPlanChangeCreditWaitIsBounded` (retries neither extend the
-   wait nor exceed eight host calls, a lost response does not count). A
+   wait nor exceed eight host calls; a lost response and a pending downgrade do
+   not count; only a credit on the transaction that paid the plan paid for now
+   waits). A
    charge after the next period and a transaction paying both a cycle and a
    charge: `TestNativePaymentsPlanChangeHoldsMisplacedCharges`. A retried
    request answered `unsupported`:
@@ -374,7 +406,8 @@ of in-flight work to the operator.
    Related: `TestNativePaymentsPlanChangeLostDowngradeReply`,
    `TestNativePaymentsPlanChangeRenewalWaitsForItsUpgrade`,
    `TestNativePaymentsPlanChangeBlocksAndReordersUpgrades`,
-   `TestNativePaymentsPlanChangeEqualAllowanceUpgrade` and
+   `TestNativePaymentsPlanChangeEqualAllowanceUpgrade`,
+   `TestNativePaymentsPlanChangeInvalidConfirmationKeepsTheStatus` and
    `TestNativePaymentsPlanChangeOffKeepsRenewals`.
 6. The full synthetic journey: buy Lite, exhaust it, get the 402 refusal, upgrade
    from the cabinet, and send a request that succeeds. Open.

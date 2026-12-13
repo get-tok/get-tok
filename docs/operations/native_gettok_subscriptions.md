@@ -830,9 +830,10 @@ purchase replays them, so look at one only when it stays held after the
 lifecycle observation or upgrade charge it waits for
 ([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)).
 A proration credit waits as `plan_change_credit_awaiting_upgrade` for at most 72
-hours from its first receipt; then a worker that runs every five minutes while
-`plan_changes` is on holds it as adverse, so one that stays listed longer means
-that worker is not running
+hours from its first receipt; then a worker that runs every five minutes, with
+`plan_changes` on or off, holds it as adverse, so one that stays listed longer
+means that worker is not running or its replay fails (warning
+`native plan change credit sweep failed`)
 ([early credit](native_gettok_plan_changes.md#native_plan_change_credit)):
 
 ```sql

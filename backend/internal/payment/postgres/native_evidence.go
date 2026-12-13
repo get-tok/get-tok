@@ -59,7 +59,7 @@ type NativeReceiptExport struct {
 // occurs here, and every unresolved receipt remains in native custody. Conflicting
 // retained bytes return an error even after their conflict is durably committed.
 func (s *NativeStore) Receive(ctx context.Context, raw []byte, digest, key string) (payment.NativeEvidenceReceipt, error) {
-	result, err := s.receive(ctx, raw, digest, key, false)
+	result, err := s.receive(ctx, raw, digest, key, nil)
 	if err != nil || (result.Disposition != "applied" && result.Disposition != "observed") || key == "" {
 		return result, err
 	}
@@ -77,7 +77,9 @@ func (s *NativeStore) Receive(ctx context.Context, raw []byte, digest, key strin
 // receipt and its effect commit together. A detached key that disagrees with an
 // already funded transaction becomes a separate conflict, holds the original grant,
 // and returns an error so the SDK cannot acknowledge the conflicting revision.
-func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key string, replay bool) (payment.NativeEvidenceReceipt, error) {
+// replayable names the held reasons a replay may apply again; a new delivery passes
+// none, so a retained receipt only returns its stored disposition.
+func (s *NativeStore) receive(ctx context.Context, raw []byte, digest, key string, replayable []string) (payment.NativeEvidenceReceipt, error) {
 	message, err := payment.DecodeNativeEvidence(raw, digest, s.scope, s.producer)
 	if err != nil {
 		return payment.NativeEvidenceReceipt{}, err
@@ -201,7 +203,7 @@ JOIN payment_orders o ON o.id=p.order_id WHERE p.financial_scope=$1 AND p.transa
 				return payment.NativeEvidenceReceipt{}, payment.ErrNativeEvidenceHeld
 			}
 		}
-		if retained.disposition != "held" || !replay || !slices.Contains(s.replayableReasons(), retained.reason) {
+		if retained.disposition != "held" || !slices.Contains(replayable, retained.reason) {
 			result := payment.NativeEvidenceReceipt{MessageID: message.MessageID, BodyDigest: digest, Disposition: retained.disposition}
 			if purchase != nil {
 				result.UserID = purchase.UserID
@@ -560,10 +562,11 @@ func nativeAdverse(message *payment.NativeEvidenceEnvelope) bool {
 // With plan changes on, a plan_change completion goes to applyPlanChange; off, it
 // stays held as a profile mismatch. An approved proration credit is not adverse
 // evidence only when it is Paddle's bounded credit for the unused source plan of a
-// granted upgrade (nativeProrationCreditExpected); one that may still belong to an
-// upgrade charge not delivered yet (prorationCreditAwaited) is held as
-// plan_change_credit_awaiting_upgrade without restricting the grant, and every
-// other adjustment holds. A transaction that paid an upgrade charge cannot pay a
+// granted upgrade (nativeProrationCreditExpected); with plan changes on, one that
+// may still belong to an upgrade charge not delivered yet (prorationCreditAwaited)
+// is held as plan_change_credit_awaiting_upgrade without restricting the grant, and
+// every other adjustment holds. Off, nothing waits, so the replay of a credit that
+// started waiting while they were on holds it too. A transaction that paid an upgrade charge cannot pay a
 // cycle, and the reverse, so either fact is held as paid_cycle_conflict.
 // A paid fact charges and grants the plan cyclePlan picks: the plan paid for now,
 // the plan an earlier revision's cycle kept, or, with plan changes on, the pending
@@ -585,7 +588,7 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 				return "", "", err
 			}
 			if awaited {
-				return "held", "plan_change_credit_awaiting_upgrade", nil
+				return "held", nativeCreditWaitReason, nil
 			}
 		}
 		if message.Aggregate.Type == "subscription" && p != nil {
@@ -826,12 +829,13 @@ SELECT starts_at FROM chain ORDER BY depth DESC LIMIT 1`, p.ID, start).Scan(&anc
 // waits for the confirmed cancel of a pending downgrade, an upgrade charge from
 // the target of an earlier upgrade waits for that upgrade's charge, and Paddle's
 // proration credit for the old plan waits for the upgrade charge it belongs to. A
-// price no request names stays held for an operator.
+// price no request names stays held for an operator. With plan changes off, a
+// waiting credit is left to ExpireCreditWaits, which keeps its deadline.
 func (s *NativeStore) replayableReasons() []string {
 	if s.planChanges {
 		return []string{
 			"awaiting_initial_cycle", "plan_change_unconfirmed", "plan_change_pending_mismatch", "plan_change_awaiting_source",
-			"plan_change_credit_awaiting_upgrade",
+			nativeCreditWaitReason,
 		}
 	}
 	return []string{"awaiting_initial_cycle"}
@@ -846,9 +850,10 @@ func (s *NativeStore) ReplayHeld(ctx context.Context, key string, limit int) err
 	if limit < 1 || limit > 100 {
 		return payment.ErrNativeEvidenceInvalid
 	}
-	_, err := s.replayReceipts(ctx, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
+	replayable := s.replayableReasons()
+	_, err := s.replayReceipts(ctx, replayable, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
 WHERE producer_namespace=$1 AND disposition='held' AND reason=ANY($4) AND ($2='' OR purchase_key=$2)
-ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit, pq.Array(s.replayableReasons()))
+ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit, pq.Array(replayable))
 	return err
 }
 
@@ -858,25 +863,26 @@ ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit, pq.Array(s.rep
 // upgrade charge can explain such a credit any more, so unless a granted upgrade
 // already does, the replay holds it as adverse evidence and restricts the grant its
 // transaction funded. A periodic worker calls it, so the deadline holds even when
-// no later receipt of the purchase replays the credit. Without plan changes the
-// reason is not replayable and nothing happens.
+// no later receipt of the purchase replays the credit. It works the same with plan
+// changes off: a credit that started waiting while they were on keeps its
+// deadline, and its replay skips the wait (applyEvidence) and holds it.
 func (s *NativeStore) ExpireCreditWaits(ctx context.Context, limit int) (int, error) {
 	if limit < 1 || limit > 100 {
 		return 0, payment.ErrNativeEvidenceInvalid
 	}
-	if !s.planChanges {
-		return 0, nil
-	}
-	return s.replayReceipts(ctx, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
-WHERE producer_namespace=$1 AND disposition='held' AND reason='plan_change_credit_awaiting_upgrade'
+	return s.replayReceipts(ctx, []string{nativeCreditWaitReason}, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
+WHERE producer_namespace=$1 AND disposition='held' AND reason=$4
 AND created_at<=clock_timestamp()-make_interval(secs=>$2::double precision) ORDER BY created_at,message_id LIMIT $3`,
-		s.producer, payment.NativePlanChangeConfirmWindow.Seconds(), limit)
+		s.producer, payment.NativePlanChangeConfirmWindow.Seconds(), limit, nativeCreditWaitReason)
 }
 
 // replayReceipts reads the original bytes and key of the held receipts query
-// selects, then replays each in its own receipt transaction and returns how many
-// it replayed before the first failure.
-func (s *NativeStore) replayReceipts(ctx context.Context, query string, args ...any) (int, error) {
+// selects, then replays each in its own receipt transaction, applying it again
+// only while its reason is still in replayable. A failed replay does not stop the
+// rest, so one receipt that keeps failing cannot keep the newer ones from their
+// replay; the result counts the successful replays and joins every failure. Only
+// the end of ctx stops the batch early.
+func (s *NativeStore) replayReceipts(ctx context.Context, replayable []string, query string, args ...any) (int, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
@@ -902,12 +908,20 @@ func (s *NativeStore) replayReceipts(ctx context.Context, query string, args ...
 	if err := rows.Close(); err != nil {
 		return 0, err
 	}
-	for replayed, item := range pending {
-		if _, err := s.receive(ctx, item.raw, item.digest, item.key, true); err != nil {
-			return replayed, err
+	replayed := 0
+	var failures []error
+	for _, item := range pending {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err)
+			break
 		}
+		if _, err := s.receive(ctx, item.raw, item.digest, item.key, replayable); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		replayed++
 	}
-	return len(pending), nil
+	return replayed, errors.Join(failures...)
 }
 
 // ExportReceipts returns a bounded immutable page for restore comparison and owner replay.

@@ -140,9 +140,9 @@ import NativePlanTable from './NativePlanTable.vue'
 //
 // A plan change confirmed in the plan table gets one request key per intent,
 // held in memory with its target offer. Pending, unknown and failed answers
-// keep that key, and the only change offered until a final answer is a retry
-// of the same one; after a reload the server's retained planChange supplies
-// the key again. An accepted upgrade grows the allowance only from Paddle's
+// keep that key, and the only change offered until a final answer, or until
+// the server stops waiting for it, is a retry of the same one; after a reload
+// the server's retained planChange supplies the key again. An accepted upgrade grows the allowance only from Paddle's
 // payment evidence, so the panel rereads the purchase and asks the page for a
 // fresh allowance list instead of applying the answer itself.
 
@@ -255,7 +255,8 @@ const planChanges = ref(false)
 // planIntent is the latest confirmed plan change of the signed-in account
 // without a final answer: its target offer and the request key every retry
 // repeats. It is set before dispatch, survives refreshes and failed requests,
-// and is cleared by a final answer for its key or by an account switch.
+// and is cleared by a final answer for its key, by the server no longer
+// waiting for it, or by an account switch.
 const planIntent = ref<{ offerId: string; requestKey: string } | null>(null)
 // planResult is the latest server answer to a change, which the plan table
 // explains; a refresh clears it.
@@ -584,14 +585,18 @@ async function manage(action: 'cancel' | 'payment_update') {
 
 // followPlanChange reconciles the unresolved plan change with the latest one
 // the server retains. A pending or unknown one becomes the intent to retry
-// with its original key, which also resumes it after a reload; one with a
-// malformed key is ignored rather than repeated. A final one clears the intent
-// with the same key. An intent the server does not report, such as one whose
-// request failed in transit, stays for its retry.
+// with its original key, which also resumes it after a reload, but only while
+// the server still waits for it (change_pending); one with a malformed key is
+// ignored rather than repeated. Once the server stops waiting, its retries no
+// longer reach the payment host and it no longer blocks a new change, so like
+// a final one it clears the intent with the same key. An intent the server
+// does not report, such as one whose request failed in transit, stays for its
+// retry.
 function followPlanChange(view: NativePurchaseView | null) {
   const latest = view?.planChange
   if (!latest) return
-  if (latest.state === 'pending' || latest.state === 'unknown') {
+  const open = latest.state === 'pending' || latest.state === 'unknown'
+  if (open && view?.planChangeBlocked === 'change_pending') {
     if (retainedKey(latest.requestKey) && latest.offerId)
       planIntent.value = { offerId: latest.offerId, requestKey: latest.requestKey }
   } else if (planIntent.value?.requestKey === latest.requestKey) {

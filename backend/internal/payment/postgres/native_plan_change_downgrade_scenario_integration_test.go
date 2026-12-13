@@ -331,7 +331,29 @@ func TestNativePaymentsPlanChangeEqualAllowanceUpgrade(t *testing.T) {
 	}
 	if all, paid := f.planChanges(t, "250"); all != 1 || paid != 1 || f.count(t, `SELECT count(*) FROM gettok_native_plan_changes c JOIN gettok_native_purchases p ON p.id=c.purchase_id
 WHERE p.user_id=$1 AND c.extra_usd=0`) != 1 {
-		t.Fatalf("%d plan change rows, %d with the collected order", all, paid)
+		t.Fatalf("%d plan change rows, %d with the expected order", all, paid)
+	}
+}
+
+// TestNativePaymentsPlanChangeInvalidConfirmationKeepsTheStatus delivers a past_due
+// lifecycle observation whose last confirmed change names another stream. The SDK
+// repeats that entry in every later observation, so only the plan part is held for
+// an operator: nothing is scheduled, but the status applies and blocks changes.
+func TestNativePaymentsPlanChangeInvalidConfirmationKeepsTheStatus(t *testing.T) {
+	f, plans := newNativePlanChangeFixture(t)
+	f.openPlanChanges(t)
+	ends := time.Now().UTC().Truncate(time.Microsecond).Add(10 * 24 * time.Hour)
+	f.activateUntil(t, ends)
+	service := f.planService(t, plans, newPlanHost(plans), true)
+	f.changePlan(t, service, "monthly-basic", "foreign-confirmation-01", payment.NativePlanChange{State: "succeeded", Billing: "next_renewal"})
+	foreign := f.bindingChange("next_renewal", plans.lite.Offer, plans.basic.Offer, ends, true)
+	foreign["providerSubscriptionRef"] = "sub_another_stream"
+	observation := f.planLifecycle(t, 1, plans.lite.Offer, foreign)
+	observation.Observation = f.lifecycle(t, 1, "2026-12-01T00:01:00.000001Z", "past_due", false).Observation
+	f.receiveHeld(t, observation, "subscription_plan_change_invalid")
+	current, err := service.Current(f.ctx, f.purchase.UserID)
+	if err != nil || current.State != "past_due" || current.PendingCatalog != nil || current.PlanChangeBlocked != "past_due" {
+		t.Fatalf("purchase after an invalid confirmation %+v %v", current, err)
 	}
 }
 

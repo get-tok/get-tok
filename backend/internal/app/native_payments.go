@@ -125,10 +125,9 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 		// Only the one-time scope depends on provider notifications that can be lost for good.
 		registerNativePaymentRefresh(manager, service)
 	}
-	if settings.PlanChanges {
-		// The evidence side follows the plan change switch, so the sweep does too.
-		registerNativeCreditSweep(manager, store)
-	}
+	// A credit wait started while plan changes were on keeps its deadline after the
+	// switch is turned off, so the sweep runs either way.
+	registerNativeCreditSweep(manager, store)
 	return result, nil
 }
 

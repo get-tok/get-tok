@@ -38,6 +38,9 @@ const (
 	// nativePlanChangeMarker is the transaction-local setting naming the plan change
 	// row whose amendment or withdrawal the paid-grant guard admits.
 	nativePlanChangeMarker = "gettok.native_plan_change"
+	// nativeCreditWaitReason holds a proration credit that waits, without
+	// restricting the grant, for the upgrade charge that may explain it.
+	nativeCreditWaitReason = "plan_change_credit_awaiting_upgrade"
 )
 
 // nativePlanChangeAmendment is what one granted upgrade charge writes besides its
@@ -65,7 +68,8 @@ type nativePlanChangeAmendment struct {
 // its row kept and is applied again without change. The proration must end where
 // the current paid cycle and its grant end, before any later period is granted;
 // otherwise the fact is held for an operator. A granted charge creates a completed
-// order for the collected total, its plan change row with the SDK operation and the
+// order for its prorated plan prices without tax added on top, as a cycle order
+// records the plan price, its plan change row with the SDK operation and the
 // amendment, switches the plan paid for now to the target and marks the request
 // succeeded and confirmed. credits admits Paddle's proration credit for a later
 // upgrade on an upgrade transaction.
@@ -169,7 +173,7 @@ func grantPlanChange(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase,
 	}
 	sum := sha256.Sum256(identity)
 	id := hex.EncodeToString(sum[:])
-	order, err := createNativeOrder(ctx, tx, p.UserID, a.plan, change.MinorUnits, id, "COMPLETED", change.TransactionRef, &change.EndsAt)
+	order, err := createNativeOrder(ctx, tx, p.UserID, a.plan, change.PriceMinorUnits, id, "COMPLETED", change.TransactionRef, &change.EndsAt)
 	if err != nil {
 		return err
 	}
@@ -346,17 +350,23 @@ AND e.target_catalog->'offer'=c.source_catalog->'offer'))`, p.ID, payment.Native
 //
 // It waits only for a receipt that names this monthly purchase and carries nothing
 // but approved proration credits of its own transaction (NativeProrationCreditTotal),
-// when the transaction paid the plan paid for now in the current period, and the
-// credit is at most that plan's full price, scaled by the tax paid on the period,
-// plus one minor unit. The purchase must have a change_plan request the host
-// accepted as an immediate upgrade (succeeded with prorated_now) or still reports
-// pending, that has funded no charge yet and was created less than
-// payment.NativePlanChangeConfirmWindow ago; a request whose response was lost is
-// not known to have reached Paddle and does not count. Both deadlines are fixed:
-// the request's created_at, which retries never touch, and the first receipt of
-// the credit, the earliest receipt of the transaction held for it or this one.
+// when that transaction paid the plan paid for now in the current period: the
+// current paid cycle's transaction while the cycle's plan is still paid for now, or
+// the charge of the granted, not withdrawn upgrade to it. Only that plan can be the
+// source of an upgrade still to be charged, and the credit must be at most its full
+// price, scaled by the tax paid on the period, plus one minor unit. The purchase must
+// have a change_plan request that has funded no charge yet, was created less than
+// payment.NativePlanChangeConfirmWindow ago, and that the host accepted as an
+// immediate upgrade (succeeded with prorated_now) or still reports pending for an
+// upgrade: a target ranked above the plan paid for now or, when either has no rank,
+// dearer. A pending downgrade never brings a credit, and a request whose response
+// was lost is not known to have reached Paddle; neither counts. Both deadlines are
+// fixed: the request's created_at, which retries never touch, and the first receipt
+// of the credit, the earliest receipt of the transaction held for it or this one.
 // Once either has passed, a replay holds the credit as adverse like any other
-// adjustment, and ExpireCreditWaits makes sure that replay happens.
+// adjustment, and ExpireCreditWaits makes sure that replay happens. A later revision
+// of a credit that a granted upgrade already released starts a new wait only for
+// another request that has funded nothing, inside that request's own window.
 func (s *NativeStore) prorationCreditAwaited(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, key string) (bool, error) {
 	if p == nil || key == "" || key != p.RequestKey || message.Aggregate.Type != "transaction" || p.Catalog.Offer.Profile != "monthly" || len(message.Flags) != 0 {
 		return false, nil
@@ -365,27 +375,34 @@ func (s *NativeStore) prorationCreditAwaited(ctx context.Context, tx *sql.Tx, me
 	if !ok {
 		return false, nil
 	}
-	var collected, cycle sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT pc.minor_units,po.plan_snapshot->>'expectedMinorUnits'
+	// credited.plan is the plan the credited transaction paid, credited.paid the plan paid for now.
+	var collected, cycle, price sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT pc.minor_units,po.plan_snapshot->>'expectedMinorUnits',credited.plan->>'expectedMinorUnits'
 FROM gettok_native_paid_cycles pc JOIN user_subscriptions g ON g.id=pc.grant_id AND g.native_paid_cycle_id=pc.id JOIN payment_orders po ON po.id=pc.order_id
+JOIN gettok_native_purchases q ON q.id=pc.purchase_id
+CROSS JOIN LATERAL (SELECT CASE WHEN pc.transaction_ref=$3 THEN po.plan_snapshot ELSE (SELECT c.target_catalog FROM gettok_native_plan_changes c
+WHERE c.grant_id=g.id AND c.transaction_ref=$3 AND c.withdrawn_xact IS NULL) END AS plan,COALESCE(q.plan_catalog,po.plan_snapshot) AS paid) credited
 WHERE pc.purchase_id=$1 AND pc.financial_scope=$2 AND g.expires_at>clock_timestamp()
 AND NOT EXISTS(SELECT 1 FROM gettok_native_paid_cycles n WHERE n.purchase_id=pc.purchase_id AND n.starts_at>=pc.ends_at)
-AND (pc.transaction_ref=$3 OR EXISTS(SELECT 1 FROM gettok_native_plan_changes c WHERE c.grant_id=g.id AND c.transaction_ref=$3 AND c.withdrawn_xact IS NULL))
+AND credited.plan->'offer'=credited.paid->'offer'
 AND EXISTS(SELECT 1 FROM gettok_native_management_requests m WHERE m.purchase_id=pc.purchase_id AND m.kind='change_plan'
-AND ((m.state='succeeded' AND m.billing='prorated_now') OR m.state='pending') AND m.created_at>clock_timestamp()-make_interval(secs=>$4::double precision)
+AND ((m.state='succeeded' AND m.billing='prorated_now') OR (m.state='pending' AND COALESCE(
+(m.target_catalog->'offer'->>'planRank')::numeric>(credited.paid->'offer'->>'planRank')::numeric,
+(m.target_catalog->>'expectedMinorUnits')::numeric>(credited.paid->>'expectedMinorUnits')::numeric)))
+AND m.created_at>clock_timestamp()-make_interval(secs=>$4::double precision)
 AND NOT EXISTS(SELECT 1 FROM gettok_native_plan_changes x WHERE x.purchase_id=m.purchase_id AND x.request_key=m.request_key))
 AND (SELECT min(r.created_at) FROM gettok_native_payment_receipts r WHERE r.producer_namespace=$5 AND r.financial_scope=pc.financial_scope
-AND r.aggregate_type='transaction' AND r.aggregate_id=$3 AND (r.message_id=$6 OR r.reason='plan_change_credit_awaiting_upgrade'))
+AND r.aggregate_type='transaction' AND r.aggregate_id=$3 AND (r.message_id=$6 OR r.reason=$7))
 >clock_timestamp()-make_interval(secs=>$4::double precision)`,
 		p.ID, payment.NativeFinancialScope(message.Scope), message.Aggregate.ID, payment.NativePlanChangeConfirmWindow.Seconds(),
-		s.producer, message.MessageID).Scan(&collected, &cycle)
+		s.producer, message.MessageID, nativeCreditWaitReason).Scan(&collected, &cycle, &price)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	bound, ok := payment.NativeProrationCreditBound(p.PaidPlan().ExpectedMinorUnits, "1", collected.String, cycle.String)
+	bound, ok := payment.NativeProrationCreditBound(price.String, "1", collected.String, cycle.String)
 	if !ok {
 		return false, nil
 	}

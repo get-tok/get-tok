@@ -90,7 +90,8 @@ func TestScheduleNativePlanChangeReadsTheLastConfirmedChange(t *testing.T) {
 
 // TestNativeRenewalPlanFollowsThePendingPlan grants the pending plan only to the
 // renewal that starts where it takes effect and bills its offer, holds that
-// renewal at the old price, and names why any other price stays held.
+// renewal at the old price, and names why any other price stays held: a pending
+// plan billed before it takes effect for good, a later one until it does.
 func TestNativeRenewalPlanFollowsThePendingPlan(t *testing.T) {
 	lite, basic, std := scheduleOffer("lite", 10), scheduleOffer("basic", 5), scheduleOffer("std", 20)
 	effective := time.Date(2026, 12, 1, 0, 0, 0, 123456000, time.UTC)
@@ -109,6 +110,7 @@ func TestNativeRenewalPlanFollowsThePendingPlan(t *testing.T) {
 		"paid plan at the start":      {fact(lite, effective), "lite", false, "plan_change_pending_mismatch"},
 		"paid plan before the start":  {fact(lite, effective.AddDate(0, -1, 0)), "lite", false, ""},
 		"pending plan at another one": {fact(basic, effective.AddDate(0, 1, 0)), "lite", false, "plan_change_unconfirmed"},
+		"pending plan before it":      {fact(basic, effective.AddDate(0, 0, -1)), "lite", false, "plan_change_period_mismatch"},
 		"requested upgrade price":     {fact(std, effective), "lite", false, "plan_change_unconfirmed"},
 		"unrequested price":           {fact(scheduleOffer("max", 30), effective), "lite", false, "plan_change_unrecorded_price"},
 	}

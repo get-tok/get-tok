@@ -15,7 +15,9 @@ import (
 // upgrade charge without restricting the grant and replays it after the next
 // receipt of the purchase. This worker replays every such credit once its window
 // has passed, so it is then held as adverse evidence even when no other receipt
-// arrives. It runs only while plan changes are on and never calls the provider.
+// arrives. It runs whenever native payments are on, also with plan changes off,
+// because a wait that started before the switch was turned off keeps its deadline.
+// It never calls the provider.
 
 const (
 	nativeCreditSweepInterval = 5 * time.Minute // Pause between sweeps; small next to the 72-hour window.

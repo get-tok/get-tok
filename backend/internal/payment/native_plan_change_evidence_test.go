@@ -46,6 +46,7 @@ func TestNativePlanChangeChargeMatchesThePlanPrices(t *testing.T) {
 		amount string
 		credit *NativePlanChangeCredit
 		total  string
+		price  string // Order amount: the matched charge part less the matched credit part.
 		change func(*NativeEvidenceEnvelope, *NativePaymentExpectation, *NativeCatalogOffer)
 	}
 	run := func(v vector) (*NativeValidatedPlanChange, error) {
@@ -56,19 +57,19 @@ func TestNativePlanChangeChargeMatchesThePlanPrices(t *testing.T) {
 		return ValidateNativePlanChange(message, expected, source, target)
 	}
 	granted := map[string]vector{
-		"tax on top":            {charge: split("800", "0", "160"), amount: "960", total: "960"},
-		"tax included":          {charge: split("667", "0", "133"), amount: "800", total: "800"},
-		"rounded up one unit":   {charge: split("801", "0", "0"), amount: "801", total: "801"},
-		"rounded down one unit": {charge: split("799", "0", "0"), amount: "799", total: "799"},
-		"credit line":           {charge: split("800", "0", "160"), amount: "960", credit: credit("-360", split("-300", "0", "-60")), total: "600"},
-		"credit tax included":   {charge: split("667", "0", "133"), amount: "800", credit: credit("-300", split("-250", "0", "-50")), total: "500"},
+		"tax on top":            {charge: split("800", "0", "160"), amount: "960", total: "960", price: "800"},
+		"tax included":          {charge: split("667", "0", "133"), amount: "800", total: "800", price: "800"},
+		"rounded up one unit":   {charge: split("801", "0", "0"), amount: "801", total: "801", price: "801"},
+		"rounded down one unit": {charge: split("799", "0", "0"), amount: "799", total: "799", price: "799"},
+		"credit line":           {charge: split("800", "0", "160"), amount: "960", credit: credit("-360", split("-300", "0", "-60")), total: "600", price: "500"},
+		"credit tax included":   {charge: split("667", "0", "133"), amount: "800", credit: credit("-300", split("-250", "0", "-50")), total: "500", price: "500"},
 	}
 	for name, v := range granted {
 		change, err := run(v)
 		if err != nil {
 			t.Fatalf("%s: upgrade charge held: %v", name, err)
 		}
-		if change.ExtraUSD != "10.00000000" || change.MinorUnits != v.total || change.Rate != "0.5" || !change.EndsAt.After(change.StartsAt) {
+		if change.ExtraUSD != "10.00000000" || change.PriceMinorUnits != v.price || change.Rate != "0.5" || !change.EndsAt.After(change.StartsAt) {
 			t.Fatalf("%s: validated %+v", name, change)
 		}
 	}

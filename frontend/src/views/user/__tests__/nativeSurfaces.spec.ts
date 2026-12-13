@@ -904,23 +904,27 @@ describe('native plan changes', () => {
     expect(wrapper?.emitted('observed')).toHaveLength(4)
   })
 
-  // After a reload only the server remembers an unknown change. The cabinet
-  // must retry it under the key the server returned instead of starting a new
-  // request, and keep other changes unavailable until it does.
-  it('resumes an unknown change from the server with its original key', async () => {
+  // After a reload only the server remembers an unknown change. While the
+  // server still waits for it, the cabinet must retry it under the key the
+  // server returned instead of starting a new request, and keep other changes
+  // unavailable. Once the server stops waiting, retries no longer reach the
+  // payment host, so the cabinet drops that intent and offers a new change
+  // with a key of its own instead of a retry that can never finish.
+  it('resumes an unknown change only while the server waits for it', async () => {
+    const stuck = {
+      planChange: {
+        requestKey: 'server-retained-change-0001',
+        offerId: 'standard',
+        state: 'unknown',
+      },
+    }
     controls.offers.mockResolvedValue({
       enabled: true,
       planChanges: true,
       offers: [monthly('lite', 'Lite', 600, 1), monthly('standard', 'Standard', 1600, 2)],
     })
     controls.current.mockResolvedValue(
-      livePurchase('lite', 'Lite', {
-        planChange: {
-          requestKey: 'server-retained-change-0001',
-          offerId: 'standard',
-          state: 'unknown',
-        },
-      }),
+      livePurchase('lite', 'Lite', { ...stuck, planChangeBlocked: 'change_pending' }),
     )
     controls.changePlan.mockResolvedValue({ state: 'pending' })
     await mountPlans()
@@ -932,6 +936,18 @@ describe('native plan changes', () => {
       'server-retained-change-0001',
       expect.any(AbortSignal),
     )
+
+    controls.current.mockResolvedValue(livePurchase('lite', 'Lite', stuck))
+    await click('Refresh status')
+    expect(note()).toContain('An upgrade starts now')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain(
+      'Retry plan change',
+    )
+    expect(action('Standard').attributes('disabled')).toBeUndefined()
+    await choose('Standard', 'Upgrade now')
+    const fresh = controls.changePlan.mock.calls[1]?.[1]
+    expect(fresh).toMatch(/^[0-9a-f-]{36}$/)
+    expect(fresh).not.toBe('server-retained-change-0001')
   })
 
   // The browser never chooses billing. The request body holds only the target
