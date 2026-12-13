@@ -7,7 +7,8 @@
 # publishes that exact checked image as
 # ghcr.io/<owner>/gettok-payments-host:sha-<commit> with a signed build
 # provenance attestation. Deployments pin the image by the registry digest from
-# the run summary, never by tag; no mutable tag such as latest is published.
+# the run summary, never by tag; no mutable tag such as latest is published, and a
+# rerun on the same commit can move its sha- tag to a new digest.
 name: Payment host image
 
 on:
@@ -26,7 +27,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: payments-host-image-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Pull requests group by number, so a fork's main branch can never share the
+  # group of the main publish run and cancel it.
+  group: payments-host-image-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   # A main run that is already pushing must finish, so only pull requests cancel.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -100,8 +103,8 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           # The registry must serve exactly this digest before it is published anywhere.
           docker buildx imagetools inspect "$image@$digest" > /dev/null
-          id="$(docker image inspect --format '{{.Id}}' "$LOCAL_TAG")"
-          docker logout ghcr.io
+          # The login stays: the attest step reads it to push the attestation to
+          # the registry. The runner and the job token end with this job.
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
@@ -111,7 +114,14 @@ jobs:
             echo "| --- | --- |"
             echo "| Commit | \`$GITHUB_SHA\` |"
             echo "| Pull by digest | \`$image@$digest\` |"
-            echo "| Image ID with the classic Docker image store | \`$id\` |"
+            echo
+            echo "Verify before deploying:"
+            echo
+            echo '```sh'
+            echo "gh attestation verify oci://$image@$digest --repo $GITHUB_REPOSITORY \\"
+            echo "  --signer-workflow $GITHUB_REPOSITORY/.github/workflows/payments-host-image.yml \\"
+            echo "  --source-digest $GITHUB_SHA --source-ref refs/heads/main --deny-self-hosted-runners"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
