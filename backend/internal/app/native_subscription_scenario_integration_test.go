@@ -782,6 +782,22 @@ func nativeJoinedFinancialWitness(t *testing.T, db *sql.DB, fixture nativeJoined
 		require.NoError(t, err)
 		require.Equal(t, item.want, number)
 	}
+	// The shared allowance total alone cannot establish that each selected paid
+	// profile was charged the intended amount by its own recipient key.
+	for _, profile := range fixture.Profiles {
+		var groupActual string
+		var groupKeys int
+		require.NoError(t, db.QueryRow(`SELECT
+			COALESCE(SUM(actual_cost_usd),0)::text,
+			count(DISTINCT api_key_id) FILTER (WHERE actual_cost_usd>0)
+			FROM gettok_native_admissions
+			WHERE user_id=$1 AND grant_id=$2 AND group_id=$3 AND state='settled'`,
+			fixture.UserID, fixture.SubscriptionID, profile.GroupID).Scan(&groupActual, &groupKeys))
+		cost, err := strconv.ParseFloat(groupActual, 64)
+		require.NoError(t, err)
+		require.Equal(t, 5.0, cost, "settled cost for paid group %s", profile.GroupName)
+		require.Equal(t, 1, groupKeys, "charged keys for paid group %s", profile.GroupName)
+	}
 	var applied, active int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM gettok_native_payment_receipts WHERE disposition='applied'`).Scan(&applied))
 	require.Positive(t, applied)
