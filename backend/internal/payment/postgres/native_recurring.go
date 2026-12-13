@@ -90,6 +90,9 @@ type NativeStore struct {
 	producer  string                       // Configured immutable SDK publisher.
 	transfers payment.NativeTransferPolicy // Admitted direct-transfer destinations.
 	simulated bool                         // Sandbox-simulated collection may grant.
+	// planChanges lets a verified plan_change charge raise the current grant. Off,
+	// every plan_change completion stays held, as before plan changes existed.
+	planChanges bool
 }
 
 // NativeStoreOption adjusts one store before it is exposed to callers.
@@ -115,6 +118,14 @@ func WithSimulatedSandboxCollection() NativeStoreOption {
 	return func(s *NativeStore) { s.simulated = true }
 }
 
+// WithPlanChanges lets the store grant verified upgrade charges (plan_change
+// completions) of monthly purchases. The composition sets it from the plan change
+// switch alone, not from checkout, so an upgrade already charged still grants
+// after new checkout closes. Without it such charges stay held.
+func WithPlanChanges() NativeStoreOption {
+	return func(s *NativeStore) { s.planChanges = true }
+}
+
 // NewNativeStore binds native custody to one configured provider namespace.
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
@@ -127,7 +138,8 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 		option(store)
 	}
 	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") ||
-		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) {
+		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) ||
+		(store.planChanges && scope.Provider != "paddle") {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	return store, nil
@@ -262,7 +274,7 @@ OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycl
 	if err != nil {
 		return nil, err
 	}
-	orderID, err := createNativeOrder(ctx, tx, userID, catalog, id, "PENDING", "", nil)
+	orderID, err := createNativeOrder(ctx, tx, userID, catalog, catalog.ExpectedMinorUnits, id, "PENDING", "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -292,11 +304,12 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, userID, orderID, pl
 	return s.FindRequest(ctx, userID, key)
 }
 
-// createNativeOrder inserts one existing order row for the original or renewed paid cycle.
-// Exact decimal cents are converted by PostgreSQL, without a floating-point payment
-// amount. The native recurring type keeps legacy one-off fulfillment from writing
-// this grant; its complete purchased catalog remains in the order snapshot.
-func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog payment.NativeCatalogOffer, identity, state, transaction string, expiresAt *time.Time) (int64, error) {
+// createNativeOrder inserts one existing order row for the original or renewed paid cycle,
+// or for an upgrade charge. amount is in exact decimal cents, converted by PostgreSQL
+// without a floating-point payment amount: the plan price for a cycle, the collected
+// total for an upgrade. The native recurring type keeps legacy one-off fulfillment
+// from writing this grant; its complete purchased catalog remains in the order snapshot.
+func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog payment.NativeCatalogOffer, amount, identity, state, transaction string, expiresAt *time.Time) (int64, error) {
 	snapshot, err := json.Marshal(catalog)
 	if err != nil {
 		return 0, err
@@ -313,7 +326,7 @@ SELECT id,email,username,$2::numeric/100,$2::numeric/100,$9,$3,'native_recurring
 COALESCE($6::timestamptz,clock_timestamp()+interval '24 hours'),
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,$7,$7,$8 FROM users WHERE id=$1 RETURNING id`,
-		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
+		userID, amount, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
 	return id, err
 }
 

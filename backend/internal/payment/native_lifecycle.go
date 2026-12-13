@@ -60,7 +60,11 @@ type nativeSubscriptionObservation struct {
 // Active, delinquent and canceled observations never change the paid interval,
 // remaining allowance or usage of an existing native grant; storage owns the
 // monotonic comparison against previously committed lifecycle evidence.
-func ValidateNativeLifecycle(message *NativeEvidenceEnvelope, purchase NativePurchase) (NativeLifecycle, error) {
+//
+// The binding's offer is the purchased offer, or one of planned: the targets of
+// the purchase's change_plan requests, because the SDK moves the binding to an
+// upgrade's target at once and to a downgrade's target from the next period.
+func ValidateNativeLifecycle(message *NativeEvidenceEnvelope, purchase NativePurchase, planned ...NativeOffer) (NativeLifecycle, error) {
 	var result NativeLifecycle
 	if message == nil || message.Kind != "subscription_complete" || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Aggregate.Type != "subscription" || message.Flags == nil || len(message.Flags) != 0 {
 		return result, ErrNativeEvidenceHeld
@@ -72,7 +76,7 @@ func ValidateNativeLifecycle(message *NativeEvidenceEnvelope, purchase NativePur
 	}
 	if binding.BuyerID != strconv.FormatInt(purchase.UserID, 10) || binding.IntentID == "" || binding.BindingID == "" ||
 		(purchase.SDKIntentID != "" && purchase.SDKIntentID != binding.IntentID) || (purchase.SDKBindingID != "" && purchase.SDKBindingID != binding.BindingID) ||
-		!sameNativeOffer(binding.Offer, purchase.Catalog.Offer) || len(binding.Refs) != 1 || binding.Refs[0] != message.Aggregate.ID ||
+		!nativeBindingOffer(binding.Offer, purchase.Catalog.Offer, planned) || len(binding.Refs) != 1 || binding.Refs[0] != message.Aggregate.ID ||
 		(binding.Selected != "" && binding.Selected != message.Aggregate.ID) || observation.Kind != "subscription" || observation.Ref != message.Aggregate.ID ||
 		(purchase.ProviderSubscriptionRef != "" && purchase.ProviderSubscriptionRef != message.Aggregate.ID) || observation.Status.Presence != "known" ||
 		observation.Scheduled.Presence != "known" || observation.Source.ReceiptID == "" || !nativeDigestPattern.MatchString(observation.Source.RepresentationDigest) ||
@@ -101,4 +105,17 @@ func ValidateNativeLifecycle(message *NativeEvidenceEnvelope, purchase NativePur
 		}
 	}
 	return result, nil
+}
+
+// nativeBindingOffer reports whether a binding names the purchased offer or a planned one.
+func nativeBindingOffer(actual, purchased NativeOffer, planned []NativeOffer) bool {
+	if sameNativeOffer(actual, purchased) {
+		return true
+	}
+	for _, offer := range planned {
+		if sameNativeOffer(actual, offer) {
+			return true
+		}
+	}
+	return false
 }

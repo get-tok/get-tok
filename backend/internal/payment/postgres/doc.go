@@ -13,6 +13,8 @@
 //   - native_recurring.go: native purchases, checkout results and the current view.
 //   - native_plan_change.go: change_plan management requests and the pending
 //     downgrade they schedule on a recurring purchase.
+//   - native_plan_change_grant.go: verified upgrade charges amending the current
+//     grant, and the withdrawal of their unused extra on refund.
 //   - native_evidence.go, native_lifecycle.go, native_early_renewal.go: verified
 //     SDK evidence, paid cycles, lifecycle versions and early renewal.
 //   - native_release.go: operator release of an unpaid one-time purchase.

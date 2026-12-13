@@ -46,10 +46,13 @@
   - `337_gettok_native_plan_changes.sql`：
     - `gettok_native_management_requests` 允许新类型 `change_plan`，新增可空列 `target_catalog`（发送给支付宿主之前保存的目标套餐目录快照）和 `billing`（支付宿主选择的 `prorated_now` 或 `next_renewal`）。
     - `gettok_native_purchases` 新增可空列 `plan_catalog`（升级授予后当前付费的套餐）、`pending_catalog`、`pending_effective_at` 和 `pending_request_key`（已确认、在下次续费生效的降级及安排它的请求）。
-    - 新表 `gettok_native_plan_changes`：每笔已授予的升级收费一行，`(financial_scope, transaction_ref)` 唯一，额外额度由检查约束按两个套餐快照和比例重新计算。
+    - 新表 `gettok_native_plan_changes`：每笔已授予的升级收费一行，`(financial_scope, transaction_ref)` 唯一，`(purchase_id, request_key)` 也唯一，所以一个 `change_plan` 请求最多资助一笔收费；额外额度由检查约束按两个套餐快照和比例重新计算。
     - 替换 `gettok_guard_native_paid_grant()`：保留迁移 334 的结束时间例外，新增两个例外。只有事务级标记 `gettok.native_plan_change` 指向同一事务写入的套餐变更行时，才允许把月度额度精确提高该行的额外额度并切换套餐、条款和日、周限额；或在同一事务记录撤回时，把月度额度精确降低仍未使用的额外额度。其他修改仍然失败。
   - 新配置 `native_payments.plan_changes`，默认 `false`。关闭时 `POST /api/v1/subscriptions/native/change-plan` 与结账关闭时一样返回 503，`GET /api/v1/subscriptions/native/offers` 返回 `planChanges: false`，GetTok 不调用支付宿主的套餐变更路由，`plan_change` 完成事实继续被持有。付款人能发起套餐变更还需要 `checkout_enabled: true` 和支付宿主的 `planChanges: true`。
-  - 本版本记录套餐变更请求和已确认的降级，不为 `plan_change` 完成事实授予额度。续费时切换到降级后的套餐也尚未实现：已安排降级的购买在下次续费时按较低价格收费，GetTok 会持有该续费。因此不要在生产中打开 `plan_changes`。
+  - 打开 `plan_changes` 时，GetTok 为升级收费授予额度。`plan_change` 完成事实必须对应本购买的一个 `change_plan` 请求：未被拒绝、未按 `next_renewal` 计费、尚未资助其他收费，目标套餐与请求保存的快照一致（宿主响应丢失、请求仍为 `unknown` 或 `pending` 时也算）；来源套餐必须是当前付费的套餐。收费行和抵扣行必须等于两个套餐的目录价格乘以 Paddle 报告的比例，每行在税前小计或含税金额上最多相差 1 个最小货币单位，不允许折扣，合计为正。不匹配时分别以 `plan_change_unrecorded`、`plan_change_amount_mismatch` 持有；按比例区间不在当前付费周期结束时结束，或下一周期已经授予时，以 `plan_change_period_mismatch` 持有。
+  - 授予在收据事务中、付款人和购买的锁之下完成：为收取的合计创建已完成订单，写入套餐变更行，把当前授权的月度额度提高 `floor((目标额度 - 来源额度) × 比例, 8 位小数)`，把套餐、条款和日、周限额切换为目标，已用额度、结束时间和付费周期不变；购买的 `plan_catalog` 设为目标，之后的续费按该套餐核对价格并授予。同一交易重复投递或新修订不再改变额度。
+  - 升级交易被退款或拒付时，撤回仍未使用的额外额度（月度额度不低于向上取整到 8 位小数的已用额度），并像其他退款交易一样冻结该授权待人工审核；部分退款也撤回全部未使用的额外额度。已批准的 `proration` 抵扣（Paddle 为旧套餐未使用部分记在支付旧套餐的交易上）只有在能对应一笔已授予且未撤回的升级时才不视为不利证据：被抵扣的交易必须支付了该升级的来源套餐（本期付费周期，或同一授权上更早的升级），抵扣合计不超过来源价格乘以比例、按本期实付税额放大后再加 1 个最小货币单位。其他情况，包括升级授予之前到达的抵扣，仍按不利证据持有并冻结授权。
+  - 续费时切换到降级后的套餐尚未实现：已安排降级的购买在下次续费时按较低价格收费，GetTok 会持有该续费。因此不要在生产中打开 `plan_changes`。关闭 `plan_changes` 后，尚未授予的升级收费以 `paid_profile_mismatch` 持有，重新打开不会自动重放已持有的回执。
   - 已有行保持 `NULL`，新表为空；无数据迁移，无需停机。
 - 回退：
   1. 先在本版本上把 `plan_changes` 设为 `false` 并重启，同时关闭支付宿主的 `planChanges`。

@@ -20,11 +20,12 @@ import (
 // production service, store and a scripted payment host, so refusals, stored
 // keys and the pending downgrade are read back from the database.
 
-// nativePlanCatalog holds three ranked monthly plans around the purchased one.
+// nativePlanCatalog holds four ranked monthly plans around the purchased one.
 type nativePlanCatalog struct {
 	basic payment.NativeCatalogOffer // Cheaper plan, rank 5: a downgrade target.
 	lite  payment.NativeCatalogOffer // Purchased plan, rank 10.
 	std   payment.NativeCatalogOffer // Dearer plan, rank 20: an upgrade target.
+	max   payment.NativeCatalogOffer // Dearest plan, rank 30: a second upgrade target.
 }
 
 // nativePlanChangeHostFixture answers plan changes like the payment host would.
@@ -63,7 +64,7 @@ func (h *nativePlanChangeHostFixture) ChangePlan(_ context.Context, purchase pay
 		return payment.NativePlanChange{}, errors.New("synthetic lost response")
 	}
 	ranks := map[string]int64{}
-	for _, plan := range []payment.NativeCatalogOffer{h.plans.basic, h.plans.lite, h.plans.std} {
+	for _, plan := range []payment.NativeCatalogOffer{h.plans.basic, h.plans.lite, h.plans.std, h.plans.max} {
 		ranks[plan.Offer.OfferID] = *plan.Offer.PlanRank
 	}
 	if ranks[offerID] > ranks[purchase.PaidPlan().Offer.OfferID] {
@@ -73,7 +74,7 @@ func (h *nativePlanChangeHostFixture) ChangePlan(_ context.Context, purchase pay
 }
 
 // newNativePlanChangeFixture buys the ranked lite plan for a new payer and adds
-// the basic and std plans, each with its own subscription plan row and price.
+// the basic, std and max plans, each with its own subscription plan row and price.
 func newNativePlanChangeFixture(t *testing.T) (*nativeFinancialFixture, nativePlanCatalog) {
 	t.Helper()
 	f := newNativeFinancialFixture(t)
@@ -84,6 +85,7 @@ func newNativePlanChangeFixture(t *testing.T) (*nativeFinancialFixture, nativePl
 		basic: f.planOffer(t, "monthly-basic", 5, "500", 4, "pri_01j00000000000000000000005"),
 		lite:  lite,
 		std:   f.planOffer(t, "monthly-std", 20, "2000", 30, "pri_01j00000000000000000000020"),
+		max:   f.planOffer(t, "monthly-max", 30, "4000", 60, "pri_01j00000000000000000000030"),
 	}
 }
 
@@ -118,12 +120,12 @@ func (f *nativeFinancialFixture) activateUntil(t *testing.T, ends time.Time) *pa
 }
 
 // planService builds the production coordinator over the fixture store with all
-// three plans; open sets the plan change flag of the only scope.
+// four plans; open sets the plan change flag of the only scope.
 func (f *nativeFinancialFixture) planService(t *testing.T, plans nativePlanCatalog, host *nativePlanChangeHostFixture, open bool) *payment.NativeRecurring {
 	t.Helper()
 	service, err := payment.NewNativeRecurring(payment.NativePaymentConnection{
 		Store: f.store, Host: host, Scope: f.scope, Enabled: true, PlanChanges: open,
-		Offers: []payment.NativeCatalogOffer{plans.basic, plans.lite, plans.std},
+		Offers: []payment.NativeCatalogOffer{plans.basic, plans.lite, plans.std, plans.max},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +295,7 @@ FROM gettok_native_plan_changes c WHERE c.id=$1 AND g.id=c.grant_id`
 VALUES($1,$2,'change_plan',$3::jsonb,'succeeded','prorated_now')`, f.purchase.ID, key, string(target)); err != nil {
 			t.Fatal(err)
 		}
-		order, err := createNativeOrder(f.ctx, tx, f.purchase.UserID, plans.std, "guard-"+name, "COMPLETED", "txn_guard_"+name, nil)
+		order, err := createNativeOrder(f.ctx, tx, f.purchase.UserID, plans.std, "1000", "guard-"+name, "COMPLETED", "txn_guard_"+name, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

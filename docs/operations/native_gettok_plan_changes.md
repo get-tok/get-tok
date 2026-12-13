@@ -12,7 +12,7 @@ another plan, and the cabinet shows Upgrade and Downgrade as unavailable.
 | Payment host | `/v1/subscriptions/change-plan`; billing chosen from catalog `planRank` ([host README](../../integrations/payments-host/README.md#private-rest-boundary)) |
 | Catalogs | Optional `planRank`, identical in both ([catalog rules](native_gettok_subscriptions.md)) |
 | GetTok requests | `POST /api/v1/subscriptions/native/change-plan` stores the request and calls the route while `plan_changes` is on (migration 337) |
-| GetTok grants | Not yet: `plan_change` evidence stays held, and a renewal at a downgraded price is held too |
+| GetTok grants | Upgrades: a matching `plan_change` charge amends the current grant while `plan_changes` is on. Downgrades: not yet, a renewal at the lower price is held |
 
 ## Switch and browser routes
 
@@ -24,7 +24,10 @@ refuses to start when a scope with it on sells a non-monthly offer.
 
 With the switch off, `POST /change-plan` answers like closed checkout (503),
 `GET /offers` reports `planChanges: false`, nothing calls the host, and
-`plan_change` evidence stays held as before.
+`plan_change` evidence stays held as before (`paid_profile_mismatch`). The
+evidence side grants on the switch alone, so closing checkout does not hold an
+upgrade the host already charged. Turning the switch off while an upgrade is
+in flight holds its charge; turning it on again does not replay a held receipt.
 
 | Route | Fields |
 | --- | --- |
@@ -80,7 +83,8 @@ the default until the owner overrides it.
 | Where the scheduled downgrade lives | When Paddle confirms the item change, the SDK subscription binding records it in `planChanges`; `binding.offer` stays on the paid plan until a period that starts after the change is observed. The GetTok purchase keeps its paid offer and gets a `pending_offer`; the renewal at the lower price completes against that pending offer and creates the lower-plan grant | The current grant stays on the plan that was paid for, and a renewal at the new price is expected, not held |
 | Cancel a scheduled downgrade | The same `PATCH` back to the current price with `do_not_bill`; the pending offer is cleared when Paddle confirms | Nothing is billed either way |
 | Upgrade while a downgrade is scheduled | Refused until the scheduled downgrade is canceled | Paddle already holds the lower price, so proration would start from a price the buyer did not pay for this period |
-| Refund or chargeback of an upgrade transaction | The added allowance is removed (never below what is already used) and the purchase is held for review | Same rule as other adverse evidence |
+| Refund or chargeback of an upgrade transaction | The unused added allowance is removed (the limit never drops below usage rounded up to eight decimals) and the grant is held for review; a partial refund removes the whole unused extra | Same rule as other adverse evidence on a paid transaction |
+| Paddle's proration credit for the unused old plan | An approved credit of the transaction itself, with only `proration` allocations, is not adverse when that transaction paid the old plan of a granted, not withdrawn upgrade (the period's paid cycle, or an earlier upgrade of the same grant) and the credited total is at most the old price times the rate, scaled by the tax paid on the period, plus one minor unit. Any other adjustment still holds, including a credit that arrives before its upgrade is granted | Paddle books that credit on the transaction that paid for the old plan; it is not a refund, but GetTok only accepts it when it can tie it to an upgrade it granted |
 | Taxes | Prices keep tax mode `location` | The paid check compares the plan price before tax, so the upgrade check needs the prorated amount before tax as well. Assumption to confirm in the sandbox: Paddle taxes the prorated charge by the buyer's location like any other transaction; the proration page does not mention tax |
 
 Sources: Paddle [proration](https://developer.paddle.com/concepts/subscriptions/proration)
@@ -123,11 +127,12 @@ early renewal already uses to shorten a grant.
 | Same plan-change request repeated | The retained request key returns the original operation; Paddle is not called twice |
 | Same upgrade transaction delivered twice | Unique `(financial_scope, transaction_ref)` returns the retained amendment; the limit grows once |
 | Payment fails | `prevent_change` leaves the Paddle subscription unchanged; no transaction completes, GetTok changes nothing |
-| Upgrade transaction arrives after the renewal | Held as `plan_change_period_mismatch` for an operator |
-| Proration lines of the transaction do not match the preview retained for the same request | Held as `plan_change_amount_mismatch`; the comparison uses Paddle's own line totals, because account credit and per-line rounding make a recomputed total differ |
+| Upgrade transaction arrives after the next period was granted, or its proration does not end with the current paid period | Held as `plan_change_period_mismatch` for an operator |
+| Upgrade charge with no matching request: another target, a refused or `next_renewal` request, or a request that already funded a charge | Held as `plan_change_unrecorded` |
+| Proration lines of the transaction are not the catalog prices times Paddle's rate | Held as `plan_change_amount_mismatch`. There is no preview yet, so each line is compared with its plan price times the rate, within one minor unit on its subtotal before tax or on its amount; no discount is allowed and the total must be their positive sum |
 | Change requested in the last 30 minutes or while past due | Refused before Paddle is called; the cabinet shows why |
 | Two upgrades in one period | Each transaction adds its own prorated difference from the plan it started on |
-| Refund or chargeback of the upgrade | Added allowance removed, purchase held |
+| Refund or chargeback of the upgrade | Unused added allowance removed once, grant held |
 | Downgrade `PATCH` accepted by Paddle but its result lost | The retained request key reads the Paddle subscription again; a lower item price there records the pending offer, otherwise the request is retried |
 | Renewal at a price GetTok has no pending offer for, for example after a change in the Paddle dashboard | Held as `plan_change_unrecorded_price` for an operator; the current grant still ends at its period end |
 | Cancel of a scheduled downgrade after the old price was archived in Paddle | Refused; the downgrade stays and the cabinet says so |
@@ -139,26 +144,38 @@ early renewal already uses to shorten a grant.
 | --- | --- |
 | Payments SDK | Done in 0.8.0 except the preview: no `PATCH /subscriptions/{id}/preview` command yet, so a confirm dialog can only show an estimate from GetTok's own prices |
 | Payment host | Done: `/v1/subscriptions/change-plan`. A preview route waits for the SDK preview |
-| GetTok | Done: migration 337 (plan change table, pending plan columns, the `change_plan` management kind, the guard exceptions) and the browser routes. Open: the upgrade amendment under payer and purchase locks; the switch to the pending plan at renewal; Upgrade action in the cabinet |
+| GetTok | Done: migration 337 (plan change table, pending plan columns, the `change_plan` management kind, the guard exceptions), the browser routes and the upgrade amendment under payer and purchase locks, with renewals at the upgraded plan. Open: the switch to the pending plan at renewal; Upgrade action in the cabinet |
 | Desktop | Nothing beyond the [exhausted allowance refusal](native_gettok_subscriptions.md#native_allowance_refusal) |
 
 The SDK turns a matching `subscription_update` transaction into a `plan_change`
-completion, but GetTok holds every such completion until its own part ships.
-The cabinet therefore keeps Upgrade and Downgrade unavailable.
+completion. With `plan_changes` on, GetTok grants it as described above; with
+it off, the completion stays held. The cabinet keeps Upgrade and Downgrade
+unavailable until the downgrade renewal ships.
+
+Work admitted before an upgrade settles against the amended grant, so it is
+priced with the target plan's terms. Settlement never charges more than the
+admission's maximum cost, and a withdrawn extra only moves the uncovered part
+of in-flight work to the operator.
 
 ## Tests that must exist before enabling it
 
 1. Allowance math for upgrades at the start, middle and last allowed minute of
    a period (31 minutes before renewal), and for two upgrades in one period;
-   refusal inside the last 30 minutes and while past due.
+   refusal inside the last 30 minutes and while past due. Done:
+   `TestNativePaymentsPlanChangeUpgradeAmendsTheCurrentGrant`,
+   `TestNativePaymentsPlanChangeSecondUpgradeAndRenewal`,
+   `TestNativePaymentsPlanChangeRefusals`.
 2. A concurrent admission and an amendment on the same payer: total covered
-   spend never exceeds `oldLimit + extra`.
-3. A duplicated upgrade delivery changes the limit once.
-4. Refund of the upgrade after part of the extra allowance is spent.
+   spend never exceeds `oldLimit + extra`. Done:
+   `TestNativePaymentsPlanChangeRacesAdmissionAndRedelivery`.
+3. A duplicated upgrade delivery changes the limit once. Done in the tests of 1
+   and 2.
+4. Refund of the upgrade after part of the extra allowance is spent. Done:
+   `TestNativePaymentsPlanChangeRefundWithdrawsUnusedExtra`.
 5. A scheduled downgrade followed by renewal creates the lower-plan grant, and
-   a canceled one renews at the current plan.
+   a canceled one renews at the current plan. Open.
 6. The full synthetic journey: buy Lite, exhaust it, get the 402 refusal, upgrade
-   from the cabinet, and send a request that succeeds.
+   from the cabinet, and send a request that succeeds. Open.
 
 Plan changes stay disabled in production until the Paddle sandbox has run the
 real upgrade and renewal.

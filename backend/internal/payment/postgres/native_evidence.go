@@ -180,10 +180,13 @@ ORDER BY message_id LIMIT 1 FOR UPDATE`, s.producer, message.MessageID, financia
 			return payment.NativeEvidenceReceipt{}, payment.ErrNativeEvidenceHeld
 		}
 		if retained.disposition == "applied" {
+			// An applied transaction funded a paid cycle with its grant, or amended a grant as an upgrade charge.
 			var complete bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_paid_cycles c JOIN user_subscriptions g ON g.id=c.grant_id
 JOIN payment_orders o ON o.id=c.order_id WHERE c.financial_scope=$1 AND c.transaction_ref=$2
-AND g.native_paid_cycle_id=c.id AND g.source_order_id=o.id AND o.status='COMPLETED')`, financial, message.Aggregate.ID).Scan(&complete); err != nil {
+AND g.native_paid_cycle_id=c.id AND g.source_order_id=o.id AND o.status='COMPLETED')
+OR EXISTS(SELECT 1 FROM gettok_native_plan_changes p JOIN user_subscriptions g ON g.id=p.grant_id
+JOIN payment_orders o ON o.id=p.order_id WHERE p.financial_scope=$1 AND p.transaction_ref=$2 AND o.status='COMPLETED')`, financial, message.Aggregate.ID).Scan(&complete); err != nil {
 				return payment.NativeEvidenceReceipt{}, err
 			}
 			if !complete {
@@ -360,9 +363,10 @@ AND (purchase_key=$2 OR aggregate_id=NULLIF($3,''))`, payment.NativeFinancialSco
 }
 
 // evidencePurchase resolves the caller's exact detached request key or an aggregate when no key is available.
-// A keyless transaction finds the purchase it funded, or else the one-time purchase whose checkout named it;
-// the latter can only be held or released, because applyEvidence grants nothing without the caller's key.
-// A supplied key never falls back to a different purchase; receive checks a known transaction owner separately.
+// A keyless transaction finds the purchase it funded as a paid cycle or an upgrade charge, or else the one-time
+// purchase whose checkout named it; the latter can only be held or released, because applyEvidence grants
+// nothing without the caller's key. A supplied key never falls back to a different purchase; receive checks a
+// known transaction owner separately.
 func (s *NativeStore) evidencePurchase(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, key string) (*payment.NativePurchase, error) {
 	var row *sql.Row
 	if key != "" {
@@ -370,6 +374,7 @@ func (s *NativeStore) evidencePurchase(ctx context.Context, tx *sql.Tx, message 
 	} else if message.Aggregate.Type == "transaction" {
 		row = tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.id=COALESCE(
 (SELECT c.purchase_id FROM gettok_native_paid_cycles c WHERE c.financial_scope=$1 AND c.transaction_ref=$2),
+(SELECT c.purchase_id FROM gettok_native_plan_changes c WHERE c.financial_scope=$1 AND c.transaction_ref=$2),
 (SELECT q.id FROM gettok_native_purchases q WHERE q.financial_scope=$1 AND q.checkout_transaction_ref=$2 AND q.offer->>'profile'='one_time'))`,
 			payment.NativeFinancialScope(message.Scope), message.Aggregate.ID)
 	} else {
@@ -382,15 +387,16 @@ func (s *NativeStore) evidencePurchase(ctx context.Context, tx *sql.Tx, message 
 	return p, err
 }
 
-// evidenceTransactionPurchase finds the original native owner of a funded transaction.
-// receive uses it only to detect detached-key conflicts; the transaction reference never authorizes a grant.
+// evidenceTransactionPurchase finds the original native owner of a funded transaction, a paid cycle or an
+// upgrade charge. receive uses it only to detect detached-key conflicts; the transaction reference never
+// authorizes a grant.
 func (s *NativeStore) evidenceTransactionPurchase(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope) (*payment.NativePurchase, error) {
 	if message.Aggregate.Type != "transaction" {
 		return nil, nil
 	}
 	p, err := scanNativePurchase(tx.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
-JOIN gettok_native_paid_cycles c ON c.purchase_id=p.id
-WHERE c.financial_scope=$1 AND c.transaction_ref=$2`, payment.NativeFinancialScope(message.Scope), message.Aggregate.ID))
+WHERE p.id=COALESCE((SELECT c.purchase_id FROM gettok_native_paid_cycles c WHERE c.financial_scope=$1 AND c.transaction_ref=$2),
+(SELECT c.purchase_id FROM gettok_native_plan_changes c WHERE c.financial_scope=$1 AND c.transaction_ref=$2))`, payment.NativeFinancialScope(message.Scope), message.Aggregate.ID))
 	if errors.Is(err, payment.ErrNativePurchaseNotFound) {
 		return nil, nil
 	}
@@ -411,17 +417,13 @@ VALUES($1,$2,$3,$4,$5,'evidence_conflict') ON CONFLICT DO NOTHING`, s.producer, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$3),updated_at=clock_timestamp()
-FROM gettok_native_paid_cycles c JOIN gettok_native_payment_receipts r ON r.financial_scope=c.financial_scope AND r.aggregate_id=c.transaction_ref
-WHERE r.producer_namespace=$1 AND r.message_id=$2 AND r.aggregate_type='transaction' AND g.id=c.grant_id`, s.producer, original, "payments:"+original)
-	if err != nil {
-		return err
-	}
+	// The original transaction's grant is restricted like any held transaction: a paid
+	// cycle's grant, or the grant an upgrade charge amended after its extra is withdrawn.
 	var financial, transaction string
 	err = tx.QueryRowContext(ctx, `SELECT financial_scope,aggregate_id FROM gettok_native_payment_receipts
 WHERE producer_namespace=$1 AND message_id=$2 AND aggregate_type='transaction'`, s.producer, original).Scan(&financial, &transaction)
 	if err == nil {
-		err = nativeRestorePredecessorEnd(ctx, tx, financial, transaction)
+		err = holdNativeTransaction(ctx, tx, financial, transaction, original)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -516,9 +518,15 @@ func nativeAggregateLock(financial, aggregateType, id string) string {
 
 // holdNativeTransaction restricts the funded grant for its original external transaction.
 // When that transaction was an early renewal, its predecessor gets its paid end back.
+// When it was an upgrade charge, the grant it amended first loses the unused extra
+// allowance (withdrawNativePlanChange) and is then restricted the same way.
 func holdNativeTransaction(ctx context.Context, tx *sql.Tx, financial, transaction, receipt string) error {
+	if err := withdrawNativePlanChange(ctx, tx, financial, transaction); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE user_subscriptions g SET refund_hold_operation_id=COALESCE(g.refund_hold_operation_id,$3),updated_at=clock_timestamp()
-FROM gettok_native_paid_cycles c WHERE c.financial_scope=$1 AND c.transaction_ref=$2 AND g.id=c.grant_id`, financial, transaction, "payments:"+receipt)
+WHERE g.id IN (SELECT c.grant_id FROM gettok_native_paid_cycles c WHERE c.financial_scope=$1 AND c.transaction_ref=$2
+UNION ALL SELECT p.grant_id FROM gettok_native_plan_changes p WHERE p.financial_scope=$1 AND p.transaction_ref=$2)`, financial, transaction, "payments:"+receipt)
 	if err != nil {
 		return err
 	}
@@ -546,12 +554,22 @@ func nativeAdverse(message *payment.NativeEvidenceEnvelope) bool {
 // when a different message or SDK namespace repeats a funded transaction. Lifecycle
 // and unsupported evidence retain custody without issuing quota, while an adverse
 // observation cannot be cleared by replaying an earlier positive completion.
+//
+// With plan changes on, a plan_change completion goes to applyPlanChange; off, it
+// stays held as a profile mismatch. An approved proration credit is not adverse
+// evidence only when it is Paddle's bounded credit for the unused source plan of a
+// granted upgrade (nativeProrationCreditExpected); every other adjustment holds.
+// Renewals charge and grant the plan paid for now (PaidPlan).
 func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, key string) (string, string, error) {
 	financial := payment.NativeFinancialScope(message.Scope)
 	if message.EnvelopeVersion != 1 || message.SchemaVersion != 1 {
 		return "held", "unsupported_evidence_revision", nil
 	}
-	if nativeAdverse(message) {
+	credits, err := nativeProrationCreditExpected(ctx, tx, message, p)
+	if err != nil {
+		return "", "", err
+	}
+	if !credits && nativeAdverse(message) {
 		if message.Aggregate.Type == "subscription" && p != nil {
 			return "held", "adverse_subscription_evidence", holdNativePurchase(ctx, tx, p.ID, message.MessageID)
 		}
@@ -588,6 +606,9 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 		return "held", "unresolved_provider_evidence", nil
 	}
 	fact := message.Completion
+	if fact.Classification == "plan_change" && s.planChanges && p.Catalog.Offer.Profile == "monthly" {
+		return s.applyPlanChange(ctx, tx, message, p, credits)
+	}
 	// A renewal fact can only follow a recurring purchase. On a one-time purchase it is a
 	// terminal mismatch, not a renewal waiting for its initial cycle to be replayed later.
 	if fact.Classification == "renewal" && p.Catalog.Offer.Profile != "monthly" {
@@ -599,7 +620,7 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	if payment.NativeSimulatedCollection(fact.Source) && !s.simulated {
 		return "held", "simulated_collection_disabled", nil
 	}
-	cycle, err := s.validateCycle(ctx, tx, message, p)
+	cycle, err := s.validateCycle(ctx, tx, message, p, credits)
 	if errors.Is(err, payment.ErrNativeEvidenceSplitMissing) {
 		return "held", "paid_split_missing", nil
 	}
@@ -609,8 +630,8 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	if err != nil {
 		return "", "", err
 	}
-	var adverse bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_payment_receipts WHERE financial_scope=$1 AND aggregate_type='transaction' AND aggregate_id=$2 AND reason IN ('adverse_evidence','adverse_unfunded','evidence_conflict','paid_cycle_conflict','native_restore_gap'))`, financial, cycle.TransactionRef).Scan(&adverse); err != nil {
+	adverse, err := nativeTransactionAdverse(ctx, tx, financial, cycle.TransactionRef)
+	if err != nil {
 		return "", "", err
 	}
 	if adverse {
@@ -671,9 +692,11 @@ AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Sc
 	if initialApplied && (fact.Classification == "initial" || fact.Classification == "one_time") {
 		return "held", "duplicate_initial_purchase", nil
 	}
+	// The plan paid for now is the purchased plan until a granted upgrade replaces it.
+	paid := p.PaidPlan()
 	orderID := p.OrderID
 	if fact.Classification == "renewal" {
-		orderID, err = createNativeOrder(ctx, tx, p.UserID, p.Catalog, cycle.CycleID, "COMPLETED", cycle.TransactionRef, &cycle.EndsAt)
+		orderID, err = createNativeOrder(ctx, tx, p.UserID, paid, paid.ExpectedMinorUnits, cycle.CycleID, "COMPLETED", cycle.TransactionRef, &cycle.EndsAt)
 		if err != nil {
 			return "", "", err
 		}
@@ -695,7 +718,7 @@ VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9)`, cycle.CycleID, p.ID, orderID, fi
 			return "", "", err
 		}
 	}
-	terms, err := json.Marshal(p.Catalog.Terms)
+	terms, err := json.Marshal(paid.Terms)
 	if err != nil {
 		return "", "", err
 	}
@@ -706,8 +729,8 @@ VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9)`, cycle.CycleID, p.ID, orderID, fi
 	var grantID int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,
 daily_limit_usd,weekly_limit_usd,monthly_limit_usd,source_order_id,native_paid_cycle_id,funding_policy,paid_terms,refund_hold_operation_id)
-VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')) RETURNING id`, p.UserID, p.Catalog.PlanID, cycle.StartsAt, cycle.EndsAt,
-		p.Catalog.DailyLimitUSD, p.Catalog.WeeklyLimitUSD, p.Catalog.AllowanceUSD, orderID, cycle.CycleID, billing.NativeSubscriptionOnlyV1, terms, restriction).Scan(&grantID); err != nil {
+VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')) RETURNING id`, p.UserID, paid.PlanID, cycle.StartsAt, cycle.EndsAt,
+		paid.DailyLimitUSD, paid.WeeklyLimitUSD, paid.AllowanceUSD, orderID, cycle.CycleID, billing.NativeSubscriptionOnlyV1, terms, restriction).Scan(&grantID); err != nil {
 		return "", "", err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_paid_cycles SET grant_id=$2 WHERE id=$1`, cycle.CycleID, grantID); err != nil {
@@ -728,11 +751,30 @@ updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.Bindin
 // the first period of the unbroken chain, found by walking renews_purchase_id while each period starts exactly
 // where its predecessor ends, so month-end clamping does not drift. The walk is bounded at 120 periods.
 // A later revision or restored producer reuses the existing paid cycle start, never the current clock.
-func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (*payment.NativeValidatedCycle, error) {
+// A recurring fact is checked against the plan paid for now. After a granted upgrade, a later revision
+// of a transaction that already paid a cycle is checked against the plan that cycle's order kept,
+// because the purchase now pays for the upgrade's target. credits admits approved proration credits.
+func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, credits bool) (*payment.NativeValidatedCycle, error) {
+	paid := p.PaidPlan()
+	if p.PlanCatalog != nil {
+		var snapshot []byte
+		err := tx.QueryRowContext(ctx, `SELECT o.plan_snapshot FROM gettok_native_paid_cycles c JOIN payment_orders o ON o.id=c.order_id
+WHERE c.financial_scope=$1 AND c.transaction_ref=$2`, payment.NativeFinancialScope(message.Scope), message.Aggregate.ID).Scan(&snapshot)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			var kept payment.NativeCatalogOffer
+			if json.Unmarshal(snapshot, &kept) != nil {
+				return nil, payment.ErrNativeEvidenceHeld
+			}
+			paid = kept
+		}
+	}
 	expected := payment.NativePaymentExpectation{
-		UserID: p.UserID, Offer: p.Catalog.Offer,
-		ExpectedMinorUnits: p.Catalog.ExpectedMinorUnits, SDKIntentID: p.SDKIntentID, SDKBindingID: p.SDKBindingID, ProviderSubscriptionRef: p.ProviderSubscriptionRef,
-		SimulatedCollection: s.simulated,
+		UserID: p.UserID, Offer: paid.Offer,
+		ExpectedMinorUnits: paid.ExpectedMinorUnits, SDKIntentID: p.SDKIntentID, SDKBindingID: p.SDKBindingID, ProviderSubscriptionRef: p.ProviderSubscriptionRef,
+		SimulatedCollection: s.simulated, ProrationCredits: credits,
 	}
 	if p.Catalog.Offer.Profile != "one_time" {
 		return payment.ValidateNativeCycle(message, expected)

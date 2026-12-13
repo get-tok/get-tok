@@ -68,7 +68,13 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly")
+	// Upgrade charges grant on the plan change switch alone, so closing checkout
+	// does not hold upgrades the payment host already charged.
+	var primaryOptions []paymentpostgres.NativeStoreOption
+	if settings.PlanChanges {
+		primaryOptions = append(primaryOptions, paymentpostgres.WithPlanChanges())
+	}
+	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly", primaryOptions...)
 	if err != nil {
 		return nil, err
 	}

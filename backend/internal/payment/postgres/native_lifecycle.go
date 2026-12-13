@@ -20,8 +20,13 @@ import (
 // of selecting an arbitrary winner. Future cancellation changes collection only;
 // an active observation cannot convert an unpaid purchase into a paid grant.
 // The caller holds payer and purchase locks throughout this receipt transaction.
+// The binding may name the target of any change_plan request of the purchase.
 func (s *NativeStore) applyLifecycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (string, string, error) {
-	observation, err := payment.ValidateNativeLifecycle(message, *p)
+	planned, err := nativePlannedOffers(ctx, tx, p.ID)
+	if err != nil {
+		return "", "", err
+	}
+	observation, err := payment.ValidateNativeLifecycle(message, *p, planned...)
 	if err != nil {
 		return "held", "subscription_binding_mismatch", nil
 	}
