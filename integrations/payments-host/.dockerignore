@@ -1,0 +1,4 @@
+# Local build outputs and installs are rebuilt inside the image.
+node_modules/
+dist/
+.artifacts/

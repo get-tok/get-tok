@@ -65,7 +65,7 @@ pnpm migrate
 pnpm start
 ```
 
-Migration installs SDK correctness and worker schemas. Normal startup qualifies them and registers the original consumer before opening ingress. The listener defaults to loopback; deployments provide the HTTPS boundary. Clients allow cleartext only for explicit loopback fixtures. SIGTERM/SIGINT stop ingress and join both SDK drains before closing the borrowed pool. Failed physical cleanup retains its unresolved-work error and does not prematurely close that pool.
+Migration installs SDK correctness and worker schemas. Normal startup qualifies them and registers the original consumer before opening ingress. The listener defaults to loopback; deployments provide the HTTPS boundary. A deployment may set `hostname` to `0.0.0.0` so a published port reaches the provider webhook path, but private `/v1/*` commands are still served only to a loopback peer and get 404 from any other address. Clients allow cleartext only for explicit loopback fixtures. SIGTERM/SIGINT stop ingress and join both SDK drains before closing the borrowed pool. Failed physical cleanup retains its unresolved-work error and does not prematurely close that pool.
 
 Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event/adjustment scans. Their immutable queries/cursors belong to existing SDK custody and queue workers. Operators schedule overlapping required-type windows, wider retention sweeps and relevant adjustment scans only under a qualified API profile. Gaps remain visible; exhausted queries do not prove complete provider history. The default synthetic profile claims no live polling qualification.
 

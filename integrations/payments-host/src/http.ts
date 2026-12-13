@@ -33,7 +33,7 @@ export type HttpOptions = Readonly<{
   signatureHeader?: 'x-nowpayments-sig'; // Provider-specific verification header; default is Paddle.
   scheduleWebhookReconciliation?: (input: VerifiedInput) => Promise<void>; // Durable provider-read admission after verified custody; never a buyer capability.
   port?: number; // Listener port; zero selects dynamically.
-  hostname?: string; // Listener address; defaults to loopback.
+  hostname?: string; // Listener address; defaults to loopback. Commands still require a loopback peer.
 }>;
 
 /** commandFields records the exact authored version-one request shapes accepted by each private route. */
@@ -199,6 +199,11 @@ async function respond(incoming: IncomingMessage, outgoing: ServerResponse, opti
   }
 }
 
+/** loopbackPeer accepts the IPv4 loopback range and IPv6 loopback, including the IPv4-mapped form. */
+export function loopbackPeer(address: string | undefined): boolean {
+  return address !== undefined && (address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.'));
+}
+
 /** startHttpHost creates the payment listener and returns its owned ingress shutdown capability.
  * Closing stops new connections and waits for already accepted handlers. The composition must close
  * this listener before stopping SDK workers, and keep database pools open until physical drain ends.
@@ -212,6 +217,14 @@ export async function startHttpHost(options: HttpOptions, additional: readonly H
   }
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (incoming, outgoing) => {
     const path = new URL(incoming.url ?? '/', 'http://localhost').pathname;
+    // A deployment can open the listener on every interface so a published port
+    // reaches the provider webhook path. Private commands still come only from a
+    // loopback peer, so another host or container cannot use them even with the bearer.
+    if (!webhooks.some((webhook) => webhook === path) && !loopbackPeer(incoming.socket.remoteAddress)) {
+      outgoing.writeHead(404, { 'x-payments-contract': contractVersion, 'cache-control': 'no-store' });
+      outgoing.end();
+      return;
+    }
     const route = routes.find((candidate) => path === (candidate.webhookPath ?? '/webhooks/paddle')) ??
       routes.find((candidate) => incoming.headers['x-payments-application'] === candidate.scope.applicationId &&
         incoming.headers['x-payments-account'] === candidate.scope.paymentAccountId &&

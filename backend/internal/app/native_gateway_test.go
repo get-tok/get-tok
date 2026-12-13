@@ -313,6 +313,18 @@ func TestNativeGatewayPolicyUpgradeURL(t *testing.T) {
 	}
 }
 
+// TestNativeGatewayPolicyPinsLiveTariff turns the per-request tariff pin on for
+// the production payment environment only, so removing it from the composition
+// fails here even though the startup check would still pass.
+func TestNativeGatewayPolicyPinsLiveTariff(t *testing.T) {
+	for environment, pinned := range map[string]bool{"production": true, "sandbox": false, "": false} {
+		cfg := &config.Config{}
+		cfg.NativePayments.Environment = environment
+		policy := provideNativeGatewayPolicy(nil, nil, nil, nil, cfg, nil, nil, lifecycle.New(), timezone.NewCalendar(time.UTC))
+		require.Equal(t, pinned, policy.pinnedTariff, environment)
+	}
+}
+
 // TestNativeOfferNamesStayTerminal refuses purchasable plan names that would
 // make OpenCode retry the exhausted-allowance refusal that repeats them.
 func TestNativeOfferNamesStayTerminal(t *testing.T) {

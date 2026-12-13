@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -22,9 +23,9 @@ import (
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
 )
 
-// nativeOfferOutputLimitsStartOrder runs right after ModelCatalogInitialization
-// (188), which loads the output limits, and before the HTTP server is served.
-const nativeOfferOutputLimitsStartOrder = 189
+// nativeOfferChecksStartOrder runs right after ModelCatalogInitialization (188),
+// which loads the output limits and prices, and before the HTTP server is served.
+const nativeOfferChecksStartOrder = 189
 
 // native_payments.go composes the optional native recurring payment profile from
 // its existing database and one private SDK host. Disabled configuration opens
@@ -56,8 +57,9 @@ type nativeModelLimits interface {
 // created during application assembly, and new collection requires its separate flag.
 //
 // The model catalog loads in a lifecycle hook, so purchasable offers are checked
-// against model output limits in the next startup hook rather than here.
-func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Service, manager *lifecycle.Manager) (*nativePaymentsRuntime, error) {
+// against model output limits, and live offers against their pinned tariff, in
+// the next startup hook rather than here.
+func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Service, prices *billing.PriceResolver, manager *lifecycle.Manager) (*nativePaymentsRuntime, error) {
 	result := &nativePaymentsRuntime{}
 	settings := cfg.NativePayments
 	if !settings.Enabled {
@@ -100,8 +102,15 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 		if models != nil {
 			limits = models
 		}
-		manager.Register(lifecycle.Hook{Name: "NativeOfferOutputLimits", StartOrder: nativeOfferOutputLimitsStartOrder, Start: func(context.Context) error {
-			return validateNativeOfferOutputLimits(offers, limits)
+		pinned := settings.PinsLocalTariff()
+		manager.Register(lifecycle.Hook{Name: "NativeOfferChecks", StartOrder: nativeOfferChecksStartOrder, Start: func(ctx context.Context) error {
+			if err := validateNativeOfferOutputLimits(offers, limits); err != nil {
+				return err
+			}
+			if !pinned {
+				return nil
+			}
+			return validateNativeOfferTariffs(ctx, offers, prices)
 		}})
 	}
 	result.Service, result.Store = service, store
@@ -132,6 +141,26 @@ func validateNativeOfferOutputLimits(offers []payment.NativeCatalogOffer, models
 			}
 			if offer.Terms.MaxOutputTokens > *limit {
 				return fmt.Errorf("native offer %s: maxOutputTokens %d exceeds the %s output limit %d", offer.Offer.OfferID, offer.Terms.MaxOutputTokens, model, *limit)
+			}
+		}
+	}
+	return nil
+}
+
+// validateNativeOfferTariffs runs the pinned admission price check for every
+// model in every purchased group of the live offers. Admission repeats it per
+// request, so a later catalog refresh refuses paid work for the affected model
+// instead of changing its cost; this check keeps a deployment from opening
+// checkout when the tariff is already lost or a group card overrides it. Like the
+// output limits it runs only with checkout open, so closing checkout lets GetTok
+// start and keep serving retained grants on the models that kept their tariff.
+func validateNativeOfferTariffs(ctx context.Context, offers []payment.NativeCatalogOffer, prices *billing.PriceResolver) error {
+	for _, offer := range offers {
+		for _, groupID := range offer.Terms.GroupIDs {
+			for _, model := range offer.Terms.Models {
+				if err := checkNativeTariff(ctx, prices, offer.Terms, groupID, model, true); err != nil {
+					return fmt.Errorf("native offer %s: model %s in group %d: %w", offer.Offer.OfferID, model, groupID, err)
+				}
 			}
 		}
 	}

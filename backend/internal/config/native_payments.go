@@ -9,10 +9,11 @@ import (
 // native_payments.go validates the optional native recurring and manual payment deployment.
 // Checkout enablement is independent from receipt custody and management, so an
 // operator can stop new collection while retaining recovery for existing orders.
-// New collection remains sandbox-only. The recurring scope admits one reviewed
-// Paddle merchant as well as synthetic fixtures; manual checkout admits the
-// synthetic fixture or an explicit NOWPayments sandbox evaluation, and requires
-// independent financial identities and credentials.
+// Recurring checkout admits synthetic fixtures, the reviewed Paddle sandbox
+// merchant and the live Paddle merchant, each only in its own environment.
+// Production checkout stays closed until checkout_enabled is set. Manual
+// checkout admits the synthetic fixture or an explicit NOWPayments sandbox
+// evaluation, and requires independent financial identities and credentials.
 
 const (
 	// ManualSyntheticProfile is the controlled fixture profile with non-payable transfer destinations.
@@ -20,6 +21,13 @@ const (
 	// ManualNOWPaymentsSandboxProfile admits provider-issued NOWPayments sandbox TRC20 destinations.
 	// It is a bounded external sandbox evaluation, not provider qualification or production admission.
 	ManualNOWPaymentsSandboxProfile = "nowpayments_sandbox_evaluation_v1"
+	// PaddleProductionProfile admits live Paddle checkout for application gettok
+	// and the live merchant (Paddle seller 285500) in the production environment.
+	PaddleProductionProfile = "paddle_production_285500_v1"
+	// paddleProductionMerchant is the live Paddle seller ID bound to PaddleProductionProfile.
+	paddleProductionMerchant = "285500"
+	// recurringFixtureProfile is the recurring scope's own synthetic fixture profile.
+	recurringFixtureProfile = "synthetic_usd_v1"
 )
 
 // nativePaymentEnvironmentName limits credential references to ordinary environment variable names supplied by deployment.
@@ -59,8 +67,9 @@ type NativePaymentsConfig struct {
 
 // Validate rejects incomplete private transport or unqualified new collection configuration.
 // Disabled installations require no payment secrets. Enabled custody supports
-// retained production evidence, while new checkout requires an admitted sandbox
-// profile. The optional manual scope must remain isolated from recurring custody.
+// retained production evidence, while new checkout requires an admitted profile
+// for its environment. The optional manual scope must remain isolated from
+// recurring custody.
 func (c NativePaymentsConfig) Validate() error {
 	if c.Manual.Enabled {
 		manual := c.ManualSettings()
@@ -80,7 +89,7 @@ func (c NativePaymentsConfig) Validate() error {
 	} else if c.Manual.SimulatedSandboxCollection {
 		return errors.New("native_payments.manual.simulated_sandbox_collection requires an enabled manual scope")
 	}
-	return c.validateProfile("synthetic_usd_v1")
+	return c.validateProfile(recurringFixtureProfile)
 }
 
 // ManualSettings retains the same host and application, but never the recurring financial namespace.
@@ -94,9 +103,22 @@ func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
 	}
 }
 
+// PinsLocalTariff reports whether native admission requires every model price to
+// stay the local tariff the plans were sold on. Production plans are priced from
+// a local supplement, so admission and startup refuse a model whose price a
+// catalog refresh or a group card has taken over. Sandbox evaluation sells
+// against ordinary catalog prices and keeps them. Only the environment counts, so
+// a production deployment that switches the payment profile off still guards the
+// grants it already sold. The pin covers the whole environment, not one offer: a
+// future live plan priced by the remote catalog needs its own pin rule first.
+func (c NativePaymentsConfig) PinsLocalTariff() bool {
+	return c.Environment == "production"
+}
+
 // validateProfile admits private custody and checks the selected checkout scope.
-// Only recurring custody can use the specifically reviewed Paddle merchant;
-// manual custody must match its own selected profile and cannot inherit that exception.
+// Only recurring custody can use the reviewed Paddle merchants, the sandbox one
+// in sandbox and the live one in production; manual custody must match its own
+// selected profile and cannot inherit either exception.
 func (c NativePaymentsConfig) validateProfile(profile string) error {
 	if !c.Enabled {
 		return nil
@@ -117,12 +139,21 @@ func (c NativePaymentsConfig) validateProfile(profile string) error {
 	if !c.CheckoutEnabled {
 		return nil
 	}
-	if c.CatalogFile == "" || c.Environment != "sandbox" {
-		return errors.New("native_payments checkout requires a catalog and sandbox environment")
+	if c.CatalogFile == "" {
+		return errors.New("native_payments checkout requires a catalog")
+	}
+	if c.Environment == "production" {
+		if profile != recurringFixtureProfile || c.QualificationProfile != PaddleProductionProfile {
+			return errors.New("native_payments production checkout requires the live Paddle profile")
+		}
+		if c.ApplicationID != "gettok" || c.PaymentAccountID != paddleProductionMerchant {
+			return errors.New("native_payments live Paddle checkout requires application gettok and merchant 285500")
+		}
+		return nil
 	}
 	switch {
 	case c.QualificationProfile == profile:
-	case profile == "synthetic_usd_v1" && c.QualificationProfile == "paddle_sandbox_evaluation_47300_v1":
+	case profile == recurringFixtureProfile && c.QualificationProfile == "paddle_sandbox_evaluation_47300_v1":
 		if c.ApplicationID != "gettok" || c.PaymentAccountID != "47300" {
 			return errors.New("native_payments sandbox evaluation requires application gettok and merchant 47300")
 		}
