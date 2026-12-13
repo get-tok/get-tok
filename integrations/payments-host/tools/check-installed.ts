@@ -60,23 +60,21 @@ try {
   assert.equal(archives.length, 1, 'Native pack must produce one host artifact');
   const archive = join(artifacts, archives[0]!);
   await command('tar', ['-xf', archive, '-C', artifacts], artifacts);
-  // The packed host composes only the candidate's sandbox NOWPayments provider at runtime, so the private
-  // candidate is a production dependency pinned to its reviewed vendored archive. Its sandbox factory refuses
-  // production scope. The archive version comes from the packed source manifest that sdk:prepare writes.
+  // The packed host composes the sandbox-only NOWPayments provider at runtime, so the private candidate is a
+  // production dependency pinned to its reviewed vendored archive. Its factory refuses production scope.
   const packedRoot = join(artifacts, 'package');
   const manifest = JSON.parse(await readFile(join(packedRoot, 'package.json'), 'utf8')) as {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
-  const vendor = join(packedRoot, 'vendor');
-  const { version: sdkVersion } = JSON.parse(await readFile(join(vendor, 'source.json'), 'utf8')) as { version: string };
   assert.equal(manifest.dependencies?.['@agent-teams/payments-nowpayments'],
-    `file:vendor/agent-teams-payments-nowpayments-${sdkVersion}.tgz`,
+    'file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz',
     'The NOWPayments sandbox provider must resolve to the reviewed vendored archive');
   assert.equal(manifest.devDependencies?.['@agent-teams/payments-nowpayments'], undefined,
     'The NOWPayments candidate must be declared once, as a runtime dependency');
+  const vendor = join(packedRoot, 'vendor');
   const sdk = Object.fromEntries(['core', 'paddle', 'postgres', 'nowpayments'].map((name) => [
-    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-${sdkVersion}.tgz`)}`,
+    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.8.0.tgz`)}`,
   ]));
   // The external consumer installs the same four reviewed archives as runtime dependencies, as the packed host does.
   await writeFile(join(consumer, 'package.json'), JSON.stringify({

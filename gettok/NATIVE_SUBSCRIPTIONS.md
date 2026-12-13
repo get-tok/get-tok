@@ -13,7 +13,7 @@ payment and inference transports. It does not authorize production activation.
 | --- | --- | --- |
 | `get-tok/get-tok` | `3cf5b613627c5e5ee793dd2871d2bd559d656252` | Native identity, keys, subscriptions, financial settlement and portal |
 | `777genius/agent-teams-ai` | `ece8522d7768e25fcc68de63dbb96ccba68c28f6` | Existing Desktop main, preload, renderer, runtime launch and Usage |
-| `agent-teams-ai/payments-sdk` | `ebf33e560b8ce842d1b2a533ca58f097ebf3a536` | Embedded payment implementation; Paddle and the private NOWPayments candidate (sandbox composed, production factory unused) |
+| `agent-teams-ai/payments-sdk` | `9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`) | Embedded payment implementation; Paddle and private NOWPayments sandbox provider |
 
 The open Desktop runtime migration and Payments SDK adoption PRs are related
 work, not assumed merged dependencies. The host vendors reproducible public SDK
@@ -151,7 +151,7 @@ available. No production credential or customer data is required for local work.
 ### NOWPayments sandbox provider
 
 The private `@agent-teams/payments-nowpayments` package is pinned to SDK
-revision `ebf33e560b8ce842d1b2a533ca58f097ebf3a536`. The payment-host entrypoint
+revision `9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). The payment-host entrypoint
 composes the NOWPayments sandbox provider when the host configuration has a
 `manual` block, and GetTok re-reads recent waiting one-time purchases to recover
 lost IPNs. The installed-service suite covers the synthetic path and, when its
@@ -166,8 +166,10 @@ The source of deployment and recovery rules is
 [Native GetTok subscription operations](../docs/operations/native_gettok_subscriptions.md).
 That runbook includes the complete clean Linux prepare/run/cleanup commands and
 ordered external qualification procedures with exact missing inputs. The current
-native checkout gate admits the controlled synthetic profile and a distinct
-merchant-specific sandbox evaluation profile. The runbook owns the
+native checkout gate admits the controlled synthetic profile, a distinct
+merchant-specific sandbox evaluation profile, and one closed production profile,
+`paddle_production_285500_v1` ([live merchant](../docs/operations/native_gettok_paddle_live.md)),
+whose checkout opens only with `GETTOK_NATIVE_CHECKOUT_ENABLED=true`. The runbook owns the
 [admitted profiles and evaluation terms](../docs/operations/native_gettok_subscriptions.md#paddle_sandbox_evaluation).
 External evaluation requires a reviewed deployment and catalog; selecting its
 profile does not establish provider qualification or permit production checkout.

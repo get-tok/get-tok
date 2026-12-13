@@ -51,6 +51,11 @@ func (h *nativeReplacementHostFixture) Refresh(context.Context, payment.NativePu
 	return errors.New("unexpected provider refresh in the recurring offer replacement scenario")
 }
 
+// ChangePlan is never needed here: the offer replacement scenario keeps plan changes closed.
+func (h *nativeReplacementHostFixture) ChangePlan(context.Context, payment.NativePurchase, string, string) (payment.NativePlanChange, error) {
+	return payment.NativePlanChange{}, errors.New("unexpected plan change in the recurring offer replacement scenario")
+}
+
 // TestNativePaymentsOfferReplacementKeepsSavedTerms switches the catalog to
 // version 2 after a version 1 purchase was prepared and its first response was
 // lost. Recovery, paid evidence and management keep version 1; another payer
@@ -66,11 +71,11 @@ func TestNativePaymentsOfferReplacementKeepsSavedTerms(t *testing.T) {
 	v2.Terms.MaxInputBytes, v2.Terms.MaxOutputTokens, v2.Terms.MaxAccepted = 2*v1.Terms.MaxInputBytes, 2*v1.Terms.MaxOutputTokens, 4
 
 	// Both revisions under one offer ID are refused; the runbook replaces instead.
-	if _, err := payment.NewNativeRecurring(f.store, nil, f.scope, []payment.NativeCatalogOffer{v1, v2}, false); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+	if _, err := payment.NewNativeRecurring(payment.NativePaymentConnection{Store: f.store, Scope: f.scope, Offers: []payment.NativeCatalogOffer{v1, v2}}); !errors.Is(err, payment.ErrNativePurchaseConflict) {
 		t.Fatalf("catalog accepted two revisions of one offer ID: %v", err)
 	}
 	host := &nativeReplacementHostFixture{fail: 1, started: map[int64][]string{}, effectAt: time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)}
-	service, err := payment.NewNativeRecurring(f.store, host, f.scope, []payment.NativeCatalogOffer{v2}, true)
+	service, err := payment.NewNativeRecurring(payment.NativePaymentConnection{Store: f.store, Host: host, Scope: f.scope, Offers: []payment.NativeCatalogOffer{v2}, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

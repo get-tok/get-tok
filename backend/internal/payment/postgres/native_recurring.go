@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -80,7 +79,8 @@ p.subscription_revision,p.subscription_version,p.subscription_status,p.checkout_
 (SELECT max(c.ends_at) FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id),COALESCE(p.checkout_transaction_ref,''),
 (SELECT c.ends_at FROM gettok_native_purchases q JOIN gettok_native_paid_cycles c ON c.purchase_id=q.id
 JOIN user_subscriptions g ON g.id=c.grant_id AND g.native_paid_cycle_id=c.id
-WHERE q.id=p.id AND c.ends_at>clock_timestamp() AND ` + manualRenewalOpen + `)`
+WHERE q.id=p.id AND c.ends_at>clock_timestamp() AND ` + manualRenewalOpen + `),
+p.plan_catalog,p.pending_catalog,p.pending_effective_at,COALESCE(p.pending_request_key,'')`
 )
 
 // NativeStore owns native purchase, receipt and grant SQL within the existing database.
@@ -90,6 +90,9 @@ type NativeStore struct {
 	producer  string                       // Configured immutable SDK publisher.
 	transfers payment.NativeTransferPolicy // Admitted direct-transfer destinations.
 	simulated bool                         // Sandbox-simulated collection may grant.
+	// planChanges lets a verified plan_change charge raise the current grant. Off,
+	// every plan_change completion stays held, as before plan changes existed.
+	planChanges bool
 }
 
 // NativeStoreOption adjusts one store before it is exposed to callers.
@@ -116,6 +119,17 @@ func WithSimulatedSandboxCollection() NativeStoreOption {
 	return func(s *NativeStore) { s.simulated = true }
 }
 
+// WithPlanChanges lets the store follow plan changes of monthly purchases: it
+// grants verified upgrade charges (plan_change completions), schedules downgrades
+// that subscription evidence confirmed, and grants a renewal at the pending plan.
+// The composition sets it from the plan change switch alone, not from checkout,
+// so a change Paddle already made still settles after new checkout closes.
+// Without it such charges and renewals stay held, and lifecycle evidence
+// schedules nothing.
+func WithPlanChanges() NativeStoreOption {
+	return func(s *NativeStore) { s.planChanges = true }
+}
+
 // NewNativeStore binds native custody to one configured provider namespace.
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
@@ -131,7 +145,8 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 		option(store)
 	}
 	if !store.transfers.AdmitsScope(scope) ||
-		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) {
+		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) ||
+		(store.planChanges && scope.Provider != "paddle") {
 		return nil, payment.ErrNativePurchaseConflict
 	}
 	return store, nil
@@ -140,14 +155,14 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 // scanNativePurchase decodes the retained native terms without consulting the mutable current catalog.
 func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	p := &payment.NativePurchase{}
-	var scope, offer, terms, transfer []byte
+	var scope, offer, terms, transfer, plan, pending []byte
 	var daily, weekly sql.NullFloat64
-	var cancellation, paidUntil, renewable sql.NullTime
+	var cancellation, paidUntil, renewable, pendingAt sql.NullTime
 	err := row.Scan(&p.ID, &p.UserID, &p.OrderID, &p.Catalog.PlanID, &p.RequestKey, &scope, &offer, &terms,
 		&p.Catalog.ExpectedMinorUnits, &p.Catalog.AllowanceUSD, &daily, &weekly,
 		&p.SDKIntentID, &p.SDKOperationID, &p.SDKBindingID, &p.ProviderSubscriptionRef, &p.State,
 		&p.CheckoutURL, &cancellation, &p.SubscriptionRevision, &p.SubscriptionVersion, &p.SubscriptionStatus, &transfer, &paidUntil,
-		&p.CheckoutTransactionRef, &renewable)
+		&p.CheckoutTransactionRef, &renewable, &plan, &pending, &pendingAt, &p.PendingRequestKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, payment.ErrNativePurchaseNotFound
 	}
@@ -159,6 +174,13 @@ func scanNativePurchase(row nativeScanner) (*payment.NativePurchase, error) {
 	}
 	if len(transfer) != 0 && json.Unmarshal(transfer, &p.CheckoutTransfer) != nil {
 		return nil, payment.ErrNativePurchaseConflict
+	}
+	// Plan change snapshots are complete catalog offers; a NULL column leaves its pointer nil.
+	if (len(plan) != 0 && json.Unmarshal(plan, &p.PlanCatalog) != nil) || (len(pending) != 0 && json.Unmarshal(pending, &p.PendingCatalog) != nil) {
+		return nil, payment.ErrNativePurchaseConflict
+	}
+	if pendingAt.Valid {
+		p.PendingEffectiveAt = &pendingAt.Time
 	}
 	if paidUntil.Valid {
 		p.PaidUntil = &paidUntil.Time
@@ -259,7 +281,7 @@ OR EXISTS(SELECT 1 FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycl
 	if err != nil {
 		return nil, err
 	}
-	orderID, err := createNativeOrder(ctx, tx, userID, catalog, id, "PENDING", "", nil)
+	orderID, err := createNativeOrder(ctx, tx, userID, catalog, catalog.ExpectedMinorUnits, id, "PENDING", "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -289,11 +311,13 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, userID, orderID, pl
 	return s.FindRequest(ctx, userID, key)
 }
 
-// createNativeOrder inserts one existing order row for the original or renewed paid cycle.
-// Exact decimal cents are converted by PostgreSQL, without a floating-point payment
-// amount. The native recurring type keeps legacy one-off fulfillment from writing
+// createNativeOrder inserts one existing order row for the original or renewed paid cycle,
+// or for an upgrade charge. amount is in exact decimal cents, converted by PostgreSQL
+// without a floating-point payment amount: the plan price for a cycle and the
+// prorated plan prices for an upgrade (charge less credit), neither with tax added
+// on top. The native recurring type keeps legacy one-off fulfillment from writing
 // this grant; its complete purchased catalog remains in the order snapshot.
-func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog payment.NativeCatalogOffer, identity, state, transaction string, expiresAt *time.Time) (int64, error) {
+func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog payment.NativeCatalogOffer, amount, identity, state, transaction string, expiresAt *time.Time) (int64, error) {
 	snapshot, err := json.Marshal(catalog)
 	if err != nil {
 		return 0, err
@@ -310,7 +334,7 @@ SELECT id,email,username,$2::numeric/100,$2::numeric/100,$9,$3,'native_recurring
 COALESCE($6::timestamptz,clock_timestamp()+interval '24 hours'),
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,
 CASE WHEN $5::text='COMPLETED' THEN clock_timestamp() ELSE NULL END,$7,$7,$8 FROM users WHERE id=$1 RETURNING id`,
-		userID, catalog.ExpectedMinorUnits, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
+		userID, amount, transaction, catalog.PlanID, state, expiresAt, snapshot, identity, method).Scan(&id)
 	return id, err
 }
 
@@ -323,13 +347,26 @@ func (s *NativeStore) FindRequest(ctx context.Context, userID int64, key string)
 // unpaid advance purchase never hides the paid period it renews: Current returns the renewed
 // purchase with its latest unpaid follower attached as Renewal, in whatever state, so the payer
 // sees a payable request, a review or an expiry, and a new attempt gets a new request key. A paid
-// follower is an ordinary latest purchase.
+// follower is an ordinary latest purchase. A recurring purchase carries its latest change_plan
+// request as PlanChange, so the payer can retry an uncertain one with the same key, and
+// PlanChangeAwaitingAt for a succeeded change no evidence has confirmed yet.
 func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.NativePurchase, error) {
 	current, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1
 AND (p.renews_purchase_id IS NULL OR EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id))
 ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
-	if err != nil || current.Catalog.Offer.Profile != "one_time" {
-		return current, err
+	if err != nil {
+		return nil, err
+	}
+	if current.Catalog.Offer.Profile != "one_time" {
+		current.PlanChange, err = s.latestPlanChange(ctx, current.ID)
+		if err != nil {
+			return nil, err
+		}
+		current.PlanChangeAwaitingAt, err = s.planChangeAwaitingAt(ctx, current.ID)
+		if err != nil {
+			return nil, err
+		}
+		return current, nil
 	}
 	renewal, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p
 WHERE p.user_id=$1 AND p.renews_purchase_id=$2 AND NOT EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id)
@@ -561,7 +598,7 @@ func (s *NativeStore) SaveManagement(ctx context.Context, p payment.NativePurcha
 	if p.Scope != s.scope {
 		return "", payment.ErrNativePurchaseConflict
 	}
-	key := "native_manage:" + strconv.FormatInt(p.UserID, 10) + ":" + requestKey
+	key := payment.NativeManagementKey(p.UserID, requestKey)
 	var existing string
 	err := s.db.QueryRowContext(ctx, `INSERT INTO gettok_native_management_requests(purchase_id,request_key,kind)
 VALUES($1,$2,$3) ON CONFLICT(purchase_id,request_key) DO UPDATE SET request_key=EXCLUDED.request_key RETURNING kind`, p.ID, key, action).Scan(&existing)

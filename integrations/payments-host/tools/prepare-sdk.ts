@@ -5,13 +5,12 @@ import { join, resolve } from 'node:path';
 
 // prepare-sdk.ts builds the three public Payments SDK archives and the private
 // NOWPayments candidate from one reviewed immutable source revision. The host
-// consumes public package exports only and composes just the candidate's sandbox
-// provider; its production factory stays unused until a real payment qualifies it.
+// consumes public package exports only; the candidate remains sandbox-only.
 // Source and artifact hashes remain available for independent review.
 
 /** sdkRevision, sdkVersion and packageNames identify the reviewed SDK source and exact host package boundary. */
-const sdkRevision = 'ebf33e560b8ce842d1b2a533ca58f097ebf3a536';
-const sdkVersion = '0.6.0';
+const sdkRevision = '9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8';
+const sdkVersion = '0.8.0';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
 /** command invokes one native build tool with the supplied directory and environment, returning bounded standard output. It propagates process failures so an unsuccessful build cannot produce package archives. */
@@ -59,7 +58,7 @@ async function prepareSdk(): Promise<void> {
   const patch = 'drizzle-orm@1.0.0-rc.5.patch';
   await copyFile(join(sdk, 'patches', patch), join(target, patch));
   artifacts[patch] = createHash('sha256').update(await readFile(join(target, patch))).digest('hex');
-  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: sdkVersion, kind: 'unreleased_source_candidate', npmPublished: false, node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
+  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: sdkVersion, kind: 'release_source', npmPublished: true, node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
 }
 
 await prepareSdk();

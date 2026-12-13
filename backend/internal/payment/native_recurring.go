@@ -7,7 +7,6 @@ import (
 	"math"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -26,10 +25,21 @@ import (
 // binding. The native paid grant and accepted usage survive cancellation of
 // future collection; this coordinator never adjusts balances or grant periods.
 
-// NativeManualRenewalWindow is how long before a running one-time period ends its payer may
-// pay for the next one. The next period starts where the running one ends, so paying early
-// neither shortens it nor leaves a gap. Seven days matches the first expiry reminder.
-const NativeManualRenewalWindow = 7 * 24 * time.Hour
+const (
+	// NativeTaxModeInternal is the Paddle price tax mode "internal" ("Includes tax"):
+	// the buyer pays exactly the listed price in every country and Paddle carves the
+	// tax out of it.
+	NativeTaxModeInternal = "internal"
+	// NativeTaxModeLocation is the Paddle price tax mode "location" ("Automatic based
+	// on location"): Paddle includes tax in the price or adds it on top, depending on
+	// the buyer's country. The evidence check compares the plan price before tax, so
+	// both outcomes match the same catalog amount and grant the same allowance.
+	NativeTaxModeLocation = "location"
+	// NativeManualRenewalWindow is how long before a running one-time period ends its payer may
+	// pay for the next one. The next period starts where the running one ends, so paying early
+	// neither shortens it nor leaves a gap. Seven days matches the first expiry reminder.
+	NativeManualRenewalWindow = 7 * 24 * time.Hour
+)
 
 var (
 	// Native purchase errors preserve unavailable configuration, conflicting payer
@@ -45,10 +55,20 @@ type NativeCatalogOffer struct {
 	PlanID             int64                   `json:"planId"`                   // existing native plan
 	Offer              NativeOffer             `json:"offer"`                    // immutable SDK offer
 	Terms              billing.NativePaidTerms `json:"terms"`                    // purchased inference profile
-	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact inclusive checkout total
+	ExpectedMinorUnits string                  `json:"expectedMinorUnits"`       // exact plan price before tax on top
 	AllowanceUSD       float64                 `json:"allowanceUsd"`             // purchased period usage allowance
 	DailyLimitUSD      *float64                `json:"dailyLimitUsd,omitempty"`  // optional simultaneous daily cap
 	WeeklyLimitUSD     *float64                `json:"weeklyLimitUsd,omitempty"` // optional simultaneous weekly cap
+	// TaxMode states how the provider price treats sales tax and must match the
+	// tax mode set on the Paddle price itself. Empty means NativeTaxModeInternal,
+	// so catalogs written before this field keep their meaning. The catalog
+	// accepts NativeTaxModeInternal and NativeTaxModeLocation; any other value is
+	// refused when it loads. Paddle's "external" (tax always on top) is not offered,
+	// and "account_setting" follows an account default that can change without a
+	// new price. The field only declares the Paddle setting and cannot see it, so
+	// the operator checks each price before opening checkout. Renewals never read
+	// it again, so a price whose tax mode changes needs a new offer version.
+	TaxMode string `json:"taxMode,omitempty"`
 }
 
 // NativeTransfer is an exact direct-transfer checkout instruction, not a paid fact.
@@ -82,6 +102,33 @@ type NativePurchase struct {
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
 	SubscriptionVersion     string             `json:"-"`                                 // original provider lifecycle version
 	SubscriptionStatus      string             `json:"-"`                                 // last observed recurring state
+	// PlanCatalog is the plan paid for now when a granted upgrade or a renewal at the
+	// pending plan replaced the original Catalog; nil means Catalog is still paid
+	// for. Read it through PaidPlan.
+	PlanCatalog *NativeCatalogOffer `json:"-"`
+	// PendingCatalog, PendingEffectiveAt and PendingRequestKey describe a downgrade
+	// that subscription evidence confirmed and that starts with the renewal at
+	// PendingEffectiveAt, the end of the current paid period. The change_plan request
+	// named by PendingRequestKey sets all three together, a confirmed change back to
+	// the plan paid for now clears them, and the renewal that grants the pending plan
+	// moves it into PlanCatalog.
+	PendingCatalog     *NativeCatalogOffer `json:"-"` // plan of the next renewal
+	PendingEffectiveAt *time.Time          `json:"-"` // paid period end when scheduled
+	PendingRequestKey  string              `json:"-"` // stored management key
+	// PlanChange is the latest change_plan request of the purchase, so the payer can
+	// retry an uncertain one with its key. Only Current loads it; other reads leave nil.
+	PlanChange *NativePlanChangeRequest `json:"-"`
+	// PlanChangeAwaitingAt is when the latest change_plan request that was not
+	// refused and that no evidence has confirmed yet was last answered, or nil when
+	// there is none. Only Current loads it; nativePlanChangeBlocked turns it into
+	// change_pending.
+	PlanChangeAwaitingAt *time.Time `json:"-"`
+	// PlanChangeBlocked names why the service refuses a new plan change right now:
+	// past_due, unavailable (not active or without a paid period),
+	// renewal_too_close, change_pending or downgrade_pending (upgrades only). The
+	// service sets it in Current while plan changes are open; it stays empty
+	// otherwise.
+	PlanChangeBlocked string `json:"-"`
 }
 
 // NativeCheckout preserves a provider operation result without asserting payment.
@@ -104,6 +151,11 @@ type NativePaymentHost interface {
 	// Manage uses the original buyer and recurring binding for one supported
 	// operation. Cancellation is period-end only; payment updates grant no allowance.
 	Manage(context.Context, NativePurchase, string, string) (NativeCheckout, error)
+	// ChangePlan asks the host to move the purchase's recurring binding to the
+	// target offer under the stored management key; the host picks the billing. A
+	// repeated key returns the original outcome. A transport failure is uncertain,
+	// never a refusal, and grants nothing: an upgrade pays only through evidence.
+	ChangePlan(ctx context.Context, purchase NativePurchase, requestKey, offerID string) (NativePlanChange, error)
 	// Refresh asks the host for authenticated provider reads of the purchase's own
 	// transactions. It recovers a lost notification; any resulting quota still
 	// arrives only through the independently validated evidence callback.
@@ -133,6 +185,23 @@ type NativePurchaseRepository interface {
 	// SaveManagementResult retains a management outcome without changing purchased
 	// allowance or accepted usage. Unknown outcomes preserve their original request key.
 	SaveManagementResult(context.Context, NativePurchase, string, string, NativeCheckout) error
+	// FindPlanChange returns the purchase's change_plan request stored under the
+	// management key, or ErrNativePurchaseNotFound when that key was never used.
+	FindPlanChange(ctx context.Context, purchase NativePurchase, requestKey string) (*NativePlanChangeRequest, error)
+	// SavePlanChange stores a new change_plan request with its target snapshot before
+	// dispatch and returns the stored request. A key already used by another action
+	// or for another target returns ErrNativePurchaseConflict.
+	SavePlanChange(ctx context.Context, purchase NativePurchase, requestKey string, target NativeCatalogOffer) (*NativePlanChangeRequest, error)
+	// DispatchPlanChange counts one host call for the change_plan request stored
+	// under the management key and reports whether the call may go out: only while
+	// the request is still pending or unknown, has had fewer than limit calls and
+	// was stored less than lifetime ago. Counting changes nothing else on the request.
+	DispatchPlanChange(ctx context.Context, purchase NativePurchase, requestKey string, limit int, lifetime time.Duration) (bool, error)
+	// SavePlanChangeResult records the host outcome of a stored change_plan request
+	// and returns the outcome stored for it. A final state, which evidence may have
+	// set first, is never replaced and is returned instead. It changes neither a
+	// grant nor the pending plan; only payment evidence does.
+	SavePlanChangeResult(ctx context.Context, purchase NativePurchase, requestKey string, outcome NativePlanChange) (NativePlanChange, error)
 	// PendingCollection lists this scope's recent one-time purchases that still wait
 	// for provider evidence and already have an SDK intent to read, ordered by ID
 	// after the given ID. An empty ID starts from the beginning. It is bounded.
@@ -146,6 +215,10 @@ type NativePaymentConnection struct {
 	Scope   NativePaymentScope
 	Offers  []NativeCatalogOffer
 	Enabled bool
+	// PlanChanges lets payers of this scope's monthly purchases change plans. The
+	// service admits a change only while Enabled also admits new collection,
+	// because an upgrade charges the payer at once.
+	PlanChanges bool
 }
 
 // NativeRecurring remains the single native purchase coordinator. Each configured
@@ -180,12 +253,13 @@ func ValidNativeOfferScope(scope NativePaymentScope, offer NativeCatalogOffer) b
 	return offer.Offer.Profile != "one_time" || offer.Offer.FixedQuote.Amount.MinorUnits == offer.ExpectedMinorUnits
 }
 
-// NewNativeRecurring validates and copies the selected bounded catalog.
+// NewNativeRecurring validates and copies the selected bounded catalogs. The
+// primary connection's store also serves payer reads across every scope.
 // Disabled checkout still permits authoritative reads and completion recovery.
 // The composition owner retains host and repository resource lifetime.
-func NewNativeRecurring(store NativePurchaseRepository, host NativePaymentHost, scope NativePaymentScope, offers []NativeCatalogOffer, enabled bool, additional ...NativePaymentConnection) (*NativeRecurring, error) {
-	connections := append([]NativePaymentConnection{{Store: store, Host: host, Scope: scope, Offers: offers, Enabled: enabled}}, additional...)
-	service := &NativeRecurring{store: store, routes: make(map[NativePaymentScope]NativePaymentConnection), catalog: make(map[string]NativeCatalogOffer), offers: make(map[string]NativePaymentScope)}
+func NewNativeRecurring(primary NativePaymentConnection, additional ...NativePaymentConnection) (*NativeRecurring, error) {
+	connections := append([]NativePaymentConnection{primary}, additional...)
+	service := &NativeRecurring{store: primary.Store, routes: make(map[NativePaymentScope]NativePaymentConnection), catalog: make(map[string]NativeCatalogOffer), offers: make(map[string]NativePaymentScope)}
 	for _, connection := range connections {
 		if err := service.addConnection(connection); err != nil {
 			return nil, err
@@ -209,7 +283,8 @@ func (s *NativeRecurring) addConnection(connection NativePaymentConnection) erro
 			offer.AllowanceUSD <= 0 || math.IsNaN(offer.AllowanceUSD) || math.IsInf(offer.AllowanceUSD, 0) ||
 			!nativeOptionalLimit(offer.DailyLimitUSD) || !nativeOptionalLimit(offer.WeeklyLimitUSD) ||
 			offer.Terms.OfferID != offer.Offer.OfferID || offer.Terms.OfferVersion != offer.Offer.Version ||
-			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion {
+			offer.Terms.PolicyVersion != offer.Offer.PolicyVersion ||
+			(offer.TaxMode != "" && offer.TaxMode != NativeTaxModeInternal && offer.TaxMode != NativeTaxModeLocation) {
 			return ErrNativePurchaseConflict
 		}
 		if _, exists := s.catalog[offer.Offer.OfferID]; exists {
@@ -229,6 +304,13 @@ func (s *NativeRecurring) addConnection(connection NativePaymentConnection) erro
 	if connection.Enabled && (connection.Host == nil || len(connection.Offers) == 0) {
 		return ErrNativePaymentsDisabled
 	}
+	// Only monthly Paddle offers have a recurring binding to change; a one-time
+	// scope with the flag would offer plan changes no purchase there can make.
+	for _, offer := range connection.Offers {
+		if connection.PlanChanges && offer.Offer.Profile != "monthly" {
+			return ErrNativePurchaseConflict
+		}
+	}
 	connection.Offers = nil
 	s.routes[scope] = connection
 	return nil
@@ -242,7 +324,7 @@ func (s *NativeRecurring) Purchase(ctx context.Context, userID int64, offerID, r
 	if !s.checkoutEnabled() {
 		return nil, ErrNativePaymentsDisabled
 	}
-	if userID <= 0 || len(requestKey) < 16 || len(requestKey) > 128 || strings.ContainsFunc(requestKey, func(r rune) bool { return r <= 32 || r == 127 }) {
+	if userID <= 0 || !nativeRequestKey(requestKey) {
 		return nil, ErrNativePurchaseConflict
 	}
 	key := "native:" + strconv.FormatInt(userID, 10) + ":" + requestKey
@@ -288,16 +370,24 @@ func (s *NativeRecurring) Purchase(ctx context.Context, userID int64, offerID, r
 
 // Current reads the authenticated payer's retained recurring subscription state.
 // Status remains available while new checkout is disabled, expired or pending;
-// failure does not fabricate an empty or paid subscription.
+// failure does not fabricate an empty or paid subscription. While plan changes
+// are open for the purchase's scope it also says why a new one is refused now.
 func (s *NativeRecurring) Current(ctx context.Context, userID int64) (*NativePurchase, error) {
-	return s.store.Current(ctx, userID)
+	purchase, err := s.store.Current(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if s.planChangesOpen(purchase.Scope) {
+		purchase.PlanChangeBlocked = nativePlanChangeBlocked(purchase, time.Now())
+	}
+	return purchase, nil
 }
 
 // Manage dispatches one supported action against the payer's retained binding.
 // The action identity is saved before the call. Unknown results remain unknown,
 // and neither cancellation nor payment-method updates issue or replenish quota.
 func (s *NativeRecurring) Manage(ctx context.Context, userID int64, action, requestKey string) (NativeCheckout, error) {
-	if (action != "cancel" && action != "payment_update") || len(requestKey) < 16 || len(requestKey) > 128 || strings.ContainsFunc(requestKey, func(r rune) bool { return r <= 32 || r == 127 }) {
+	if (action != "cancel" && action != "payment_update") || !nativeRequestKey(requestKey) {
 		return NativeCheckout{}, ErrNativePurchaseConflict
 	}
 	purchase, err := s.store.Current(ctx, userID)
@@ -359,9 +449,30 @@ func (s *NativeRecurring) OfferEnvironment(offerID string) string {
 	return s.offers[offerID].Environment
 }
 
+// PlanChangesEnabled reports whether any scope admits plan changes now; the offers
+// view publishes it. A scope admits them only with both its plan change and
+// checkout flags on, so closing checkout also stops new plan change charges.
+func (s *NativeRecurring) PlanChangesEnabled() bool {
+	for scope := range s.routes {
+		if s.planChangesOpen(scope) {
+			return true
+		}
+	}
+	return false
+}
+
 // Order returns one payer-owned native order without accepting client ownership claims.
 func (s *NativeRecurring) Order(ctx context.Context, userID, orderID int64) (*NativePurchase, error) {
 	return s.store.FindOrder(ctx, userID, orderID)
+}
+
+// PaidPlan returns the catalog snapshot of the plan paid for now: the target of
+// the latest granted upgrade or applied downgrade, or the original Catalog.
+func (p NativePurchase) PaidPlan() NativeCatalogOffer {
+	if p.PlanCatalog != nil {
+		return *p.PlanCatalog
+	}
+	return p.Catalog
 }
 
 // nativeOptionalLimit reports whether a configured simultaneous cap is positive and finite.

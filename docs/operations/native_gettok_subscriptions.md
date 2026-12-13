@@ -32,8 +32,10 @@ An older list response cannot replace a newer accepted observation.
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
    records alongside the existing owners, 335 retains the provider transaction
-   a crypto checkout names, and 336 links an advance one-time purchase to the
-   one it renews; they do not create a second migrator.
+   a crypto checkout names, 336 links an advance one-time purchase to the
+   one it renews, and 337 adds plan change requests with their confirmation
+   time, the pending plan and the upgrade amendment record; they do not create
+   a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -42,12 +44,20 @@ An older list response cannot replace a newer accepted observation.
 4. Keep new checkout disabled until the selected merchant, catalog and request
    profile have been reviewed for the intended test. Select only an admitted
    sandbox profile under [Paddle sandbox evaluation](#paddle_sandbox_evaluation).
-   The only production checkout profile is the closed
-   [NOWPayments production profile](#nowpayments_production), and its payment
-   host refuses to start until the SDK ships a qualified production provider.
+   Recurring checkout uses the [live Paddle merchant](native_gettok_paddle_live.md).
+   The [NOWPayments production profile](#nowpayments_production) keeps one-time checkout closed,
+   and the host refuses a production manual block until qualification.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
+6. Keep `plan_changes` false (the default) until
+   [Native plan changes](native_gettok_plan_changes.md) says they may be enabled.
+   It opens mid-period plan changes only while `checkout_enabled` is also true
+   and the payment host has `planChanges: true`. On the evidence side it alone
+   decides whether upgrade charges are granted, lifecycle observations schedule
+   downgrades and a renewal at the pending plan is granted. With it off, those
+   charges and renewals stay held as `paid_profile_mismatch` and observations
+   schedule nothing.
 
 The native inference profile uses a payer-wide outstanding-admission bound, finite
 input/output limits and a single upstream attempt. A disconnected or timed-out
@@ -105,6 +115,69 @@ Measured-completion recovery is bounded to 25 records per pass and ten automatic
 attempts per record. Unrepaired work remains retained for inspection. A stopped
 worker or exhausted retry count does not erase the obligation or prove zero cost.
 The full native authority must remain enabled until this work has drained.
+
+<a id="native_allowance_refusal"></a>
+## Exhausted allowance refusal
+
+A native Chat request whose daily, weekly or paid-period allowance is used up
+gets one terminal response, both from the HTTP precheck and from the locked
+admission. Desktop reads it to show the plan, when allowance comes back and a
+link to the plan page. Any other locked admission failure gets the separate 429
+response in the second row; whether it clears depends on its cause.
+
+| Case | Status | `error.code` | `error.type` | Retry |
+| --- | --- | --- | --- | --- |
+| Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic |
+| Any other locked admission failure: a full outstanding-admission envelope, a database or central-authority failure, or a grant, key or request the paid terms do not admit | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | A full envelope clears once accepted work settles, and a database or authority failure once that service recovers; the other causes need a new grant or a changed request |
+
+The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
+The `X-GetTok-Error-Code` header repeats the code.
+
+```json
+{"error":{"message":"Your Lite plan reached its limit: monthly usage limit exceeded. The paid period ends at 2027-01-12 10:00 UTC. Manage your plan: https://gettok.example/subscriptions?intent=upgrade",
+  "type":"insufficient_quota","param":null,"code":"native_subscription_allowance_exhausted",
+  "gettok":{"window":"paid_period","resets_at":null,"period_ends_at":"2027-01-12T10:00:00Z",
+    "plan":{"name":"Lite"},
+    "upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"}}}
+```
+
+1. `window` is the binding window: `paid_period`, `weekly` or `daily`, the same
+   names as the native status API. When several windows are full, the one that
+   stays closed longest is reported, so a full paid period wins.
+2. `resets_at` is the refill inside the current paid period. It is `null` for
+   `paid_period`, and for a daily or weekly window whose next refill would
+   fall at or after `period_ends_at`, because only a renewal, which may not
+   follow, adds allowance after that.
+3. `window`, `period_ends_at` and `plan` are `null` together only when the
+   refusal has no grant to describe. `upgrade_url` is `null` when native
+   authority has no configured origin.
+4. `upgrade_url` is the configured `native_client.origin` plus
+   `/subscriptions?intent=upgrade`. It opens the plan page, which offers an
+   upgrade inside the paid period only while `plan_changes` is on, see
+   [Native plan changes](native_gettok_plan_changes.md). Clients open the URL
+   as given.
+5. The message always contains the phrase `<window> usage limit exceeded`, with
+   `monthly` for the paid period. Some runtimes pass only the message text to
+   Desktop, and older Desktop builds match that phrase. A refusal without a
+   known quota cause says `usage limit exceeded`, never the generic
+   `internal error` text.
+6. The response has no `Retry-After` header and no numeric identifiers.
+   OpenCode 1.19.4-1.19.5 retries errors whose message or body matches its
+   retry phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
+   `server error`, `overloaded`, `request timeout`, `try again later`,
+   `resource exhausted` and similar) and honors `Retry-After`. It also
+   compacts the context and sends again when the message looks like a context
+   overflow (`too many tokens`, `token limit exceeded` and similar). Either
+   would turn this terminal refusal into hidden retries. The gateway keeps a
+   copy of both lists (`TriggersClientRetry`). Startup refuses a purchasable
+   plan name that matches them, because the refusal repeats the name, and logs
+   a warning for a matching `native_client.origin`, such as one with port
+   `5000`. Compare the copy with OpenCode's `session/retry.ts` and
+   `llm/provider-error.ts` at the new tag before Desktop moves its OpenCode
+   pin.
+7. Changes to these fields go into the upgrade notes, so Desktop can follow
+   them. Ordinary, non-native subscriptions keep their 429
+   `USAGE_LIMIT_EXCEEDED` response.
 
 ## Backup, restore and rollback
 
@@ -330,7 +403,7 @@ for the final sandbox capture.
 Actual monthly renewal and the complete Desktop paid-usage journey remain
 **NOT RUN / NOT QUALIFIED**. A separate evaluation requires an authorized
 Paddle sandbox merchant and canonical account ID, sandbox API key, immutable
-monthly USD price with quantity one and inclusive total, an owned test-customer
+monthly USD price with quantity one and no USD override, an owned test-customer
 email, a working sandbox checkout destination, and an HTTPS notification
 destination with its endpoint ID and signing secret. The test deployment also
 needs isolated native/SDK databases, independent private command and receipt
@@ -341,7 +414,8 @@ or customer data is an acceptable substitute.
 | --- | --- | --- |
 | `synthetic_usd_v1` | Sandbox with a native catalog | Existing controlled fixture qualification |
 | `paddle_sandbox_evaluation_47300_v1` | Sandbox, application `gettok`, merchant `47300`, with a native catalog | Explicit permission for the bounded external evaluation only |
-| Other profiles or production checkout | Refused | No admitted collection profile |
+| `paddle_production_285500_v1` | Production, application `gettok`, merchant `285500`, with a native catalog | Live merchant; see [Live Paddle merchant](native_gettok_paddle_live.md) |
+| Other profiles, or any other production checkout | Refused | No admitted collection profile |
 
 Both `enabled` and `checkout_enabled` default to false. Keep
 `checkout_enabled:false` until the native deployment configuration and catalog
@@ -380,6 +454,18 @@ check, so retained purchases and evidence custody do not depend on it.
 The [example catalog](../../deploy/native-payments/paddle-sandbox-47300-v2.catalog.example.json)
 and [host offers](../../deploy/native-payments/paddle-sandbox-47300-v2.host-offers.example.json)
 use placeholder plan and group IDs; replace them with the deployment's records.
+
+A monthly offer may carry `planRank`, the plan order the Payments SDK uses for
+[plan changes](native_gettok_plan_changes.md); a higher rank costs more and
+plans at the same price share a rank. The native catalog's `offer` and the host
+`offers` must carry the same rank or none. The host compares the complete
+snapshot, so a rank in only one of them refuses every fresh checkout of that
+offer with `catalog_mismatch`. Adding a rank to an existing offer needs no new
+version and no data migration: orders keep the snapshot saved without a rank,
+and the SDK reads ranks from the current catalog by offer ID. Change both files
+with checkout disabled, as below. After that, do not renumber or reorder ranks
+in place; the SDK 0.8 migration guide explains why. A rank outside 0 to 2^53-1
+stops both services at startup.
 
 Both the native catalog and the host `offers` list hold one revision per offer
 ID, and each refuses a repeated ID at startup. Version 2 therefore replaces
@@ -453,7 +539,7 @@ actual sandbox checkout or recurring collection.
    card. Retain redacted provider transaction/subscription/notification IDs.
 5. Verify SDK intake custody, original intent/request-key correlation, delivery
    identity and native receipt ACK. Require one native purchase, paid cycle and
-   grant with the exact provider period, buyer, inclusive money and saved offer.
+   grant with the exact provider period, buyer, pre-tax price and saved offer.
    A checkout return or HTTP 200 alone is not the acceptance condition. Redeliver
    the same notification and lose one consumer ACK; the original effect must
    remain single. Restart both owners and confirm pending work resumes.
@@ -545,7 +631,7 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`ebf33e560b8ce842d1b2a533ca58f097ebf3a536`. Its package remains private. The
+`9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
@@ -744,7 +830,19 @@ as `purchase_correlation_unavailable` for a payment whose purchase receipt was
 applied: they carry neither a paid fact nor an adverse one, like the read of a
 waiting payment right after checkout. A keyless read of a payment that was
 never applied stays listed, because it may be the only trace of funds, and so
-does a paid fact without a key (`uncorrelated_paid_evidence`):
+does a paid fact without a key (`uncorrelated_paid_evidence`). Plan change holds
+`plan_change_unconfirmed`, `plan_change_pending_mismatch`,
+`plan_change_awaiting_source` and `plan_change_credit_awaiting_upgrade` are
+listed too: they usually resolve on their own when the next receipt of the
+purchase replays them, so look at one only when it stays held after the
+lifecycle observation or upgrade charge it waits for
+([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)).
+A proration credit waits as `plan_change_credit_awaiting_upgrade` for at most 72
+hours from its first receipt; then a worker that runs every five minutes, with
+`plan_changes` on or off, holds it as adverse, so one that stays listed longer
+means that worker is not running or its replay fails (warning
+`native plan change credit sweep failed`)
+([early credit](native_gettok_plan_changes.md#native_plan_change_credit)):
 
 ```sql
 SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at

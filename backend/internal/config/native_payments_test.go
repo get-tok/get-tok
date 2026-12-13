@@ -28,7 +28,7 @@ func TestNativePaymentsConfigCheckoutProfiles(t *testing.T) {
 			configure: func(c *NativePaymentsConfig) {
 				c.Environment = "production"
 			},
-			wantError: "admitted production profile",
+			wantError: "live Paddle profile",
 		},
 		{
 			name: "production synthetic",
@@ -36,7 +36,7 @@ func TestNativePaymentsConfigCheckoutProfiles(t *testing.T) {
 				c.Environment = "production"
 				c.QualificationProfile = "synthetic_usd_v1"
 			},
-			wantError: "admitted production profile",
+			wantError: "live Paddle profile",
 		},
 		{
 			// The manual production profile belongs to the manual scope only; recurring
@@ -46,7 +46,15 @@ func TestNativePaymentsConfigCheckoutProfiles(t *testing.T) {
 				c.Environment = "production"
 				c.QualificationProfile = ManualNOWPaymentsProductionProfile
 			},
-			wantError: "admitted production profile",
+			wantError: "live Paddle profile",
+		},
+		{
+			name: "live profile in sandbox",
+			configure: func(c *NativePaymentsConfig) {
+				c.QualificationProfile = PaddleProductionProfile
+				c.PaymentAccountID = "285500"
+			},
+			wantError: "admitted sandbox profile",
 		},
 		{
 			name: "missing explicit profile",
@@ -106,6 +114,136 @@ func TestNativePaymentsConfigCheckoutProfiles(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
 				t.Fatalf("Validate() = %v, want refusal containing %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// TestNativePaymentsConfigLiveProfile checks the live Paddle merchant profile.
+// The production recurring checkout profile is bound to application gettok
+// and seller 285500, and the deployment keeps it closed until checkout_enabled.
+func TestNativePaymentsConfigLiveProfile(t *testing.T) {
+	tests := []struct {
+		name      string                      // Subtest admission case.
+		configure func(*NativePaymentsConfig) // Selected deployment input mutation.
+		wantError string                      // Expected refusal or empty success.
+	}{
+		{name: "reviewed live merchant"},
+		{
+			name:      "different merchant",
+			configure: func(c *NativePaymentsConfig) { c.PaymentAccountID = "47300" },
+			wantError: "application gettok and merchant 285500",
+		},
+		{
+			name:      "different application",
+			configure: func(c *NativePaymentsConfig) { c.ApplicationID = "another-application" },
+			wantError: "application gettok and merchant 285500",
+		},
+		{
+			name:      "missing catalog",
+			configure: func(c *NativePaymentsConfig) { c.CatalogFile = "" },
+			wantError: "requires a catalog",
+		},
+		{
+			name:      "unknown live profile",
+			configure: func(c *NativePaymentsConfig) { c.QualificationProfile = "paddle_production_285500_v2" },
+			wantError: "live Paddle profile",
+		},
+		{
+			name:      "sandbox evaluation profile",
+			configure: func(c *NativePaymentsConfig) { c.QualificationProfile = "paddle_sandbox_evaluation_47300_v1" },
+			wantError: "live Paddle profile",
+		},
+		{
+			name: "manual scope beside live checkout",
+			configure: func(c *NativePaymentsConfig) {
+				c.Manual = NativeManualPaymentsConfig{
+					Enabled: true, CheckoutEnabled: true, PaymentAccountID: "synthetic-manual",
+					ProducerNamespace: "synthetic-manual-evidence", ServiceSecretEnv: "GETTOK_TEST_MANUAL_SERVICE",
+					CallbackSecretEnv: "GETTOK_TEST_MANUAL_CALLBACK", CatalogFile: "synthetic-manual-catalog.json",
+					QualificationProfile: ManualSyntheticProfile,
+				}
+			},
+			wantError: "separate sandbox scope",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := nativePaymentsLiveConfig()
+			if tt.configure != nil {
+				tt.configure(&cfg)
+			}
+			err := cfg.Validate()
+			if tt.wantError == "" {
+				if err != nil {
+					t.Fatalf("Validate() unexpected refusal: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("Validate() = %v, want refusal containing %q", err, tt.wantError)
+			}
+		})
+	}
+
+	// The prepared live deployment stays closed: only checkout_enabled opens it.
+	closed := nativePaymentsLiveConfig()
+	closed.CheckoutEnabled = false
+	closed.PaymentAccountID = "47300"
+	if err := closed.Validate(); err != nil {
+		t.Fatalf("Validate() refused closed live custody: %v", err)
+	}
+}
+
+// TestNativePaymentsLiveExampleOpensWithOneVariable decodes the live example
+// block through environment interpolation and configuration validation. Without
+// the switch variable checkout stays closed, and the variable alone flips it.
+// An empty value falls back to the closed default and "0" is false, while a
+// value such as "yes" stops config loading instead of guessing either way. The
+// live example always pins the local model tariff. Startup still needs a
+// filled-in catalog file either way.
+func TestNativePaymentsLiveExampleOpensWithOneVariable(t *testing.T) {
+	contents, err := os.ReadFile("../../../deploy/native-payments/paddle-production-285500-v1.gettok-config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name    string            // Subtest deployment state.
+		env     map[string]string // GetTok process environment.
+		open    bool              // Expected checkout admission.
+		refused bool              // Expected config loading failure.
+	}{
+		{name: "switch unset", env: map[string]string{}},
+		{name: "switch empty", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": ""}},
+		{name: "switch false", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "false"}},
+		{name: "switch zero", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "0"}},
+		{name: "switch true", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "true"}, open: true},
+		{name: "switch yes", env: map[string]string{"GETTOK_NATIVE_CHECKOUT_ENABLED": "yes"}, refused: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, _, err := parseConfigDocument(contents, "live.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolved, err := interpolateEnvReferences(doc, func(name string) (string, bool) { v, ok := tt.env[name]; return v, ok })
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := defaultConfig()
+			if _, err := decodeConfigNode(resolved, &cfg); tt.refused || err != nil {
+				if tt.refused != (err != nil) || !strings.Contains(err.Error(), "checkout_enabled") {
+					t.Fatalf("decode error = %v, want refused=%v naming checkout_enabled", err, tt.refused)
+				}
+				return
+			}
+			if !cfg.NativePayments.PinsLocalTariff() {
+				t.Fatal("the live example must pin the local model tariff")
+			}
+			if !cfg.NativePayments.Enabled || cfg.NativePayments.CheckoutEnabled != tt.open {
+				t.Fatalf("enabled=%v checkout=%v, want custody with checkout=%v", cfg.NativePayments.Enabled, cfg.NativePayments.CheckoutEnabled, tt.open)
+			}
+			if err := cfg.NativePayments.Validate(); err != nil {
+				t.Fatalf("Validate() refused the live example: %v", err)
 			}
 		})
 	}
@@ -218,9 +356,9 @@ func TestNativePaymentsConfigSeparateManualScope(t *testing.T) {
 }
 
 // TestNativePaymentsConfigProductionManualProfile checks the NOWPayments production
-// profile next to production recurring custody. It is the only production checkout
-// this configuration admits, and the sandbox evaluation, simulated collection, shared
-// identities or a sandbox neighbor must keep it refused.
+// profile next to production recurring custody. The manual profile requires its own
+// financial identities and credentials, and it rejects simulated collection and
+// a sandbox neighbor.
 func TestNativePaymentsConfigProductionManualProfile(t *testing.T) {
 	tests := []struct {
 		name      string                      // Subtest admission case.
@@ -353,6 +491,18 @@ func nativePaymentsProductionManualConfig() NativePaymentsConfig {
 		CallbackSecretEnv: "GETTOK_TEST_MANUAL_CALLBACK", CatalogFile: "nowpayments-production-catalog.json",
 		QualificationProfile: ManualNOWPaymentsProductionProfile,
 	}
+	return cfg
+}
+
+// nativePaymentsLiveConfig returns the prepared live deployment with checkout opened.
+func nativePaymentsLiveConfig() NativePaymentsConfig {
+	cfg := nativePaymentsEvaluationConfig()
+	cfg.HostURL = "http://127.0.0.1:8787"
+	cfg.PaymentAccountID = "285500"
+	cfg.Environment = "production"
+	cfg.ProducerNamespace = "gettok-paddle-production-285500-v1"
+	cfg.CatalogFile = "/app/data/native-payments/paddle-production-285500-v1.catalog.json"
+	cfg.QualificationProfile = PaddleProductionProfile
 	return cfg
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,7 +80,7 @@ func TestReadNativePaymentCatalogPaddleSandboxOfferV2(t *testing.T) {
 	offer := offers[0]
 	scope := payment.NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "47300", Environment: "sandbox"}
 	// Every offer is validated before checkout enablement, which needs a live host.
-	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, false)
+	_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: offers})
 	require.NoError(t, err)
 	require.Equal(t, "2", offer.Offer.Version)
 	require.Equal(t, "2000", offer.ExpectedMinorUnits)
@@ -92,6 +93,35 @@ func TestReadNativePaymentCatalogPaddleSandboxOfferV2(t *testing.T) {
 	var hostOffers []payment.NativeOffer
 	require.NoError(t, json.Unmarshal(contents, &hostOffers))
 	require.Equal(t, []payment.NativeOffer{offer.Offer}, hostOffers)
+}
+
+// TestReadNativePaymentCatalogPlanRank loads a ranked copy of the example through the strict
+// production loader. The loader rejects unknown fields, so it must accept planRank inside the
+// offer, and catalog validation must refuse a rank the Payments SDK would treat as invalid.
+func TestReadNativePaymentCatalogPlanRank(t *testing.T) {
+	offers, err := readNativePaymentCatalog(nativeOfferV2Catalog)
+	require.NoError(t, err)
+	scope := payment.NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "47300", Environment: "sandbox"}
+	for _, test := range []struct {
+		rank  int64 // Plan rank written into the catalog file.
+		valid bool  // Whether catalog validation admits it.
+	}{{rank: 0, valid: true}, {rank: 3, valid: true}, {rank: -1, valid: false}} {
+		ranked := offers[0]
+		ranked.Offer.PlanRank = &test.rank
+		contents, err := json.Marshal([]payment.NativeCatalogOffer{ranked})
+		require.NoError(t, err)
+		path := filepath.Join(t.TempDir(), "catalog.json")
+		require.NoError(t, os.WriteFile(path, contents, 0o600))
+		loaded, err := readNativePaymentCatalog(path)
+		require.NoError(t, err)
+		require.Equal(t, test.rank, *loaded[0].Offer.PlanRank)
+		_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: loaded})
+		if test.valid {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, payment.ErrNativePurchaseConflict)
+		}
+	}
 }
 
 // TestValidateNativeOfferOutputLimits checks purchasable offers against the
@@ -123,7 +153,10 @@ func TestValidateNativeOfferOutputLimits(t *testing.T) {
 // TestProvideNativePaymentsRegistersOutputLimitCheck builds the enabled
 // composition and starts its lifecycle, so removing the hook registration fails
 // here. With checkout enabled an oversized offer stops startup and the reviewed
-// example starts; with checkout disabled the oversized offer is not checked.
+// example starts; with checkout disabled the oversized offer is not checked. Plan
+// changes stay off in every case, and each startup that succeeds starts the
+// proration credit sweep anyway: a credit that began waiting before the switch was
+// turned off keeps its deadline.
 func TestProvideNativePaymentsRegistersOutputLimitCheck(t *testing.T) {
 	t.Setenv("NATIVE_TEST_SERVICE_SECRET", strings.Repeat("s", 32))
 	t.Setenv("NATIVE_TEST_CALLBACK_SECRET", strings.Repeat("c", 32))
@@ -155,15 +188,81 @@ func TestProvideNativePaymentsRegistersOutputLimitCheck(t *testing.T) {
 			ServiceSecretEnv: "NATIVE_TEST_SERVICE_SECRET", CallbackSecretEnv: "NATIVE_TEST_CALLBACK_SECRET",
 			CatalogFile: tc.catalog, QualificationProfile: "paddle_sandbox_evaluation_47300_v1",
 		}
-		manager := lifecycle.New()
-		runtime, err := provideNativePayments(cfg, db, models, manager)
+		var started []string
+		manager := lifecycle.New(func(name, event string, _ error) {
+			if event == "started" {
+				started = append(started, name)
+			}
+		})
+		runtime, err := provideNativePayments(cfg, db, models, nil, manager)
 		require.NoError(t, err)
 		require.NotNil(t, runtime.Service)
+		require.False(t, cfg.NativePayments.PlanChanges)
 		err = manager.Start(t.Context())
 		if tc.failure == "" {
 			require.NoError(t, err, "catalog %s checkout %v", tc.catalog, tc.checkout)
+			require.Contains(t, started, "NativePlanChangeCreditSweep", "catalog %s checkout %v", tc.catalog, tc.checkout)
 		} else {
 			require.ErrorContains(t, err, tc.failure)
+		}
+	}
+}
+
+// TestProvideNativePaymentsChecksLiveTariff builds the live production
+// composition with placeholder plan rows and group, then starts its lifecycle.
+// The shipped DeepInfra tariff starts; a group price card over it stops startup
+// with checkout open, and closing checkout skips the check, so removing the
+// tariff step from the startup hook fails here.
+func TestProvideNativePaymentsChecksLiveTariff(t *testing.T) {
+	t.Setenv("NATIVE_TEST_SERVICE_SECRET", strings.Repeat("s", 32))
+	t.Setenv("NATIVE_TEST_CALLBACK_SECRET", strings.Repeat("c", 32))
+	// The composition keeps the pool handle; no case opens a connection.
+	db, err := sql.Open("postgres", "postgres://native@127.0.0.1:1/unused?sslmode=disable")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	contents, err := os.ReadFile(nativeLiveCatalog)
+	require.NoError(t, err)
+	bound := strings.ReplaceAll(string(contents), `"groupIds": []`, `"groupIds": [1]`)
+	for plan := 1; strings.Contains(bound, `"planId": 0,`); plan++ {
+		bound = strings.Replace(bound, `"planId": 0,`, `"planId": `+strconv.Itoa(plan)+`,`, 1)
+	}
+	catalogFile := filepath.Join(t.TempDir(), "live.catalog.json")
+	require.NoError(t, os.WriteFile(catalogFile, []byte(bound), 0o400))
+	tariff := &config.Config{}
+	tariff.Storage.Dir = t.TempDir()
+	tariff.ModelCatalog.SupplementFile = nativeLiveTariff
+	models, err := provideModelCatalogService(tariff, nil)
+	require.NoError(t, err)
+	require.NoError(t, models.Initialize())
+	t.Cleanup(models.Stop)
+	calculator := billing.NewCalculator(models, billing.CalculatorOptions{})
+
+	for _, tc := range []struct {
+		name     string
+		prices   *billing.PriceResolver
+		checkout bool
+		failure  string
+	}{
+		{name: "shipped tariff", prices: billing.NewPriceResolver(nil, calculator, nil, nil), checkout: true},
+		{name: "group card", prices: billing.NewPriceResolver(nativeGroupCard{groupID: 1}, calculator, nil, nil), checkout: true, failure: "not the pinned local tariff"},
+		{name: "closed checkout", prices: billing.NewPriceResolver(nativeGroupCard{groupID: 1}, calculator, nil, nil)},
+	} {
+		cfg := &config.Config{}
+		cfg.NativePayments = config.NativePaymentsConfig{
+			Enabled: true, CheckoutEnabled: tc.checkout, HostURL: "http://127.0.0.1:1",
+			ApplicationID: "gettok", PaymentAccountID: "285500", Environment: "production", ProducerNamespace: "native-live-test",
+			ServiceSecretEnv: "NATIVE_TEST_SERVICE_SECRET", CallbackSecretEnv: "NATIVE_TEST_CALLBACK_SECRET",
+			CatalogFile: catalogFile, QualificationProfile: config.PaddleProductionProfile,
+		}
+		manager := lifecycle.New()
+		runtime, err := provideNativePayments(cfg, db, models, tc.prices, manager)
+		require.NoError(t, err, tc.name)
+		require.NotNil(t, runtime.Service, tc.name)
+		err = manager.Start(t.Context())
+		if tc.failure == "" {
+			require.NoError(t, err, tc.name)
+		} else {
+			require.ErrorContains(t, err, tc.failure, tc.name)
 		}
 	}
 }

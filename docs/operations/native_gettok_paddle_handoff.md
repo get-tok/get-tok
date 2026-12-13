@@ -36,7 +36,7 @@ Loopback-only fixture полного synthetic E2E не является externa
 | Вход | Требование |
 | --- | --- |
 | Paddle доступ | Разрешённый sandbox merchant, права на тестовый каталог/notifications, подтверждённый canonical account ID |
-| Каталог | Согласованный monthly USD offer: положительная фиксированная цена, quantity 1, inclusive total, без trial, discount и zero payment; точные product/price IDs |
+| Каталог | Согласованный monthly USD offer: положительная фиксированная цена без USD override, quantity 1, без trial, discount и zero payment; точные product/price IDs. Налог может быть включён в цену или добавлен сверху: проверяется цена до налога |
 | Покупатель | Принадлежащая владельцу тестовая почта и отдельный синтетический GetTok buyer |
 | Checkout | Рабочий sandbox checkout destination/default payment link и тестовый origin; sandbox client-side token только если нужен существующему browser flow |
 | Webhook | Доступный Paddle публичный HTTPS URL до host `/webhooks/paddle`, notification destination ID, его signing secret и точный event set |
@@ -52,7 +52,7 @@ Loopback-only fixture полного synthetic E2E не является externa
 
 1. Открой [sandbox dashboard](https://sandbox-vendors.paddle.com/) и проверь merchant/environment. Sandbox и live имеют разные данные и credentials. Серверный API — `https://sandbox-api.paddle.com`; если участвует Paddle.js, environment и client token также должны быть sandbox.
 2. Сначала проверь существующие product, price, checkout settings и notification destinations. Переиспользуй подходящие объекты. Не отключай чужие endpoints и не ротируй общий ключ ради своего теста.
-3. Создай недостающие тестовые product/price только по согласованному native offer. Сверь currency, total, tax mode, quantity, billing interval, offer version, policy version, benefit slot и allowance policy. Изменение каталога не должно менять сохранённые purchase terms.
+3. Создай недостающие тестовые product/price только по согласованному native offer. Сверь currency, `unit_price` (равна цене плана в USD), отсутствие USD override в `unit_price_overrides`, tax mode, quantity, billing interval, offer version, policy version, benefit slot и allowance policy. Изменение каталога не должно менять сохранённые purchase terms.
 4. Настрой checkout destination и HTTPS notification destination. Публичный Paddle URL заканчивается на `/webhooks/paddle` у payment host. Приватный GetTok `/internal/payments/evidence` не является Paddle webhook endpoint.
 5. Выведи полный требуемый набор transaction/subscription/adjustment событий из pinned SDK adapter. Запиши и настрой именно этот набор и API version. Общий пример из Paddle docs не заменяет требования нашего adapter.
 6. Проверь доступность и доставку официального test notification. Зафиксируй notification/destination IDs, результат и время. Simulator traffic и реальные sandbox transactions помечай отдельно; не смешивай их как доказательство оплаты одного purchase.
@@ -75,7 +75,7 @@ Loopback-only fixture полного synthetic E2E не является externa
 
 | Сценарий | Требуемый результат |
 | --- | --- |
-| Первая реальная sandbox оплата | Покупка через existing GetTok UI после открытия reviewed profile; одна transaction → один исходный purchase → один exact paid cycle/grant; buyer, inclusive money, offer и provider interval совпадают |
+| Первая реальная sandbox оплата | Покупка через existing GetTok UI после открытия reviewed profile; одна transaction → один исходный purchase → один exact paid cycle/grant; buyer, цена до налога, offer и provider interval совпадают |
 | Browser return раньше webhook | UI pending до retained paid evidence; redirect/query/HTTP 200 сами не дают allowance |
 | Повтор notification | Официальный replay сохраняет identity; financial effect и grant остаются единственными |
 | Потерянный checkout-create ответ | Восстановлен исходный intent/request key; второго payable checkout/charge нет |

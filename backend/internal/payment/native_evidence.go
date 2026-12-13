@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -35,6 +36,8 @@ const (
 	// that paid the full quote with a surplus or with a shortfall inside the configured tolerance.
 	nativeOverpaidCollectionProfile  = "nowpayments-direct-quoted-overpaid"
 	nativeToleratedCollectionProfile = "nowpayments-direct-quoted-underpaid-tolerated"
+	// nativeMaxPlanRank is the largest plan rank the Payments SDK accepts, its largest safe integer.
+	nativeMaxPlanRank = 1<<53 - 1
 )
 
 var (
@@ -42,8 +45,23 @@ var (
 	// that needs financial reconciliation before it can authorize an allowance.
 	ErrNativeEvidenceInvalid = errors.New("invalid native payment evidence")
 	ErrNativeEvidenceHeld    = errors.New("native payment evidence requires reconciliation")
-	nativeMoneyPattern       = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
-	nativeDigestPattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// ErrNativeEvidenceSplitMissing holds a paid line whose decoder reports each line's tax
+	// split but left it out, for example because Paddle's totals were unreadable. Its price
+	// was never checked, and the hold is permanent because the retained completion never
+	// changes, so an operator compares the line's totals in Paddle and settles it by hand.
+	ErrNativeEvidenceSplitMissing = fmt.Errorf("%w: paid line has no tax split", ErrNativeEvidenceHeld)
+	nativeMoneyPattern            = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+	nativeDigestPattern           = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// nativeSplitlessPaddleDecoders are the Paddle decoders from before the SDK reported each
+	// line's tax split. Their evidence keeps the exact total rule for good: the SDK never
+	// changes a retained completion, so every later revision of such a transaction, from the
+	// outbox, API recovery, renewals or periodic scans, still names the old decoder and no
+	// split. Every other decoder must report the split.
+	nativeSplitlessPaddleDecoders = map[string]bool{
+		"paddle-supported-profile/1": true,
+		"paddle-supported-profile/2": true,
+		"paddle-supported-profile/3": true,
+	}
 )
 
 // NativePaymentScope identifies the canonical merchant and environment namespace.
@@ -80,6 +98,10 @@ type NativeOffer struct {
 	AllowZeroTotal bool              `json:"allowZeroTotal"`       // explicit zero-payment policy
 	Lines          []NativeOfferLine `json:"lines"`                // purchased commercial lines
 	FixedQuote     *NativeFixedQuote `json:"fixedQuote,omitempty"` // local one-time quote; absent for recurring
+	// PlanRank orders plans for the SDK's plan change rule; a higher rank costs more. It is nil
+	// on snapshots saved before ranks existed. The payment host's offer must carry the same
+	// value, because a fresh purchase compares the complete snapshot with the host catalog.
+	PlanRank *int64 `json:"planRank,omitempty"`
 }
 
 // NativeMoney preserves exact minor units until validation and SQL conversion.
@@ -94,13 +116,23 @@ type NativePaidInterval struct {
 	EndsAt   string `json:"endsAt"`   // exclusive RFC3339 instant
 }
 
+// NativeLineBreakdown is the provider's split of one paid line, in the line currency.
+// Paddle's subtotal is before discount and tax; for a tax-inclusive price it already
+// excludes the included tax, so the plan price is the subtotal plus that tax.
+type NativeLineBreakdown struct {
+	Subtotal NativeMoney `json:"subtotal"` // line amount before discount and tax
+	Discount NativeMoney `json:"discount"` // discount applied to the line
+	Tax      NativeMoney `json:"tax"`      // tax added on top of or contained in the price
+}
+
 // NativeCompletionLine identifies the allowance line and its exact paid period.
 type NativeCompletionLine struct {
-	ProviderLineRef string              `json:"providerLineRef"` // original transaction line
-	BenefitSlotID   string              `json:"benefitSlotId"`   // purchased allowance slot
-	Amount          NativeMoney         `json:"amount"`          // exact paid line amount
-	Quantity        int                 `json:"quantity"`        // supported quantity one
-	Period          *NativePaidInterval `json:"period"`          // required paid interval
+	ProviderLineRef string               `json:"providerLineRef"`     // original transaction line
+	BenefitSlotID   string               `json:"benefitSlotId"`       // purchased allowance slot
+	Amount          NativeMoney          `json:"amount"`              // exact paid line amount
+	Breakdown       *NativeLineBreakdown `json:"breakdown,omitempty"` // provider tax split; absent when unreported
+	Quantity        int                  `json:"quantity"`            // supported quantity one
+	Period          *NativePaidInterval  `json:"period"`              // required paid interval
 }
 
 // NativeEvidenceSource identifies the SDK's verified provider observation provenance.
@@ -121,11 +153,14 @@ type NativeCompletion struct {
 	BuyerID                 string                 `json:"buyerId"`                 // authorized native payer
 	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding; empty for one-time purchases
 	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription; empty for one-time purchases
-	Classification          string                 `json:"classification"`          // initial, renewal, or one_time
+	Classification          string                 `json:"classification"`          // initial, renewal, one_time or plan_change
 	Offer                   NativeOffer            `json:"offer"`                   // immutable purchased offer
 	Total                   NativeMoney            `json:"total"`                   // exact collected total
 	Lines                   []NativeCompletionLine `json:"lines"`                   // paid commercial lines
 	Source                  NativeEvidenceSource   `json:"source"`                  // verified observation provenance
+	// PlanChange is set only on a plan_change completion, the prorated charge of an
+	// immediate upgrade. Offer is then the target plan and Lines[0] its prorated charge.
+	PlanChange *NativePlanChangeFact `json:"planChange,omitempty"`
 }
 
 // NativeEvidenceEnvelope retains the SDK message without changing digest meaning.
@@ -153,11 +188,16 @@ type NativeEvidenceEnvelope struct {
 type NativePaymentExpectation struct {
 	UserID                  int64       // authorized paying user
 	Offer                   NativeOffer // purchased exact offer
-	ExpectedMinorUnits      string      // exact inclusive price total
+	ExpectedMinorUnits      string      // exact plan price, before any tax added on top
 	SDKIntentID             string      // retained initial SDK intent
 	SDKBindingID            string      // retained recurring owner binding
 	ProviderSubscriptionRef string      // pinned external recurring stream
 	SimulatedCollection     bool        // explicit NOWPayments sandbox evaluation admits simulated collection
+	// ProrationCredits admits a fact whose every adjustment is an approved proration
+	// credit of its own transaction (NativeProrationCredits). Native storage sets it
+	// only after tying the credited total to a granted upgrade whose old plan that
+	// transaction paid for; such a credit refunds nothing of the period.
+	ProrationCredits bool
 }
 
 // NativeValidatedCycle describes the financial effect requested from native storage.
@@ -260,10 +300,12 @@ func NativeUnfundedExpiry(message *NativeEvidenceEnvelope) bool {
 // transaction completion without flags or adjustments, for this payer, intent and
 // immutable offer, from an identified provider receipt. Profile rules stay with
 // each validator; this only removes the duplicated envelope and identity checks.
+// Approved proration credits are the only adjustments it admits, and only when the
+// expectation asks for them.
 func nativeCompletionFor(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeCompletion, bool) {
 	if message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
 		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
-		message.Adjustments == nil || len(message.Adjustments) != 0 {
+		message.Adjustments == nil || (len(message.Adjustments) != 0 && (!expected.ProrationCredits || !NativeProrationCredits(message))) {
 		return nil, false
 	}
 	fact := message.Completion
@@ -287,10 +329,12 @@ func nativeCompletionFor(message *NativeEvidenceEnvelope, expected NativePayment
 // Missing, conflicting or adverse evidence remains held. A current subscription
 // interval or floating-point tolerance cannot replace the paid commercial line.
 //
-// This first profile has one USD inclusive-price line without discounts, trials
-// or proration, whose final total equals the native snapshot. The comparison
-// qualifies this bounded representation only; arbitrary tax calculations require
-// additional evidence and separate provider qualification before activation.
+// This first profile has one USD line without discounts, trials or proration.
+// The line must buy exactly the plan price before tax (nativeLinePaysPrice), so a
+// price with tax on top and a tax-inclusive price both qualify, while the cycle
+// keeps the exact collected total. Webhook and recovered API evidence share this check.
+// A line without a tax split is held as ErrNativeEvidenceSplitMissing unless its
+// decoder predates the split (nativeSplitlessPaddleDecoders).
 func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeValidatedCycle, error) {
 	fact, ok := nativeCompletionFor(message, expected)
 	if !ok || expected.Offer.Profile != "monthly" {
@@ -303,13 +347,19 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 		return nil, ErrNativeEvidenceHeld
 	}
 	if len(fact.Lines) != 1 || !nativeMoneyPattern.MatchString(expected.ExpectedMinorUnits) || expected.ExpectedMinorUnits == "0" ||
-		fact.Total.Currency != "USD" || fact.Total.MinorUnits != expected.ExpectedMinorUnits {
+		fact.Total.Currency != "USD" || !nativeMoneyPattern.MatchString(fact.Total.MinorUnits) {
 		return nil, ErrNativeEvidenceHeld
 	}
 	line := fact.Lines[0]
 	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != expected.Offer.Lines[0].BenefitSlotID ||
 		line.Amount != fact.Total || line.Period == nil ||
 		(fact.Source.Kind != "verified_webhook" && fact.Source.Kind != "authenticated_api") {
+		return nil, ErrNativeEvidenceHeld
+	}
+	if line.Breakdown == nil && !nativeSplitlessPaddleDecoders[fact.Source.DecoderVersion] {
+		return nil, ErrNativeEvidenceSplitMissing
+	}
+	if !nativeLinePaysPrice(line, expected.ExpectedMinorUnits, fact.Source.DecoderVersion) {
 		return nil, ErrNativeEvidenceHeld
 	}
 	start, err := time.Parse(time.RFC3339Nano, line.Period.StartsAt)
@@ -332,6 +382,40 @@ func ValidateNativeCycle(message *NativeEvidenceEnvelope, expected NativePayment
 		CycleID: hex.EncodeToString(hash[:]), TransactionRef: fact.TransactionRef, SDKIntentID: fact.IntentID,
 		BindingID: fact.SubscriptionBasisID, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(), MinorUnits: fact.Total.MinorUnits,
 	}, nil
+}
+
+// nativeLinePaysPrice reports whether one paid line bought exactly the plan price before tax.
+// Paddle's subtotal is before discount and tax. With tax on top the subtotal is the price and
+// the buyer pays it plus tax; with tax included the price is the paid total, subtotal plus tax.
+// With a split, any discount, parts that do not add up to the paid total, or a line whose
+// subtotal and total both miss the price fails. Amounts cannot tell a tax-inclusive plan price
+// from a lower price with the same tax on top, which the exact total rule accepted too, so the
+// pinned price must charge the plan price in USD with no USD override. Tax never adds
+// allowance: a cycle grants the plan's fixed terms. A line without a split passes only from a
+// decoder that predates it (nativeSplitlessPaddleDecoders) and keeps the exact total rule;
+// ValidateNativeCycle reports the other splitless lines first, and this check fails closed.
+func nativeLinePaysPrice(line NativeCompletionLine, price, decoder string) bool {
+	split := line.Breakdown
+	if split == nil {
+		return nativeSplitlessPaddleDecoders[decoder] && line.Amount.MinorUnits == price
+	}
+	var units [2]uint64
+	for i, part := range []NativeMoney{split.Subtotal, split.Tax} {
+		if part.Currency != line.Amount.Currency || !nativeMoneyPattern.MatchString(part.MinorUnits) {
+			return false
+		}
+		value, err := strconv.ParseUint(part.MinorUnits, 10, 64)
+		if err != nil {
+			return false
+		}
+		units[i] = value
+	}
+	// Both operands have at most 18 digits, so their sum cannot overflow.
+	if split.Discount != (NativeMoney{Currency: line.Amount.Currency, MinorUnits: "0"}) ||
+		strconv.FormatUint(units[0]+units[1], 10) != line.Amount.MinorUnits {
+		return false
+	}
+	return split.Subtotal.MinorUnits == price || line.Amount.MinorUnits == price
 }
 
 // ValidateNativeOneTimeCycle checks an authenticated one-time completion against its retained native purchase.
@@ -411,10 +495,12 @@ func NativeFinancialScope(scope NativePaymentScope) string {
 // sameNativeOffer compares the retained complete offer without consulting current catalog prices.
 // Recurring orders require one external quantity-one line; manual orders require an exact local quote.
 // The two profiles cannot substitute for one another, even if their displayed prices match.
+// The plan rank is part of the snapshot: both sides lack it, or both carry the same valid rank.
 func sameNativeOffer(actual, expected NativeOffer) bool {
 	if actual.ApplicationID != expected.ApplicationID || actual.OfferID != expected.OfferID || actual.Version != expected.Version ||
 		actual.PolicyVersion != expected.PolicyVersion || actual.Profile != expected.Profile || actual.Currency != "USD" ||
-		actual.Currency != expected.Currency || actual.AllowZeroTotal || expected.AllowZeroTotal {
+		actual.Currency != expected.Currency || actual.AllowZeroTotal || expected.AllowZeroTotal ||
+		!sameNativePlanRank(actual.PlanRank, expected.PlanRank) {
 		return false
 	}
 	if actual.Profile == "one_time" {
@@ -427,4 +513,14 @@ func sameNativeOffer(actual, expected NativeOffer) bool {
 	return actual.Profile == "monthly" && actual.FixedQuote == nil && expected.FixedQuote == nil &&
 		len(actual.Lines) == 1 && len(expected.Lines) == 1 && actual.Lines[0].Quantity == 1 &&
 		actual.Lines[0].ProviderPriceRef != "" && actual.Lines[0].BenefitSlotID != "" && actual.Lines[0] == expected.Lines[0]
+}
+
+// sameNativePlanRank reports whether two offer snapshots agree on their optional plan rank. A rank
+// outside the SDK's non-negative safe integer range never matches, so ValidNativeOfferScope, which
+// compares an offer with itself, refuses such a catalog entry at startup.
+func sameNativePlanRank(actual, expected *int64) bool {
+	if actual == nil || expected == nil {
+		return actual == nil && expected == nil
+	}
+	return *actual == *expected && *actual >= 0 && *actual <= nativeMaxPlanRank
 }

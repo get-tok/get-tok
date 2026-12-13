@@ -76,6 +76,23 @@ await test('NOWPayments manual scope is admitted only as an explicit separate sa
   }
 });
 
+await test('the live Paddle merchant example parses as a production recurring configuration', async () => {
+  // dist/test sits four levels below the repository root.
+  const example = join(import.meta.dirname, '../../../../deploy/native-payments/paddle-production-285500-v1.host-config.example.json');
+  const config = await readConfig(example);
+  assert.deepEqual(config.scope, { applicationId: 'gettok', provider: 'paddle', paymentAccountId: '285500', environment: 'production' });
+  assert.equal(config.manual, undefined);
+  assert.deepEqual(config.offers.map((offer) => offer.lines[0]?.providerPriceRef), [
+    'pri_01m9knmc41ty0bxp01axxa4fjc', 'pri_01m9knp6xx4k3vmw7eb3ks8dvb', 'pri_01m9knqgnem8nedbtq771vad8f',
+    'pri_01m9knrntphe0aec2gdsk67hmk', 'pri_01m9knsw2enq6ywjctcth5t2dx',
+  ]);
+  assert.deepEqual(config.offers.map((offer) => offer.planRank), [10, 20, 30, 40, 50]);
+  // Plan changes stay closed unless the document opts in with a real boolean.
+  assert.equal(config.planChanges, undefined);
+  assert.equal((await load({ ...recurring, planChanges: true })).planChanges, true);
+  await assert.rejects(load({ ...recurring, planChanges: 'true' }));
+});
+
 await test('the NOWPayments provider is built with the collection policy the host resolved', async () => {
   const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
   const withoutPolicy: Record<string, unknown> = { ...manual };

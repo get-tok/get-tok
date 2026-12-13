@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -21,6 +24,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
@@ -40,23 +44,68 @@ import (
 // identity, ACL, group, request-rate or provider execution checks. Disabled native
 // configuration rejects managed credentials instead of treating them as ordinary.
 
+// nativeUpgradePath is the authenticated cabinet page of the payer's native
+// plan, linked from exhausted-allowance refusals.
+const nativeUpgradePath = "/subscriptions?intent=upgrade"
+
+// errNativeTariffUnpinned marks a live model whose price no longer comes from
+// the local tariff, as opposed to a price above the purchased ceiling.
+var errNativeTariffUnpinned = fmt.Errorf("%w: the model price is not the pinned local tariff", billing.ErrNativeAdmissionInvalid)
+
 // nativeGatewayPolicy retains assembled authority and bounded billing owners.
 type nativeGatewayPolicy struct {
-	client *nativeClientRuntime             // current uncached grant authority
-	funds  *billingpostgres.SettlementStore // durable admission and settlement owner
-	keys   *apikey.APIKeyService            // existing credential cache invalidation owner
-	prices *billing.PriceResolver           // existing configured model price owner
-	epoch  string                           // external restore authority generation
+	client   *nativeClientRuntime             // current uncached grant authority
+	funds    *billingpostgres.SettlementStore // durable admission and settlement owner
+	keys     *apikey.APIKeyService            // existing credential cache invalidation owner
+	prices   *billing.PriceResolver           // existing configured model price owner
+	epoch    string                           // external restore authority generation
+	calendar timezone.Calendar                // accounting calendar of daily windows
+	// pinnedTariff makes admission and dispatch refuse a model whose price is no
+	// longer the local tariff live plans were sold on; see PinsLocalTariff.
+	pinnedTariff bool
+	// upgradeURL is the absolute cabinet link published in exhausted-allowance
+	// refusals. It is empty when native authority is disabled, because such a
+	// deployment has no canonical public origin and refuses managed keys anyway.
+	upgradeURL string
 }
 
 // provideNativeGatewayPolicy assembles native checks without starting resources.
 // The native client owns authority and lifecycle; the billing store owns accepted
 // financial custody. A disabled client still installs the fail-closed key guard.
-func provideNativeGatewayPolicy(client *nativeClientRuntime, funds *billingpostgres.SettlementStore, keys *apikey.APIKeyService, prices *billing.PriceResolver, cfg *config.Config, logs *usagepostgres.Store, aggregation *usage.DashboardAggregationService, manager *lifecycle.Manager) *nativeGatewayPolicy {
+func provideNativeGatewayPolicy(client *nativeClientRuntime, funds *billingpostgres.SettlementStore, keys *apikey.APIKeyService, prices *billing.PriceResolver, cfg *config.Config, logs *usagepostgres.Store, aggregation *usage.DashboardAggregationService, manager *lifecycle.Manager, calendar timezone.Calendar) *nativeGatewayPolicy {
+	policy := &nativeGatewayPolicy{client: client, funds: funds, keys: keys, prices: prices, epoch: cfg.NativeClient.AuthorityEpoch, calendar: calendar, pinnedTariff: cfg.NativePayments.PinsLocalTariff()}
 	if cfg.NativeClient.Enabled {
 		registerNativeUsageRecovery(manager, funds, keys, logs, aggregation)
+		policy.upgradeURL = cfg.NativeClient.Origin + nativeUpgradePath
+		// The refusal carries this link, so an origin port such as 5000 makes
+		// OpenCode retry it. Public origins have no port; local and test
+		// deployments may, so this warns instead of refusing to start.
+		if gatewayhttp.TriggersClientRetry(cfg.NativeClient.Origin) {
+			slog.Warn("native client origin matches a client retry phrase; exhausted-allowance refusals will be retried", "origin", cfg.NativeClient.Origin)
+		}
 	}
-	return &nativeGatewayPolicy{client: client, funds: funds, keys: keys, prices: prices, epoch: cfg.NativeClient.AuthorityEpoch}
+	return policy
+}
+
+// refuseExhausted writes the 402 refusal for an exhausted native grant.
+// Ordinary funding checks call it with the record their failed check observed;
+// an err without a daily, weekly or monthly sentinel gets the generic body.
+func (p *nativeGatewayPolicy) refuseExhausted(c *gin.Context, sub *billing.UserSubscription, err error) {
+	if refusal := billing.NewNativeAllowanceExhausted(sub, err, p.calendar); refusal != nil {
+		err = refusal
+	}
+	gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
+}
+
+// refuseAdmission answers a failed locked admission. A confirmed exhausted
+// window is terminal and links the plan page; any other failure, such as full
+// accepted-request capacity, stays a retryable 429 without plan details.
+func (p *nativeGatewayPolicy) refuseAdmission(c *gin.Context, err error) {
+	if billing.IsSubscriptionQuotaExceeded(err) {
+		gatewayhttp.AbortNativePaidQuotaError(c, err, p.upgradeURL)
+		return
+	}
+	gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
 }
 
 // prepare checks current native authority before resolving ordinary pinned funding.
@@ -148,11 +197,7 @@ func (p *nativeGatewayPolicy) admit(c *gin.Context, key *apikey.APIKey) bool {
 	}
 	attribution, err := p.funds.AdmitNativeUsage(c.Request.Context(), billing.NativeAdmissionRequest{UserID: key.UserID, KeyID: key.ID, KeyCredential: key.Key, GrantID: grant.ID, GroupID: *key.GroupID, Model: model, InputBytes: len(bounded), OutputTokens: tokens, AuthorityEpoch: p.epoch, CurrentAccountVersion: nativeAccountVersion}, p.client.checkCentralAuthority)
 	if err != nil {
-		if billing.IsSubscriptionQuotaExceeded(err) {
-			gatewayhttp.AbortNativePaidQuotaError(c, err)
-			return false
-		}
-		gatewayhttp.AbortOpenAIAdmissionError(c, http.StatusTooManyRequests, "rate_limit_error", "NATIVE_ALLOWANCE_UNAVAILABLE", "The paid allowance or accepted-request capacity is unavailable.")
+		p.refuseAdmission(c, err)
 		return false
 	}
 	key.NativeUsage = attribution
@@ -222,11 +267,32 @@ func validateNativeDispatch(request *http.Request, maximumInput, maximumOutput i
 // checkPrice refuses unqualified tariffs and a changed price exceeding purchased bounds.
 // The resolver is shared with ordinary completion billing. A second call at
 // dispatch checks queued requests before their single possible paid exchange.
+// The returned error is always the bare sentinel, because the dispatch path can
+// pass it to the transport; a lost tariff pin is logged here instead.
 func (p *nativeGatewayPolicy) checkPrice(ctx context.Context, terms billing.NativePaidTerms, groupID int64, model string) error {
-	if p.prices == nil {
+	err := checkNativeTariff(ctx, p.prices, terms, groupID, model, p.pinnedTariff)
+	if errors.Is(err, errNativeTariffUnpinned) {
+		slog.Error("native request refused: the model price is no longer the pinned local tariff", "model", model, "group_id", groupID)
+	}
+	if err != nil {
 		return billing.ErrNativeAdmissionInvalid
 	}
-	resolved := p.prices.Resolve(ctx, billing.PricingInput{Model: model, GroupID: &groupID})
+	return nil
+}
+
+// checkNativeTariff resolves the ordinary price of one model in one purchased
+// group and refuses an unqualified tariff or one above the purchased request
+// ceiling. With pinned set it also refuses a price that is not the local tariff,
+// so a model catalog refresh cannot change what a live request costs. Admission,
+// dispatch and the live startup check share it.
+func checkNativeTariff(ctx context.Context, prices *billing.PriceResolver, terms billing.NativePaidTerms, groupID int64, model string, pinned bool) error {
+	if prices == nil {
+		return billing.ErrNativeAdmissionInvalid
+	}
+	resolved := prices.Resolve(ctx, billing.PricingInput{Model: model, GroupID: &groupID})
+	if pinned && !billing.NativeTariffPinned(resolved) {
+		return errNativeTariffUnpinned
+	}
 	maximum, err := billing.NativeTextCostUpperBound(resolved, terms, groupID)
 	if err != nil || maximum > terms.MaxRequestCostUSD {
 		return billing.ErrNativeAdmissionInvalid

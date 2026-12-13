@@ -12,7 +12,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 336 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 337 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -24,6 +24,70 @@
 4. 需要撤销数据库变更的回退必须停止新版本并恢复升级前备份（含对应的 Redis、配置与前端资源）；仅回退二进制或删除迁移记录不会撤销表结构变更。
 
 ## 未发布与近期升级
+
+### 未发布：支付宿主固定 Payments SDK 0.8.0，新增套餐变更路由与 `planRank`
+
+1. 支付宿主固定 Payments SDK `0.8.0`（发布 `v0.8.0`，提交 `9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8`）。由该提交源码构建的三个公开包与发布附件逐字节一致（见发布的 `SHA256SUMS`），也与 npm 上已发布包的完整性校验值一致；私有 NOWPayments 包由同一提交构建。0.8 新增月付套餐中途变更（`changePlan`：`prorated_now` 立即按比例收取差价，`next_renewal` 在下次续费按新价格收费）、`plan_change` 完成事实和套餐排序 `planRank`。解码器 `paddle-supported-profile/5` 读取 Paddle `subscription_update` 收费，每行仍带税额拆分，GetTok 对它的核对与 `/4` 相同。解码器版本属于 API 回执的标识，所以升级后对每个对象的第一次认证读取会生成新回执，并可能多发布一个证据修订；周期标识不含金额，GetTok 只授予一次。SDK 不修改数据库结构，其他变更见 SDK 变更日志和 0.8 迁移指南。
+2. 支付宿主新增私有路由 `/v1/subscriptions/change-plan`，计费方式由宿主按目录 `planRank` 决定，不接受调用方传入（见[支付宿主说明](../../integrations/payments-host/README.md#private-rest-boundary)）。该路由默认关闭：宿主配置不写 `planChanges: true` 时一律返回 `unsupported`，不会向 Paddle 发出任何套餐变更。在 GetTok 能为 `plan_change` 授予额度之前不要打开它。GetTok 只在其配置 `native_payments.plan_changes` 打开时调用该路由（见[迁移 337](#迁移-337原生月付套餐中途变更)），该配置默认关闭；关闭时 GetTok 不因 `plan_change` 完成事实授予或修改额度：这类事实既不是 `initial` 也不是 `renewal`，继续被持有，用户中心的升级、降级按钮保持不可用。
+3. 月付套餐可选 `planRank`（非负整数，越高越贵，同价套餐同级）。原生目录的 `offer` 与支付宿主 `offers` 必须带相同的值或都不带；只有一边设置时，该套餐的新结账以 `catalog_mismatch` 拒绝。为现有套餐补充 `planRank` 不需要新版本或数据迁移，已有订单保留不带排序的快照。步骤见[原生订阅运维](native_gettok_subscriptions.md)中的套餐替换说明：关闭结账，同时修改两个文件，重启两个服务。值不在 0 到 2^53-1 之间时两个服务都拒绝启动。
+4. 升级顺序：带 `planRank` 的目录（包括 Paddle 285500 生产示例，其排序为 10 到 50）只用于本版本的 GetTok 和支付宿主。先部署两个服务的新版本，再换上带 `planRank` 的目录，或在同一次关闭结账的切换中一起更换。旧版 GetTok 读取目录时拒绝未知字段，带 `planRank` 的原生目录会使其无法启动；旧版 GetTok 也不会把 `planRank` 发给支付宿主，宿主目录带排序时新结账会被拒绝。
+5. 回退 GetTok：先关闭结账，并等所有已有 SDK 意图、仍处于待支付或结果未知的原生订单结束（已支付或已拒绝），再从两个目录删除 `planRank`，然后回退。原因：目录带排序期间创建的订单在支付宿主中保存了带 `planRank` 的报价快照，旧版 GetTok 读取订单时会丢掉该字段，重试结账时宿主因快照不一致返回 `catalog_mismatch`，GetTok 会把订单标为已拒绝，而 Paddle 结账可能已经打开甚至已付款。若无法等到这些订单结束，回退后逐个在 Paddle 中核对它们的交易，已付款的订单按人工补发处理。
+6. 回退支付宿主：可以回退到 SDK 0.7.0，前提是 `/v1/subscriptions/change-plan` 从未被调用过（`planChanges` 未打开时即是如此）：只有该路由会写入 `plan_change` 操作、绑定上的套餐变更记录和 `plan_change` 完成事实，0.7 不认识这些数据。在 Paddle 后台手动改套餐产生的 `subscription_update` 交易没有对应记录，SDK 将其持有，不会写成 `plan_change` 完成事实。路由被调用过后，不支持回退到 0.7，只能向前修复：SDK 0.8 迁移指南明确要求接受过套餐变更的存储不要回滚。不要用升级前的支付数据库备份恢复，它会丢失升级后的全部购买、续费和回调记录，而且不能撤销 Paddle 中已经生效的套餐变更。确实必须恢复时，按[支付宿主说明](../../integrations/payments-host/README.md#independent-restore)中的独立恢复流程操作，并逐个核对 Paddle 中订阅的当前价格与支付宿主记录。
+
+### 未发布：原生订阅额度用尽的拒绝码
+
+1. 原生密钥在 `POST /v1/chat/completions` 上额度用尽时仍返回 402 与 `insufficient_quota`，但 `error.code` 由 `USAGE_LIMIT_EXCEEDED` 改为 `native_subscription_allowance_exhausted`，并新增 `error.gettok` 对象与 `X-GetTok-Error-Code` 响应头，格式见[原生订阅运维](native_gettok_subscriptions.md#native_allowance_refusal)。按旧代码统计或告警的看板需同时匹配新代码；Ops 错误分类已把新代码视为本地订阅限额。
+2. 拒绝响应会重复套餐名称和 `native_client.origin`。启用 `native_payments` 且 `checkout_enabled: true` 时，若可售套餐的 `terms.planName` 含有 OpenCode 会自动重试或视为上下文超长的文字（如 `500`、`rate limit`、`overloaded`、`too many tokens`），服务停止启动并给出套餐 ID；`native_client.origin` 含此类文字（如端口 `5000`）时只记录警告。升级前核对 `catalog_file` 中的套餐名称。
+3. 普通（非原生）订阅的 429 `USAGE_LIMIT_EXCEEDED` 响应不变。该变更不修改数据库结构，回退二进制即可恢复旧响应。
+
+### 迁移 337：原生月付套餐中途变更
+
+- 变更要点：
+  - `337_gettok_native_plan_changes.sql`：
+    - `gettok_native_management_requests` 允许新类型 `change_plan`，新增可空列 `target_catalog`（发送给支付宿主之前保存的目标套餐目录快照）、`billing`（支付宿主选择的 `prorated_now` 或 `next_renewal`）和 `confirmed_at`（付款证据确认该变更的时间，只能出现在已成功的 `change_plan` 请求上），以及默认 0 的 `dispatches`（该请求发送给支付宿主的次数）。
+    - `gettok_native_purchases` 新增可空列 `plan_catalog`（升级授予后，或按降级后的套餐续费后，当前付费的套餐）、`pending_catalog`、`pending_effective_at` 和 `pending_request_key`（生命周期观察已确认、在下次续费生效的降级及安排它的请求）。
+    - 新表 `gettok_native_plan_changes`：每笔已授予的升级收费一行，`(financial_scope, transaction_ref)` 唯一，`(purchase_id, request_key)` 也唯一，所以一个 `change_plan` 请求最多资助一笔收费；额外额度由检查约束按两个套餐快照和比例重新计算。`minor_units` 保存该交易实收的含税合计（与 `gettok_native_paid_cycles.minor_units` 相同），其订单只记录按比例计算的套餐价格；`operation_id` 保存该收费的 SDK 套餐变更操作，用于与支付宿主对账；`withdrawn_limit_usd` 保存撤回后留下的月度额度。
+    - 替换 `gettok_guard_native_paid_grant()`：保留迁移 334 的结束时间例外，新增两个例外。只有事务级标记 `gettok.native_plan_change` 指向同一事务写入的套餐变更行、且授权仍是该行的来源套餐和来源条款时，才允许把月度额度精确提高该行的额外额度并切换套餐、条款和日、周限额，因此同一行只能生效一次；或在同一事务记录撤回时，把月度额度精确降低仍未使用的额外额度、降到该行记录的 `withdrawn_limit_usd`，同样只能生效一次。其他修改仍然失败。
+    - 文件编号与上游 `337_group_claude_code_allowed_clients.sql` 相同。迁移执行器按完整文件名记录 `schema_migrations` 并按文件名排序执行，两个文件是两条独立记录（`check_fork.py` 允许同一编号前缀）；`337_gettok_*` 排在 `337_group_*` 之前，两者修改的对象互不相关，所以合并上游时无需改名。
+    - `ALTER TABLE` 对 `gettok_native_management_requests` 和 `gettok_native_purchases` 加排他锁并校验新约束，本迁移没有设置 `lock_timeout`。两张表都很小，校验很快，但如果有长事务持有这两张表的锁，迁移会一直等待，其间结账、管理请求和付款证据的读写都会排队。请在流量低时部署，并确认没有长时间运行的事务（`pg_stat_activity`）。
+  - 新配置 `native_payments.plan_changes`，默认 `false`。关闭时 `POST /api/v1/subscriptions/native/change-plan` 与结账关闭时一样返回 503，`GET /api/v1/subscriptions/native/offers` 返回 `planChanges: false`，GetTok 不调用支付宿主的套餐变更路由，`plan_change` 完成事实继续被持有。付款人能发起套餐变更还需要 `checkout_enabled: true` 和支付宿主的 `planChanges: true`。
+  - 打开 `plan_changes` 时，GetTok 为升级收费授予额度。`plan_change` 完成事实必须对应本购买的一个 `change_plan` 请求：未被拒绝、未按 `next_renewal` 计费、尚未资助其他收费，目标套餐与请求保存的快照一致（宿主响应丢失、请求仍为 `unknown` 或 `pending` 时也算）；来源套餐必须是当前付费的套餐。收费行和抵扣行必须等于两个套餐的目录价格乘以 Paddle 报告的比例，每行在税前小计或含税金额上最多相差 1 个最小货币单位，不允许折扣，合计为正。不匹配时分别以 `plan_change_unrecorded`、`plan_change_amount_mismatch` 持有；按比例区间不在当前付费周期结束时结束，或下一周期已经授予时，以 `plan_change_period_mismatch` 持有。同一笔交易不能既支付付费周期又支付升级收费：任一方向的重复都以 `paid_cycle_conflict` 持有，并冻结该交易先资助的授权。已保存的请求重试时，支付宿主返回 `unsupported`（例如宿主或 Paddle 的套餐变更在其间被关闭）或 SDK 返回 `unavailable` 并不说明第一次调用是否已发出，所以请求保持 `unknown`，其收费仍可授予；对新的请求键，这两种应答仍是最终的 `unavailable`。每次调用支付宿主之前先在请求上计数：同一请求最多发送 8 次（含第一次），只在保存后 72 小时内发送，购买变为 `unavailable`（已安排取消、被冻结或没有付费周期）后不再发送；这些情况下直接返回已保存的结果。计数不改变请求的状态和最后应答时间。
+  - 授予在收据事务中、付款人和购买的锁之下完成：为按比例计算的套餐价格创建已完成订单（收费行减去抵扣行，各取与目录价格吻合的税前小计或含税金额，因此与付费周期订单记录套餐价格一样，不含另外加收的税），写入套餐变更行，把当前授权的月度额度提高 `floor((目标额度 - 来源额度) × 比例, 8 位小数)`，把套餐、条款和日、周限额切换为目标，已用额度、结束时间和付费周期不变；购买的 `plan_catalog` 设为目标，之后的续费按该套餐核对价格并授予。同一交易重复投递或新修订不再改变额度。
+  - 升级交易被退款或拒付时，撤回仍未使用的额外额度（月度额度不低于向上取整到 8 位小数的已用额度），并像其他退款交易一样冻结该授权待人工审核；部分退款也撤回全部未使用的额外额度。已批准的 `proration` 抵扣（Paddle 为旧套餐未使用部分记在支付旧套餐的交易上）只有在能对应一笔已授予且未撤回的升级时才不视为不利证据：被抵扣的交易必须支付了该升级的来源套餐（本期付费周期，或同一授权上更早的升级），抵扣合计不超过来源价格乘以比例、按本期实付税额放大后再加 1 个最小货币单位。先于升级收费到达的抵扣以 `plan_change_credit_awaiting_upgrade` 持有，不冻结授权，前提是：回执带本购买的请求键且没有标志，只含本交易已批准、仅有 `proration` 分配的抵扣；该交易在当前未过期、之后没有新周期的本期支付了当前付费的套餐（本期付费周期且其套餐仍是当前付费套餐，或升级到该套餐的已授予且未撤回的升级收费；支付了已被更早升级替换的套餐的交易不等待，因为待收费的升级只能从当前付费套餐开始）；抵扣不超过该套餐全价按本期实付税额放大后加 1 个最小货币单位；购买有一个支付宿主已接受为立即升级（`succeeded` 且 `prorated_now`）或对升级仍为 `pending`（目标排序高于当前付费套餐；任一方没有排序时目标更贵）、尚未资助收费、且创建不到 72 小时的 `change_plan` 请求（仍为 `pending` 的降级不会产生抵扣；宿主响应丢失的 `unknown` 请求不算，因为无法证明它已到达 Paddle）；该抵扣的首次回执不到 72 小时。两个期限都固定：请求的 `created_at` 不会因重试而改变，首次回执时间也不变，付款人无法通过反复重试延长等待。升级收费的回执会重放它，并按上面的上限核对；任一期限过后，重放把它作为 `adverse_evidence` 持有并冻结授权。启用原生支付时，新的后台任务每 5 分钟重放首次回执已超过 72 小时的此类回执，所以即使之后没有该购买的其他回执，冻结也会在期限后几分钟内发生；每次最多 32 条，按最近一次尝试的时间从早到晚；某条重放失败不影响其他回执，并记为刚刚尝试，下次运行排在其他回执之后重试，所以持续失败的回执不会占满每次运行而阻止较新的抵扣到期。该任务不论 `plan_changes` 是否打开都运行：关闭 `plan_changes` 后，已在等待的抵扣在期限前不被普通重放处理，期限后照常作为 `adverse_evidence` 持有并冻结授权，即使对应的升级收费已经到达（关闭时它以 `paid_profile_mismatch` 持有，不再释放抵扣），所以回退时先等这些抵扣结束再关闭（见下面的回退步骤）；关闭期间新到达、无法对应已授予升级的抵扣立即视为不利证据。已被升级收费释放的抵扣出现新修订时，只能等待另一个尚未资助收费的请求，且不超过该请求自己的 72 小时。其他调整仍按不利证据持有并冻结授权。没有使用可重试的 503：SDK 对一次投递最多重试 8 次、约一小时后即隔离，短于 Paddle 投递升级收费所需的时间。
+  - 降级和取消降级只在 Paddle 中替换价格（`do_not_bill`），宿主返回成功不证明 Paddle 之后持有哪个价格，因此 GetTok 不据此安排任何变更。打开 `plan_changes` 时，只有订阅生命周期观察才安排降级：SDK 绑定的 `planChanges` 中最后一条已确认（带 `confirmedVersion`）且按 `next_renewal` 计费的变更，其周期结束时间必须等于当前付费周期的结束时间。目标是当前付费的套餐时清除待生效套餐（取消降级）；目标是某个未被拒绝的请求所保存的套餐时，把该快照设为待生效套餐，生效时间为当前周期结束。被确认的请求记录 `confirmed_at`，宿主响应丢失时同时改为成功。最后一条已确认变更在其他订阅流上或周期结束时间无法读取时，该观察以 `subscription_plan_change_invalid` 持有待人工处理，不安排任何变更，但其状态、取消时间和版本照常生效：之后的每个观察都会重复这一条目，若整体持有，逾期或已取消的订阅会一直显示为有效。两个后果都偏向安全：逾期或取消照常生效，该购买不能再发起套餐变更；降级没有被安排或取消，所以按该条目确认的价格续费时以 `plan_change_unconfirmed`（取消降级时为 `plan_change_pending_mismatch`）持有，不授予新周期，直到人工处理。
+  - 续费按一个套餐核对：从 `pending_effective_at` 开始、按待生效套餐收费的续费，按该套餐的额度、限额、条款和套餐 ID 授予，并在同一事务中把它设为当前付费的套餐、清除待生效列；有待生效降级时按当前套餐收费、且不早于生效时间的续费以 `plan_change_pending_mismatch` 持有；按某个请求目标价格收费、但该变更尚未被升级收费或生命周期观察确认的续费以 `plan_change_unconfirmed` 持有；按待生效套餐收费、但早于 `pending_effective_at` 开始的续费以 `plan_change_period_mismatch` 持有，需人工处理，因为之后的证据不会改变该时间；晚于该时间开始的续费以 `plan_change_unconfirmed` 持有，等待生效时间处的续费先被授予。其他价格以 `plan_change_unrecorded_price` 持有，需人工处理。第二笔升级收费先于第一笔到达、且其来源套餐是第一笔尚未授予的升级目标时，以 `plan_change_awaiting_source` 持有。`plan_change_unconfirmed`、`plan_change_pending_mismatch`、`plan_change_awaiting_source` 和 `plan_change_credit_awaiting_upgrade` 像 `awaiting_initial_cycle` 一样，在同一购买的下一个已应用或已观察回执之后重放，每次重放都从头核对。除抵扣外，这些重放没有期限：等不到相应证据的回执一直持有，并在该购买之后的每个回执后再次重放；每次最多重放 32 条、从最早的开始，某条失败不影响其他，但同一购买有超过 32 条永远无法解决的此类回执时，较新的回执要等人工处理旧回执后才会重放。每条都需要 Paddle 侧的异常（例如在 Paddle 后台手动改套餐或通知丢失），实际中不应出现。降级后续费被退款或拒付时按普通续费处理：冻结该续费资助的授权并保留已用额度，较低的套餐仍是当前付费的套餐。
+  - 任何未被拒绝、尚未确认的 `change_plan` 请求（包括结果为 `unknown` 或 `pending` 的请求）存在时，新的请求键以 `change_pending` 拒绝，`GET /api/v1/subscriptions/native/current` 的 `planChangeBlocked` 也返回 `change_pending`；同一请求键的重试不受影响。该限制在请求最后一次应答后 72 小时结束：Paddle 正式环境的通知最多在约两天内重试 60 次，第三天留给支付宿主自身的投递。购买不再处于 `active`（例如已安排取消）或没有付费周期时，新请求以 `unavailable` 拒绝，`planChangeBlocked` 也返回 `unavailable`。
+  - 购买快照不带 `planRank`、目录后来才加上排序的旧购买：取消降级时，SDK 确认的目标是带排序的目录套餐，与购买快照不完全相同，GetTok 会把它作为待生效套餐，而不是清除待生效套餐。续费按该套餐收费并授予，金额正确；在续费之前，用户中心把同一套餐显示为已计划，升级需等到续费之后。
+  - 生产中打开 `plan_changes` 之前，需在 Paddle 沙盒中实际完成一次升级、一次降级及其续费和一次取消降级，并确认确认降级的生命周期观察确实到达；同时核对 Paddle 为升级记录的 `proration` 抵扣：它记在哪笔交易上、分配类型，以及能否先于升级收费到达。关闭 `plan_changes` 后，尚未授予的升级收费以及按其他价格收费的续费以 `paid_profile_mismatch` 持有，生命周期观察不再安排降级，重新打开不会自动重放关闭期间持有的回执；关闭前已在等待升级收费的抵扣仍由后台任务在首次回执 72 小时后冻结，即使对应的升级收费随后到达。
+  - 已有行保持 `NULL`，新表为空；无数据迁移，无需停机。
+- 回退：
+  1. 先只关闭支付宿主的 `planChanges`，本版本的 `plan_changes` 暂时保持 `true`。此后付款人不能再发起套餐变更（新的请求以 `unavailable` 拒绝），已被 Paddle 接受的升级收费仍照常授予，并释放等待它的抵扣。
+  2. 用下列查询统计本版本写入的数据：
+
+     ```sql
+     SELECT (SELECT count(*) FROM gettok_native_management_requests WHERE kind = 'change_plan' AND state <> 'rejected') AS requests,
+            (SELECT count(*) FROM gettok_native_purchases WHERE plan_catalog IS NOT NULL OR pending_catalog IS NOT NULL) AS purchases,
+            (SELECT count(*) FROM gettok_native_plan_changes) AS amendments,
+            (SELECT count(*) FROM gettok_native_payment_receipts WHERE disposition = 'held' AND reason = 'plan_change_credit_awaiting_upgrade') AS credit_waits;
+     ```
+
+     `credit_waits` 不为 0 时，仍有抵扣在等待升级收费：旧版本既不重放也不冻结它们，抵扣会一直不受约束。保持本版本运行、`plan_changes` 仍为 `true`，直到该项为 0：对应的升级收费到达时被授予并释放抵扣，否则后台任务在抵扣首次回执 72 小时后把它作为不利证据持有。关闭支付宿主的 `planChanges` 后最晚约 144 小时（最后一个请求的 72 小时窗口，加上抵扣自身的 72 小时）该项为 0；超过后仍不为 0，说明有回执重放失败，查看日志 `native plan change credit sweep failed`。不要提前关闭 `plan_changes`：关闭后升级收费以 `paid_profile_mismatch` 持有，不再释放等待它的抵扣，期限后该抵扣被当作不利证据，冻结付款人已正常付款的授权。
+  3. `credit_waits` 为 0 后，把本版本的 `plan_changes` 设为 `false` 并重启，再运行一次上面的查询；关闭后新到达的抵扣立即作为不利证据持有，不再等待，所以该项保持为 0。四项都为 0 时可以直接部署旧版本：旧版本不读取新列，新守卫函数在没有标记时与迁移 334 相同。`requests` 中的请求可能已在 Paddle 中生效，逐个在 Paddle 核对订阅的当前价格。`purchases` 或 `amendments` 不为 0，或核对发现价格已变化时，不支持回退，只能向前修复：这些订阅在 Paddle 中已使用新价格，旧版本按购买时的套餐核对续费，会持有它们之后的每次续费。
+  4. 如需同时恢复表结构，前提是上面四项都为 0。删除新表后必须恢复迁移 334 的守卫函数，否则新函数引用已删除的表，所有原生付费授权的更新都会失败。在 `backend` 目录用 psql 执行：
+
+     ```sql
+     BEGIN;
+     DROP TABLE gettok_native_plan_changes;
+     ALTER TABLE gettok_native_purchases DROP COLUMN pending_request_key, DROP COLUMN pending_effective_at,
+         DROP COLUMN pending_catalog, DROP COLUMN plan_catalog;
+     DELETE FROM gettok_native_management_requests WHERE kind = 'change_plan';
+     ALTER TABLE gettok_native_management_requests DROP COLUMN dispatches, DROP COLUMN confirmed_at, DROP COLUMN billing, DROP COLUMN target_catalog,
+         DROP CONSTRAINT gettok_native_management_requests_kind_check,
+         ADD CONSTRAINT gettok_native_management_requests_kind_check CHECK (kind IN ('cancel','payment_update'));
+     \i migrations/334_gettok_native_early_renewal.sql
+     DELETE FROM schema_migrations WHERE filename = '337_gettok_native_plan_changes.sql';
+     COMMIT;
+     ```
 
 ### 迁移 336：原生一次性周期提前付费
 
@@ -119,6 +183,28 @@
 1. 启用 `native_payments` 且 `checkout_enabled: true` 时，服务在模型目录加载后检查每个可售套餐：`terms.models` 中任一模型在模型目录中没有已知输出上限（未收录或目录未能加载），或 `terms.maxOutputTokens` 超过该模型的输出上限，服务即停止启动，错误中给出套餐 ID、模型与上限。升级前用目标版本核对 `catalog_file` 中的每个套餐。
 2. 修复时发布新的套餐版本，把 `maxOutputTokens` 降到模型输出上限以内（例如 `gpt-4o-mini` 为 16384），并按[原生订阅运维](native_gettok_subscriptions.md)中的替换步骤同步更新支付宿主的 `offers`；也可以先把 `checkout_enabled` 设为 false 再启动。关闭新结账时不做该检查，已有订单、付款凭证与续费仍按购买时保存的条款处理。
 3. 该变更不修改数据库结构，回退二进制即可撤销该检查。
+
+### 未发布：Paddle 月付按税前价格核对套餐价，支付宿主固定 Payments SDK 0.7.0
+
+1. 支付宿主固定 Payments SDK `0.7.0`（发布 `v0.7.0`，提交 `b6eb7318fe9ea9dae87384a63fc715dcba68cc2b`）。由该提交源码构建的三个公开包与发布附件逐字节一致（见发布的 `SHA256SUMS`），也与 npm 上已发布包的完整性校验值一致；私有 NOWPayments 包由同一提交构建。解码器 `paddle-supported-profile/4` 为每行报告税额拆分（`breakdown`：`subtotal`、`discount`、`tax`）。NOWPayments 行为变化：读取结果带有 `payin_hash` 的过期付款不再标记为未到账，GetTok 将其作为 `adverse_evidence` 持有，等待人工核对。0.6 与 0.7 的其他变更见 SDK 变更日志和迁移指南；SDK 不修改数据库结构。
+2. 带拆分的 Paddle 证据按税前价格核对：价外税时 `subtotal` 等于套餐价，价内税时实付总额等于套餐价。存在任何折扣、`subtotal` 与 `tax` 之和不等于实付总额，或 `subtotal` 与实付总额都不等于套餐价时继续持有（`paid_profile_mismatch`）。付费周期仍记录实付总额，额度只来自套餐条款，税额不会增加额度。被固定的 Paddle 价格必须以美元收取套餐价，且 `unit_price_overrides` 中没有美元覆盖。
+3. 只有 `paddle-supported-profile/1` 到 `/3` 的证据可以没有拆分，并继续按实付总额精确等于套餐价核对。这是永久规则，`nativeSplitlessPaddleDecoders` 不计划删除：SDK 不修改已保存的完成记录，升级前由旧 SDK 记录的交易在之后的每个修订（发件箱、API 恢复、续费、定期补扫）中仍带旧解码器且没有拆分。其中价外税付款继续持有，不会自动重放，需由运维退款（必要时同时取消订阅）。其他解码器缺少拆分时以单独的原因 `paid_split_missing` 持有（例如解码器 `/4` 无法读取 Paddle 的行金额时会省略拆分）。这种持有的价格未经核对，可能是真实的少付或折扣；它也是永久的，因为已保存的完成记录不会改变，之后的修订也不会带拆分。运维需在 Paddle 中核对该交易行的 `totals`（`subtotal`、`discount`、`tax`、`total`），与上面的旧解码器价外税付款一样人工处理或退款。
+4. 升级顺序：
+   1. 先把支付宿主升级到 SDK 0.7.0。旧版 GetTok 忽略 `breakdown`，仍按实付总额精确核对，行为与升级前相同；此后新记录的完成由解码器 `/4` 记录，能读取 Paddle 行金额时带拆分。
+   2. 再部署 GetTok。顺序相反时，支付宿主升级前新记录的价外税付款会永久带旧解码器，只能退款。
+   3. 部署 GetTok 后，为两次部署之间的区间准入一次事件扫描（定期补扫只与最近的窗口重叠，不会回到更早的区间）：调用 `reconcile(scanId,epoch,query)`，`query` 为 `{"kind":"events","eventType":"transaction.completed","from":"<支付宿主升级时间>","to":"<GetTok 部署时间>","perPage":100,"purpose":"retention_sweep","queryVersion":"paddle-events/1"}`，`scanId` 与 `epoch` 使用新的值，不得与定期补扫的 `catch-up-<事件类型>-<to>` 和 `periodic-catch-up-v2` 相同。该区间内因价外税以 `paid_profile_mismatch` 持有的交易会收到新修订，并按新规则只授予一次额度。下列查询列出该区间内仍没有付费周期的持有交易；扫描前为候选列表，扫描后剩下的是真实的价格不符或其他原因的持有（列表也可能包含 NOWPayments 一次性付款），需逐笔核对：
+
+      ```sql
+      SELECT r.aggregate_id, MAX(r.revision) AS last_revision
+      FROM gettok_native_payment_receipts r
+      WHERE r.aggregate_type = 'transaction' AND r.reason = 'paid_profile_mismatch'
+        AND r.created_at >= '<支付宿主升级时间>' AND r.created_at < '<GetTok 部署时间>'
+        AND NOT EXISTS (SELECT 1 FROM gettok_native_paid_cycles c
+                        WHERE c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id)
+      GROUP BY r.aggregate_id;
+      ```
+
+5. 该变更不修改数据库结构。回退 GetTok 二进制即恢复按实付总额精确核对（价外税付款再次以 `paid_profile_mismatch` 持有，已保存的 `paid_split_missing` 回执保持持有）；支付宿主回退到旧 SDK 时按 SDK 0.7 迁移指南的回退说明处理，已保存的拆分无需数据变更。
 
 ### 迁移 334：原生订阅提前续费结束当前付费授权
 
