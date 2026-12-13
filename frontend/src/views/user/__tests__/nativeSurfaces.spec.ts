@@ -15,6 +15,12 @@ import NativeSubscriptionPanel from '../NativeSubscriptionPanel.vue'
 // tests to verify that old-account content never replaces current state. Stable
 // payable identities are checked across failure and remount; no test substitutes
 // a successful payment or grants native inference authority from browser state.
+//
+// Plan change tests drive the plan table through its confirm dialog, rendered
+// in place instead of teleported. They pin rank-based directions, the actions
+// each server block reason refuses and the request key a retried change keeps.
+// One test calls the real API function against a stubbed HTTP client to check
+// the exact request body.
 
 // Controlled network outcomes remain separate from the reactive signed-in owner.
 const controls = vi.hoisted(() => ({
@@ -25,6 +31,8 @@ const controls = vi.hoisted(() => ({
   current: vi.fn(), // Retained purchase observation.
   purchase: vi.fn(), // Stable payable intent dispatch.
   manage: vi.fn(), // Stable collection-management dispatch.
+  changePlan: vi.fn(), // Plan change dispatch.
+  post: vi.fn(), // HTTP client POST behind the real API module.
 }))
 vi.mock('@/stores/auth', async () => {
   const { reactive } = await import('vue')
@@ -43,7 +51,9 @@ vi.mock('@/api/nativeSubscriptions', () => ({
   currentNativePurchase: controls.current,
   purchaseNativeSubscription: controls.purchase,
   manageNativeSubscription: controls.manage,
+  changeNativePlan: controls.changePlan,
 }))
+vi.mock('@/api/client', () => ({ apiClient: { post: controls.post } }))
 
 let wrapper: ReturnType<typeof mount> | undefined // Only the current mounted surface.
 
@@ -650,5 +660,294 @@ describe('native browser surfaces', () => {
     )
     expect(wrapper?.text()).not.toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
     expect(wrapper?.text()).not.toContain('manual review')
+  })
+})
+
+// monthly builds a monthly USD catalog offer with an optional plan rank.
+function monthly(id: string, name: string, cents: number, planRank?: number) {
+  return {
+    id,
+    name,
+    profile: 'monthly',
+    currency: 'USD',
+    amountMinor: String(cents),
+    allowanceUsd: cents / 100,
+    planRank,
+  }
+}
+
+// livePurchase returns an active monthly purchase originally bought as Lite and
+// paid for offerId now, with optional plan change fields from the server.
+function livePurchase(offerId: string, planName: string, extra: Record<string, unknown> = {}) {
+  return {
+    purchaseId: 'paid',
+    orderId: '3',
+    offerId: 'lite',
+    planName: 'Lite',
+    currentOfferId: offerId,
+    currentPlanName: planName,
+    profile: 'monthly',
+    state: 'active',
+    ...extra,
+  }
+}
+
+// DialogStub renders the confirm dialog shell in place so its real footer
+// buttons can be clicked without body teleportation.
+const DialogStub = {
+  props: ['show', 'title'],
+  template:
+    '<div v-if="show" data-testid="plan-dialog"><h3>{{ title }}</h3><slot /><slot name="footer" /></div>',
+}
+
+// mountPlans mounts the panel for a payer who holds a paid plan with ten days
+// of its period behind and twenty ahead, with the confirm dialog rendered in
+// place.
+async function mountPlans() {
+  const day = 24 * 60 * 60 * 1000
+  wrapper = mount(NativeSubscriptionPanel, {
+    props: {
+      purchaseGate: 'held',
+      grant: {
+        id: 5,
+        status: 'active',
+        starts_at: new Date(Date.now() - 10 * day).toISOString(),
+        expires_at: new Date(Date.now() + 20 * day).toISOString(),
+        monthly_limit_usd: 6,
+        monthly_usage_usd: 1,
+        daily_limit_usd: null,
+        weekly_limit_usd: null,
+        daily_usage_usd: 0,
+        weekly_usage_usd: 0,
+        externally_paid: true,
+      } as never,
+    },
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })],
+      stubs: { BaseDialog: DialogStub },
+    },
+  })
+  await flushPromises()
+}
+
+// action returns the action button on the plan row whose name starts with plan.
+function action(plan: string) {
+  const row = wrapper
+    ?.get('[data-testid="native-plans"]')
+    .findAll('tbody tr')
+    .find((item) => item.get('th').text().startsWith(plan))
+  expect(row).toBeDefined()
+  return row!.get('button')
+}
+
+// choose opens the confirm dialog from a plan row and confirms it with label.
+async function choose(plan: string, label: string) {
+  await action(plan).trigger('click')
+  await flushPromises()
+  expect(wrapper?.find('[data-testid="plan-dialog"]').exists()).toBe(true)
+  await click(label)
+}
+
+// note returns the plan table note that explains the change actions.
+function note() {
+  return wrapper?.get('#native-plan-change-note').text() ?? ''
+}
+
+describe('native plan changes', () => {
+  // Plan ranks alone decide the direction: a same-rank plan is a downgrade even
+  // at a higher price, and a plan without a rank stays unavailable. A closed
+  // server switch or an unranked current plan keeps every action disabled with
+  // the existing copy, so nothing can be sent.
+  it('labels changes by rank and offers them only while the server allows', async () => {
+    const offers = [
+      monthly('lite', 'Lite', 600, 1),
+      monthly('plus', 'Plus', 800, 1),
+      monthly('legacy', 'Legacy', 1200),
+      monthly('standard', 'Standard', 1600, 2),
+    ]
+    controls.offers.mockResolvedValue({ enabled: true, planChanges: true, offers })
+    controls.current.mockResolvedValue(livePurchase('lite', 'Lite'))
+    await mountPlans()
+    expect(action('Standard').text()).toBe('Upgrade')
+    expect(action('Standard').attributes('disabled')).toBeUndefined()
+    expect(action('Plus').text()).toBe('Downgrade')
+    expect(action('Plus').attributes('disabled')).toBeUndefined()
+    expect(action('Legacy').attributes('disabled')).toBeDefined()
+    expect(note()).toContain('An upgrade starts now')
+
+    controls.offers.mockResolvedValue({ enabled: true, planChanges: false, offers })
+    await click('Refresh status')
+    for (const plan of ['Plus', 'Legacy', 'Standard'])
+      expect(action(plan).attributes('disabled')).toBeDefined()
+    expect(action('Plus').text()).toBe('Upgrade')
+    expect(note()).toContain('cancel the renewal')
+
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      planChanges: true,
+      offers: offers.map((offer) =>
+        offer.id === 'lite' ? { ...offer, planRank: undefined } : offer,
+      ),
+    })
+    await click('Refresh status')
+    for (const plan of ['Plus', 'Legacy', 'Standard'])
+      expect(action(plan).attributes('disabled')).toBeDefined()
+    expect(note()).toContain('cancel the renewal')
+    expect(controls.changePlan).not.toHaveBeenCalled()
+  })
+
+  // Each server block reason keeps the changes it covers unavailable and says
+  // why. A scheduled downgrade still allows another downgrade and keeping the
+  // plan paid for now, which sends a change back to that plan to cancel it.
+  it.each([
+    ['renewal_too_close', '30 minutes before the renewal'],
+    ['past_due', 'Update the payment method'],
+    ['downgrade_pending', 'while a downgrade is scheduled'],
+  ])('keeps changes blocked by %s unavailable', async (reason, text) => {
+    const scheduled = reason === 'downgrade_pending'
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      planChanges: true,
+      offers: [
+        monthly('mini', 'Mini', 300, 0),
+        monthly('lite', 'Lite', 600, 1),
+        monthly('standard', 'Standard', 1600, 2),
+        monthly('pro', 'Pro', 4000, 3),
+      ],
+    })
+    controls.current.mockResolvedValue(
+      livePurchase('standard', 'Standard', {
+        planChangeBlocked: reason,
+        ...(scheduled
+          ? {
+              pendingOfferId: 'lite',
+              pendingPlanName: 'Lite',
+              pendingEffectiveAt: '2027-01-01T00:00:00Z',
+            }
+          : {}),
+      }),
+    )
+    controls.changePlan.mockResolvedValue({ state: 'succeeded', billing: 'next_renewal' })
+    await mountPlans()
+    expect(note()).toContain(text)
+    expect(action('Pro').text()).toBe('Upgrade')
+    expect(action('Pro').attributes('disabled')).toBeDefined()
+    expect(action('Mini').attributes('disabled') === undefined).toBe(scheduled)
+    if (!scheduled) {
+      expect(action('Lite').attributes('disabled')).toBeDefined()
+      expect(wrapper?.text()).not.toContain('Keep Standard')
+      return
+    }
+    expect(wrapper?.text()).toContain('Changes to Lite at the renewal on')
+    expect(wrapper?.text()).toContain('Scheduled')
+    await choose('Standard', 'Cancel the downgrade')
+    expect(controls.changePlan).toHaveBeenCalledWith(
+      'standard',
+      expect.any(String),
+      expect.any(AbortSignal),
+    )
+    expect(wrapper?.text()).toContain('Paddle accepted keeping Standard')
+  })
+
+  // A lost or unknown answer must be retried under the first key, so the
+  // server returns the original change instead of charging again, and other
+  // changes wait meanwhile. A final answer ends that intent, so the next
+  // change gets a key of its own.
+  it('retries an unresolved change with its key and gives a new change a new key', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      planChanges: true,
+      offers: [
+        monthly('lite', 'Lite', 600, 1),
+        monthly('plus', 'Plus', 800, 1),
+        monthly('standard', 'Standard', 1600, 2),
+      ],
+    })
+    controls.current.mockResolvedValue(livePurchase('lite', 'Lite'))
+    controls.changePlan
+      .mockRejectedValueOnce({ status: 0, message: 'synthetic network error' })
+      .mockResolvedValueOnce({ state: 'unknown' })
+      .mockResolvedValueOnce({ state: 'succeeded', billing: 'prorated_now' })
+      .mockResolvedValueOnce({ state: 'succeeded', billing: 'next_renewal' })
+    await mountPlans()
+    await action('Standard').trigger('click')
+    // Two thirds of the period remain: 10 USD and 10 USD of allowance scaled by 2/3.
+    expect(wrapper?.get('[data-testid="plan-dialog"]').text()).toContain(
+      'about 6.67 USD before tax now and about 6.67 USD more allowance',
+    )
+    await click('Upgrade now')
+    const key = controls.changePlan.mock.calls[0]?.[1]
+    expect(key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(wrapper?.text()).toContain('could not be confirmed')
+    expect(note()).toContain('The change to Standard has no final result yet')
+    expect(action('Plus').attributes('disabled')).toBeDefined()
+
+    await click('Retry plan change')
+    expect(controls.changePlan.mock.calls[1]?.[1]).toBe(key)
+    expect(note()).toContain('The change to Standard has no final result yet')
+
+    controls.current.mockResolvedValue(livePurchase('standard', 'Standard'))
+    await click('Retry plan change')
+    expect(controls.changePlan.mock.calls[2]?.[1]).toBe(key)
+    expect(wrapper?.text()).toContain('once Paddle confirms that payment')
+    expect(wrapper?.get('strong').text()).toBe('Standard')
+    expect(wrapper?.findAll('button').map((button) => button.text())).not.toContain(
+      'Retry plan change',
+    )
+
+    await choose('Plus', 'Downgrade at renewal')
+    const next = controls.changePlan.mock.calls[3]?.[1]
+    expect(next).toMatch(/^[0-9a-f-]{36}$/)
+    expect(next).not.toBe(key)
+    expect(controls.changePlan.mock.calls.map((call) => call.length)).toEqual([3, 3, 3, 3])
+    expect(wrapper?.emitted('observed')).toHaveLength(4)
+  })
+
+  // After a reload only the server remembers an unknown change. The cabinet
+  // must retry it under the key the server returned instead of starting a new
+  // request, and keep other changes unavailable until it does.
+  it('resumes an unknown change from the server with its original key', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      planChanges: true,
+      offers: [monthly('lite', 'Lite', 600, 1), monthly('standard', 'Standard', 1600, 2)],
+    })
+    controls.current.mockResolvedValue(
+      livePurchase('lite', 'Lite', {
+        planChange: {
+          requestKey: 'server-retained-change-0001',
+          offerId: 'standard',
+          state: 'unknown',
+        },
+      }),
+    )
+    controls.changePlan.mockResolvedValue({ state: 'pending' })
+    await mountPlans()
+    expect(note()).toContain('The change to Standard has no final result yet')
+    expect(action('Standard').attributes('disabled')).toBeDefined()
+    await click('Retry plan change')
+    expect(controls.changePlan).toHaveBeenCalledWith(
+      'standard',
+      'server-retained-change-0001',
+      expect.any(AbortSignal),
+    )
+  })
+
+  // The browser never chooses billing. The request body holds only the target
+  // offer and the request key, and the server derives billing from plan ranks.
+  it('sends only the offer and request key when changing plans', async () => {
+    const api = await vi.importActual<typeof import('@/api/nativeSubscriptions')>(
+      '@/api/nativeSubscriptions',
+    )
+    const signal = new AbortController().signal
+    controls.post.mockResolvedValue({ data: { state: 'pending' } })
+    await expect(
+      api.changeNativePlan('standard', 'browser-change-key-0001', signal),
+    ).resolves.toEqual({ state: 'pending' })
+    expect(controls.post).toHaveBeenCalledWith(
+      '/subscriptions/native/change-plan',
+      { offerId: 'standard', requestKey: 'browser-change-key-0001' },
+      { signal },
+    )
   })
 })
