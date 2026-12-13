@@ -147,17 +147,20 @@ FROM gettok_native_plan_changes c JOIN payment_orders o ON o.id=c.order_id WHERE
 // the middle and 31 minutes before the renewal. Each charge raises the current grant
 // by the allowance difference times Paddle's rate, rounded down to eight decimals,
 // and switches its plan, terms and daily limit to the target, while its end and paid
-// cycle stay. The prorated prices become one completed order, and a repeated or
-// revised delivery of the same charge changes nothing.
+// cycle stay. The prorated prices become one completed order, without the tax a
+// charge adds on top, its row keeps the collected total with that tax, and a
+// repeated or revised delivery of the same charge changes nothing.
 func TestNativePaymentsPlanChangeUpgradeAmendsTheCurrentGrant(t *testing.T) {
 	vectors := map[string]struct {
 		remaining            time.Duration // Time left in the paid period.
 		rate, charge, credit string        // Paddle's rate and the proration lines.
 		limit, total         string        // Expected monthly limit and order amount.
+		tax, collected       string        // Tax on top of the charge line, if any, and the collected total.
 	}{
-		"start":  {27 * 24 * time.Hour, "0.9", "1800", "-900", "28.00000000", "900"},
-		"middle": {15 * 24 * time.Hour, "0.5", "1000", "-500", "20.00000000", "500"},
-		"late":   {31 * time.Minute, "0.000694444444444444", "1", "", "10.01388888", "1"},
+		"start":  {27 * 24 * time.Hour, "0.9", "1800", "-900", "28.00000000", "900", "", "900"},
+		"middle": {15 * 24 * time.Hour, "0.5", "1000", "-500", "20.00000000", "500", "", "500"},
+		"late":   {31 * time.Minute, "0.000694444444444444", "1", "", "10.01388888", "1", "", "1"},
+		"taxed":  {15 * 24 * time.Hour, "0.5", "1000", "-500", "20.00000000", "500", "200", "700"},
 	}
 	for name, v := range vectors {
 		t.Run(name, func(t *testing.T) {
@@ -170,7 +173,24 @@ func TestNativePaymentsPlanChangeUpgradeAmendsTheCurrentGrant(t *testing.T) {
 			before := f.grantFrom(t, starts)
 			service := f.planService(t, plans, newPlanHost(plans), true)
 			f.requestUpgrade(t, service, "monthly-std", "upgrade-request-"+name)
-			upgrade := f.upgradeFact(t, 5, 1, f.purchase.Catalog, plans.std, v.rate, v.charge, v.credit, now, ends)
+			// deliver returns a revision of the charge, with v.tax added on top of its line.
+			deliver := func(revision int64) *payment.NativeEvidenceEnvelope {
+				message := f.upgradeFact(t, 5, revision, f.purchase.Catalog, plans.std, v.rate, v.charge, v.credit, now, ends)
+				if v.tax != "" {
+					charge, chargeErr := strconv.ParseInt(v.charge, 10, 64)
+					tax, taxErr := strconv.ParseInt(v.tax, 10, 64)
+					if chargeErr != nil || taxErr != nil {
+						t.Fatal(chargeErr, taxErr)
+					}
+					line := &message.Completion.Lines[0]
+					split := *line.Breakdown
+					split.Tax = payment.NativeMoney{Currency: "USD", MinorUnits: v.tax}
+					line.Amount, line.Breakdown = payment.NativeMoney{Currency: "USD", MinorUnits: strconv.FormatInt(charge+tax, 10)}, &split
+					message.Completion.Total.MinorUnits = v.collected
+				}
+				return message
+			}
+			upgrade := deliver(1)
 			if receipt := f.receive(t, upgrade); receipt.Disposition != "applied" {
 				t.Fatalf("upgrade disposition %q", receipt.Disposition)
 			}
@@ -182,6 +202,10 @@ func TestNativePaymentsPlanChangeUpgradeAmendsTheCurrentGrant(t *testing.T) {
 			if all, paid := f.planChanges(t, v.total); all != 1 || paid != 1 {
 				t.Fatalf("%d plan change rows, %d with the expected order", all, paid)
 			}
+			var collected string
+			if err := f.db.QueryRowContext(f.ctx, `SELECT minor_units FROM gettok_native_plan_changes WHERE purchase_id=$1`, f.purchase.ID).Scan(&collected); err != nil || collected != v.collected {
+				t.Fatalf("plan change row collected %q %v, want %s", collected, err, v.collected)
+			}
 			current, err := service.Current(f.ctx, f.purchase.UserID)
 			if err != nil || current.PaidPlan().Offer.OfferID != "monthly-std" || current.PlanChange == nil || current.PlanChange.State != "succeeded" {
 				t.Fatalf("current purchase after the upgrade %+v %v", current, err)
@@ -189,7 +213,7 @@ func TestNativePaymentsPlanChangeUpgradeAmendsTheCurrentGrant(t *testing.T) {
 			if receipt := f.receive(t, upgrade); receipt.Disposition != "applied" {
 				t.Fatalf("repeated delivery disposition %q", receipt.Disposition)
 			}
-			revised := f.upgradeFact(t, 5, 2, f.purchase.Catalog, plans.std, v.rate, v.charge, v.credit, now, ends)
+			revised := deliver(2)
 			if receipt := f.receive(t, revised); receipt.Disposition != "applied" {
 				t.Fatalf("revised delivery disposition %q", receipt.Disposition)
 			}
@@ -346,9 +370,9 @@ func (f *nativeFinancialFixture) receiptReason(t *testing.T, message *payment.Na
 // charge's receipt replays it and the granted upgrade explains it. If 72 hours pass
 // from the credit's first receipt with no charge and no other receipt of the
 // purchase, the sweep replays it, holds it as adverse and restricts the grant like
-// any other adjustment, although the request itself is still recent, even when an
-// older waiting receipt fails to replay on every sweep. Turning plan changes off,
-// the first rollback step, keeps that deadline: the store without them leaves the
+// any other adjustment, although the request itself is still recent, even when
+// older waiting receipts fail to replay on every sweep and fill its first batch.
+// Turning plan changes off keeps that deadline: the store without them leaves the
 // wait alone in its ordinary replays and its sweep still ends it.
 func TestNativePaymentsPlanChangeEarlyProrationCreditWaitsForItsUpgrade(t *testing.T) {
 	for _, ending := range []string{"charge arrives", "window ends", "switched off"} {
@@ -385,18 +409,27 @@ func TestNativePaymentsPlanChangeEarlyProrationCreditWaitsForItsUpgrade(t *testi
 					f.producer, credited.MessageID); err != nil {
 					t.Fatal(err)
 				}
-				broken := ending == "window ends"
-				if broken {
-					// An older waiting receipt whose bytes no longer decode fails on every sweep;
-					// it is reported, and the credit behind it still expires.
+				if ending == "window ends" {
+					// Two older waiting receipts whose bytes no longer decode, touched before the
+					// credit, fail on every sweep. The first sweep of two tries both and reports
+					// them; each failure moves its receipt behind the credit, so the next sweep of
+					// one reaches the credit instead of starving it.
 					if _, err := f.db.ExecContext(f.ctx, `INSERT INTO gettok_native_payment_receipts(producer_namespace,message_id,body_digest,body,purchase_key,
-financial_scope,aggregate_type,aggregate_id,revision,disposition,reason,created_at)
-SELECT producer_namespace,'broken-'||message_id,body_digest,'{}'::bytea,purchase_key,financial_scope,aggregate_type,aggregate_id||'-broken',revision,disposition,reason,
-created_at-interval '1 hour' FROM gettok_native_payment_receipts WHERE producer_namespace=$1 AND message_id=$2`, f.producer, credited.MessageID); err != nil {
+financial_scope,aggregate_type,aggregate_id,revision,disposition,reason,created_at,updated_at)
+SELECT producer_namespace,'broken-'||n||'-'||message_id,body_digest,'{}'::bytea,purchase_key,financial_scope,aggregate_type,aggregate_id||'-broken-'||n,revision,disposition,reason,
+created_at-interval '1 hour',updated_at-n*interval '1 hour' FROM gettok_native_payment_receipts,generate_series(1,2) n WHERE producer_namespace=$1 AND message_id=$2`,
+						f.producer, credited.MessageID); err != nil {
 						t.Fatal(err)
 					}
+					if replayed, err := sweeper.ExpireCreditWaits(f.ctx, 2); replayed != 0 || err == nil || f.receiptReason(t, credited) != "plan_change_credit_awaiting_upgrade" {
+						t.Fatalf("first sweep over the broken receipts replayed %d: %v", replayed, err)
+					}
 				}
-				if replayed, err := sweeper.ExpireCreditWaits(f.ctx, 32); replayed != 1 || (err != nil) != broken {
+				limit := 32
+				if ending == "window ends" {
+					limit = 1
+				}
+				if replayed, err := sweeper.ExpireCreditWaits(f.ctx, limit); replayed != 1 || err != nil {
 					t.Fatalf("sweep after the window replayed %d: %v", replayed, err)
 				}
 				if reason := f.receiptReason(t, credited); reason != "adverse_evidence" {
@@ -501,11 +534,13 @@ func TestNativePaymentsPlanChangeHoldsWhatItCannotGrant(t *testing.T) {
 // response was lost is not known to have reached Paddle, so its credit is adverse
 // at once, and a retry after the subscription's cancel was scheduled does not call
 // the host either. A downgrade the host left pending brings no credit, so it opens
-// no wait. Only a credit on the transaction that paid the plan paid for now can
-// belong to an upgrade still to be charged: after a granted upgrade, a credit on
-// that upgrade's charge waits for the next one, while a credit on the period's
-// transaction, which paid the replaced plan, holds at once even below the price
-// of the plan paid for now.
+// no wait; for a purchase made before the catalog ranked its plans, whose snapshots
+// carry no rank, a pending request counts as an upgrade only when its target is
+// dearer than the plan paid for now. Only a credit on the transaction that paid the
+// plan paid for now can belong to an upgrade still to be charged: after a granted
+// upgrade, a credit on that upgrade's charge waits for the next one, while a credit
+// on the period's transaction, which paid the replaced plan, holds at once even
+// below the price of the plan paid for now.
 func TestNativePaymentsPlanChangeCreditWaitIsBounded(t *testing.T) {
 	setup := func(t *testing.T) (*nativeFinancialFixture, *nativePlanChangeHostFixture, *payment.NativeRecurring, time.Time) {
 		t.Helper()
@@ -600,6 +635,30 @@ WHERE purchase_id=$1`, f.purchase.ID); err != nil {
 		f.changePlan(t, service, "monthly-std", "lost-upgrade-0001", unknown)
 		if calls := host.calls[payment.NativeManagementKey(f.purchase.UserID, "lost-upgrade-0001")]; calls != 1 {
 			t.Fatalf("a canceled purchase retried its request: %d calls", calls)
+		}
+	})
+	t.Run("unranked plan compares prices", func(t *testing.T) {
+		// Lite costs 1000: Standard at 2000 is an upgrade and waits, Basic at 500 is not.
+		for target, want := range map[string]string{"monthly-std": "plan_change_credit_awaiting_upgrade", "monthly-basic": "adverse_evidence"} {
+			t.Run(target, func(t *testing.T) {
+				f, plans := newNativePlanChangeFixture(t)
+				if _, err := f.db.ExecContext(f.ctx, `UPDATE gettok_native_purchases SET offer=offer-'planRank' WHERE id=$1`, f.purchase.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.db.ExecContext(f.ctx, `UPDATE payment_orders SET plan_snapshot=plan_snapshot#-'{offer,planRank}' WHERE id=$1`, f.purchase.OrderID); err != nil {
+					t.Fatal(err)
+				}
+				// The catalog still ranks Lite, so the request is accepted as before.
+				f.purchase.Catalog.Offer.PlanRank = nil
+				f.openPlanChanges(t)
+				ends := time.Now().UTC().Truncate(time.Microsecond).Add(15 * 24 * time.Hour)
+				f.activateUntil(t, ends)
+				host := newPlanHost(plans)
+				pending := payment.NativePlanChange{State: "pending"}
+				host.answers[target] = pending
+				f.changePlan(t, f.planService(t, plans, host, true), target, "unranked-"+target, pending)
+				f.receiveHeld(t, credit(t, f, ends), want)
+			})
 		}
 	})
 }

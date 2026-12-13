@@ -69,7 +69,8 @@ func TestNativePlanChangeChargeMatchesThePlanPrices(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: upgrade charge held: %v", name, err)
 		}
-		if change.ExtraUSD != "10.00000000" || change.PriceMinorUnits != v.price || change.Rate != "0.5" || !change.EndsAt.After(change.StartsAt) {
+		if change.ExtraUSD != "10.00000000" || change.MinorUnits != v.total || change.PriceMinorUnits != v.price || change.Rate != "0.5" ||
+			!change.EndsAt.After(change.StartsAt) {
 			t.Fatalf("%s: validated %+v", name, change)
 		}
 	}

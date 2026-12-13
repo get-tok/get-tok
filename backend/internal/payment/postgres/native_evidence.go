@@ -851,15 +851,18 @@ func (s *NativeStore) ReplayHeld(ctx context.Context, key string, limit int) err
 		return payment.ErrNativeEvidenceInvalid
 	}
 	replayable := s.replayableReasons()
-	_, err := s.replayReceipts(ctx, replayable, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
+	_, err := s.replayReceipts(ctx, replayable, false, `SELECT message_id,body,body_digest,purchase_key FROM gettok_native_payment_receipts
 WHERE producer_namespace=$1 AND disposition='held' AND reason=ANY($4) AND ($2='' OR purchase_key=$2)
 ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit, pq.Array(replayable))
 	return err
 }
 
-// ExpireCreditWaits replays, oldest first, at most limit receipts held as
+// ExpireCreditWaits replays at most limit receipts held as
 // plan_change_credit_awaiting_upgrade that were first received more than
-// payment.NativePlanChangeConfirmWindow ago, and returns how many it replayed. No
+// payment.NativePlanChangeConfirmWindow ago, least recently touched first, and
+// returns how many it replayed. A receipt whose replay fails is touched, so the
+// next call tries it after the others: receipts that keep failing cannot fill
+// every call and keep newer credits from their deadline. No
 // upgrade charge can explain such a credit any more, so unless a granted upgrade
 // already does, the replay holds it as adverse evidence and restricts the grant its
 // transaction funded. A periodic worker calls it, so the deadline holds even when
@@ -870,33 +873,36 @@ func (s *NativeStore) ExpireCreditWaits(ctx context.Context, limit int) (int, er
 	if limit < 1 || limit > 100 {
 		return 0, payment.ErrNativeEvidenceInvalid
 	}
-	return s.replayReceipts(ctx, []string{nativeCreditWaitReason}, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
+	return s.replayReceipts(ctx, []string{nativeCreditWaitReason}, true, `SELECT message_id,body,body_digest,purchase_key FROM gettok_native_payment_receipts
 WHERE producer_namespace=$1 AND disposition='held' AND reason=$4
-AND created_at<=clock_timestamp()-make_interval(secs=>$2::double precision) ORDER BY created_at,message_id LIMIT $3`,
+AND created_at<=clock_timestamp()-make_interval(secs=>$2::double precision) ORDER BY updated_at,message_id LIMIT $3`,
 		s.producer, payment.NativePlanChangeConfirmWindow.Seconds(), limit, nativeCreditWaitReason)
 }
 
-// replayReceipts reads the original bytes and key of the held receipts query
-// selects, then replays each in its own receipt transaction, applying it again
-// only while its reason is still in replayable. A failed replay does not stop the
-// rest, so one receipt that keeps failing cannot keep the newer ones from their
-// replay; the result counts the successful replays and joins every failure. Only
-// the end of ctx stops the batch early.
-func (s *NativeStore) replayReceipts(ctx context.Context, replayable []string, query string, args ...any) (int, error) {
+// replayReceipts reads the message ID, original bytes and key of the held receipts
+// query selects, then replays each in its own receipt transaction, applying it
+// again only while its reason is still in replayable. A failed replay does not stop
+// the rest, so one receipt that keeps failing cannot keep the newer ones in the
+// batch from their replay. With touch, a failed receipt that is still held for a
+// replayable reason gets updated_at set to now, so a query ordered by updated_at
+// tries it after the others next time. The result counts the successful replays
+// and joins every failure. Only the end of ctx stops the batch early.
+func (s *NativeStore) replayReceipts(ctx context.Context, replayable []string, touch bool, query string, args ...any) (int, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}
 	// pendingReceipt keeps each original held message intact across export and a separately owned replay transaction.
 	type pendingReceipt struct {
-		raw    []byte // Original canonical body bytes.
-		digest string // Original canonical body digest.
-		key    string // Original detached request identity.
+		message string // Receipt message ID.
+		raw     []byte // Original canonical body bytes.
+		digest  string // Original canonical body digest.
+		key     string // Original detached request identity.
 	}
 	var pending []pendingReceipt
 	for rows.Next() {
 		var item pendingReceipt
-		if err := rows.Scan(&item.raw, &item.digest, &item.key); err != nil {
+		if err := rows.Scan(&item.message, &item.raw, &item.digest, &item.key); err != nil {
 			return 0, errors.Join(err, rows.Close())
 		}
 		pending = append(pending, item)
@@ -917,6 +923,12 @@ func (s *NativeStore) replayReceipts(ctx context.Context, replayable []string, q
 		}
 		if _, err := s.receive(ctx, item.raw, item.digest, item.key, replayable); err != nil {
 			failures = append(failures, err)
+			if touch {
+				if _, touchErr := s.db.ExecContext(ctx, `UPDATE gettok_native_payment_receipts SET updated_at=clock_timestamp()
+WHERE producer_namespace=$1 AND message_id=$2 AND disposition='held' AND reason=ANY($3)`, s.producer, item.message, pq.Array(replayable)); touchErr != nil {
+					failures = append(failures, touchErr)
+				}
+			}
 			continue
 		}
 		replayed++

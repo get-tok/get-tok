@@ -69,8 +69,8 @@ type nativePlanChangeAmendment struct {
 // the current paid cycle and its grant end, before any later period is granted;
 // otherwise the fact is held for an operator. A granted charge creates a completed
 // order for its prorated plan prices without tax added on top, as a cycle order
-// records the plan price, its plan change row with the SDK operation and the
-// amendment, switches the plan paid for now to the target and marks the request
+// records the plan price, its plan change row with the SDK operation, the collected
+// total and the amendment, switches the plan paid for now to the target and marks the request
 // succeeded and confirmed. credits admits Paddle's proration credit for a later
 // upgrade on an upgrade transaction.
 func (s *NativeStore) applyPlanChange(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, credits bool) (string, string, error) {
@@ -179,8 +179,8 @@ func grantPlanChange(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase,
 	}
 	// Pass JSON text so the explicit JSONB casts decode objects rather than driver bytea values.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,
-source_catalog,target_catalog,rate,extra_usd) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12::numeric)`, id, a.financial, p.ID, a.key, a.grant,
-		change.TransactionRef, change.OperationID, order, string(a.source), string(a.target), change.Rate, change.ExtraUSD); err != nil {
+minor_units,source_catalog,target_catalog,rate,extra_usd) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13::numeric)`, id, a.financial, p.ID, a.key, a.grant,
+		change.TransactionRef, change.OperationID, order, change.MinorUnits, string(a.source), string(a.target), change.Rate, change.ExtraUSD); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT set_config($1,$2,true)`, nativePlanChangeMarker, id); err != nil {

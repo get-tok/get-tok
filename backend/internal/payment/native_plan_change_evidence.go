@@ -70,6 +70,7 @@ type NativeValidatedPlanChange struct {
 	StartsAt                time.Time // inclusive proration start
 	EndsAt                  time.Time // exclusive proration end, the paid period end
 	Rate                    string    // Paddle proration rate as reported
+	MinorUnits              string    // exact collected total, charge less credit, tax included
 	PriceMinorUnits         string    // order amount: the prorated plan prices, charge less credit (nativeProrated)
 	ExtraUSD                string    // added allowance, eight decimals, rounded down
 }
@@ -169,7 +170,7 @@ func ValidateNativePlanChange(message *NativeEvidenceEnvelope, expected NativePa
 	}
 	return &NativeValidatedPlanChange{
 		TransactionRef: fact.TransactionRef, OperationID: change.OperationID, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(),
-		Rate: change.Rate, PriceMinorUnits: price.String(), ExtraUSD: extra,
+		Rate: change.Rate, MinorUnits: fact.Total.MinorUnits, PriceMinorUnits: price.String(), ExtraUSD: extra,
 	}, nil
 }
 

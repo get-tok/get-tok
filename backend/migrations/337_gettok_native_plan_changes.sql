@@ -43,8 +43,11 @@ ALTER TABLE gettok_native_purchases
 -- at most one charge. extra_usd is the target allowance minus the source
 -- allowance, times the proration rate Paddle reported, rounded down to eight
 -- decimals; the check recomputes it from the two snapshots and refuses a row
--- whose snapshots lack an allowance. operation_id is the SDK plan change operation
--- the charge reports, kept for reconciliation with the payment host. granted_xact
+-- whose snapshots lack an allowance. minor_units is the exact collected total of
+-- the transaction, tax included, as on a paid cycle; its order records the
+-- prorated plan prices without tax added on top, as a cycle order records the plan
+-- price. operation_id is the SDK plan change operation the charge reports, kept for
+-- reconciliation with the payment host. granted_xact
 -- and withdrawn_xact name the transaction that may change the grant for this row;
 -- withdrawn_limit_usd is the monthly limit the withdrawal leaves, which makes the
 -- withdrawal apply once.
@@ -57,6 +60,7 @@ CREATE TABLE gettok_native_plan_changes (
     transaction_ref TEXT NOT NULL,
     operation_id TEXT NOT NULL CHECK (operation_id <> '' AND length(operation_id) <= 256),
     order_id BIGINT NOT NULL UNIQUE REFERENCES payment_orders(id),
+    minor_units TEXT NOT NULL CHECK (minor_units ~ '^[1-9][0-9]{0,17}$'),
     source_catalog JSONB NOT NULL,
     target_catalog JSONB NOT NULL,
     rate TEXT NOT NULL CHECK (rate ~ '^(0\.[0-9]{1,18}|1(\.0{1,18})?)$' AND rate !~ '^0\.0+$'),

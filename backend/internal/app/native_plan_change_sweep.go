@@ -22,7 +22,7 @@ import (
 const (
 	nativeCreditSweepInterval = 5 * time.Minute // Pause between sweeps; small next to the 72-hour window.
 	nativeCreditSweepDeadline = time.Minute     // Bound of one sweep's replays.
-	nativeCreditSweepLimit    = 32              // Receipts replayed per sweep; the rest wait for the next one.
+	nativeCreditSweepLimit    = 32              // Receipts replayed per sweep, least recently tried first; the rest wait for the next one.
 )
 
 // nativeCreditExpirer is the store capability the sweep needs.

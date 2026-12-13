@@ -309,9 +309,10 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, userID, orderID, pl
 
 // createNativeOrder inserts one existing order row for the original or renewed paid cycle,
 // or for an upgrade charge. amount is in exact decimal cents, converted by PostgreSQL
-// without a floating-point payment amount: the plan price for a cycle, the collected
-// total for an upgrade. The native recurring type keeps legacy one-off fulfillment
-// from writing this grant; its complete purchased catalog remains in the order snapshot.
+// without a floating-point payment amount: the plan price for a cycle and the
+// prorated plan prices for an upgrade (charge less credit), neither with tax added
+// on top. The native recurring type keeps legacy one-off fulfillment from writing
+// this grant; its complete purchased catalog remains in the order snapshot.
 func createNativeOrder(ctx context.Context, tx *sql.Tx, userID int64, catalog payment.NativeCatalogOffer, amount, identity, state, transaction string, expiresAt *time.Time) (int64, error) {
 	snapshot, err := json.Marshal(catalog)
 	if err != nil {

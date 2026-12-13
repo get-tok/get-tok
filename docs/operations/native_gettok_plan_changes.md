@@ -129,7 +129,7 @@ newer lifecycle observation reads that entry:
 | `next_renewal` to the plan paid for now | Cancel: the pending plan is cleared and the request that asked for it is confirmed |
 | `next_renewal` to another plan that a stored request targets | The pending plan becomes that request's target snapshot, effective at the entry's period end; the request is confirmed |
 | `next_renewal` to a plan no stored request targets | Nothing; a renewal at that price stays held as `plan_change_unrecorded_price` |
-| On another stream, with an unknown billing or an unreadable period end | Nothing is scheduled and the observation is held as `subscription_plan_change_invalid` for an operator. Its status, cancellation and version still apply: every later observation repeats the entry, so holding all of it would keep a past due or canceled subscription looking active |
+| On another stream, with an unknown billing or an unreadable period end | Nothing is scheduled and the observation is held as `subscription_plan_change_invalid` for an operator. Its status, cancellation and version still apply: every later observation repeats the entry, so holding all of it would keep a past due or canceled subscription looking active. Both effects fail closed: a past due or canceled status takes effect and stops further plan changes, and since no downgrade was scheduled or cancelled, a renewal at the price the entry confirms is held (`plan_change_unconfirmed`, or `plan_change_pending_mismatch` for a cancelled downgrade) instead of granted until an operator resolves it |
 
 The entry counts only when its period ends where the current paid period ends.
 A change of a period that already renewed has done its work, so repeating its
@@ -251,13 +251,18 @@ deadline has passed, a replay holds the credit as `adverse_evidence` and
 restricts the grant like any other adjustment. Besides the next applied or
 observed receipt of the purchase, a worker that runs every five minutes replays
 every credit first received more than 72 hours ago, so the hold comes at most a
-few minutes after the deadline even when no other receipt arrives. A replay that
-fails does not stop the others, and the next run tries it again. The worker runs
-whenever native payments are on, with `plan_changes` on or off: turning the switch
-off, the first rollback step, keeps the deadline of a credit that was already
+few minutes after the deadline even when no other receipt arrives. Each run
+replays at most 32, least recently tried first. A replay that fails does not stop
+the others and counts as tried now, so the next run tries it after the rest:
+receipts that keep failing cannot fill every run and keep newer credits from their
+deadline. The worker runs whenever native payments are on, with `plan_changes` on
+or off: turning the switch off keeps the deadline of a credit that was already
 waiting, and the replay then holds it without waiting further. With the switch off
-the ordinary replays leave such a credit alone until that deadline, and a new
-credit no granted upgrade explains is adverse at once. A later revision of a
+the ordinary replays leave such a credit alone until that deadline, its upgrade
+charge is held as `paid_profile_mismatch` and no longer releases it, and a new
+credit no granted upgrade explains is adverse at once. A rollback therefore turns
+the host's `planChanges` off first and keeps `plan_changes` on until no credit
+waits ([upgrade notes](upgrade_notes.md)). A later revision of a
 credit that a granted upgrade already released waits again only for another
 request that has funded nothing, inside that request's own 72 hours. The cost of waiting: a credit that belongs to no upgrade leaves the
 grant usable for at most those 72 hours. Paddle books such a credit only for an

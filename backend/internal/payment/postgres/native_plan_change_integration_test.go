@@ -370,8 +370,8 @@ VALUES($1,$2,'change_plan',$3::jsonb,'succeeded','prorated_now')`, f.purchase.ID
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.ExecContext(f.ctx, `INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,source_catalog,target_catalog,rate,extra_usd)
-VALUES($1,$2,$3,$4,$5,$6,$1,$7,$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.NativeFinancialScope(f.scope), f.purchase.ID, key, grant, "txn_guard_"+name, order, string(source), string(target)); err != nil {
+		if _, err := tx.ExecContext(f.ctx, `INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,minor_units,source_catalog,target_catalog,rate,extra_usd)
+VALUES($1,$2,$3,$4,$5,$6,$1,$7,'1000',$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.NativeFinancialScope(f.scope), f.purchase.ID, key, grant, "txn_guard_"+name, order, string(source), string(target)); err != nil {
 			t.Fatal(err)
 		}
 		if commitRow {
@@ -430,8 +430,8 @@ VALUES($1,$2,$3,$4,$5,$6,$1,$7,$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.Nat
 	if _, err := f.db.ExecContext(f.ctx, `WITH o AS (INSERT INTO payment_orders(user_id,user_email,user_name,amount,pay_amount,payment_type,payment_trade_no,order_type,plan_id,provider_key,status,expires_at,plan_snapshot,billing_snapshot,out_trade_no)
 SELECT user_id,user_email,user_name,amount,pay_amount,payment_type,'txn_guard_second',order_type,plan_id,provider_key,status,expires_at,plan_snapshot,billing_snapshot,'guard-second'
 FROM payment_orders WHERE out_trade_no='guard-exact' RETURNING id)
-INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,source_catalog,target_catalog,rate,extra_usd)
-SELECT 'second',c.financial_scope,c.purchase_id,c.request_key,c.grant_id,'txn_guard_second','second',o.id,c.source_catalog,c.target_catalog,c.rate,c.extra_usd
+INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,minor_units,source_catalog,target_catalog,rate,extra_usd)
+SELECT 'second',c.financial_scope,c.purchase_id,c.request_key,c.grant_id,'txn_guard_second','second',o.id,c.minor_units,c.source_catalog,c.target_catalog,c.rate,c.extra_usd
 FROM gettok_native_plan_changes c,o WHERE c.id='exact'`); err == nil || !strings.Contains(err.Error(), "gettok_native_plan_changes_purchase_id_request_key_key") {
 		t.Fatalf("second charge for one request: %v", err)
 	}
