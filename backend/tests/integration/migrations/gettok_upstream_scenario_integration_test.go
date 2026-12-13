@@ -81,6 +81,7 @@ var (
 		"334_gettok_native_early_renewal.sql",
 		"335_gettok_native_checkout_transaction.sql",
 		"336_gettok_native_advance_renewal.sql",
+		"337_gettok_native_plan_changes.sql",
 	}
 )
 

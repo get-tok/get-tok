@@ -54,6 +54,11 @@
               <span v-if="offer.profile === 'one_time'" class="block text-xs font-normal">{{
                 t('manualRenewal')
               }}</span>
+              <span
+                v-if="offer.id === currentOffer?.id && scheduledNote"
+                class="block text-xs font-normal"
+                >{{ scheduledNote }}</span
+              >
             </th>
             <td class="py-3 pr-3 tabular-nums">{{ price(offer) }}</td>
             <td class="py-3 pr-3 tabular-nums">{{ usd(offer.allowanceUsd) }}</td>
@@ -71,11 +76,26 @@
                 >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
               >
               <button
+                v-else-if="offer.id === currentOffer?.id && pending"
+                class="btn btn-secondary btn-sm"
+                type="button"
+                :disabled="!keepable"
+                aria-describedby="native-plan-change-note"
+                @click="ask(offer)"
+                >{{ t('keep', { plan: offer.name }) }}</button
+              >
+              <span
+                v-else-if="offer.id === pending?.offerId && holdsPlan"
+                class="badge badge-gray"
+                >{{ t('scheduled') }}</span
+              >
+              <button
                 v-else-if="offer.id !== currentOffer?.id && holdsPlan"
                 class="btn btn-secondary btn-sm"
                 type="button"
-                disabled
+                :disabled="!available(offer)"
                 aria-describedby="native-plan-change-note"
+                @click="ask(offer)"
                 >{{ t(direction(offer)) }}</button
               >
             </td>
@@ -89,14 +109,41 @@
       class="text-xs text-gray-600 dark:text-gray-400"
       >{{ changeNote }}</p
     >
+    <button
+      v-if="planChanges && waiting"
+      class="btn btn-secondary btn-sm"
+      type="button"
+      :disabled="busy"
+      @click="emit('retry')"
+      >{{ t('retry') }}</button
+    >
+    <p v-if="resultNote" class="text-sm" role="status">{{ resultNote }}</p>
+    <ConfirmDialog
+      :show="!!confirming"
+      :title="dialog.title"
+      :message="dialog.message"
+      :confirm-text="dialog.confirm"
+      @confirm="confirmChange"
+      @cancel="confirming = null"
+    >
+      <p v-if="confirming?.estimate" class="text-sm text-gray-600 dark:text-gray-400">{{
+        confirming.estimate
+      }}</p>
+    </ConfirmDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { formatDateTimeToMinute } from '@/utils/format'
-import type { NativeOffer, NativePurchaseGate } from '@/api/nativeSubscriptions'
+import type {
+  NativeOffer,
+  NativePlanChangeBlock,
+  NativePlanChangeView,
+  NativePurchaseGate,
+} from '@/api/nativeSubscriptions'
 import type { UserSubscription } from '@/api/subscriptions.types'
 
 // NativePlanTable.vue lists every native plan from the server catalog, the one
@@ -107,17 +154,25 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 // New buyers subscribe from the table, and a running one-paid-period purchase
 // can pay its next period in advance from the one-paid-period rows once the
 // server opens its renewal window. A payer with a live purchase or an
-// unexpired paid period sees which plans are upgrades or downgrades; changing
-// plans inside a paid period is not available yet, so those actions stay
-// disabled and a note says how to switch. A note also explains a purchase
-// blocked by a paid period that has not started or is on hold, or by a failed
-// subscription list read. The exhausted-allowance link from the
-// gateway opens this table with upgradeIntent, which highlights it; the parent
-// asks for one scroll to it.
+// unexpired paid period sees which plans are upgrades or downgrades. A note
+// also explains a purchase blocked by a paid period that has not started or is
+// on hold, or by a failed subscription list read. The exhausted-allowance link
+// from the gateway opens this table with upgradeIntent, which highlights it;
+// the parent asks for one scroll to it.
+//
+// Plan changes inside a paid period open only when the server enables them and
+// the live recurring purchase renews by itself. Catalog plan ranks decide the
+// direction: a higher rank than the plan paid for now is an upgrade, the same
+// or a lower rank a downgrade, and prices stay display only because the server
+// derives billing from the same ranks. A plan without a rank, a closed server
+// switch or any other purchase keeps the actions disabled with the note that
+// says how to switch today. Each change passes a confirm dialog that states
+// when it takes effect and what is charged; the parent sends it and reports
+// the server result back through changeResult.
 
 const props = defineProps<{
   offers: NativeOffer[] // Server catalog offers.
-  currentOfferId?: string // Offer of the payer's live purchase.
+  currentOfferId?: string // Offer the payer's live purchase is paid for now.
   grant?: UserSubscription | null // Active native paid grant, if any.
   canPurchase: boolean // A new purchase is allowed for this payer.
   onlyOneTime?: boolean // Advance renewal: only one-paid-period offers can be bought now.
@@ -126,10 +181,22 @@ const props = defineProps<{
   busy: boolean // Another native operation is running.
   upgradeIntent?: boolean // Opened from the exhausted-allowance upgrade link.
   scroll?: boolean // Scroll to the table when it mounts.
+  planChanges?: boolean // The server accepts plan changes.
+  changeBlocked?: NativePlanChangeBlock | null // Server reason refusing changes now.
+  // pending is the confirmed scheduled downgrade of the live purchase. Its row
+  // is marked instead of offered, and the current row offers to keep the plan
+  // paid for now, which cancels the downgrade.
+  pending?: { offerId: string; planName: string; effectiveAt?: string | null } | null
+  // waiting is the target offer of a change without a final result. Every
+  // change action stays disabled until the parent's retry resolves it.
+  waiting?: string
+  changeResult?: { offerId: string; view: NativePlanChangeView } | null // Latest server answer.
 }>()
 
 const emit = defineEmits<{
   purchase: [offer: NativeOffer] // Explicit new purchase of one offer.
+  changePlan: [offer: NativeOffer] // Confirmed change of the live purchase to one offer.
+  retry: [] // Repeat the unresolved change under its original request key.
   scrolled: [] // The requested scroll ran; later remounts should not repeat it.
 }>()
 
@@ -171,6 +238,51 @@ const { t } = useI18n({
         'You have a paid period that has not started yet or is on hold. You can choose another plan after it ends.',
       listUnknown:
         'Your subscriptions could not be loaded, so plans cannot be bought right now. Reload the page to try again.',
+      keep: 'Keep {plan}',
+      scheduled: 'Scheduled',
+      scheduledOn: 'Changes to {plan} at the renewal on {date}',
+      scheduledNext: 'Changes to {plan} at the next renewal',
+      retry: 'Retry plan change',
+      changeOpen:
+        'An upgrade starts now and charges the prorated price difference. A downgrade starts at the next renewal and charges nothing now.',
+      changeUnresolved:
+        'The change to {plan} has no final result yet. Retry it to get the result; the retry repeats the same request, so it is not charged twice. Other plan changes wait until then.',
+      blockedRenewal:
+        'Plans cannot be changed in the 30 minutes before the renewal. Try again after the plan renews.',
+      blockedPastDue:
+        'The renewal payment is overdue. Update the payment method before changing plans.',
+      blockedChange:
+        'Paddle has not confirmed your last plan change yet. Other plan changes wait until it does, which usually takes a few minutes.',
+      blockedDowngrade:
+        'Upgrades are unavailable while a downgrade is scheduled. Keep your current plan to cancel the downgrade first.',
+      blockedOther: 'Plan changes are unavailable right now.',
+      upgradeTitle: 'Upgrade to {plan}?',
+      upgradeMessage:
+        "{plan} replaces {current} now. Paddle charges the prorated price difference for the rest of this period now, and this period's allowance grows by the same share of the allowance difference. The billing date stays the same.",
+      upgradeEstimate:
+        "Estimate from GetTok's own prices: about {amount} before tax now and about {allowance} more allowance this period. Paddle calculates the exact amount.",
+      upgradeConfirm: 'Upgrade now',
+      downgradeTitle: 'Downgrade to {plan}?',
+      downgradeMessage:
+        '{plan} starts at the next renewal, which bills its lower price. Nothing is charged now, and {current} keeps its allowance until then.',
+      downgradeConfirm: 'Downgrade at renewal',
+      keepTitle: 'Keep {plan}?',
+      keepMessage:
+        'This cancels the scheduled change to {pending}. {plan} renews at its current price, and nothing is charged now.',
+      keepConfirm: 'Cancel the downgrade',
+      upgraded:
+        "Paddle accepted the upgrade to {plan} and charges the prorated difference now. The plan and this period's allowance update once Paddle confirms that payment.",
+      downgraded:
+        'Paddle accepted the change to {plan}. It starts at the next renewal, and nothing is charged now.',
+      kept: 'Paddle accepted keeping {plan}. The scheduled downgrade disappears here once Paddle confirms it.',
+      accepted: 'Paddle accepted the change to {plan}.',
+      changeRejected: 'The change to {plan} was not made. {reason}',
+      keepRejected: 'The scheduled downgrade stays. {reason}',
+      rejectedSame: 'That plan is already the current one.',
+      rejectedCatalog: 'That plan is not available as a change right now.',
+      rejectedConflict: 'It conflicts with another plan change. Refresh the status and try again.',
+      rejectedUnavailable: 'Plan changes are unavailable right now. Try again later.',
+      rejectedOther: 'Try again later or contact support.',
     },
     zh: {
       currentPlan: '当前套餐',
@@ -201,11 +313,77 @@ const { t } = useI18n({
       changeSoon: '暂不支持更换套餐。',
       changeHeld: '你有一个尚未开始或已暂停的付费周期，该周期结束后即可选择其他套餐。',
       listUnknown: '无法加载你的订阅，暂时无法购买套餐。请刷新页面重试。',
+      keep: '保留 {plan}',
+      scheduled: '已计划',
+      scheduledOn: '将于 {date} 续订时更换为 {plan}',
+      scheduledNext: '将于下次续订时更换为 {plan}',
+      retry: '重试更换套餐',
+      changeOpen: '升级立即生效，并按比例收取差价。降级在下次续订时生效，现在不收费。',
+      changeUnresolved:
+        '更换为 {plan} 的请求尚无最终结果。请重试以获取结果；重试会重复同一请求，不会重复收费。在此之前无法进行其他套餐更换。',
+      blockedRenewal: '续订前 30 分钟内无法更换套餐。请在套餐续订后重试。',
+      blockedPastDue: '续订付款已逾期。请先更新付款方式，再更换套餐。',
+      blockedChange:
+        'Paddle 尚未确认你上一次的套餐更换。确认前无法进行其他套餐更换，通常只需几分钟。',
+      blockedDowngrade: '已计划降级时无法升级。请先保留当前套餐以取消降级。',
+      blockedOther: '暂时无法更换套餐。',
+      upgradeTitle: '升级到 {plan}？',
+      upgradeMessage:
+        '{plan} 将立即替换 {current}。Paddle 现在按本周期剩余时间比例收取差价，本周期额度也按相同比例增加额度差。账单日期不变。',
+      upgradeEstimate:
+        '根据 GetTok 自身价格估算：现在约收取 {amount}（不含税），本周期约增加 {allowance} 额度。实际金额由 Paddle 计算。',
+      upgradeConfirm: '立即升级',
+      downgradeTitle: '降级到 {plan}？',
+      downgradeMessage:
+        '{plan} 将在下次续订时生效，并按其较低价格续订。现在不收费，在此之前 {current} 保留其额度。',
+      downgradeConfirm: '续订时降级',
+      keepTitle: '保留 {plan}？',
+      keepMessage: '这将取消已计划的降级（{pending}）。{plan} 按当前价格续订，现在不收费。',
+      keepConfirm: '取消降级',
+      upgraded:
+        'Paddle 已接受升级到 {plan}，现在收取按比例计算的差价。Paddle 确认该付款后，套餐和本周期额度才会更新。',
+      downgraded: 'Paddle 已接受更换为 {plan}。它将在下次续订时生效，现在不收费。',
+      kept: 'Paddle 已接受保留 {plan}。Paddle 确认后，已计划的降级将从此处消失。',
+      accepted: 'Paddle 已接受更换为 {plan}。',
+      changeRejected: '未能更换为 {plan}。{reason}',
+      keepRejected: '已计划的降级保持不变。{reason}',
+      rejectedSame: '该套餐已是当前套餐。',
+      rejectedCatalog: '该套餐目前无法作为更换目标。',
+      rejectedConflict: '该请求与另一个套餐更换冲突。请刷新状态后重试。',
+      rejectedUnavailable: '暂时无法更换套餐，请稍后重试。',
+      rejectedOther: '请稍后重试或联系客服。',
     },
   },
 })
 
+// blockedNotes and rejectedNotes name the message for each server reason. A
+// reason this cabinet does not know falls back to blockedOther or
+// rejectedOther instead of rendering a missing message key.
+const blockedNotes: Partial<Record<string, string>> = {
+  renewal_too_close: 'blockedRenewal',
+  past_due: 'blockedPastDue',
+  change_pending: 'blockedChange',
+  downgrade_pending: 'blockedDowngrade',
+}
+const rejectedNotes: Partial<Record<string, string>> = {
+  ...blockedNotes,
+  same_plan: 'rejectedSame',
+  catalog_mismatch: 'rejectedCatalog',
+  conflict: 'rejectedConflict',
+  unavailable: 'rejectedUnavailable',
+}
+
+// PlanConfirm is the change waiting in the confirm dialog. The upgrade
+// estimate is computed once when the dialog opens.
+interface PlanConfirm {
+  offer: NativeOffer // Target offer of the change.
+  kind: 'upgrade' | 'downgrade' | 'keep' // Direction stated in the dialog.
+  estimate: string // Upgrade charge and allowance estimate; empty otherwise.
+}
+
 const root = ref<HTMLElement | null>(null)
+// confirming is the change shown in the confirm dialog; null keeps the dialog closed.
+const confirming = ref<PlanConfirm | null>(null)
 
 // minor parses exact USD minor units; malformed values sort last and show the currency only.
 function minor(offer: NativeOffer): bigint | null {
@@ -230,6 +408,17 @@ const currentOffer = computed(() =>
 )
 // holdsPlan is true while the payer has a paid plan that a new purchase cannot replace.
 const holdsPlan = computed(() => !!currentOffer.value || !!props.grant)
+// changesOpen is true when the server accepts plan changes, the live recurring
+// purchase renews by itself and the plan paid for now has a rank to compare
+// with. Otherwise the change actions keep today's disabled state and copy.
+const changesOpen = computed(
+  () => !!props.planChanges && !!props.renewing && rank(currentOffer.value) !== undefined,
+)
+// keepable is true when the payer can cancel the scheduled downgrade now; the
+// same block reasons apply as to a downgrade.
+const keepable = computed(
+  () => changesOpen.value && !props.busy && !props.waiting && !blocks('keep'),
+)
 // remaining reports the period allowance left on the paid grant, never below
 // zero; it is empty when the grant has no period allowance to report.
 const remaining = computed(() => {
@@ -256,6 +445,18 @@ const exhausted = computed(() => {
   if (weekly) return t('exhaustedWeekly', { plan })
   return ''
 })
+// scheduledNote tells the payer on the current row which plan starts at the
+// renewal; it is empty while no downgrade is scheduled.
+const scheduledNote = computed(() => {
+  const pending = props.pending
+  if (!pending) return ''
+  return pending.effectiveAt
+    ? t('scheduledOn', {
+        plan: pending.planName,
+        date: formatDateTimeToMinute(pending.effectiveAt),
+      })
+    : t('scheduledNext', { plan: pending.planName })
+})
 // purchasable is true for an offer the payer can buy now. During an advance
 // renewal only one-paid-period offers can follow the running period.
 function purchasable(offer: NativeOffer): boolean {
@@ -263,10 +464,18 @@ function purchasable(offer: NativeOffer): boolean {
 }
 
 // changeNote says why no purchase is offered and how a payer can move to another
-// plan today: a renewing purchase must be canceled first, any other paid period
-// simply runs out. It stays empty while every plan can be bought or the list loads.
+// plan. With plan changes open it names an unresolved change first, then the
+// server block reason, then what an upgrade and a downgrade charge. Otherwise a
+// renewing purchase must be canceled first and any other paid period simply
+// runs out. It stays empty while every plan can be bought or the list loads.
 const changeNote = computed(() => {
   if (props.canPurchase && !props.onlyOneTime) return ''
+  if (props.planChanges && props.waiting)
+    return t('changeUnresolved', { plan: planName(props.waiting) })
+  if (changesOpen.value) {
+    const reason = props.changeBlocked
+    return reason ? t(blockedNotes[reason] ?? 'blockedOther') : t('changeOpen')
+  }
   const grant = props.grant
   if (grant) {
     const date = formatDateTimeToMinute(grant.expires_at)
@@ -278,16 +487,60 @@ const changeNote = computed(() => {
   return ''
 })
 
+// resultNote reports the latest final server answer to a change. An accepted
+// upgrade says the allowance follows Paddle's payment confirmation, because
+// GetTok grants it from that payment evidence rather than from the answer.
+// Pending and unknown answers stay with changeNote and the retry action.
+const resultNote = computed(() => {
+  const result = props.changeResult
+  if (!result) return ''
+  const { offerId, view } = result
+  const plan = planName(offerId)
+  if (view.state === 'rejected') {
+    const reason = t(rejectedNotes[view.reason ?? ''] ?? 'rejectedOther')
+    // A refused change back to the plan paid for now leaves the downgrade scheduled.
+    return offerId === currentOffer.value?.id
+      ? t('keepRejected', { reason })
+      : t('changeRejected', { plan, reason })
+  }
+  if (view.state !== 'succeeded') return ''
+  if (view.billing === 'prorated_now') return t('upgraded', { plan })
+  if (view.billing !== 'next_renewal') return t('accepted', { plan })
+  return t(offerId === currentOffer.value?.id ? 'kept' : 'downgraded', { plan })
+})
+
+// dialog holds the confirm dialog texts for the change waiting in it; the
+// texts are empty while the dialog is closed.
+const dialog = computed(() => {
+  const change = confirming.value
+  if (!change) return { title: '', message: '', confirm: '' }
+  const values = {
+    plan: change.offer.name,
+    current: currentOffer.value?.name ?? '',
+    pending: props.pending?.planName ?? '',
+  }
+  return {
+    title: t(`${change.kind}Title`, values),
+    message: t(`${change.kind}Message`, values),
+    confirm: t(`${change.kind}Confirm`, values),
+  }
+})
+
 // usd formats a display allowance in whole cents.
 function usd(value: number): string {
   return `${value.toFixed(2)} USD`
 }
 
-// price formats exact USD minor units without floating-point conversion.
+// usdMinor formats exact USD minor units without floating-point conversion.
+function usdMinor(amount: bigint): string {
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')} USD`
+}
+
+// price formats an offer's exact USD price, monthly offers per month.
 function price(offer: NativeOffer): string {
   const amount = minor(offer)
   if (amount === null) return offer.currency
-  const text = `${amount / 100n}.${String(amount % 100n).padStart(2, '0')} USD`
+  const text = usdMinor(amount)
   return offer.profile === 'one_time' ? text : t('perMonth', { price: text })
 }
 
@@ -299,14 +552,105 @@ function limits(offer: NativeOffer): string {
   return `${daily} / ${weekly}`
 }
 
-// direction compares exact prices with the current plan of the same profile;
-// a monthly plan and a one-paid-period offer are not comparable by price.
-function direction(offer: NativeOffer): 'upgrade' | 'downgrade' | 'change' {
+// planName names a catalog offer, or shows its identity when the catalog no
+// longer lists it.
+function planName(offerId: string): string {
+  return props.offers.find((offer) => offer.id === offerId)?.name ?? offerId
+}
+
+// rank reads an offer's plan rank. Only a non-negative safe integer counts,
+// the range the payment SDK accepts; anything else is treated as no rank.
+function rank(offer: NativeOffer | undefined): number | undefined {
+  const value = offer?.planRank
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+// rankDirection compares an offer's rank with the plan paid for now: higher is
+// an upgrade, the same or lower a downgrade, the rule the server bills by. It
+// is undefined when either plan has no rank.
+function rankDirection(offer: NativeOffer): 'upgrade' | 'downgrade' | undefined {
+  const paid = rank(currentOffer.value)
+  const target = rank(offer)
+  if (paid === undefined || target === undefined) return undefined
+  return target > paid ? 'upgrade' : 'downgrade'
+}
+
+// priceDirection compares exact prices with the current plan of the same
+// profile; a monthly plan and a one-paid-period offer are not comparable by
+// price. It only labels actions that stay disabled while plan changes are closed.
+function priceDirection(offer: NativeOffer): 'upgrade' | 'downgrade' | 'change' {
   const plan = currentOffer.value
   const current = plan && plan.profile === offer.profile ? minor(plan) : null
   const target = minor(offer)
   if (current === null || target === null || current === target) return 'change'
   return target > current ? 'upgrade' : 'downgrade'
+}
+
+// direction labels a change action: by rank while plan changes are open, and
+// by price otherwise so closed actions keep their existing labels.
+function direction(offer: NativeOffer): 'upgrade' | 'downgrade' | 'change' {
+  return (changesOpen.value && rankDirection(offer)) || priceDirection(offer)
+}
+
+// blocks reports whether the server's block reason refuses a change in this
+// direction. A scheduled downgrade refuses only upgrades; any other reason,
+// including one this cabinet does not know, refuses every change.
+function blocks(kind: 'upgrade' | 'downgrade' | 'keep'): boolean {
+  const reason = props.changeBlocked
+  if (!reason) return false
+  return reason !== 'downgrade_pending' || kind === 'upgrade'
+}
+
+// available returns the direction of a change the payer can ask for now, or
+// undefined while it is unavailable. The target must be another ranked monthly
+// plan that is not already scheduled, no other native operation may run or
+// wait for a result, and the server block reason must allow the direction.
+function available(offer: NativeOffer): 'upgrade' | 'downgrade' | undefined {
+  const kind = rankDirection(offer)
+  if (!kind || !changesOpen.value || props.busy || props.waiting) return undefined
+  if (offer.profile === 'one_time' || offer.id === props.pending?.offerId) return undefined
+  return blocks(kind) ? undefined : kind
+}
+
+// ask opens the confirm dialog for a change the payer can ask for now. The
+// current row's action keeps the plan paid for now while a downgrade is
+// scheduled. An upgrade gets its estimate when the dialog opens.
+function ask(offer: NativeOffer) {
+  const kind = offer.id === currentOffer.value?.id ? 'keep' : available(offer)
+  if (!kind || (kind === 'keep' && !keepable.value)) return
+  confirming.value = { offer, kind, estimate: kind === 'upgrade' ? estimate(offer) : '' }
+}
+
+// confirmChange closes the dialog and hands the confirmed change to the parent,
+// which owns its request key and dispatch.
+function confirmChange() {
+  const change = confirming.value
+  confirming.value = null
+  if (change) emit('changePlan', change.offer)
+}
+
+// estimate approximates an upgrade from GetTok's own catalog: the price and
+// allowance differences scaled by the share of the grant period still ahead.
+// Paddle prorates to the minute against the price it holds and may add tax, so
+// the dialog labels the result as an estimate; the transaction Paddle reports
+// decides the charge and the allowance added. It is empty without a grant
+// period, exact USD prices or a higher target price.
+function estimate(offer: NativeOffer): string {
+  const paid = currentOffer.value
+  const grant = props.grant
+  const from = paid ? minor(paid) : null
+  const to = minor(offer)
+  if (!paid || !grant || from === null || to === null || to <= from) return ''
+  const start = Date.parse(grant.starts_at)
+  const end = Date.parse(grant.expires_at)
+  const ahead = end - Date.now()
+  if (!(end > start) || !(ahead > 0)) return ''
+  // A period that has not started yet counts as wholly ahead.
+  const share = Math.min(ahead / (end - start), 1)
+  // The prorated charge is rounded to whole cents, as a payment provider charges.
+  const charge = BigInt(Math.round(Number(to - from) * share))
+  const allowance = Math.max(offer.allowanceUsd - paid.allowanceUsd, 0) * share
+  return t('upgradeEstimate', { amount: usdMinor(charge), allowance: usd(allowance) })
 }
 
 // The upgrade link lands on this table, which mounts only after the catalog

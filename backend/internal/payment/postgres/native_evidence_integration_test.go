@@ -95,7 +95,7 @@ func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinan
 		catalog.Offer.Lines = []payment.NativeOfferLine{}
 		catalog.Offer.FixedQuote = &payment.NativeFixedQuote{QuoteID: "quote-fixture", BenefitSlotID: "native_allowance", Amount: payment.NativeMoney{Currency: "USD", MinorUnits: "1000"}}
 	}
-	if _, err := payment.NewNativeRecurring(store, nil, scope, []payment.NativeCatalogOffer{catalog}, false); err != nil {
+	if _, err := payment.NewNativeRecurring(payment.NativePaymentConnection{Store: store, Scope: scope, Offers: []payment.NativeCatalogOffer{catalog}}); err != nil {
 		t.Fatal(err)
 	}
 	purchase, err := store.Prepare(ctx, userID, "native:"+strconv.FormatInt(userID, 10)+":financial-test-order", scope, catalog)
@@ -2072,12 +2072,17 @@ func (h *nativeManualPaymentHostFixture) Manage(context.Context, payment.NativeP
 	return payment.NativeCheckout{}, errors.New("one-time payment does not support recurring management")
 }
 
+// ChangePlan rejects every plan change because a one-time payment has no recurring binding to change.
+func (h *nativeManualPaymentHostFixture) ChangePlan(context.Context, payment.NativePurchase, string, string) (payment.NativePlanChange, error) {
+	return payment.NativePlanChange{}, errors.New("one-time payment does not support plan changes")
+}
+
 // TestNativePaymentsManualPurchaseDispatch persists the one-time quote and transfer, then retries the same request key.
 // Only a later authenticated paid receipt creates the native allowance.
 func TestNativePaymentsManualPurchaseDispatch(t *testing.T) {
 	f := newNativeFinancialProfileFixture(t, "one_time")
 	host := &nativeManualPaymentHostFixture{}
-	service, err := payment.NewNativeRecurring(f.store, host, f.scope, []payment.NativeCatalogOffer{f.purchase.Catalog}, true)
+	service, err := payment.NewNativeRecurring(payment.NativePaymentConnection{Store: f.store, Host: host, Scope: f.scope, Offers: []payment.NativeCatalogOffer{f.purchase.Catalog}, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,6 +64,7 @@ func RegisterNativePaymentsRoutes(engine *gin.Engine, v1 *gin.RouterGroup, h *Na
 	group.GET("/current", h.current)
 	group.GET("/orders/:id", h.order)
 	group.POST("/manage", h.manage)
+	group.POST("/change-plan", h.changePlan)
 	engine.POST("/internal/payments/evidence", h.Evidence)
 	if len(h.manual) == 1 {
 		route := h.manual[0]
@@ -127,21 +128,63 @@ func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
 }
 
 // nativePurchaseView builds one purchase's response fields. It reports false for a purchase
-// without a payer or whose request key does not carry that payer's owner prefix.
+// without a payer, or whose purchase or plan change request key does not carry that
+// payer's owner prefix. currentOfferId and currentPlanName name the plan paid for now,
+// which differs from offerId after an upgrade; the pending fields describe a scheduled
+// downgrade, and planChange the latest plan change request with its browser key.
 func nativePurchaseView(p *payment.NativePurchase) (gin.H, bool) {
 	if p == nil || p.UserID <= 0 {
 		return nil, false
 	}
-	key, owned := strings.CutPrefix(p.RequestKey, "native:"+strconv.FormatInt(p.UserID, 10)+":")
-	if !owned || len(key) < 16 || len(key) > 128 || strings.ContainsFunc(key, func(r rune) bool { return r <= 32 || r == 127 }) {
+	key, owned := nativeBrowserKey(p.RequestKey, "native:"+strconv.FormatInt(p.UserID, 10)+":")
+	if !owned {
 		return nil, false
 	}
-	return gin.H{
+	paid := p.PaidPlan()
+	view := gin.H{
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
 		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
-		"renewalOpensAt": p.RenewalOpensAt,
-	}, true
+		"renewalOpensAt": p.RenewalOpensAt, "currentOfferId": paid.Offer.OfferID, "currentPlanName": paid.Terms.PlanName,
+		"pendingOfferId": nil, "pendingPlanName": nil, "pendingEffectiveAt": nil, "planChange": nil, "planChangeBlocked": nil,
+	}
+	if p.PendingCatalog != nil {
+		view["pendingOfferId"], view["pendingPlanName"], view["pendingEffectiveAt"] = p.PendingCatalog.Offer.OfferID, p.PendingCatalog.Terms.PlanName, p.PendingEffectiveAt
+	}
+	if p.PlanChangeBlocked != "" {
+		view["planChangeBlocked"] = p.PlanChangeBlocked
+	}
+	if change := p.PlanChange; change != nil {
+		changeKey, owned := nativeBrowserKey(change.RequestKey, payment.NativeManagementKey(p.UserID, ""))
+		if !owned {
+			return nil, false
+		}
+		request := gin.H{"requestKey": changeKey, "offerId": change.Target.Offer.OfferID, "state": change.State}
+		if change.Billing != "" {
+			request["billing"] = change.Billing
+		}
+		view["planChange"] = request
+	}
+	return view, true
+}
+
+// nativeBrowserKey strips a stored key's payer prefix and returns the browser key.
+// It reports false when the prefix is missing or the rest breaks the request key rule.
+func nativeBrowserKey(stored, prefix string) (string, bool) {
+	key, owned := strings.CutPrefix(stored, prefix)
+	return key, owned && len(key) >= 16 && len(key) <= 128 && !strings.ContainsFunc(key, func(r rune) bool { return r <= 32 || r == 127 })
+}
+
+// nativePlanChangeView builds the plan change response; billing and reason appear only when set.
+func nativePlanChangeView(result payment.NativePlanChange) gin.H {
+	view := gin.H{"state": result.State}
+	if result.Billing != "" {
+		view["billing"] = result.Billing
+	}
+	if result.Reason != "" {
+		view["reason"] = result.Reason
+	}
+	return view
 }
 
 // offers presents server-owned commercial choices without accepting a caller-supplied quote.
@@ -152,12 +195,16 @@ func (h *NativePaymentsHandler) offers(c *gin.Context) {
 	catalog, enabled := h.service.Offers()
 	offers := make([]gin.H, 0, len(catalog))
 	for _, offer := range catalog {
-		offers = append(offers, gin.H{
+		item := gin.H{
 			"id": offer.Offer.OfferID, "name": offer.Terms.PlanName, "currency": offer.Offer.Currency,
 			"profile": offer.Offer.Profile, "amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
-		})
+		}
+		if offer.Offer.PlanRank != nil {
+			item["planRank"] = *offer.Offer.PlanRank
+		}
+		offers = append(offers, item)
 	}
-	httpx.Success(c, gin.H{"enabled": enabled, "offers": offers})
+	httpx.Success(c, gin.H{"enabled": enabled, "offers": offers, "planChanges": h.service.PlanChangesEnabled()})
 }
 
 // purchase saves one sensitive browser intention before the SDK can collect payment.
@@ -249,6 +296,35 @@ func (h *NativePaymentsHandler) manage(c *gin.Context) {
 		return
 	}
 	httpx.Success(c, gin.H{"state": result.State, "checkoutUrl": result.CheckoutURL, "effectiveAt": result.EffectiveAt})
+}
+
+// changePlan retains a sensitive plan change of the payer's recurring purchase and
+// returns its outcome. The browser names only the target offer and a stable request
+// key it repeats on retry; the server picks the billing. While plan changes are off
+// it answers like disabled checkout, and refusals found before dispatch come back
+// as rejected outcomes with a reason rather than HTTP errors.
+func (h *NativePaymentsHandler) changePlan(c *gin.Context) {
+	if !authctx.RequireCentralAccess(c, identity.CentralAccessSensitive) {
+		return
+	}
+	userID, ok := nativePaymentUser(c)
+	if !ok {
+		return
+	}
+	var request struct {
+		OfferID    string `json:"offerId"`    // Server-owned target offer identity.
+		RequestKey string `json:"requestKey"` // Stable browser plan change intention.
+	}
+	if err := httpx.BindJSONStrict(c, &request); err != nil {
+		httpx.Error(c, http.StatusBadRequest, "Invalid native plan change request")
+		return
+	}
+	result, err := h.service.ChangePlan(c.Request.Context(), userID, request.OfferID, request.RequestKey)
+	if err != nil {
+		nativePaymentFailure(c, err)
+		return
+	}
+	httpx.Success(c, nativePlanChangeView(result))
 }
 
 // Evidence authenticates original SDK bytes and acknowledges only a committed native receipt.

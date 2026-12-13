@@ -224,10 +224,11 @@ func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
 	}
 }
 
-// TestNativePlanChangeFactStaysHeld pins the promise that lets the payment host pin SDK 0.8 before
-// GetTok grants plan changes: a plan_change completion, decoded from the exact bytes the SDK sends
-// with its planChange and prorationTerms fields, is held and grants nothing. The same bytes as an
-// initial payment still grant, so the hold comes from the classification and not from the new fields.
+// TestNativePlanChangeFactStaysHeld pins the promise that keeps plan changes off by default: a
+// plan_change completion, decoded from the exact bytes the SDK sends with its planChange and
+// prorationTerms fields, is never granted as a paid cycle; only the plan change path, behind GetTok's
+// own switch, may grant it. The same bytes as an initial payment still grant, so the hold comes from
+// the classification and not from the new fields, and the decoded planChange keeps the SDK names.
 func TestNativePlanChangeFactStaysHeld(t *testing.T) {
 	encoded := func(value any) json.RawMessage {
 		raw, err := json.Marshal(value)
@@ -243,7 +244,7 @@ func TestNativePlanChangeFactStaysHeld(t *testing.T) {
 		}
 		return out
 	}
-	// encode adds the SDK 0.8 fields to the wire form, which the Go types do not declare.
+	// encode adds the SDK 0.8 fields to the wire form; the Go types declare only planChange.
 	encode := func(classification string) []byte {
 		message, _ := paddleTaxedCycleEvidence(&NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: usd("120")}, "720")
 		message.ProducerNamespace = "gettok-paddle"
@@ -266,20 +267,26 @@ func TestNativePlanChangeFactStaysHeld(t *testing.T) {
 		return encoded(envelope)
 	}
 	original, expected := paddleTaxedCycleEvidence(nil, "600")
-	validate := func(raw []byte) error {
+	decode := func(raw []byte) *NativeEvidenceEnvelope {
 		sum := sha256.Sum256(raw)
 		message, err := DecodeNativeEvidence(raw, hex.EncodeToString(sum[:]), original.Scope, "gettok-paddle")
 		if err != nil {
 			t.Fatalf("SDK 0.8 bytes did not decode: %v", err)
 		}
-		_, err = ValidateNativeCycle(message, expected)
-		return err
+		return message
 	}
-	if err := validate(encode("initial")); err != nil {
+	if _, err := ValidateNativeCycle(decode(encode("initial")), expected); err != nil {
 		t.Fatalf("control initial payment held: %v", err)
 	}
-	if err := validate(encode("plan_change")); !errors.Is(err, ErrNativeEvidenceHeld) {
+	change := decode(encode("plan_change"))
+	if _, err := ValidateNativeCycle(change, expected); !errors.Is(err, ErrNativeEvidenceHeld) {
 		t.Fatalf("plan change fact was granted: %v", err)
+	}
+	fact := change.Completion.PlanChange
+	if fact == nil || fact.OperationID != "operation-1" || fact.Rate != "0.5" || !sameNativeOffer(fact.SourceOffer, expected.Offer) ||
+		fact.Credit == nil || fact.Credit.ProviderLineRef != "txnitm_credit" || fact.Credit.Amount != usd("-300") ||
+		fact.Credit.Breakdown == nil || fact.Credit.Breakdown.Tax != usd("-50") {
+		t.Fatalf("planChange decoded as %+v", fact)
 	}
 }
 
