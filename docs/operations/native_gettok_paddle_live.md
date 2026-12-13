@@ -164,10 +164,13 @@ Know three things before opening checkout:
 - The startup failure takes down all of GetTok, not only payments, on the next
   restart, including a routine release. Closing checkout lets it start again and
   keep serving retained grants on the models that kept their tariff.
-- There is no configuration-only way back for a taken-over model: the supplement
-  never replaces a remote record, and group configuration is refused. Restoring
-  it needs a reviewed code or tariff change and a release; until then the model
-  stays unavailable on live plans.
+- There is no safe configuration-only way back for a taken-over model. Editing
+  the tariff file does not help, because the supplement never replaces a remote
+  record, and group configuration is refused. Setting `model_catalog.catalog_url`
+  to `""` and deleting the cached `models_dev_catalog_v2.json` does bring the
+  supplement record back, but it freezes every model price in GetTok at the
+  embedded snapshot. The proper fix is a reviewed code change and a release;
+  until then the model stays unavailable on live plans.
 
 Approximate margins with every allowance fully used, after the Paddle fee of
 5% + USD 0.50: Lite 1.70, Standard 4.70, Pro 14, Pro Plus 26.50, Max 49.50 USD
