@@ -1,6 +1,8 @@
 package payment
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -219,6 +221,65 @@ func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
 	// Nor does it lengthen one: a start off the anchor's monthly schedule pays one month from that start.
 	if end := nativePaidMonthAfter(anchor, time.Date(2027, time.March, 15, 10, 30, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.April, 15, 10, 30, 0, 0, time.UTC)) {
 		t.Fatalf("off-schedule start stretched the period to %s", end)
+	}
+}
+
+// TestNativePlanChangeFactStaysHeld pins the promise that lets the payment host pin SDK 0.8 before
+// GetTok grants plan changes: a plan_change completion, decoded from the exact bytes the SDK sends
+// with its planChange and prorationTerms fields, is held and grants nothing. The same bytes as an
+// initial payment still grant, so the hold comes from the classification and not from the new fields.
+func TestNativePlanChangeFactStaysHeld(t *testing.T) {
+	encoded := func(value any) json.RawMessage {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	fields := func(value any) map[string]json.RawMessage {
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(encoded(value), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// encode adds the SDK 0.8 fields to the wire form, which the Go types do not declare.
+	encode := func(classification string) []byte {
+		message, _ := paddleTaxedCycleEvidence(&NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: usd("120")}, "720")
+		message.ProducerNamespace = "gettok-paddle"
+		message.Completion.Source.DecoderVersion = "paddle-supported-profile/5"
+		message.Completion.Classification = classification
+		period := map[string]any{"startsAt": "2026-12-28T10:00:00.123456Z", "endsAt": "2027-01-12T10:00:00.123456Z"}
+		line := fields(message.Completion.Lines[0])
+		line["prorationTerms"] = encoded(map[string]any{"rate": "0.5", "period": period})
+		completion := fields(message.Completion)
+		completion["lines"] = encoded([]any{line})
+		completion["planChange"] = encoded(map[string]any{
+			"operationId": "operation-1", "sourceOffer": message.Completion.Offer, "rate": "0.5",
+			"credit": map[string]any{
+				"providerLineRef": "txnitm_credit", "benefitSlotId": "native_allowance",
+				"amount": usd("-300"), "breakdown": map[string]any{"subtotal": usd("-250"), "discount": usd("0"), "tax": usd("-50")},
+			},
+		})
+		envelope := fields(message)
+		envelope["completion"] = encoded(completion)
+		return encoded(envelope)
+	}
+	original, expected := paddleTaxedCycleEvidence(nil, "600")
+	validate := func(raw []byte) error {
+		sum := sha256.Sum256(raw)
+		message, err := DecodeNativeEvidence(raw, hex.EncodeToString(sum[:]), original.Scope, "gettok-paddle")
+		if err != nil {
+			t.Fatalf("SDK 0.8 bytes did not decode: %v", err)
+		}
+		_, err = ValidateNativeCycle(message, expected)
+		return err
+	}
+	if err := validate(encode("initial")); err != nil {
+		t.Fatalf("control initial payment held: %v", err)
+	}
+	if err := validate(encode("plan_change")); !errors.Is(err, ErrNativeEvidenceHeld) {
+		t.Fatalf("plan change fact was granted: %v", err)
 	}
 }
 
