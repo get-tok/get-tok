@@ -11,6 +11,8 @@
 //     rebate replay claims.
 //   - instances.go, management.go: provider instance selection and management.
 //   - native_recurring.go: native purchases, checkout results and the current view.
+//   - native_plan_change.go: change_plan management requests and the pending
+//     downgrade they schedule on a recurring purchase.
 //   - native_evidence.go, native_lifecycle.go, native_early_renewal.go: verified
 //     SDK evidence, paid cycles, lifecycle versions and early renewal.
 //   - native_release.go: operator release of an unpaid one-time purchase.

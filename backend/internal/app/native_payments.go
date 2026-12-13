@@ -90,7 +90,7 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 		additional = append(additional, manual)
 		manualRoutes = append(manualRoutes, paymenthttp.NativeEvidenceRoute{Receiver: manualStore, Secret: manualSecret})
 	}
-	service, err := payment.NewNativeRecurring(primary.Store, primary.Host, primary.Scope, primary.Offers, primary.Enabled, additional...)
+	service, err := payment.NewNativeRecurring(primary, additional...)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func nativePaymentConnection(settings config.NativePaymentsConfig, db *sql.DB, p
 			return empty, nil, "", payment.ErrNativePurchaseConflict
 		}
 	}
-	return payment.NativePaymentConnection{Store: store, Host: nativePaymentsHost{client: client}, Scope: scope, Offers: catalog, Enabled: settings.CheckoutEnabled}, store, callbackSecret, nil
+	return payment.NativePaymentConnection{Store: store, Host: nativePaymentsHost{client: client}, Scope: scope, Offers: catalog, Enabled: settings.CheckoutEnabled, PlanChanges: settings.PlanChanges}, store, callbackSecret, nil
 }
 
 // nativePaymentsSecret validates private credential material without including it in diagnostics.

@@ -80,7 +80,7 @@ func TestReadNativePaymentCatalogPaddleSandboxOfferV2(t *testing.T) {
 	offer := offers[0]
 	scope := payment.NativePaymentScope{ApplicationID: "gettok", Provider: "paddle", PaymentAccountID: "47300", Environment: "sandbox"}
 	// Every offer is validated before checkout enablement, which needs a live host.
-	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, false)
+	_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: offers})
 	require.NoError(t, err)
 	require.Equal(t, "2", offer.Offer.Version)
 	require.Equal(t, "2000", offer.ExpectedMinorUnits)
@@ -115,7 +115,7 @@ func TestReadNativePaymentCatalogPlanRank(t *testing.T) {
 		loaded, err := readNativePaymentCatalog(path)
 		require.NoError(t, err)
 		require.Equal(t, test.rank, *loaded[0].Offer.PlanRank)
-		_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, loaded, false)
+		_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: loaded})
 		if test.valid {
 			require.NoError(t, err)
 		} else {

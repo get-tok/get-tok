@@ -1,18 +1,49 @@
 # Native plan changes
 
-This document proposes how a native subscriber moves between plans in the
-middle of a paid period. It is a design for review. GetTok does not change
-plans yet: a payer with a live purchase or an unexpired paid period cannot buy
-another plan. The cabinet already lists every catalog plan, shows Upgrade and
-Downgrade as unavailable and tells a renewing payer to cancel the renewal to
-switch.
+This document describes how a native subscriber moves between plans in the
+middle of a paid period. GetTok records plan change requests behind its own
+switch, `native_payments.plan_changes`, which is off by default. With it off, a
+payer with a live purchase or an unexpired paid period cannot change or buy
+another plan, and the cabinet shows Upgrade and Downgrade as unavailable.
 
 | Part | State |
 | --- | --- |
 | Payments SDK 0.8.0 | `changePlan` with `prorated_now` and `next_renewal`, `plan_change` completions, plan ranks |
 | Payment host | `/v1/subscriptions/change-plan`; billing chosen from catalog `planRank` ([host README](../../integrations/payments-host/README.md#private-rest-boundary)) |
 | Catalogs | Optional `planRank`, identical in both ([catalog rules](native_gettok_subscriptions.md)) |
-| GetTok | Nothing calls the route; no grant changes on `plan_change` evidence, which stays held |
+| GetTok requests | `POST /api/v1/subscriptions/native/change-plan` stores the request and calls the route while `plan_changes` is on (migration 337) |
+| GetTok grants | Not yet: `plan_change` evidence stays held, and a renewal at a downgraded price is held too |
+
+## Switch and browser routes
+
+`native_payments.plan_changes: true` opens plan changes for the monthly offers
+of the main scope, but only while `checkout_enabled` is also true, because an
+upgrade charges the payer at once. The payment host needs its own
+`planChanges: true`. The manual one-time scope never takes the switch; GetTok
+refuses to start when a scope with it on sells a non-monthly offer.
+
+With the switch off, `POST /change-plan` answers like closed checkout (503),
+`GET /offers` reports `planChanges: false`, nothing calls the host, and
+`plan_change` evidence stays held as before.
+
+| Route | Fields |
+| --- | --- |
+| `GET /offers` | `planChanges`, and `planRank` on every ranked offer |
+| `GET /current` | `currentOfferId` and `currentPlanName` (the plan paid for now); `pendingOfferId`, `pendingPlanName`, `pendingEffectiveAt` for a scheduled downgrade; `planChange` (`requestKey`, `offerId`, `state`, optional `billing`) for the latest request; `planChangeBlocked`: `renewal_too_close`, `past_due`, `downgrade_pending` or null |
+| `POST /change-plan` | Body `{offerId, requestKey}`; returns `state` (`succeeded`, `pending`, `rejected`, `unknown`), `billing` when succeeded and `reason` when rejected: `renewal_too_close`, `past_due`, `downgrade_pending`, `same_plan`, `catalog_mismatch`, `conflict` or `unavailable` |
+
+The browser picks only the target and a request key; the host chooses the
+billing from the plan ranks. GetTok checks a new key before it stores
+anything: the purchase is active, its paid period ends more than 30 minutes
+from now, the target is a ranked monthly catalog offer other than the plan
+paid for now, and no upgrade is asked while a downgrade is pending. Asking for
+the paid plan while a downgrade is pending cancels the downgrade. A refused
+request stores nothing. An accepted one is stored with the target's catalog
+snapshot before the host call. A repeated key returns its stored outcome
+without calling the host again, unless the outcome is `pending` or `unknown`:
+then the same key is sent again and the host replays the original operation. The
+same key with another target is `conflict`. A confirmed `next_renewal` request
+sets the pending plan, or clears it when it cancels the downgrade.
 
 | Change | When it applies | Money | Allowance |
 | --- | --- | --- | --- |
@@ -108,7 +139,7 @@ early renewal already uses to shorten a grant.
 | --- | --- |
 | Payments SDK | Done in 0.8.0 except the preview: no `PATCH /subscriptions/{id}/preview` command yet, so a confirm dialog can only show an estimate from GetTok's own prices |
 | Payment host | Done: `/v1/subscriptions/change-plan`. A preview route waits for the SDK preview |
-| GetTok | Migration for the plan-change table, the purchase `pending_offer`, the `change_plan` management kind and the guard exception; amendment under payer and purchase locks; purchase offer switch (now for upgrades, at renewal for downgrades); browser routes; Upgrade action in the cabinet |
+| GetTok | Done: migration 337 (plan change table, pending plan columns, the `change_plan` management kind, the guard exceptions) and the browser routes. Open: the upgrade amendment under payer and purchase locks; the switch to the pending plan at renewal; Upgrade action in the cabinet |
 | Desktop | Nothing beyond the [exhausted allowance refusal](native_gettok_subscriptions.md#native_allowance_refusal) |
 
 The SDK turns a matching `subscription_update` transaction into a `plan_change`

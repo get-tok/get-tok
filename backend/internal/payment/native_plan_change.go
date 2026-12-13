@@ -1,0 +1,223 @@
+package payment
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// native_plan_change.go admits a recurring payer's request to move to another
+// monthly plan in the middle of a paid period. It checks the request against the
+// plan paid for now and Paddle's own limits, stores the request with the target's
+// catalog snapshot before the payment host is called, and keeps the host's
+// outcome. The host chooses the billing from the catalog plan ranks: a higher rank
+// is an upgrade charged now (prorated_now), any other change waits for the next
+// renewal (next_renewal), which also cancels a scheduled downgrade.
+//
+// Nothing here changes a grant. An upgrade raises the current grant only when its
+// verified charge arrives as payment evidence, and a downgrade takes effect at the
+// renewal it waits for. The stored request is what lets that evidence prove the
+// change was asked for here: its key is stable, a repeat returns the stored
+// outcome, a final one without calling the host again, and the same key with
+// another target is a conflict. Refusals found before dispatch store nothing, so
+// the payer can try again once the reason goes away.
+
+const (
+	// nativePlanChangeCutoff is how close to the renewal Paddle refuses item
+	// changes: "You can't make changes to a subscription if the next billing
+	// period is within 30 minutes". GetTok refuses at the same distance.
+	nativePlanChangeCutoff = 30 * time.Minute
+)
+
+// NativePlanChange is one plan change outcome in the browser contract's terms.
+// State is succeeded, pending, rejected or unknown. Billing is prorated_now or
+// next_renewal and is set only for succeeded. Reason is set only for rejected:
+// renewal_too_close, past_due, downgrade_pending, same_plan, catalog_mismatch,
+// conflict or unavailable. A host adapter fills the raw SDK result kind and code
+// into State and Reason; the service maps them before anything is stored.
+type NativePlanChange struct {
+	State   string `json:"state"`             // outcome state
+	Billing string `json:"billing,omitempty"` // host-chosen billing
+	Reason  string `json:"reason,omitempty"`  // refusal reason
+}
+
+// NativePlanChangeRequest is one stored change_plan management request.
+type NativePlanChangeRequest struct {
+	RequestKey string             // stored key, native_manage:<payer>:<browser key>
+	Target     NativeCatalogOffer // target snapshot taken before dispatch
+	State      string             // succeeded, pending, rejected or unknown
+	Billing    string             // host-chosen billing once succeeded
+	Reason     string             // refusal reason once rejected
+}
+
+// ChangePlan moves the payer's current monthly purchase to another catalog plan.
+// It returns ErrNativePaymentsDisabled while no scope has plan changes open,
+// ErrNativePurchaseConflict for a malformed key or a purchase without a recurring
+// binding, and otherwise an outcome: refusals found here are rejected outcomes
+// with a contract reason, not errors.
+//
+// A new key is checked against the plan paid for now (PaidPlan), the purchase
+// state, the 30 minute renewal cutoff and a pending downgrade, then stored with
+// the target snapshot before the host is called, so a lost response stays
+// recoverable under the same key. A known key skips those checks and returns its
+// stored outcome; only a pending or unknown one asks the host again, which
+// replays the original operation instead of dispatching another. A transport
+// failure is stored as unknown, never as a refusal.
+func (s *NativeRecurring) ChangePlan(ctx context.Context, userID int64, offerID, requestKey string) (NativePlanChange, error) {
+	if !s.PlanChangesEnabled() {
+		return NativePlanChange{}, ErrNativePaymentsDisabled
+	}
+	if userID <= 0 || !nativeRequestKey(requestKey) {
+		return NativePlanChange{}, ErrNativePurchaseConflict
+	}
+	purchase, err := s.store.Current(ctx, userID)
+	if err != nil {
+		return NativePlanChange{}, err
+	}
+	route, configured := s.routes[purchase.Scope]
+	if !configured || purchase.Catalog.Offer.Profile != "monthly" || purchase.SDKBindingID == "" {
+		return NativePlanChange{}, ErrNativePurchaseConflict
+	}
+	if !s.planChangesOpen(purchase.Scope) {
+		return NativePlanChange{}, ErrNativePaymentsDisabled
+	}
+	request, err := route.Store.FindPlanChange(ctx, *purchase, requestKey)
+	if errors.Is(err, ErrNativePurchaseNotFound) {
+		target, refusal := s.planChangeTarget(purchase, offerID, time.Now())
+		if refusal != "" {
+			return NativePlanChange{State: "rejected", Reason: refusal}, nil
+		}
+		request, err = route.Store.SavePlanChange(ctx, *purchase, requestKey, target)
+	}
+	if errors.Is(err, ErrNativePurchaseConflict) {
+		return NativePlanChange{State: "rejected", Reason: "conflict"}, nil
+	}
+	if err != nil {
+		return NativePlanChange{}, err
+	}
+	if request.Target.Offer.OfferID != offerID {
+		return NativePlanChange{State: "rejected", Reason: "conflict"}, nil
+	}
+	if request.State == "succeeded" || request.State == "rejected" {
+		return NativePlanChange{State: request.State, Billing: request.Billing, Reason: request.Reason}, nil
+	}
+	outcome, callErr := route.Host.ChangePlan(ctx, *purchase, request.RequestKey, offerID)
+	if callErr != nil {
+		// The host may have dispatched before the failure, so the request stays
+		// open under its key; the payer's retry replays it instead of a refusal.
+		outcome = NativePlanChange{State: "unknown"}
+	}
+	outcome = nativePlanChangeOutcome(outcome)
+	if err := route.Store.SavePlanChangeResult(ctx, *purchase, request.RequestKey, outcome); err != nil {
+		return NativePlanChange{}, err
+	}
+	return outcome, nil
+}
+
+// planChangesOpen reports whether the scope admits new plan changes: its
+// connection has both the plan change flag and new collection enabled, and a host.
+func (s *NativeRecurring) planChangesOpen(scope NativePaymentScope) bool {
+	route, configured := s.routes[scope]
+	return configured && route.PlanChanges && route.Enabled && route.Host != nil
+}
+
+// planChangeTarget returns the catalog target of a new plan change request, or
+// the contract reason that refuses it before anything is stored.
+//
+// The purchase must be active and its paid period must end more than 30 minutes
+// from now. Target and paid plan both need a rank, read like the payment host
+// does: the current catalog entry of the paid plan's offer, else its snapshot.
+// The paid plan itself is a valid target only while a downgrade is pending,
+// because that request cancels the downgrade; the pending plan is never a target
+// again, and an upgrade waits until a pending downgrade is canceled, since Paddle
+// already holds the lower price and would prorate from it.
+func (s *NativeRecurring) planChangeTarget(p *NativePurchase, offerID string, now time.Time) (NativeCatalogOffer, string) {
+	if blocked := nativePlanChangeBlocked(p, now); blocked == "past_due" || blocked == "renewal_too_close" {
+		return NativeCatalogOffer{}, blocked
+	}
+	if p.State != "active" || p.PaidUntil == nil {
+		return NativeCatalogOffer{}, "unavailable"
+	}
+	target, ok := s.catalog[offerID]
+	paid := p.PaidPlan()
+	if !ok || s.offers[offerID] != p.Scope || target.Offer.Profile != "monthly" {
+		return NativeCatalogOffer{}, "catalog_mismatch"
+	}
+	paidRank, targetRank := s.planRank(paid.Offer), target.Offer.PlanRank
+	if paidRank == nil || targetRank == nil {
+		return NativeCatalogOffer{}, "catalog_mismatch"
+	}
+	pending := p.PendingCatalog
+	switch {
+	case offerID == paid.Offer.OfferID && pending == nil:
+		return NativeCatalogOffer{}, "same_plan"
+	case pending != nil && offerID == pending.Offer.OfferID:
+		return NativeCatalogOffer{}, "same_plan"
+	case pending != nil && *targetRank > *paidRank:
+		return NativeCatalogOffer{}, "downgrade_pending"
+	}
+	return target, ""
+}
+
+// planRank returns the rank of a plan the way the payment host reads it: from the
+// current catalog entry with the same offer ID, else from the offer snapshot.
+func (s *NativeRecurring) planRank(offer NativeOffer) *int64 {
+	if current, ok := s.catalog[offer.OfferID]; ok {
+		return current.Offer.PlanRank
+	}
+	return offer.PlanRank
+}
+
+// nativePlanChangeBlocked names why a monthly purchase cannot change plans now,
+// or returns "". Paddle refuses item changes while payment is past due and in the
+// last 30 minutes before the renewal; a pending downgrade blocks upgrades only,
+// which the caller applies to the requested direction.
+func nativePlanChangeBlocked(p *NativePurchase, now time.Time) string {
+	switch {
+	case p.Catalog.Offer.Profile != "monthly":
+		return ""
+	case p.State == "past_due":
+		return "past_due"
+	case p.PaidUntil != nil && !p.PaidUntil.After(now.Add(nativePlanChangeCutoff)):
+		return "renewal_too_close"
+	case p.PendingCatalog != nil:
+		return "downgrade_pending"
+	}
+	return ""
+}
+
+// nativePlanChangeOutcome maps a raw host result to the browser contract before
+// it is stored. Pending and deferred work is pending; an unsupported capability
+// is a rejection; anything else unrecognized, including a success without a
+// known billing, stays unknown so the payer retries the same key. Only conflict
+// and catalog_mismatch keep their own refusal reason, other codes are unavailable.
+func nativePlanChangeOutcome(raw NativePlanChange) NativePlanChange {
+	switch raw.State {
+	case "succeeded":
+		if raw.Billing == "prorated_now" || raw.Billing == "next_renewal" {
+			return NativePlanChange{State: "succeeded", Billing: raw.Billing}
+		}
+	case "pending", "deferred":
+		return NativePlanChange{State: "pending"}
+	case "rejected", "unsupported":
+		if raw.State == "rejected" && (raw.Reason == "conflict" || raw.Reason == "catalog_mismatch") {
+			return NativePlanChange{State: "rejected", Reason: raw.Reason}
+		}
+		return NativePlanChange{State: "rejected", Reason: "unavailable"}
+	}
+	return NativePlanChange{State: "unknown"}
+}
+
+// nativeRequestKey reports whether a browser request key is 16 to 128 bytes
+// without spaces or control characters, the rule every native request key follows.
+func nativeRequestKey(key string) bool {
+	return len(key) >= 16 && len(key) <= 128 && !strings.ContainsFunc(key, func(r rune) bool { return r <= 32 || r == 127 })
+}
+
+// NativeManagementKey returns the stored management key of a payer's browser key.
+// The payer prefix keeps two payers' identical browser keys apart in the store.
+func NativeManagementKey(userID int64, requestKey string) string {
+	return "native_manage:" + strconv.FormatInt(userID, 10) + ":" + requestKey
+}

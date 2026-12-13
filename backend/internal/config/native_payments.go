@@ -63,6 +63,10 @@ type NativePaymentsConfig struct {
 	CatalogFile          string                     `yaml:"catalog_file"`          // Bounded server-owned immutable catalog.
 	QualificationProfile string                     `yaml:"qualification_profile"` // Explicit supported fixture qualification.
 	Manual               NativeManualPaymentsConfig `yaml:"manual"`                // Optional separate synthetic custody scope.
+	// PlanChanges opens mid-period plan changes for recurring purchases. Payers can
+	// request one only while checkout_enabled is also on, and the payment host must
+	// have its own planChanges flag on. The manual scope never takes it. Default false.
+	PlanChanges bool `yaml:"plan_changes"`
 }
 
 // Validate rejects incomplete private transport or unqualified new collection configuration.

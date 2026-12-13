@@ -103,6 +103,22 @@ type SubscriptionCommand struct {
 	RequestKey string `json:"requestKey"` // Persisted management operation identity.
 }
 
+// PlanChangeCommand asks for one recurring binding to move to another catalog offer.
+// It carries no billing: the host picks it from the catalog plan ranks.
+type PlanChangeCommand struct {
+	BuyerID    string `json:"buyerId"`    // Authorized native payer identity.
+	BindingID  string `json:"bindingId"`  // Stable SDK recurring binding.
+	RequestKey string `json:"requestKey"` // Persisted management operation identity.
+	OfferID    string `json:"offerId"`    // Target server catalog offer.
+}
+
+// PlanChangeOutcome is the SDK's succeeded plan change: the billing the host chose,
+// prorated_now or next_renewal, and the provider price the subscription now holds.
+type PlanChangeOutcome struct {
+	Billing          string `json:"billing"`          // Host-chosen billing mode.
+	ProviderPriceRef string `json:"providerPriceRef"` // Provider price after the change.
+}
+
 // Checkout carries SDK checkout instructions without declaring the payment completed.
 type TransferInstructions struct {
 	Address string `json:"address"`
@@ -246,6 +262,18 @@ func (c *Client) OpenPaymentUpdate(ctx context.Context, command SubscriptionComm
 		return Result[Checkout]{}, errors.New("invalid recurring management identity")
 	}
 	return call[Checkout](ctx, c, "/v1/subscriptions/payment-update", command, true)
+}
+
+// ChangePlan sends one plan change of an authorized recurring binding under its retained
+// management key. The host refuses it as unsupported unless its own plan change flag is on;
+// a repeated key returns the original operation's result. A transport error leaves the
+// change uncertain, so the caller keeps the key for a later replay and never treats it
+// as refused.
+func (c *Client) ChangePlan(ctx context.Context, command PlanChangeCommand) (Result[PlanChangeOutcome], error) {
+	if !validIdentifier(command.BuyerID) || !validIdentifier(command.BindingID) || !validIdentifier(command.RequestKey) || !validIdentifier(command.OfferID) {
+		return Result[PlanChangeOutcome]{}, errors.New("invalid recurring plan change identity")
+	}
+	return call[PlanChangeOutcome](ctx, c, "/v1/subscriptions/change-plan", command, true)
 }
 
 // Error returns only a safe boundary description without exposing private payloads.

@@ -32,8 +32,9 @@ An older list response cannot replace a newer accepted observation.
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
    records alongside the existing owners, 335 retains the provider transaction
-   a crypto checkout names, and 336 links an advance one-time purchase to the
-   one it renews; they do not create a second migrator.
+   a crypto checkout names, 336 links an advance one-time purchase to the
+   one it renews, and 337 adds plan change requests, the pending plan and the
+   upgrade amendment record; they do not create a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -48,6 +49,10 @@ An older list response cannot replace a newer accepted observation.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
+6. Keep `plan_changes` false (the default) until
+   [Native plan changes](native_gettok_plan_changes.md) says they may be enabled.
+   It opens mid-period plan changes only while `checkout_enabled` is also true
+   and the payment host has `planChanges: true`.
 
 The native inference profile uses a payer-wide outstanding-admission bound, finite
 input/output limits and a single upstream attempt. A disconnected or timed-out

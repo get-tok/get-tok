@@ -86,7 +86,7 @@ func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 	require.Equal(t, catalogOffers, host.Offers)
 
 	for _, checkout := range []bool{false, true} {
-		_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, checkout)
+		_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: offers, Enabled: checkout})
 		require.ErrorIs(t, err, payment.ErrNativePurchaseConflict, "unbound plan rows and groups must refuse startup (checkout %v)", checkout)
 	}
 
@@ -101,6 +101,6 @@ func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 			MaxInputBytes: 1024, MaxOutputTokens: 1024, MaxAccepted: 1, MaxRequestCostUSD: 0.01,
 		}
 	}
-	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, false)
+	_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: offers})
 	require.NoError(t, err)
 }
