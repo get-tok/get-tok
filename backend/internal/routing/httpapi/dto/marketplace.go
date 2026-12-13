@@ -55,7 +55,8 @@ type ModelMarketplacePricing struct {
 	// FastCacheWrite1hPricePerToken, FastCacheReadPricePerToken, and
 	// FastImageOutputPricePerToken expose Fast amounts. Both sets use the
 	// resolved quote's rate multiplier. Flat priced token quotes retain zero
-	// Standard text input/output amounts; other optional amounts omit zero.
+	// Standard text input/output amounts; other scalar token amounts omit zero.
+	// Optional cache TTL pointers retain explicit zero amounts.
 	InputPricePerToken             *float64                          `json:"input_price_per_token,omitempty"`                // USD per text-input token
 	ImageInputPricePerToken        float64                           `json:"image_input_price_per_token,omitempty"`          // USD per image-input token
 	OutputPricePerToken            *float64                          `json:"output_price_per_token,omitempty"`               // USD per text-output token
