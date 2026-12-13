@@ -105,7 +105,7 @@ financial custody or retained per-key source history.
 `backend/internal/app/native_subscription_scenario_integration_test.go` calls
 normal `Initialize` and `Run`, uses the complete production migrations and
 embeds the real frontend. Its fixture creates only an ordinary password account,
-plan, routing group and synthetic provider configuration. The rendered
+plan, two named routing groups and synthetic provider configuration. The rendered
 subscription page buys through the real SDK host; signed completion evidence
 creates the paid interval before Desktop starts. Browser login, explicit consent,
 PKCE and managed-key creation remain ordinary production paths.
@@ -115,6 +115,15 @@ and build the private payments host. Provide real Redis, Chromium and the actual
 Desktop checkout. The Desktop child requires a genuine unlocked OS credential
 store; an unavailable backend fails this qualification. The test does not enable
 plaintext storage or inject native credentials into the client.
+
+For the pinned Desktop consumer, follow the preparation sequence in the
+[Native subscription qualification workflow](../../.github/workflows/native-subscriptions.yml).
+Use its immutable `GETTOK_DESKTOP_REVISION` for the Desktop checkout supplied as
+`GETTOK_NATIVE_E2E_DESKTOP_REPOSITORY`. The consumer requires its test-only denial
+witness: the workflow checks the two fixture paths, verifies and applies that
+checkout's patch, then rebuilds the payments host. Complete this preparation
+before the final test command below; running it against the unpatched fixture
+cannot qualify this consumer.
 
 Set these explicit inputs in the process that invokes the PostgreSQL runner:
 
@@ -143,17 +152,17 @@ files. The synthetic checkout uses a disposable self-signed HTTPS certificate;
 only the isolated purchase browser accepts it and only the exact native and
 checkout origins are reachable from that context. Actual model requests use
 loopback port 18423, fixed input price USD 0.001 per token and zero output price.
-The selected catalog bounds input bytes at 65536, output tokens at 32000,
-accepted work at two and cost at USD 66. The pinned OpenCode 1.19.5 default
+With the pinned consumer's patch, the selected catalog bounds input bytes at
+262144, output tokens at 32000, accepted work at eight and cost at USD 263. The pinned OpenCode 1.19.5 default
 output bound still requires observation in the actual joined request. The
 tariff stays unchanged until accepted work drains.
 
-After the Desktop child finishes, native SQL observations require USD 5 of
+After the Desktop child finishes, native SQL observations require USD 10 of
 measured and customer-covered usage in the original paid interval, an unchanged
-positive wallet of USD 100, applied SDK receipts and no remaining active
-application grant after acknowledged disconnect. Missing compiler, generated
-assembly, graphical, OS keychain or provider prerequisites leave this joined
-scenario **NOT RUN / NOT QUALIFIED**; focused owner tests are separate evidence.
+positive wallet of USD 100, positive settled usage in both profiles, applied SDK
+receipts and no remaining active application grant after acknowledged disconnect.
+Missing compiler, generated assembly, graphical, OS keychain or provider
+prerequisites leave this joined scenario **NOT RUN / NOT QUALIFIED**; focused owner tests are separate evidence.
 
 The status contract carries the original purchase's nullable
 `cancellationEffectiveAt` independently of the paid-period end. Retained
