@@ -221,3 +221,40 @@ func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
 		t.Fatalf("off-schedule start stretched the period to %s", end)
 	}
 }
+
+// TestNativeOfferPlanRankIsPartOfTheSnapshot protects the payment host's complete-offer check. A
+// snapshot without a rank must serialize exactly as before, so retained orders and catalogs keep
+// matching, while a ranked snapshot carries its rank and matches only the same valid rank.
+func TestNativeOfferPlanRankIsPartOfTheSnapshot(t *testing.T) {
+	_, expected := paddleTaxedCycleEvidence(nil, "600")
+	plain := expected.Offer
+	encoded, err := json.Marshal(plain)
+	if err != nil || strings.Contains(string(encoded), "planRank") {
+		t.Fatalf("unranked offer encoded as %s, %v", encoded, err)
+	}
+	rank := func(value int64) *int64 { return &value }
+	ranked := plain
+	ranked.PlanRank = rank(2)
+	encoded, err = json.Marshal(ranked)
+	if err != nil || !strings.Contains(string(encoded), `"planRank":2`) {
+		t.Fatalf("ranked offer encoded as %s, %v", encoded, err)
+	}
+	same := ranked
+	same.PlanRank = rank(2)
+	if !sameNativeOffer(plain, plain) || !sameNativeOffer(ranked, same) {
+		t.Fatal("equal snapshots did not match")
+	}
+	other := ranked
+	other.PlanRank = rank(3)
+	if sameNativeOffer(plain, ranked) || sameNativeOffer(ranked, plain) || sameNativeOffer(ranked, other) {
+		t.Fatal("snapshots with different ranks matched")
+	}
+	// A rank the SDK would refuse never matches, even itself, so catalog validation refuses it.
+	for _, invalid := range []int64{-1, nativeMaxPlanRank + 1} {
+		bad := plain
+		bad.PlanRank = rank(invalid)
+		if sameNativeOffer(bad, bad) {
+			t.Fatalf("rank %d matched itself", invalid)
+		}
+	}
+}
