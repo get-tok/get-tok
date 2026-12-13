@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { digest } from '@agent-teams/payments-core';
 import type { EvidenceMessage, OfferSnapshot, PaymentScope, VerifiedInput } from '@agent-teams/payments-core';
 import { deliverEvidence, evidenceBytes, privateEndpoint } from '../transport.js';
-import { handlePaymentRequest, startHttpHost } from '../http.js';
+import { handlePaymentRequest, loopbackPeer, startHttpHost } from '../http.js';
 import type { HttpPayments } from '../http.js';
 
 // transport.test.ts exercises actual loopback HTTP and the SDK's canonical
@@ -141,6 +141,13 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
   } finally {
     await host.close();
   }
+});
+
+// Commands are admitted for the IPv4 loopback range and IPv6 loopback, including the
+// IPv4-mapped form Node reports on a dual-stack listener, and for no other peer.
+await test('loopback peers cover IPv4, IPv6 and mapped forms only', () => {
+  for (const address of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) assert.equal(loopbackPeer(address), true, address);
+  for (const address of [undefined, '', '10.0.0.1', '::ffff:10.0.0.1', '::2', '0.0.0.0', '::']) assert.equal(loopbackPeer(address), false, String(address));
 });
 
 // A listener opened on every interface, as the shared-namespace deployment does for

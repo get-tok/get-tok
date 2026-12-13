@@ -147,15 +147,27 @@ supplement repeats that check by hand.
 
 The running service enforces the same rule. With `environment: production`, every
 native request and its dispatch require each model's price to be the supplement
-record: a remote catalog record for the model (the catalog refreshes from
-models.dev every 10 minutes by default) or a group price card makes GetTok refuse
-that model's paid requests and log `native request refused: the model price is no
-longer the pinned local tariff`, instead of charging a different price. With
-checkout open, the same check runs at startup for every offer, model and bound
-group, and GetTok does not start when it fails. If that happens, close checkout
-first: GetTok starts again and keeps serving retained grants on the other models.
-A model the catalog has taken over needs a reviewed tariff change before it is
-sold again.
+record. A remote catalog record for the model (the catalog refreshes from
+models.dev every 10 minutes by default), a group price card, a modifier-only card
+or a model reference makes GetTok refuse that model's paid requests and log
+`native request refused: the model price is no longer the pinned local tariff`,
+instead of charging a different price. A request already dispatched before the
+change settles at the new price. With checkout open, the same check runs at
+startup for every offer, model and bound group, and GetTok does not start when it
+fails.
+
+Know three things before opening checkout:
+
+- A running GetTok keeps selling plans after a model loses its tariff; only that
+  model's requests are refused. Alert on the log line above and close checkout
+  when it appears.
+- The startup failure takes down all of GetTok, not only payments, on the next
+  restart, including a routine release. Closing checkout lets it start again and
+  keep serving retained grants on the models that kept their tariff.
+- There is no configuration-only way back for a taken-over model: the supplement
+  never replaces a remote record, and group configuration is refused. Restoring
+  it needs a reviewed code or tariff change and a release; until then the model
+  stays unavailable on live plans.
 
 Approximate margins with every allowance fully used, after the Paddle fee of
 5% + USD 0.50: Lite 1.70, Standard 4.70, Pro 14, Pro Plus 26.50, Max 49.50 USD

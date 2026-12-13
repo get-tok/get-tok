@@ -109,7 +109,8 @@ func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
 // catalog refresh or a group card has taken over. Sandbox evaluation sells
 // against ordinary catalog prices and keeps them. Only the environment counts, so
 // a production deployment that switches the payment profile off still guards the
-// grants it already sold.
+// grants it already sold. The pin covers the whole environment, not one offer: a
+// future live plan priced by the remote catalog needs its own pin rule first.
 func (c NativePaymentsConfig) PinsLocalTariff() bool {
 	return c.Environment == "production"
 }

@@ -26,14 +26,17 @@ const NativePinnedTariffSource = "local_supplement"
 
 // NativeTariffPinned reports whether resolved pricing is the local tariff a live
 // plan was sold on: catalog resolution of a record that a local supplement
-// introduced, with no group price card. A supplement only fills fields that a
-// remote catalog record lacks, and that record keeps its own source, so a catalog
-// refresh that starts covering a sold model fails here instead of changing what
-// each request costs. A group card inherits its unset buckets from the same
-// record, so it fails as well.
+// introduced, with no group price configuration for the model. A supplement only
+// fills fields that a remote catalog record lacks, and that record keeps its own
+// source, so a catalog refresh that starts covering a sold model fails here
+// instead of changing what each request costs. Group configuration fails as
+// well: a card inherits its unset buckets from the same record, a modifier-only
+// card changes the catalog price, and a model reference bills another model's
+// tariff even when that tariff is itself pinned.
 func NativeTariffPinned(resolved *ResolvedPricing) bool {
 	return resolved != nil && resolved.Source == PricingSourceCatalog && resolved.BasePricing != nil &&
-		resolved.BasePricing.CatalogSource == NativePinnedTariffSource
+		resolved.BasePricing.CatalogSource == NativePinnedTariffSource &&
+		resolved.ConfigPricing == nil && !resolved.ConfiguredReference
 }
 
 // NativeTextCostUpperBound returns the largest qualified fixed-price request cost.

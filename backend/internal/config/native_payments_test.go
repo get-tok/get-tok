@@ -221,8 +221,8 @@ func TestNativePaymentsLiveExampleOpensWithOneVariable(t *testing.T) {
 			}
 			cfg := defaultConfig()
 			if _, err := decodeConfigNode(resolved, &cfg); tt.refused || err != nil {
-				if tt.refused != (err != nil) {
-					t.Fatalf("decode error = %v, want refused=%v", err, tt.refused)
+				if tt.refused != (err != nil) || !strings.Contains(err.Error(), "checkout_enabled") {
+					t.Fatalf("decode error = %v, want refused=%v naming checkout_enabled", err, tt.refused)
 				}
 				return
 			}

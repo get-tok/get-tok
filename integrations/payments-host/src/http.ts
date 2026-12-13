@@ -200,7 +200,7 @@ async function respond(incoming: IncomingMessage, outgoing: ServerResponse, opti
 }
 
 /** loopbackPeer accepts the IPv4 loopback range and IPv6 loopback, including the IPv4-mapped form. */
-function loopbackPeer(address: string | undefined): boolean {
+export function loopbackPeer(address: string | undefined): boolean {
   return address !== undefined && (address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.'));
 }
 
