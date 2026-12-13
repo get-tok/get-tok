@@ -49,6 +49,8 @@ A plan change never takes its billing from the caller. The host compares the cat
 
 A retried request key repeats the billing stored with its first operation, so a retry after an applied upgrade returns the original result instead of `conflict`. Another buyer's binding is `ownership_mismatch`, and the NOWPayments scope answers `unsupported`. The SDK checks the same rule again before it calls Paddle. A successful result means Paddle accepted the change, not that GetTok granted anything; GetTok does not call this route yet.
 
+The route is closed by default and answers `unsupported` until the configuration sets `planChanges: true`. Keep it closed until GetTok grants allowance for `plan_change` facts: an open route lets Paddle charge for an upgrade that GetTok would only hold. Once a plan change has been accepted, the host cannot go back to SDK 0.7; see the upgrade notes.
+
 GetTok retains the native order and full immutable `expectedOffer` before dispatch. Offer `version` and `policyVersion` are strings. Fresh requests must match the server catalog. Existing requests compare their original public SDK intent's offer, preserving lost-response recovery across catalog deployments. SDK outcomes remain `succeeded`, `pending`, `outcome_unknown`, `deferred`, `rejected` or `unsupported`; checkout success does not create a paid native grant.
 
 ## Evidence and native commit
@@ -63,7 +65,7 @@ Native financial identity excludes application/SDK aliases: provider, canonical 
 
 ## Deployment and lifecycle
 
-`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations` and `catchUpScan`. A monthly offer may carry `planRank`, a non-negative integer that orders plans for plan changes; the native catalog must carry the same value in its `offer`, because a fresh purchase compares the complete offer snapshot.
+`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations`, `catchUpScan` and `planChanges` (a boolean that opens the change-plan route, off by default). A monthly offer may carry `planRank`, a non-negative integer that orders plans for plan changes; the native catalog must carry the same value in its `offer`, because a fresh purchase compares the complete offer snapshot.
 
 Environment secrets are `GETTOK_PAYMENTS_SERVICE_SECRET`, distinct `GETTOK_PAYMENTS_CALLBACK_SECRET`, `GETTOK_PAYMENTS_PADDLE_API_KEY` and `GETTOK_PAYMENTS_WEBHOOK_SECRET`. The two private bearer values require 32–1024 non-whitespace characters. `GETTOK_PAYMENTS_DATABASE_URL` supplies the normal pool; `GETTOK_PAYMENTS_MIGRATION_DATABASE_URL` supplies a separate migration role. None of these values belongs in browser/Desktop configuration or inference environments.
 

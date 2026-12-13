@@ -110,10 +110,10 @@ async function executeCommand(path: string, fields: Record<string, string>, paym
 }
 
 /** changePlan sends one buyer plan change with the billing this host chose, never one from the caller.
- * The SDK enforces the same rank rule and refuses the wrong billing with validation, so choosing it
- * here only keeps an upgrade from waiting for the renewal and a downgrade from being charged now.
+ * The SDK accepts only the billing its rank rule gives and refuses any other with validation, so the
+ * host must pick that billing for the command to pass; the caller cannot ask for another one.
  * A refusal from the billing choice is returned in the SDK's own rejected shape without a mutation,
- * and a scope without plan changes answers unsupported, as the SDK does for a missing capability.
+ * and a scope without plan changes answers unsupported with the plain plan_change capability.
  */
 async function changePlan(fields: Record<string, string>, options: HttpOptions): Promise<unknown> {
   if (options.resolvePlanChangeBilling === undefined) return { kind: 'unsupported', capability: 'plan_change' };

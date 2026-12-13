@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { BindingPlanChange, ChangePlan, OfferSnapshot, PaidPlanSource, PaymentScope, PlanChangeBilling } from '@agent-teams/payments-core';
+import { canonicalJson, createPayments, digest, money } from '@agent-teams/payments-core';
+import type { BindingPlanChange, ChangePlan, EvidenceSource, Observation, OfferSnapshot, PaidPlanSource, PaymentScope, PlanChangeBilling,
+  SubscriptionObservation, VerifiedInput } from '@agent-teams/payments-core';
+import type { PaymentProvider } from '@agent-teams/payments-core/provider';
 import type { PaymentOperation } from '@agent-teams/payments-core/store';
+import { MemoryPaymentStore } from '@agent-teams/payments-core/testing';
 import { handlePaymentRequest } from '../http.js';
 import type { HttpOptions, HttpPayments } from '../http.js';
-import { resolvePlanChangeBilling } from '../runtime.js';
+import { planChangeSources, resolvePlanChangeBilling } from '../runtime.js';
 import type { PlanChangeCommand } from '../runtime.js';
 
 // plan-change.test.ts covers the host's part of a mid-period plan change: the
 // billing it picks from catalog ranks, a retried request key that must repeat
 // its first billing, and the private route that never takes billing from the
-// caller. Provider dispatch, proration and evidence stay with the SDK suites.
+// caller. One case runs the choice through the vendored SDK's own changePlan
+// admission and replay, with an in-memory store and a fake provider. Proration
+// and evidence stay with the SDK suites.
 
 /** These synthetic identities keep each case independent from deployment catalogs and the SDK store. */
 const scope: PaymentScope = { applicationId: 'native-test', provider: 'paddle', paymentAccountId: 'merchant-test', environment: 'sandbox' };
@@ -52,9 +58,9 @@ async function resolve(binding: PaidPlanSource, offers: ReadonlyMap<string, Offe
   }, offers, command, when);
 }
 
-// A wrong direction would either charge a downgrade now or leave an upgrade unpaid until the renewal,
-// so the host must pick billing from ranks exactly as the SDK judges it, including a plan bought before
-// ranks existed, a retired plan and a downgrade whose period has already ended.
+// A wrong direction would either charge a downgrade now or leave an upgrade unpaid until the renewal.
+// The host must therefore pick billing from ranks exactly as the SDK judges it, including a plan bought
+// before ranks existed, a retired plan and a downgrade whose period has already ended.
 await test('the host picks plan change billing from catalog ranks against the plan paid for now', async () => {
   const basic = monthly('basic', 1), team = monthly('team', 1), pro = monthly('pro', 2);
   const offers = catalog(basic, team, pro);
@@ -121,4 +127,95 @@ await test('the change-plan route takes billing only from the host', async () =>
   const { resolvePlanChangeBilling: _omitted, ...oneTime } = options;
   assert.deepEqual(await (await send(command, oneTime)).json(), { kind: 'unsupported', capability: 'plan_change' });
   assert.equal(sent.length, 1);
+});
+
+/** known wraps a provider field the fake provider always reports. */
+const known = <T>(value: T) => ({ presence: 'known' as const, value });
+
+/** sdkHarness builds the vendored SDK with an in-memory store and a fake provider that applies every
+ * plan change it receives to one Paddle-like subscription, plus a buyer subscribed to basic. The
+ * subscription bills the January period; the initial payment paid December.
+ */
+async function sdkHarness() {
+  const offers = catalog(monthly('basic', 1), monthly('pro', 2));
+  const store = new MemoryPaymentStore();
+  const remote = { price: 'pri_basic', version: '2027-01-01T00:00:00.000001Z' };
+  let ids = 0, reads = 0, sent = 0;
+  const source = (receiptId: string): EvidenceSource => ({ kind: 'authenticated_api', receiptId, representationDigest: digest(receiptId),
+    decoderVersion: '1', apiProfile: 'fake-v1' });
+  const subscription = (receiptId: string): SubscriptionObservation => ({ kind: 'subscription', subscriptionRef: 'sub_fixture',
+    version: remote.version, status: known('active'), customerRef: known('ctm_fixture'), scheduledChange: known(null),
+    currentPeriod: known(period), collection: known({ kind: 'automatic' as const }), items: known([{ providerPriceRef: remote.price,
+      quantity: known(1), billingCycle: known({ interval: 'month' as const, frequency: 1 }), trial: known(false) }]), source: source(receiptId) });
+  const verified = (observation: Observation): VerifiedInput => ({ scope, inputId: observation.source.receiptId, source: observation.source,
+    observation, retainedRepresentation: JSON.parse(canonicalJson(observation)) as VerifiedInput['retainedRepresentation'] });
+  // The SDK reads the subscription again right before it calls the provider and requires a
+  // digest-bound projection for that read, as the Paddle adapter's mapped receipts have.
+  const acquired = (observation: SubscriptionObservation): VerifiedInput => {
+    const { source: original, ...projection } = observation;
+    const retainedRepresentation = { representationKind: 'fake_mapped_receipt',
+      projection: JSON.parse(canonicalJson(projection)) as VerifiedInput['retainedRepresentation'] };
+    const authority = { ...original, representationDigest: digest(retainedRepresentation) };
+    return { scope, inputId: authority.receiptId, source: authority, observation: { ...observation, source: authority }, retainedRepresentation };
+  };
+  const provider: PaymentProvider = {
+    scope,
+    capabilities: { checkout: true, transactionRead: true, subscriptionRead: true, cancellation: [], planChange: ['prorated_now', 'next_renewal'],
+      paymentUpdate: false, customerManagement: false },
+    createCheckout: async (command) => ({ kind: 'succeeded', value: { intentId: command.intentId, transactionRef: 'txn_initial', checkout: { token: 't' } } }),
+    readTransaction: async () => ({ kind: 'unsupported', capability: 'fake-read' }),
+    readSubscription: async () => ({ kind: 'succeeded', value: subscription('read') }),
+    readSubscriptionInput: async () => ({ kind: 'succeeded', value: acquired(subscription(`authority-${++reads}`)) }),
+    changePlan: async (command) => {
+      sent += 1;
+      remote.price = command.targetOffer.lines[0]?.providerPriceRef ?? '';
+      remote.version = `2027-01-15T00:00:00.00000${sent}Z`;
+      return { kind: 'succeeded', value: { billing: command.billing, providerPriceRef: remote.price } };
+    },
+  };
+  const payments = createPayments({ scope, producerNamespace: 'payments', provider, store,
+    catalog: { resolveOffer: async (_scope, offerId) => offers.get(offerId) }, now: () => at, newId: () => `id-${++ids}` });
+  const observe = async (observation: Observation) => {
+    assert.equal((await payments.ingestVerifiedInput(verified(observation))).kind, 'succeeded');
+    assert.equal(await payments.processInbox(observation.source.receiptId), 'processed');
+  };
+  const checkout = await payments.startPurchase({ buyerId: 'payer-a', offerId: 'basic', requestKey: 'purchase-a' });
+  assert.ok(checkout.kind === 'succeeded');
+  const december = { startsAt: '2026-12-01T00:00:00.000Z', endsAt: period.startsAt };
+  await observe({ kind: 'transaction', transactionRef: 'txn_initial', version: '2026-12-01T00:00:00Z', status: 'completed',
+    statusMeaning: { kind: 'completed' }, origin: known('api'), customerRef: known('ctm_fixture'), subscriptionRef: known('sub_fixture'),
+    intentCorrelation: { presence: 'unknown' }, currency: known('USD'), total: known(money('USD', '600')),
+    lines: known([{ providerLineRef: 'txnitm_initial', providerPriceRef: 'pri_basic', quantity: 1, amount: money('USD', '600'),
+      billingCycle: known({ interval: 'month' as const, frequency: 1 }), trial: known(false), proration: known(false), period: known(december) }]),
+    source: source('initial') });
+  const bindingId = (await payments.readPurchase('payer-a', checkout.value.intentId))?.intent.subscriptionBasisId;
+  assert.ok(typeof bindingId === 'string' && bindingId.length > 0);
+  const sources = planChangeSources(store, payments, scope);
+  // request chooses billing the way the route does and sends that command to the real SDK admission.
+  const request = async (requestKey: string, offerId: string) => {
+    const billing = await resolvePlanChangeBilling(sources, offers, { buyerId: 'payer-a', bindingId, requestKey, offerId }, at);
+    assert.ok(billing === 'prorated_now' || billing === 'next_renewal', `host refused ${billing}`);
+    return { billing, result: await payments.changePlan({ buyerId: 'payer-a', bindingId, requestKey, offerId, billing }) };
+  };
+  return { request, observe, subscription, sent: () => sent };
+}
+
+// The billing the host picks must pass the SDK's own rank check, or every change ends in validation.
+// The same key retried after the upgrade is confirmed must replay the first result, not conflict.
+await test('the host billing passes the vendored SDK admission and replays a confirmed upgrade', async () => {
+  const sdk = await sdkHarness();
+  const upgrade = await sdk.request('upgrade-a', 'pro');
+  assert.equal(upgrade.billing, 'prorated_now');
+  assert.deepEqual(upgrade.result, { kind: 'succeeded', value: { billing: 'prorated_now', providerPriceRef: 'pri_pro' } });
+  // Paddle's subscription update confirms the change, so the plan paid for now becomes pro.
+  await sdk.observe(sdk.subscription('updated'));
+  const retry = await sdk.request('upgrade-a', 'pro');
+  assert.equal(retry.billing, 'prorated_now');
+  assert.deepEqual(retry.result, upgrade.result);
+  assert.equal(sdk.sent(), 1);
+  // A downgrade back to basic waits for the renewal, and the SDK accepts that billing too.
+  const downgrade = await sdk.request('downgrade-a', 'basic');
+  assert.equal(downgrade.billing, 'next_renewal');
+  assert.deepEqual(downgrade.result, { kind: 'succeeded', value: { billing: 'next_renewal', providerPriceRef: 'pri_basic' } });
+  assert.equal(sdk.sent(), 2);
 });

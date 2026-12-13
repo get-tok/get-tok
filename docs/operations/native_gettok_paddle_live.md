@@ -189,7 +189,7 @@ costs more than the allowance; see [refunds and abuse](native_gettok_refunds.md#
 These are decisions or account actions; this change does not make them.
 
 The sales tax mode is decided ("Automatic based on location", see Tax above), and
-the payment host pins Payments SDK 0.7.0, which reports each line's tax split.
+the payment host pins Payments SDK 0.8.0, which reports each line's tax split.
 
 1. **Deployment bindings.** `planId` (a `subscription_plans` row with
    `for_sale=true`), the DeepInfra routing group in `groupIds` and
