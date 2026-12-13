@@ -539,6 +539,7 @@
     "integrations/payments-host/src/test/synthetic-host.ts": "A",
     "integrations/payments-host/src/test/transport.test.ts": "A",
     "integrations/payments-host/src/transport.ts": "A",
+    "integrations/payments-host/tools/check-image.sh": "A",
     "integrations/payments-host/tools/check-installed.ts": "A",
     "integrations/payments-host/tools/prepare-sdk.ts": "A",
     "integrations/payments-host/tsconfig.json": "A",

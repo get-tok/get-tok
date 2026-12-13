@@ -69,6 +69,8 @@ jobs:
           test "$status" -eq 1
           grep -q 'Payment host failed' disabled.log
 
+      - name: Qualify configured migration, serving and restart
+        run: bash integrations/payments-host/tools/check-image.sh "$LOCAL_TAG"
       - name: Start an isolated local registry
         id: registry
         run: |
@@ -139,6 +141,8 @@ jobs:
           set -e
           test "$status" -eq 1
           grep -q 'Payment host failed' disabled.log
+      - name: Qualify configured migration, serving and restart
+        run: bash integrations/payments-host/tools/check-image.sh "$LOCAL_TAG"
       - name: Authenticate to GHCR
         id: registry
         env:
