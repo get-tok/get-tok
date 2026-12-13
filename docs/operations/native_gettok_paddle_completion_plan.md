@@ -251,10 +251,10 @@ part of step 1 below is done.
    0.x release with archives built from the tag. Then update `vendor/source.json`
    (released kind, tag revision, digests), the SDK checkout revision in
    `native-subscriptions.yml`, and the host lockfile in one GetTok change.
-2. Live merchant: the five live products and prices exist (seller 285500). Still
-   open: the live notification destination with the SDK event set, an API key with
-   the required permissions including `notification.read`, the checkout destination
-   and the tax mode ([live merchant](native_gettok_paddle_live.md)).
+2. Live merchant: the five live products and prices exist (seller 285500), the live
+   notification destination and the host API key exist, and the tax mode is decided
+   (`location`). Still open: the checkout destination and the deployment bindings
+   ([live merchant](native_gettok_paddle_live.md)).
 3. Code: done. `paddle_production_285500_v1` binds application `gettok`, merchant
    `285500` and `environment: production`; the live examples carry the five prices,
    and `checkout_enabled` follows `GETTOK_NATIVE_CHECKOUT_ENABLED`, false by default.

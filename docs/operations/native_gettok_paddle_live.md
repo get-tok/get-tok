@@ -1,10 +1,10 @@
 # Live Paddle merchant for native GetTok subscriptions
 
-Status on 12 December 2026: the live merchant is bound in code and configuration
-examples, and production checkout stays **closed**. Opening it is one GetTok
-environment variable, `GETTOK_NATIVE_CHECKOUT_ENABLED=true`, after the open owner
-inputs below are done. Nothing here creates Paddle objects, charges a card or
-decides tax and margin.
+Status on 13 December 2026: the live merchant is bound in code and configuration
+examples, the plan terms and the tax mode (`location`) are decided, and production
+checkout stays **closed**. Opening it is one GetTok environment variable,
+`GETTOK_NATIVE_CHECKOUT_ENABLED=true`, after the open owner inputs below are done.
+Nothing here creates Paddle objects or charges a card.
 
 ## Live catalog
 
@@ -71,7 +71,7 @@ that GetTok enforces. The portal shows each plan's price, allowance and caps fro
 it through `GET /api/v1/subscriptions/native/offers`; that response does not
 include models, request limits or the ceiling yet. The table below records the
 decision; when it and the catalog disagree, the catalog wins.
-[Changing native plans](native_gettok_plan_versions.md) says how to change them.
+[Native plan versions](native_gettok_plan_versions.md) says how to change them.
 Owner decisions of 12 December 2026:
 
 | Plan | Price | Monthly allowance | Parallel requests | Input limit | Request ceiling |
@@ -104,11 +104,24 @@ Owner decisions of 12 December 2026:
    in others, such as the United States. Native fulfillment compares the plan price
    before tax, so both cases match the catalog amount and grant the same allowance;
    tax never adds allowance. The catalog accepts `internal` and `location` and
-   refuses `external` and `account_setting` at startup. GetTok cannot read the
-   setting itself: before opening checkout, confirm `tax_mode: "location"`, the USD
-   base price and no USD entry in `unit_price_overrides` on each of the five prices
-   through the Paddle API. Changing the tax mode of a price that has subscribers
-   changes their renewal totals, so do it only with a new price and offer version.
+   refuses `external` and `account_setting` at startup. Changing the tax mode of a
+   price that has subscribers changes their renewal totals, so do it only with a new
+   price and offer version.
+
+   GetTok cannot read these settings itself, and the host API key has no price or
+   currency read permission, so check them before opening checkout in the dashboard
+   or with a separate read-only key:
+   - each of the five prices has `tax_mode: "location"`, the USD base price of its
+     plan and an empty `unit_price_overrides`;
+   - no automatic currency conversion is enabled. Paddle: "When a currency is
+     enabled, Paddle automatically converts prices into it at checkout for customers
+     whose local currency it is." A payment in any currency other than USD is held
+     for good: charged, no allowance, and only a manual refund settles it;
+   - a transaction preview (`POST /transactions/preview`) of the Lite price for a US
+     address and an EU address shows the 6.00 USD price with tax added on top in the
+     first case and included in the second. The tax-on-top case has only been
+     checked with synthetic evidence so far; if Paddle reports it differently, the
+     payment is held rather than over-granted.
 
 The upstream tariff and output limits live in the
 [DeepInfra tariff](../../deploy/native-payments/deepinfra-text-v1.models.example.json),
@@ -212,12 +225,14 @@ lists the protected file paths and the install commands.
 
 ## Opening order
 
-1. Close the open owner inputs and bind the plan rows and group in the catalog.
-2. Create the live API key and the notification destination, and put the
-   destination ID into the host configuration; the host needs the destination
-   secret to start. Run the host `migrate` command with the migration role, start
-   the host and confirm one simulator delivery. Then install the catalog and merge
-   the GetTok block with checkout closed.
+1. Close the open owner inputs, run the price checks under Tax above, and bind the
+   plan rows and group in the catalog.
+2. The live API key and the notification destination exist, and the host
+   configuration example already names the destination; install the key and the
+   destination secret, which the host needs to start. Run the host `migrate` command
+   with the migration role, start the host, activate the destination and confirm one
+   simulator delivery. Then install the catalog and merge the GetTok block with
+   checkout closed.
 3. Set `GETTOK_NATIVE_CHECKOUT_ENABLED=true` in the GetTok environment and recreate
    the GetTok container (a plain restart does not reread environment files). Make
    one owner-paid purchase on the smallest plan, check one paid cycle and grant with

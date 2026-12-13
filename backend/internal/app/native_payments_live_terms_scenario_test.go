@@ -61,7 +61,7 @@ var (
 
 // TestNativeLivePlanTermsMatchTheTariff loads the live catalog and the DeepInfra
 // tariff the way a deployment does and binds a placeholder plan row and group.
-// Every plan must carry the approved limits, the same models, inclusive tax and
+// Every plan must carry the approved limits, the same models, location tax mode and
 // no daily or weekly cap, pass the startup output-limit check, price every model
 // from the supplement, and keep its approved request ceiling at least 1.5x the
 // dearest model's guarded cost, rounded up to a cent.
