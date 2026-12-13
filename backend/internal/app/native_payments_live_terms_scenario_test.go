@@ -151,7 +151,7 @@ func TestNativeLivePlanTermsMatchTheTariff(t *testing.T) {
 		require.GreaterOrEqual(t, offer.Terms.MaxRequestCostUSD+1e-9, ceiling, offer.Offer.OfferID)
 	}
 	require.NoError(t, validateNativeOfferOutputLimits(offers, catalog))
-	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, nativeLiveScope, offers, false)
+	_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: nativeLiveScope, Offers: offers})
 	require.NoError(t, err)
 }
 
@@ -167,7 +167,7 @@ func TestNativeCatalogAcceptsOnlyCheckedTaxModes(t *testing.T) {
 	offer.Terms.GroupIDs = []int64{1}
 	for mode, accepted := range map[string]bool{"": true, payment.NativeTaxModeInternal: true, payment.NativeTaxModeLocation: true, "external": false, "account_setting": false, "Location": false} {
 		offer.TaxMode = mode
-		_, err := payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, nativeLiveScope, []payment.NativeCatalogOffer{offer}, false)
+		_, err := payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: nativeLiveScope, Offers: []payment.NativeCatalogOffer{offer}})
 		if accepted {
 			require.NoError(t, err, mode)
 		} else {

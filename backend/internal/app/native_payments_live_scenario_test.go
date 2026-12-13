@@ -31,7 +31,7 @@ const (
 )
 
 // nativeLivePrices lists the live Paddle prices created for the five plans,
-// each a monthly USD price with quantity one.
+// each a monthly USD price with quantity one, from the cheapest to the dearest.
 var nativeLivePrices = []struct {
 	offerID, priceID, minorUnits string
 }{
@@ -46,14 +46,19 @@ var nativeLivePrices = []struct {
 // production loader. Every offer must carry its live price and amount, the
 // host must sell exactly the same offer revisions in the live scope, and the
 // unbound plan rows and groups must keep GetTok from starting until a deployment
-// binds them.
+// binds them. Plan ranks must rise with price, because the payment host bills a
+// change to a higher rank now and every other change at the next renewal.
 func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 	offers, err := readNativePaymentCatalog(nativeLiveCatalog)
 	require.NoError(t, err)
 	require.Len(t, offers, len(nativeLivePrices))
 	catalogOffers := make([]payment.NativeOffer, 0, len(offers))
+	previousRank := int64(-1)
 	for i, want := range nativeLivePrices {
 		offer := offers[i]
+		require.NotNil(t, offer.Offer.PlanRank, want.offerID)
+		require.Greater(t, *offer.Offer.PlanRank, previousRank, "plan ranks must rise with the listed prices")
+		previousRank = *offer.Offer.PlanRank
 		require.Equal(t, want.offerID, offer.Offer.OfferID)
 		require.Equal(t, want.minorUnits, offer.ExpectedMinorUnits)
 		require.Equal(t, "monthly", offer.Offer.Profile)
@@ -81,7 +86,7 @@ func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 	require.Equal(t, catalogOffers, host.Offers)
 
 	for _, checkout := range []bool{false, true} {
-		_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, checkout)
+		_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: offers, Enabled: checkout})
 		require.ErrorIs(t, err, payment.ErrNativePurchaseConflict, "unbound plan rows and groups must refuse startup (checkout %v)", checkout)
 	}
 
@@ -96,6 +101,6 @@ func TestNativeLivePaddleCatalogBinding(t *testing.T) {
 			MaxInputBytes: 1024, MaxOutputTokens: 1024, MaxAccepted: 1, MaxRequestCostUSD: 0.01,
 		}
 	}
-	_, err = payment.NewNativeRecurring(nativeCatalogOnlyStore{}, nil, scope, offers, false)
+	_, err = payment.NewNativeRecurring(payment.NativePaymentConnection{Store: nativeCatalogOnlyStore{}, Scope: scope, Offers: offers})
 	require.NoError(t, err)
 }

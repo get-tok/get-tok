@@ -6,13 +6,13 @@ The recurring profile is **synthetic USD monthly, one fixed price, quantity one,
 
 ## Artifacts and Foundation workflow
 
-The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `b6eb7318fe9ea9dae87384a63fc715dcba68cc2b`, the `v0.7.0` release commit. It adds each Paddle line's tax split (decoder profile 4), which GetTok uses to check the plan price before tax. Three public package archives and one private NOWPayments candidate are version `0.7.0`, built from that tag by the repository's own build/pack commands so the private candidate comes from the same source. The three public archives are byte-identical to the `v0.7.0` release assets listed in its `SHA256SUMS`, and the same versions are on npm. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The release includes official Paddle SDK `3.13.0` and decoder4. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
+The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8`, the `v0.8.0` release commit. It adds mid-period plan changes (`changePlan`, `plan_change` completions, `planRank`) and decoder profile 5, which reads Paddle `subscription_update` charges; each Paddle line still carries the tax split GetTok uses to check the plan price before tax. Three public package archives and one private NOWPayments candidate are version `0.8.0`, built from that tag by the repository's own build/pack commands so the private candidate comes from the same source. The three public archives are byte-identical to the `v0.8.0` release assets listed in its `SHA256SUMS`, and the same versions are on npm. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The release includes official Paddle SDK `3.13.0` and decoder 5. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
 
 Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.25.0`, TypeScript `7.0.2`. Foundation `4.2.2` is an exact development dependency. This is a private **Service** with one GetTok-owned REST contract, `contract.json`, an authored TS host facade and an authored Go client at `backend/internal/payment/nativehost`. There are no generated leaves, second IDL or placeholder generator.
 
 ```sh
 git clone https://github.com/agent-teams-ai/payments-sdk /tmp/payments-sdk
-git -C /tmp/payments-sdk checkout --detach b6eb7318fe9ea9dae87384a63fc715dcba68cc2b
+git -C /tmp/payments-sdk checkout --detach 9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8
 pnpm sdk:prepare /tmp/payments-sdk
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm sdk:check
@@ -35,8 +35,21 @@ Commands use POST/JSON with a private bearer and fixed `X-Payments-Contract: 1`,
 | `/v1/subscriptions/read` | `buyerId`, `bindingId` |
 | `/v1/subscriptions/cancel` | `buyerId`, `bindingId`, `requestKey` |
 | `/v1/subscriptions/payment-update` | `buyerId`, `bindingId`, `requestKey` |
+| `/v1/subscriptions/change-plan` | `buyerId`, `bindingId`, `requestKey`, `offerId` |
 
 Cancellation is period-end only. Extra fields, caller prices, immediate cancellation, refunds, broad portals, recovery commands and buyer-free reads are not accepted. The Go facade disables redirects and automatic mutation retries and bounds bodies/deadlines. A lost response remains explicitly uncertain.
+
+A plan change never takes its billing from the caller. The host compares the catalog `planRank` of the target with the plan the binding is paid for now (the SDK's `paidOffer`):
+
+| Target rank | Billing | Effect |
+| --- | --- | --- |
+| Higher | `prorated_now` | Paddle charges the prorated difference now |
+| Same or lower | `next_renewal` | Nothing is billed now; the next renewal bills the target price |
+| Missing on either plan | none | `rejected` with `catalog_mismatch`, no SDK call |
+
+A retried request key repeats the billing stored with its first operation, so a retry after an applied upgrade returns the original result instead of `conflict`. Another buyer's binding is `ownership_mismatch`, and the NOWPayments scope answers `unsupported`. The SDK checks the same rule again before it calls Paddle. A successful result means Paddle accepted the change, not that GetTok granted anything; GetTok does not call this route yet.
+
+The route is closed by default and answers `unsupported` until the configuration sets `planChanges: true`. Keep it closed until GetTok grants allowance for `plan_change` facts: an open route lets Paddle charge for an upgrade that GetTok would only hold. Once a plan change has been accepted, the host cannot go back to SDK 0.7; see the upgrade notes.
 
 GetTok retains the native order and full immutable `expectedOffer` before dispatch. Offer `version` and `policyVersion` are strings. Fresh requests must match the server catalog. Existing requests compare their original public SDK intent's offer, preserving lost-response recovery across catalog deployments. SDK outcomes remain `succeeded`, `pending`, `outcome_unknown`, `deferred`, `rejected` or `unsupported`; checkout success does not create a paid native grant.
 
@@ -52,7 +65,7 @@ Native financial identity excludes application/SDK aliases: provider, canonical 
 
 ## Deployment and lifecycle
 
-`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations` and `catchUpScan`.
+`GETTOK_PAYMENTS_ENABLE=true` enables the process. `GETTOK_PAYMENTS_CONFIG` names a bounded server-owned JSON file containing `scope`, stable `producerNamespace`, stable `consumerId`, distinct `paymentSchema`/`jobSchema`, `callbackUrl`, `webhookEndpointId` and immutable `offers`. Optional settings are `hostname`, `port`, `maxConcurrentMutations`, `catchUpScan` and `planChanges` (a boolean that opens the change-plan route, off by default). A monthly offer may carry `planRank`, a non-negative integer that orders plans for plan changes; the native catalog must carry the same value in its `offer`, because a fresh purchase compares the complete offer snapshot.
 
 Environment secrets are `GETTOK_PAYMENTS_SERVICE_SECRET`, distinct `GETTOK_PAYMENTS_CALLBACK_SECRET`, `GETTOK_PAYMENTS_PADDLE_API_KEY` and `GETTOK_PAYMENTS_WEBHOOK_SECRET`. The two private bearer values require 32–1024 non-whitespace characters. `GETTOK_PAYMENTS_DATABASE_URL` supplies the normal pool; `GETTOK_PAYMENTS_MIGRATION_DATABASE_URL` supplies a separate migration role. None of these values belongs in browser/Desktop configuration or inference environments.
 
@@ -73,14 +86,14 @@ Composition exposes `reconcile(scanId,epoch,query)` for public SDK bounded event
 
 `catchUpScan: {"intervalSeconds": 300, "windowSeconds": 600}` makes the host run read-only Paddle event scans at startup and once per interval. There is one chain of windows per event type: `transaction.completed`, which grants periods, and `adjustment.created` and `adjustment.updated`, which carry refunds and chargebacks. Each event type is its own SDK scan; nothing else is listed.
 
-- A window ends on an interval boundary. It starts one overlap (`windowSeconds - intervalSeconds`) before the previous window's end, computed with the SDK's `nextReconciliationWindow`. The window must cover at least two and at most four intervals, so every event is read by two to four windows. Keep the overlap small: Payments SDK 0.7.0 publishes a new evidence revision for every scan observation even when nothing changed, and GetTok retains a receipt for each.
+- A window ends on an interval boundary. It starts one overlap (`windowSeconds - intervalSeconds`) before the previous window's end, computed with the SDK's `nextReconciliationWindow`. The window must cover at least two and at most four intervals, so every event is read by two to four windows. Keep the overlap small: Payments SDK 0.8.0 publishes a new evidence revision for every scan observation even when nothing changed, and GetTok retains a receipt for each.
 - The previous end is not stored separately. It is the `to` of the newest saved SDK checkpoint of the chain (scan ID `catch-up-<eventType>-<to>`). After a restart the host reads those deterministic IDs back for every boundary within the lookback (`maxLookbackSeconds / intervalSeconds + 1` checkpoint reads per event type, 865 with the defaults). The newest one is the chain head, so the next window starts from the saved end and covers the whole outage, and every unfinished window found is tracked again.
 - A checkpoint in `gap` (failed provider read) is logged and redriven with the SDK's `retryScan` after one interval, doubling with the SDK's own failure count up to six hours. This includes gaps older than the head that a restart finds within the lookback; a gap older than the lookback needs an operator retry. Every tick with open gaps logs `Catch-up scan gaps open: N`. The SDK worker resumes running scans as usual.
 - A tick is skipped while the previous one is still running; the chain keeps its previous end. Shutdown waits at most ten seconds for a running tick; saved scans resume after restart.
 
 Retention and outages: Paddle keeps events for 90 days ("Events older than 90 days aren't retained", [list events](https://developer.paddle.com/api-reference/events/list-events)). `maxLookbackSeconds` (default 3 days, at most 80 days) bounds how far back the host looks for the previous end. When no earlier window is found within it, which is also what a first start looks like, the host reads the whole lookback once and logs it. After a longer outage the host logs that it skipped older history; an operator then admits a `retention_sweep` event scan through `reconcile(scanId,epoch,query)` for each event type over the missing range while it is still inside Paddle's 90 days. Webhook-triggered scans are not tracked here; the catch-up windows cover the same events.
 
-Warning about the first enable: the first start with this setting finds no earlier window, so it reads the whole lookback (3 days by default) once for each of the three event types. Payments SDK 0.7.0 publishes an evidence revision for every observation, including events it has already seen, so expect about one retained receipt per matching Paddle event in that range for each event type, plus the repeat observations from the overlapping windows that follow. Shorten `maxLookbackSeconds` for the first enable if that volume is a concern.
+Warning about the first enable: the first start with this setting finds no earlier window, so it reads the whole lookback (3 days by default) once for each of the three event types. Payments SDK 0.8.0 publishes an evidence revision for every observation, including events it has already seen, so expect about one retained receipt per matching Paddle event in that range for each event type, plus the repeat observations from the overlapping windows that follow. Shorten `maxLookbackSeconds` for the first enable if that volume is a concern.
 
 Without this setting the host only runs the immediate webhook scan below, and a payment whose event Paddle had not listed yet stays incomplete until an operator scan.
 

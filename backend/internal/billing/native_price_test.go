@@ -55,8 +55,9 @@ func TestNativeTextCostUpperBoundRejectsUnknownTariffs(t *testing.T) {
 
 // TestNativeTariffPinned accepts only catalog resolution of a record a local
 // supplement introduced. A remote record, which keeps its own source even when
-// the supplement fills its gaps, and a group card, which inherits unset buckets
-// from that record, are both refused, as are unpriced and missing resolutions.
+// the supplement fills its gaps, is refused, and so is any group configuration:
+// a price card, a modifier-only card and a reference to another model's pinned
+// tariff. Unpriced and missing resolutions are refused too.
 func TestNativeTariffPinned(t *testing.T) {
 	local := func() *billing.ResolvedPricing {
 		return &billing.ResolvedPricing{Mode: pricing.BillingModeToken, Source: billing.PricingSourceCatalog, BasePricing: &billing.ModelPricing{InputPricePerToken: .001, OutputPricePerToken: .01, CatalogSource: billing.NativePinnedTariffSource}}
@@ -65,6 +66,8 @@ func TestNativeTariffPinned(t *testing.T) {
 	for name, change := range map[string]func(*billing.ResolvedPricing){
 		"remote record": func(p *billing.ResolvedPricing) { p.BasePricing.CatalogSource = "models.dev" },
 		"group card":    func(p *billing.ResolvedPricing) { p.Source = pricing.PricingSourceConfig },
+		"modifier card": func(p *billing.ResolvedPricing) { p.ConfigPricing = &billing.ModelPricingEntry{} },
+		"reference":     func(p *billing.ResolvedPricing) { p.ConfiguredReference = true },
 		"unpriced":      func(p *billing.ResolvedPricing) { p.Source = billing.PricingSourceUnpriced },
 		"missing":       func(p *billing.ResolvedPricing) { p.BasePricing = nil },
 	} {

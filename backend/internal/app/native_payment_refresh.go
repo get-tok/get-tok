@@ -97,17 +97,24 @@ func registerNativePaymentRefresh(manager *lifecycle.Manager, service nativePend
 // registerNativePaymentRefresher starts passes after each interval. Shutdown cancels
 // the current pass and waits for it before storage closes.
 func registerNativePaymentRefresher(manager *lifecycle.Manager, refresher *nativePaymentRefresher) {
+	registerNativePaymentPasses(manager, "NativePaymentRefresh", 984, refresher.interval, refresher.pass)
+}
+
+// registerNativePaymentPasses runs pass after each interval in one background
+// worker named name. Shutdown cancels the current pass and waits for it before
+// storage closes.
+func registerNativePaymentPasses(manager *lifecycle.Manager, name string, startOrder int, interval time.Duration, pass func(context.Context)) {
 	var cancel context.CancelFunc
 	var done chan struct{}
 	manager.Register(lifecycle.Hook{
-		Name: "NativePaymentRefresh", StartOrder: 984, StopOrder: shutdownStageProducers,
+		Name: name, StartOrder: startOrder, StopOrder: shutdownStageProducers,
 		Start: func(context.Context) error {
 			var run context.Context
 			run, cancel = context.WithCancel(context.Background())
 			done = make(chan struct{})
 			go func() {
 				defer close(done)
-				ticker := time.NewTicker(refresher.interval)
+				ticker := time.NewTicker(interval)
 				defer ticker.Stop()
 				for {
 					select {
@@ -115,7 +122,7 @@ func registerNativePaymentRefresher(manager *lifecycle.Manager, refresher *nativ
 						return
 					case <-ticker.C:
 					}
-					refresher.pass(run)
+					pass(run)
 				}
 			}()
 			return nil

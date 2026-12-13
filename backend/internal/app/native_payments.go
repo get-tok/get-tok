@@ -68,7 +68,13 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly")
+	// Upgrade charges grant on the plan change switch alone, so closing checkout
+	// does not hold upgrades the payment host already charged.
+	var primaryOptions []paymentpostgres.NativeStoreOption
+	if settings.PlanChanges {
+		primaryOptions = append(primaryOptions, paymentpostgres.WithPlanChanges())
+	}
+	primary, store, secret, err := nativePaymentConnection(settings, db, "paddle", "monthly", primaryOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +96,7 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 		additional = append(additional, manual)
 		manualRoutes = append(manualRoutes, paymenthttp.NativeEvidenceRoute{Receiver: manualStore, Secret: manualSecret})
 	}
-	service, err := payment.NewNativeRecurring(primary.Store, primary.Host, primary.Scope, primary.Offers, primary.Enabled, additional...)
+	service, err := payment.NewNativeRecurring(primary, additional...)
 	if err != nil {
 		return nil, err
 	}
@@ -119,6 +125,9 @@ func provideNativePayments(cfg *config.Config, db *sql.DB, models *provider.Serv
 		// Only the one-time scope depends on provider notifications that can be lost for good.
 		registerNativePaymentRefresh(manager, service)
 	}
+	// A credit wait started while plan changes were on keeps its deadline after the
+	// switch is turned off, so the sweep runs either way.
+	registerNativeCreditSweep(manager, store)
 	return result, nil
 }
 
@@ -215,7 +224,7 @@ func nativePaymentConnection(settings config.NativePaymentsConfig, db *sql.DB, p
 			return empty, nil, "", payment.ErrNativePurchaseConflict
 		}
 	}
-	return payment.NativePaymentConnection{Store: store, Host: nativePaymentsHost{client: client}, Scope: scope, Offers: catalog, Enabled: settings.CheckoutEnabled}, store, callbackSecret, nil
+	return payment.NativePaymentConnection{Store: store, Host: nativePaymentsHost{client: client}, Scope: scope, Offers: catalog, Enabled: settings.CheckoutEnabled, PlanChanges: settings.PlanChanges}, store, callbackSecret, nil
 }
 
 // nativePaymentsSecret validates private credential material without including it in diagnostics.

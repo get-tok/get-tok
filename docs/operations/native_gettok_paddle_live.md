@@ -29,6 +29,11 @@ Every offer is version `1` with policy `gettok-live-text-v1`, benefit slot
 version or policy in both the native catalog and the host offers; never edit
 terms that buyers already purchased.
 
+The offers carry `planRank` 10, 20, 30, 40 and 50 from Lite to Max, the same in
+both files. The rank orders plans for [plan changes](native_gettok_plan_changes.md),
+which are not offered yet. The gaps of ten leave room for a plan between two
+existing ones without renumbering them.
+
 ## Files
 
 | File | Use |
@@ -147,15 +152,30 @@ supplement repeats that check by hand.
 
 The running service enforces the same rule. With `environment: production`, every
 native request and its dispatch require each model's price to be the supplement
-record: a remote catalog record for the model (the catalog refreshes from
-models.dev every 10 minutes by default) or a group price card makes GetTok refuse
-that model's paid requests and log `native request refused: the model price is no
-longer the pinned local tariff`, instead of charging a different price. With
-checkout open, the same check runs at startup for every offer, model and bound
-group, and GetTok does not start when it fails. If that happens, close checkout
-first: GetTok starts again and keeps serving retained grants on the other models.
-A model the catalog has taken over needs a reviewed tariff change before it is
-sold again.
+record. A remote catalog record for the model (the catalog refreshes from
+models.dev every 10 minutes by default), a group price card, a modifier-only card
+or a model reference makes GetTok refuse that model's paid requests and log
+`native request refused: the model price is no longer the pinned local tariff`,
+instead of charging a different price. A request already dispatched before the
+change settles at the new price. With checkout open, the same check runs at
+startup for every offer, model and bound group, and GetTok does not start when it
+fails.
+
+Know three things before opening checkout:
+
+- A running GetTok keeps selling plans after a model loses its tariff; only that
+  model's requests are refused. Alert on the log line above and close checkout
+  when it appears.
+- The startup failure takes down all of GetTok, not only payments, on the next
+  restart, including a routine release. Closing checkout lets it start again and
+  keep serving retained grants on the models that kept their tariff.
+- There is no safe configuration-only way back for a taken-over model. Editing
+  the tariff file does not help, because the supplement never replaces a remote
+  record, and group configuration is refused. Setting `model_catalog.catalog_url`
+  to `""` and deleting the cached `models_dev_catalog_v2.json` does bring the
+  supplement record back, but it freezes every model price in GetTok at the
+  embedded snapshot. The proper fix is a reviewed code change and a release;
+  until then the model stays unavailable on live plans.
 
 Approximate margins with every allowance fully used, after the Paddle fee of
 5% + USD 0.50: Lite 1.70, Standard 4.70, Pro 14, Pro Plus 26.50, Max 49.50 USD
@@ -169,7 +189,7 @@ costs more than the allowance; see [refunds and abuse](native_gettok_refunds.md#
 These are decisions or account actions; this change does not make them.
 
 The sales tax mode is decided ("Automatic based on location", see Tax above), and
-the payment host pins Payments SDK 0.7.0, which reports each line's tax split.
+the payment host pins Payments SDK 0.8.0, which reports each line's tax split.
 
 1. **Deployment bindings.** `planId` (a `subscription_plans` row with
    `for_sale=true`), the DeepInfra routing group in `groupIds` and

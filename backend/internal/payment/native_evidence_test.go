@@ -1,6 +1,8 @@
 package payment
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -219,5 +221,108 @@ func TestNativePaidMonthAfterKeepsTheChainAnchor(t *testing.T) {
 	// Nor does it lengthen one: a start off the anchor's monthly schedule pays one month from that start.
 	if end := nativePaidMonthAfter(anchor, time.Date(2027, time.March, 15, 10, 30, 0, 0, time.UTC)); !end.Equal(time.Date(2027, time.April, 15, 10, 30, 0, 0, time.UTC)) {
 		t.Fatalf("off-schedule start stretched the period to %s", end)
+	}
+}
+
+// TestNativePlanChangeFactStaysHeld pins the promise that keeps plan changes off by default: a
+// plan_change completion, decoded from the exact bytes the SDK sends with its planChange and
+// prorationTerms fields, is never granted as a paid cycle; only the plan change path, behind GetTok's
+// own switch, may grant it. The same bytes as an initial payment still grant, so the hold comes from
+// the classification and not from the new fields, and the decoded planChange keeps the SDK names.
+func TestNativePlanChangeFactStaysHeld(t *testing.T) {
+	encoded := func(value any) json.RawMessage {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	fields := func(value any) map[string]json.RawMessage {
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(encoded(value), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// encode adds the SDK 0.8 fields to the wire form; the Go types declare only planChange.
+	encode := func(classification string) []byte {
+		message, _ := paddleTaxedCycleEvidence(&NativeLineBreakdown{Subtotal: usd("600"), Discount: usd("0"), Tax: usd("120")}, "720")
+		message.ProducerNamespace = "gettok-paddle"
+		message.Completion.Source.DecoderVersion = "paddle-supported-profile/5"
+		message.Completion.Classification = classification
+		period := map[string]any{"startsAt": "2026-12-28T10:00:00.123456Z", "endsAt": "2027-01-12T10:00:00.123456Z"}
+		line := fields(message.Completion.Lines[0])
+		line["prorationTerms"] = encoded(map[string]any{"rate": "0.5", "period": period})
+		completion := fields(message.Completion)
+		completion["lines"] = encoded([]any{line})
+		completion["planChange"] = encoded(map[string]any{
+			"operationId": "operation-1", "sourceOffer": message.Completion.Offer, "rate": "0.5",
+			"credit": map[string]any{
+				"providerLineRef": "txnitm_credit", "benefitSlotId": "native_allowance",
+				"amount": usd("-300"), "breakdown": map[string]any{"subtotal": usd("-250"), "discount": usd("0"), "tax": usd("-50")},
+			},
+		})
+		envelope := fields(message)
+		envelope["completion"] = encoded(completion)
+		return encoded(envelope)
+	}
+	original, expected := paddleTaxedCycleEvidence(nil, "600")
+	decode := func(raw []byte) *NativeEvidenceEnvelope {
+		sum := sha256.Sum256(raw)
+		message, err := DecodeNativeEvidence(raw, hex.EncodeToString(sum[:]), original.Scope, "gettok-paddle")
+		if err != nil {
+			t.Fatalf("SDK 0.8 bytes did not decode: %v", err)
+		}
+		return message
+	}
+	if _, err := ValidateNativeCycle(decode(encode("initial")), expected); err != nil {
+		t.Fatalf("control initial payment held: %v", err)
+	}
+	change := decode(encode("plan_change"))
+	if _, err := ValidateNativeCycle(change, expected); !errors.Is(err, ErrNativeEvidenceHeld) {
+		t.Fatalf("plan change fact was granted: %v", err)
+	}
+	fact := change.Completion.PlanChange
+	if fact == nil || fact.OperationID != "operation-1" || fact.Rate != "0.5" || !sameNativeOffer(fact.SourceOffer, expected.Offer) ||
+		fact.Credit == nil || fact.Credit.ProviderLineRef != "txnitm_credit" || fact.Credit.Amount != usd("-300") ||
+		fact.Credit.Breakdown == nil || fact.Credit.Breakdown.Tax != usd("-50") {
+		t.Fatalf("planChange decoded as %+v", fact)
+	}
+}
+
+// TestNativeOfferPlanRankIsPartOfTheSnapshot protects the payment host's complete-offer check. A
+// snapshot without a rank must serialize exactly as before, so retained orders and catalogs keep
+// matching, while a ranked snapshot carries its rank and matches only the same valid rank.
+func TestNativeOfferPlanRankIsPartOfTheSnapshot(t *testing.T) {
+	_, expected := paddleTaxedCycleEvidence(nil, "600")
+	plain := expected.Offer
+	encoded, err := json.Marshal(plain)
+	if err != nil || strings.Contains(string(encoded), "planRank") {
+		t.Fatalf("unranked offer encoded as %s, %v", encoded, err)
+	}
+	rank := func(value int64) *int64 { return &value }
+	ranked := plain
+	ranked.PlanRank = rank(2)
+	encoded, err = json.Marshal(ranked)
+	if err != nil || !strings.Contains(string(encoded), `"planRank":2`) {
+		t.Fatalf("ranked offer encoded as %s, %v", encoded, err)
+	}
+	same := ranked
+	same.PlanRank = rank(2)
+	if !sameNativeOffer(plain, plain) || !sameNativeOffer(ranked, same) {
+		t.Fatal("equal snapshots did not match")
+	}
+	other := ranked
+	other.PlanRank = rank(3)
+	if sameNativeOffer(plain, ranked) || sameNativeOffer(ranked, plain) || sameNativeOffer(ranked, other) {
+		t.Fatal("snapshots with different ranks matched")
+	}
+	// A rank the SDK would refuse never matches, even itself, so catalog validation refuses it.
+	for _, invalid := range []int64{-1, nativeMaxPlanRank + 1} {
+		bad := plain
+		bad.PlanRank = rank(invalid)
+		if sameNativeOffer(bad, bad) {
+			t.Fatalf("rank %d matched itself", invalid)
+		}
 	}
 }

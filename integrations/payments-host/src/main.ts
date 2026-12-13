@@ -40,6 +40,9 @@ export type HostConfig = Readonly<{
   port?: number; // Listener port; zero is dynamic.
   maxConcurrentMutations?: number; // Per-process external mutation ceiling.
   catchUpScan?: CatchUpScanConfig; // Optional periodic event-type scan chains.
+  // planChanges opens /v1/subscriptions/change-plan for the recurring scope when true. Omitted or
+  // false keeps the route answering unsupported, so no plan change reaches Paddle before GetTok grants it.
+  planChanges?: boolean;
   manual?: ManualHostConfig; // Optional NOWPayments sandbox one-time scope.
 }>;
 
@@ -137,6 +140,7 @@ export async function readConfig(path: string): Promise<HostConfig> {
     throw new TypeError('Invalid payment mutation ceiling');
   }
   if (raw['catchUpScan'] !== undefined) validateCatchUpConfig(raw['catchUpScan']);
+  if (raw['planChanges'] !== undefined && typeof raw['planChanges'] !== 'boolean') throw new TypeError('Invalid plan change setting');
   const manual = raw['manual'] === undefined ? undefined : readManualConfig(raw['manual'], applicationId);
   if (manual !== undefined && (manual.paymentSchema === raw['paymentSchema'] || manual.jobSchema === raw['jobSchema'] ||
       manual.paymentSchema === raw['jobSchema'] || manual.jobSchema === raw['paymentSchema'])) {
@@ -242,6 +246,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     ...(config.hostname === undefined ? {} : { hostname: config.hostname }),
     ...(config.port === undefined ? {} : { port: config.port }),
     ...(config.maxConcurrentMutations === undefined ? {} : { maxConcurrentMutations: config.maxConcurrentMutations }),
+    ...(config.planChanges === true ? { planChanges: true } : {}),
     ...(manual === undefined ? {} : { manual }),
   }).catch(async (error: unknown) => {
     // Completed startup cleanup releases the borrowed pool; unresolved physical

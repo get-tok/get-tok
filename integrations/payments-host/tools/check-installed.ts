@@ -68,13 +68,13 @@ try {
     devDependencies?: Record<string, string>;
   };
   assert.equal(manifest.dependencies?.['@agent-teams/payments-nowpayments'],
-    'file:vendor/agent-teams-payments-nowpayments-0.7.0.tgz',
+    'file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz',
     'The NOWPayments sandbox provider must resolve to the reviewed vendored archive');
   assert.equal(manifest.devDependencies?.['@agent-teams/payments-nowpayments'], undefined,
     'The NOWPayments candidate must be declared once, as a runtime dependency');
   const vendor = join(packedRoot, 'vendor');
   const sdk = Object.fromEntries(['core', 'paddle', 'postgres', 'nowpayments'].map((name) => [
-    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.7.0.tgz`)}`,
+    `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.8.0.tgz`)}`,
   ]));
   // The external consumer installs the same four reviewed archives as runtime dependencies, as the packed host does.
   await writeFile(join(consumer, 'package.json'), JSON.stringify({

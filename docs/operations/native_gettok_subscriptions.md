@@ -32,8 +32,10 @@ An older list response cannot replace a newer accepted observation.
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
    records alongside the existing owners, 335 retains the provider transaction
-   a crypto checkout names, and 336 links an advance one-time purchase to the
-   one it renews; they do not create a second migrator.
+   a crypto checkout names, 336 links an advance one-time purchase to the
+   one it renews, and 337 adds plan change requests with their confirmation
+   time, the pending plan and the upgrade amendment record; they do not create
+   a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -48,6 +50,14 @@ An older list response cannot replace a newer accepted observation.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
+6. Keep `plan_changes` false (the default) until
+   [Native plan changes](native_gettok_plan_changes.md) says they may be enabled.
+   It opens mid-period plan changes only while `checkout_enabled` is also true
+   and the payment host has `planChanges: true`. On the evidence side it alone
+   decides whether upgrade charges are granted, lifecycle observations schedule
+   downgrades and a renewal at the pending plan is granted. With it off, those
+   charges and renewals stay held as `paid_profile_mismatch` and observations
+   schedule nothing.
 
 The native inference profile uses a payer-wide outstanding-admission bound, finite
 input/output limits and a single upstream attempt. A disconnected or timed-out
@@ -142,8 +152,8 @@ The `X-GetTok-Error-Code` header repeats the code.
    refusal has no grant to describe. `upgrade_url` is `null` when native
    authority has no configured origin.
 4. `upgrade_url` is the configured `native_client.origin` plus
-   `/subscriptions?intent=upgrade`. It opens the plan page; changing plans
-   inside a paid period is not available yet, see
+   `/subscriptions?intent=upgrade`. It opens the plan page, which offers an
+   upgrade inside the paid period only while `plan_changes` is on, see
    [Native plan changes](native_gettok_plan_changes.md). Clients open the URL
    as given.
 5. The message always contains the phrase `<window> usage limit exceeded`, with
@@ -445,6 +455,18 @@ The [example catalog](../../deploy/native-payments/paddle-sandbox-47300-v2.catal
 and [host offers](../../deploy/native-payments/paddle-sandbox-47300-v2.host-offers.example.json)
 use placeholder plan and group IDs; replace them with the deployment's records.
 
+A monthly offer may carry `planRank`, the plan order the Payments SDK uses for
+[plan changes](native_gettok_plan_changes.md); a higher rank costs more and
+plans at the same price share a rank. The native catalog's `offer` and the host
+`offers` must carry the same rank or none. The host compares the complete
+snapshot, so a rank in only one of them refuses every fresh checkout of that
+offer with `catalog_mismatch`. Adding a rank to an existing offer needs no new
+version and no data migration: orders keep the snapshot saved without a rank,
+and the SDK reads ranks from the current catalog by offer ID. Change both files
+with checkout disabled, as below. After that, do not renumber or reorder ranks
+in place; the SDK 0.8 migration guide explains why. A rank outside 0 to 2^53-1
+stops both services at startup.
+
 Both the native catalog and the host `offers` list hold one revision per offer
 ID, and each refuses a repeated ID at startup. Version 2 therefore replaces
 version 1 instead of being added beside it:
@@ -606,7 +628,7 @@ paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
 The NOWPayments provider is pinned to Payments SDK revision
-`b6eb7318fe9ea9dae87384a63fc715dcba68cc2b` (`v0.7.0`). Its package remains private. The
+`9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
@@ -800,7 +822,19 @@ as `purchase_correlation_unavailable` for a payment whose purchase receipt was
 applied: they carry neither a paid fact nor an adverse one, like the read of a
 waiting payment right after checkout. A keyless read of a payment that was
 never applied stays listed, because it may be the only trace of funds, and so
-does a paid fact without a key (`uncorrelated_paid_evidence`):
+does a paid fact without a key (`uncorrelated_paid_evidence`). Plan change holds
+`plan_change_unconfirmed`, `plan_change_pending_mismatch`,
+`plan_change_awaiting_source` and `plan_change_credit_awaiting_upgrade` are
+listed too: they usually resolve on their own when the next receipt of the
+purchase replays them, so look at one only when it stays held after the
+lifecycle observation or upgrade charge it waits for
+([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)).
+A proration credit waits as `plan_change_credit_awaiting_upgrade` for at most 72
+hours from its first receipt; then a worker that runs every five minutes, with
+`plan_changes` on or off, holds it as adverse, so one that stays listed longer
+means that worker is not running or its replay fails (warning
+`native plan change credit sweep failed`)
+([early credit](native_gettok_plan_changes.md#native_plan_change_credit)):
 
 ```sql
 SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
