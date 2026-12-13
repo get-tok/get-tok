@@ -153,11 +153,14 @@ type NativeCompletion struct {
 	BuyerID                 string                 `json:"buyerId"`                 // authorized native payer
 	SubscriptionBasisID     string                 `json:"subscriptionBasisId"`     // stable SDK recurring binding; empty for one-time purchases
 	ProviderSubscriptionRef string                 `json:"providerSubscriptionRef"` // selected external subscription; empty for one-time purchases
-	Classification          string                 `json:"classification"`          // initial, renewal, or one_time
+	Classification          string                 `json:"classification"`          // initial, renewal, one_time or plan_change
 	Offer                   NativeOffer            `json:"offer"`                   // immutable purchased offer
 	Total                   NativeMoney            `json:"total"`                   // exact collected total
 	Lines                   []NativeCompletionLine `json:"lines"`                   // paid commercial lines
 	Source                  NativeEvidenceSource   `json:"source"`                  // verified observation provenance
+	// PlanChange is set only on a plan_change completion, the prorated charge of an
+	// immediate upgrade. Offer is then the target plan and Lines[0] its prorated charge.
+	PlanChange *NativePlanChangeFact `json:"planChange,omitempty"`
 }
 
 // NativeEvidenceEnvelope retains the SDK message without changing digest meaning.
@@ -190,6 +193,11 @@ type NativePaymentExpectation struct {
 	SDKBindingID            string      // retained recurring owner binding
 	ProviderSubscriptionRef string      // pinned external recurring stream
 	SimulatedCollection     bool        // explicit NOWPayments sandbox evaluation admits simulated collection
+	// ProrationCredits admits a fact whose every adjustment is an approved proration
+	// credit of its own transaction (NativeProrationCredits). Native storage sets it
+	// only after tying the credited total to a granted upgrade whose old plan that
+	// transaction paid for; such a credit refunds nothing of the period.
+	ProrationCredits bool
 }
 
 // NativeValidatedCycle describes the financial effect requested from native storage.
@@ -292,10 +300,12 @@ func NativeUnfundedExpiry(message *NativeEvidenceEnvelope) bool {
 // transaction completion without flags or adjustments, for this payer, intent and
 // immutable offer, from an identified provider receipt. Profile rules stay with
 // each validator; this only removes the duplicated envelope and identity checks.
+// Approved proration credits are the only adjustments it admits, and only when the
+// expectation asks for them.
 func nativeCompletionFor(message *NativeEvidenceEnvelope, expected NativePaymentExpectation) (*NativeCompletion, bool) {
 	if message == nil || message.EnvelopeVersion != 1 || message.SchemaVersion != 1 || message.Kind != "complete" ||
 		message.Aggregate.Type != "transaction" || message.Completion == nil || message.Flags == nil || len(message.Flags) != 0 ||
-		message.Adjustments == nil || len(message.Adjustments) != 0 {
+		message.Adjustments == nil || (len(message.Adjustments) != 0 && (!expected.ProrationCredits || !NativeProrationCredits(message))) {
 		return nil, false
 	}
 	fact := message.Completion
