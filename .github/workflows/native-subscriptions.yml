@@ -175,9 +175,10 @@ jobs:
         working-directory: desktop-fixture
         run: |
           node scripts/ci/install-dependencies-with-retry.mjs
+          node scripts/legacy-agent-host/stage-node.ts > "$RUNNER_TEMP/native-host-node-source.txt"
           pnpm typecheck:workspace
-          node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts test/scripts/gettokNativePreparation.test.mts
           pnpm build
+          node --test test/scripts/gettokNative*.test.mts
       - name: Prepare browser inputs and source evidence
         run: |
           node --input-type=module <<'NODE' >> "$GITHUB_ENV"
