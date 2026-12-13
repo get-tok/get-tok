@@ -1,7 +1,15 @@
 # payments-host-image.yml builds the payment host container image from the
 # locked graph and checks that it starts the host entrypoint as a non-root
-# user and refuses to serve without explicit enablement. It publishes nothing;
-# production images are built and transferred by the deployment procedure.
+# user and refuses to serve without explicit enablement.
+#
+# Pull requests and manual runs on other branches build, check and round-trip
+# through a disposable local registry without publishing remotely. A push
+# to main, or a manual run on main, builds and checks the same way and then
+# publishes that exact checked image as
+# ghcr.io/<owner>/gettok-payments-host:sha-<commit> with a signed build
+# provenance attestation. Deployments pin the image by the registry digest from
+# the run summary, never by tag; no mutable tag such as latest is published, and a
+# rerun on the same commit can move its sha- tag to a new digest.
 name: Payment host image
 
 on:
@@ -14,30 +22,177 @@ on:
     paths:
       - integrations/payments-host/**
       - .github/workflows/payments-host-image.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: payments-host-image-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  # Pull requests group by number, so a fork's main branch can never share the
+  # group of the main publish run and cancel it.
+  group: payments-host-image-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  # A main run that is already pushing must finish, so only pull requests cancel.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LOCAL_TAG: gettok-payments-host:ci
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  image:
+  check:
+    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build the payment host image
-        run: docker build --tag gettok-payments-host:ci integrations/payments-host
+        run: docker build --tag "$LOCAL_TAG" integrations/payments-host
       - name: Check the runtime user and the disabled default
         run: |
-          test "$(docker run --rm --entrypoint id gettok-payments-host:ci -u)" = "1000"
+          test "$(docker run --rm --entrypoint id "$LOCAL_TAG" -u)" = "1000"
+          docker run --rm --entrypoint sh "$LOCAL_TAG" -ec 'test -f dist/main.js && test ! -e dist/test && test ! -e .env'
+          # Distinguish the explicit enablement guard from unrelated startup failures.
+          docker run --rm --entrypoint node "$LOCAL_TAG" --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { main } from "./dist/main.js";
+            await assert.rejects(() => main(["serve"]), { message: "Payment host is disabled" });
+          '
           set +e
-          docker run --rm gettok-payments-host:ci 2> disabled.log
+          docker run --rm "$LOCAL_TAG" 2> disabled.log
           status=$?
           set -e
           test "$status" -eq 1
           grep -q 'Payment host failed' disabled.log
+
+      - name: Qualify configured migration, serving and restart
+        run: bash integrations/payments-host/tools/check-image.sh "$LOCAL_TAG"
+      - name: Start an isolated local registry
+        id: registry
+        run: |
+          # The disposable registry is pinned, listens only on loopback, and has no credentials.
+          docker run --detach --rm --name gettok-payment-host-ci-registry \
+            --publish 127.0.0.1::5000 \
+            registry@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c > /dev/null
+          address="$(docker port gettok-payment-host-ci-registry 5000/tcp)"
+          [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "http://$address/v2/" > /dev/null
+          echo "image=$address/gettok-payments-host" >> "$GITHUB_OUTPUT"
+      - name: Round-trip the checked image through the local registry
+        id: push
+        env:
+          REGISTRY_IMAGE: ${{ steps.registry.outputs.image }}
+        run: &push_checked_image |
+          image="$REGISTRY_IMAGE"
+          checked_id="$(docker image inspect --format '{{.Id}}' "$LOCAL_TAG")"
+          docker tag "$LOCAL_TAG" "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA" | tee push.log
+          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' push.log | tail -n 1)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          # A registry pull by digest must return the image that passed the checks.
+          docker pull "$image@$digest"
+          test "$(docker image inspect --format '{{.Id}}' "$image@$digest")" = "$checked_id"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Remove the disposable registry
+        if: always()
+        run: |
+          if docker container inspect gettok-payment-host-ci-registry > /dev/null 2>&1; then
+            docker rm --force gettok-payment-host-ci-registry
+          fi
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the payment host image
+        run: |
+          docker build --tag "$LOCAL_TAG" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            integrations/payments-host
+      - name: Check the runtime user and the disabled default
+        run: |
+          test "$(docker run --rm --entrypoint id "$LOCAL_TAG" -u)" = "1000"
+          docker run --rm --entrypoint sh "$LOCAL_TAG" -ec 'test -f dist/main.js && test ! -e dist/test && test ! -e .env'
+          # Distinguish the explicit enablement guard from unrelated startup failures.
+          docker run --rm --entrypoint node "$LOCAL_TAG" --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { main } from "./dist/main.js";
+            await assert.rejects(() => main(["serve"]), { message: "Payment host is disabled" });
+          '
+          set +e
+          docker run --rm "$LOCAL_TAG" 2> disabled.log
+          status=$?
+          set -e
+          test "$status" -eq 1
+          grep -q 'Payment host failed' disabled.log
+      - name: Qualify configured migration, serving and restart
+        run: bash integrations/payments-host/tools/check-image.sh "$LOCAL_TAG"
+      - name: Authenticate to GHCR
+        id: registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gettok-payments-host"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # Keep the login for the attestation action; credentials expire with the job.
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Push the checked image
+        id: push
+        env:
+          REGISTRY_IMAGE: ${{ steps.registry.outputs.image }}
+        run: *push_checked_image
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Verify published provenance and report the deployable digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.push.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          image="$IMAGE"
+          digest="$DIGEST"
+          # Verify both GitHub's attestation and the copy published to the OCI registry.
+          # The GitHub API check retains the binding to the current repository.
+          gh attestation verify "oci://$image@$digest" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/payments-host-image.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
+          gh attestation verify "oci://$image@$digest" --repo "$GITHUB_REPOSITORY" \
+            --bundle-from-oci \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/payments-host-image.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
+          {
+            echo "### Payment host image"
+            echo
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            echo "| Pull by digest | \`$image@$digest\` |"
+            echo
+            echo "Verify before deploying:"
+            echo
+            echo '```sh'
+            echo "gh attestation verify oci://$image@$digest --repo $GITHUB_REPOSITORY \\"
+            echo "  --signer-workflow $GITHUB_REPOSITORY/.github/workflows/payments-host-image.yml \\"
+            echo "  --source-digest $GITHUB_SHA --source-ref refs/heads/main --deny-self-hosted-runners"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

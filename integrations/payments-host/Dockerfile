@@ -7,7 +7,9 @@
 # `serve` (default) runs the host; `migrate` installs the SDK schemas with the
 # separate migration database role.
 
-ARG NODE_IMAGE=node:26.12.1-alpine
+# The base is pinned by its multi-platform index digest, so a published image
+# can be rebuilt from the same commit with the same base.
+ARG NODE_IMAGE=node:26.12.1-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797
 
 FROM ${NODE_IMAGE} AS toolchain
 WORKDIR /app
@@ -20,7 +22,8 @@ RUN pnpm install --frozen-lockfile
 COPY tsconfig.json tsconfig.tools.json ./
 COPY src/ ./src/
 COPY tools/ ./tools/
-RUN pnpm build
+# Compiled tests are not part of the runtime image.
+RUN pnpm build && rm -rf dist/test
 
 # Production dependencies come from a separate clean install, so no build or
 # development package reaches the runtime image.
