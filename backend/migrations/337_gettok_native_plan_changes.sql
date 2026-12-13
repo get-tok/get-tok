@@ -2,20 +2,26 @@
 -- The request is a management request of kind change_plan. It keeps the full catalog
 -- snapshot of the target, taken before the payment host is called, and the billing
 -- the host chose: prorated_now for an upgrade, next_renewal for a downgrade or for
--- cancelling a scheduled one.
+-- cancelling a scheduled one. confirmed_at is set, together with the succeeded
+-- state, when payment evidence confirms the change: the upgrade charge is granted,
+-- or the subscription shows Paddle holding the renewal-time price. A request that
+-- was not refused and has no confirmed_at blocks new changes for a bounded time.
 ALTER TABLE gettok_native_management_requests
     DROP CONSTRAINT gettok_native_management_requests_kind_check,
     ADD CONSTRAINT gettok_native_management_requests_kind_check
         CHECK (kind IN ('cancel','payment_update','change_plan')),
     ADD COLUMN target_catalog JSONB,
     ADD COLUMN billing TEXT CHECK (billing IN ('prorated_now','next_renewal')),
+    ADD COLUMN confirmed_at TIMESTAMPTZ,
     ADD CONSTRAINT gettok_native_management_requests_plan_change
-        CHECK ((kind = 'change_plan') = (target_catalog IS NOT NULL) AND (billing IS NULL OR kind = 'change_plan'));
+        CHECK ((kind = 'change_plan') = (target_catalog IS NOT NULL) AND (billing IS NULL OR kind = 'change_plan')
+           AND (confirmed_at IS NULL OR (kind = 'change_plan' AND state = 'succeeded' AND billing IS NOT NULL)));
 
 -- plan_catalog is the catalog snapshot of the plan paid for now; NULL means the
--- original catalog columns of the purchase. An upgrade sets it when its charge is
--- granted. The pending columns describe a confirmed downgrade that starts at the
--- next renewal, and name the change_plan request that scheduled it.
+-- original catalog columns of the purchase. A granted upgrade charge sets it, and
+-- so does the renewal that grants the pending plan. The pending columns describe a
+-- downgrade that subscription evidence confirmed, which starts at the renewal at
+-- pending_effective_at, and name the change_plan request that scheduled it.
 ALTER TABLE gettok_native_purchases
     ADD COLUMN plan_catalog JSONB,
     ADD COLUMN pending_catalog JSONB,

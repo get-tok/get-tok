@@ -75,12 +75,20 @@ func (h *nativePlanChangeHostFixture) ChangePlan(_ context.Context, purchase pay
 
 // newNativePlanChangeFixture buys the ranked lite plan for a new payer and adds
 // the basic, std and max plans, each with its own subscription plan row and price.
+// The purchase and its order keep the ranked offer, as a purchase made from a
+// ranked catalog does, so a change back to lite names the purchased offer.
 func newNativePlanChangeFixture(t *testing.T) (*nativeFinancialFixture, nativePlanCatalog) {
 	t.Helper()
 	f := newNativeFinancialFixture(t)
-	lite := f.purchase.Catalog
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE gettok_native_purchases SET offer=jsonb_set(offer,'{planRank}','10') WHERE id=$1`, f.purchase.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE payment_orders SET plan_snapshot=jsonb_set(plan_snapshot,'{offer,planRank}','10') WHERE id=$1`, f.purchase.OrderID); err != nil {
+		t.Fatal(err)
+	}
 	rank := int64(10)
-	lite.Offer.PlanRank = &rank
+	f.purchase.Catalog.Offer.PlanRank = &rank
+	lite := f.purchase.Catalog
 	return f, nativePlanCatalog{
 		basic: f.planOffer(t, "monthly-basic", 5, "500", 4, "pri_01j00000000000000000000005"),
 		lite:  lite,
@@ -140,9 +148,10 @@ func newPlanHost(plans nativePlanCatalog) *nativePlanChangeHostFixture {
 
 // TestNativePaymentsPlanChangeRequestIsIdempotent changes plans through the
 // service with the flag off and on. Off refuses like closed checkout and never
-// calls the host; on, a repeated key returns its stored outcome without another
-// call, the same key for another target is a conflict, and a lost response stays
-// unknown until the same key is retried.
+// calls the host; on, a lost response stays unknown until the same key is
+// retried, a repeated key returns its stored outcome without another call, the
+// same key for another target is a conflict, and a new key waits for the
+// evidence of the accepted change (change_pending).
 func TestNativePaymentsPlanChangeRequestIsIdempotent(t *testing.T) {
 	f, plans := newNativePlanChangeFixture(t)
 	f.activateUntil(t, time.Now().Add(10*24*time.Hour))
@@ -156,45 +165,46 @@ func TestNativePaymentsPlanChangeRequestIsIdempotent(t *testing.T) {
 		t.Fatalf("closed plan changes exposed state: %+v %v", current, err)
 	}
 	service := f.planService(t, plans, host, true)
-	first, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0001")
-	if err != nil || first != (payment.NativePlanChange{State: "succeeded", Billing: "prorated_now"}) {
-		t.Fatalf("upgrade outcome %+v %v", first, err)
-	}
-	repeat, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0001")
-	if err != nil || repeat != first {
-		t.Fatalf("repeated upgrade outcome %+v %v", repeat, err)
-	}
-	other, err := service.ChangePlan(f.ctx, user, "monthly-basic", "plan-change-key-0001")
-	if err != nil || other != (payment.NativePlanChange{State: "rejected", Reason: "conflict"}) {
-		t.Fatalf("other target under the same key %+v %v", other, err)
-	}
 	stored := payment.NativeManagementKey(user, "plan-change-key-0001")
-	if host.calls[stored] != 1 {
-		t.Fatalf("host called %d times for one key", host.calls[stored])
-	}
 	host.failures["monthly-std"] = 1
-	lost, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0002")
+	lost, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0001")
 	if err != nil || lost.State != "unknown" {
 		t.Fatalf("lost response outcome %+v %v", lost, err)
 	}
 	current, err := service.Current(f.ctx, user)
 	if err != nil || current.PlanChange == nil || current.PlanChange.State != "unknown" ||
-		current.PlanChange.RequestKey != payment.NativeManagementKey(user, "plan-change-key-0002") || current.PlanChange.Target.Offer.OfferID != "monthly-std" {
+		current.PlanChange.RequestKey != stored || current.PlanChange.Target.Offer.OfferID != "monthly-std" {
 		t.Fatalf("current view lost the uncertain request: %+v %v", current, err)
 	}
-	if recovered, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0002"); err != nil || recovered.State != "succeeded" {
-		t.Fatalf("retried uncertain request %+v %v", recovered, err)
+	first, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0001")
+	if err != nil || first != (payment.NativePlanChange{State: "succeeded", Billing: "prorated_now"}) {
+		t.Fatalf("retried uncertain request %+v %v", first, err)
 	}
-	if host.calls[payment.NativeManagementKey(user, "plan-change-key-0002")] != 2 {
+	if host.calls[stored] != 2 {
 		t.Fatal("the uncertain request was not replayed under its own key")
+	}
+	repeat, err := service.ChangePlan(f.ctx, user, "monthly-std", "plan-change-key-0001")
+	if err != nil || repeat != first || host.calls[stored] != 2 {
+		t.Fatalf("repeated upgrade outcome %+v %v after %d calls", repeat, err, host.calls[stored])
+	}
+	other, err := service.ChangePlan(f.ctx, user, "monthly-basic", "plan-change-key-0001")
+	if err != nil || other != (payment.NativePlanChange{State: "rejected", Reason: "conflict"}) {
+		t.Fatalf("other target under the same key %+v %v", other, err)
+	}
+	waiting, err := service.ChangePlan(f.ctx, user, "monthly-max", "plan-change-key-0002")
+	if err != nil || waiting != (payment.NativePlanChange{State: "rejected", Reason: "change_pending"}) || host.calls[payment.NativeManagementKey(user, "plan-change-key-0002")] != 0 {
+		t.Fatalf("new key while the upgrade waits for its charge %+v %v", waiting, err)
+	}
+	if current, err = service.Current(f.ctx, user); err != nil || current.PlanChangeBlocked != "change_pending" {
+		t.Fatalf("blocked view %+v %v", current, err)
 	}
 	var requests int
 	var target string
 	if err := f.db.QueryRowContext(f.ctx, `SELECT count(*),max(target_catalog->'offer'->>'offerId') FROM gettok_native_management_requests
-WHERE purchase_id=$1 AND kind='change_plan' AND state='succeeded' AND billing='prorated_now'`, f.purchase.ID).Scan(&requests, &target); err != nil {
+WHERE purchase_id=$1 AND kind='change_plan' AND state='succeeded' AND billing='prorated_now' AND confirmed_at IS NULL`, f.purchase.ID).Scan(&requests, &target); err != nil {
 		t.Fatal(err)
 	}
-	if requests != 2 || target != "monthly-std" {
+	if requests != 1 || target != "monthly-std" {
 		t.Fatalf("stored %d succeeded requests for %q", requests, target)
 	}
 	if count := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND monthly_limit_usd<>10`); count != 0 {
@@ -204,11 +214,13 @@ WHERE purchase_id=$1 AND kind='change_plan' AND state='succeeded' AND billing='p
 
 // TestNativePaymentsPlanChangeRefusals refuses requests before anything is stored:
 // inside the last 30 minutes before the renewal, while past due, for the same or
-// an unknown plan, and an upgrade while a downgrade is pending. A downgrade and its
-// cancellation set and clear the pending plan; a request 31 minutes before the
-// renewal still reaches the host.
+// an unknown plan, any change while an accepted one waits for its confirmation,
+// and an upgrade while a downgrade is pending. Confirmed by lifecycle evidence, a
+// downgrade and its cancellation set and clear the pending plan; a request 31
+// minutes before the renewal still reaches the host.
 func TestNativePaymentsPlanChangeRefusals(t *testing.T) {
 	f, plans := newNativePlanChangeFixture(t)
+	f.openPlanChanges(t)
 	f.activateUntil(t, time.Now().Add(29*time.Minute))
 	host := newPlanHost(plans)
 	service := f.planService(t, plans, host, true)
@@ -242,9 +254,17 @@ func TestNativePaymentsPlanChangeRefusals(t *testing.T) {
 	if outcome, err := service.ChangePlan(f.ctx, user, "monthly-basic", "downgrade-request-01"); err != nil || outcome.Billing != "next_renewal" {
 		t.Fatalf("downgrade 31 minutes before renewal %+v %v", outcome, err)
 	}
+	refuse("monthly-std", "refused-waiting-0001", "change_pending")
 	current, err := service.Current(f.ctx, user)
+	if err != nil || current.PaidUntil == nil || current.PendingCatalog != nil {
+		t.Fatalf("unconfirmed downgrade view %+v %v", current, err)
+	}
+	ends := *current.PaidUntil
+	downgrade := f.bindingChange("next_renewal", plans.lite.Offer, plans.basic.Offer, ends, true)
+	f.receive(t, f.planLifecycle(t, 1, plans.lite.Offer, downgrade))
+	current, err = service.Current(f.ctx, user)
 	if err != nil || current.PendingCatalog == nil || current.PendingCatalog.Offer.OfferID != "monthly-basic" || current.PendingEffectiveAt == nil ||
-		!current.PendingEffectiveAt.Equal(*current.PaidUntil) || current.PlanChangeBlocked != "downgrade_pending" || current.PaidPlan().Offer.OfferID != "monthly-v1" {
+		!current.PendingEffectiveAt.Equal(ends) || current.PlanChangeBlocked != "downgrade_pending" || current.PaidPlan().Offer.OfferID != "monthly-v1" {
 		t.Fatalf("pending downgrade view %+v %v", current, err)
 	}
 	refuse("monthly-std", "refused-pending-0001", "downgrade_pending")
@@ -252,6 +272,8 @@ func TestNativePaymentsPlanChangeRefusals(t *testing.T) {
 	if outcome, err := service.ChangePlan(f.ctx, user, "monthly-v1", "cancel-downgrade-001"); err != nil || outcome.Billing != "next_renewal" {
 		t.Fatalf("downgrade cancellation %+v %v", outcome, err)
 	}
+	cancel := f.bindingChange("next_renewal", plans.basic.Offer, plans.lite.Offer, ends, true)
+	f.receive(t, f.planLifecycle(t, 2, plans.lite.Offer, downgrade, cancel))
 	if current, err = service.Current(f.ctx, user); err != nil || current.PendingCatalog != nil || current.PendingEffectiveAt != nil || current.PlanChangeBlocked != "" {
 		t.Fatalf("canceled downgrade still pending: %+v %v", current, err)
 	}

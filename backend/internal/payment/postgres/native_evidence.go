@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -51,8 +52,9 @@ type NativeReceiptExport struct {
 }
 
 // Receive commits original evidence and its native effect before returning an exact ACK.
-// The first paid cycle also replays bounded renewal receipts that arrived before
-// their initial binding. Each replay owns its transaction; if replay fails, the
+// An applied or observed receipt also replays the purchase's bounded held renewals that
+// later evidence can resolve (replayableReasons), such as one that arrived before its
+// initial binding. Each replay owns its transaction; if replay fails, the
 // committed original receipt makes the SDK retry harmless. No provider mutation
 // occurs here, and every unresolved receipt remains in native custody. Conflicting
 // retained bytes return an error even after their conflict is durably committed.
@@ -199,7 +201,7 @@ JOIN payment_orders o ON o.id=p.order_id WHERE p.financial_scope=$1 AND p.transa
 				return payment.NativeEvidenceReceipt{}, payment.ErrNativeEvidenceHeld
 			}
 		}
-		if retained.disposition != "held" || !replay || retained.reason != "awaiting_initial_cycle" {
+		if retained.disposition != "held" || !replay || !slices.Contains(s.replayableReasons(), retained.reason) {
 			result := payment.NativeEvidenceReceipt{MessageID: message.MessageID, BodyDigest: digest, Disposition: retained.disposition}
 			if purchase != nil {
 				result.UserID = purchase.UserID
@@ -559,7 +561,10 @@ func nativeAdverse(message *payment.NativeEvidenceEnvelope) bool {
 // stays held as a profile mismatch. An approved proration credit is not adverse
 // evidence only when it is Paddle's bounded credit for the unused source plan of a
 // granted upgrade (nativeProrationCreditExpected); every other adjustment holds.
-// Renewals charge and grant the plan paid for now (PaidPlan).
+// A paid fact charges and grants the plan cyclePlan picks: the plan paid for now,
+// the plan an earlier revision's cycle kept, or, with plan changes on, the pending
+// plan at the renewal where it takes effect. That renewal makes the pending plan
+// the plan paid for now in the same transaction.
 func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, key string) (string, string, error) {
 	financial := payment.NativeFinancialScope(message.Scope)
 	if message.EnvelopeVersion != 1 || message.SchemaVersion != 1 {
@@ -620,7 +625,14 @@ func (s *NativeStore) applyEvidence(ctx context.Context, tx *sql.Tx, message *pa
 	if payment.NativeSimulatedCollection(fact.Source) && !s.simulated {
 		return "held", "simulated_collection_disabled", nil
 	}
-	cycle, err := s.validateCycle(ctx, tx, message, p, credits)
+	paid, switches, held, err := s.cyclePlan(ctx, tx, message, p)
+	if err != nil {
+		return "", "", err
+	}
+	if held != "" {
+		return "held", held, nil
+	}
+	cycle, err := s.validateCycle(ctx, tx, message, p, paid, credits)
 	if errors.Is(err, payment.ErrNativeEvidenceSplitMissing) {
 		return "held", "paid_split_missing", nil
 	}
@@ -692,8 +704,6 @@ AND starts_at<$3 AND expires_at>$2)`, p.UserID, cycle.StartsAt, cycle.EndsAt).Sc
 	if initialApplied && (fact.Classification == "initial" || fact.Classification == "one_time") {
 		return "held", "duplicate_initial_purchase", nil
 	}
-	// The plan paid for now is the purchased plan until a granted upgrade replaces it.
-	paid := p.PaidPlan()
 	orderID := p.OrderID
 	if fact.Classification == "renewal" {
 		orderID, err = createNativeOrder(ctx, tx, p.UserID, paid, paid.ExpectedMinorUnits, cycle.CycleID, "COMPLETED", cycle.TransactionRef, &cycle.EndsAt)
@@ -736,6 +746,11 @@ VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')) RETURNING 
 	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_paid_cycles SET grant_id=$2 WHERE id=$1`, cycle.CycleID, grantID); err != nil {
 		return "", "", err
 	}
+	if p.PendingCatalog != nil && fact.Classification == "renewal" {
+		if err := settlePendingPlan(ctx, tx, p, cycle.StartsAt, switches); err != nil {
+			return "", "", err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET sdk_intent_id=COALESCE(sdk_intent_id,$2),sdk_binding_id=COALESCE(sdk_binding_id,NULLIF($3,'')),
 provider_subscription_ref=COALESCE(provider_subscription_ref,NULLIF($4,'')),state=CASE WHEN state IN ('pending','unknown') THEN 'active' ELSE state END,
 updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.BindingID, cycle.ProviderSubscriptionRef); err != nil {
@@ -751,26 +766,8 @@ updated_at=clock_timestamp() WHERE id=$1`, p.ID, cycle.SDKIntentID, cycle.Bindin
 // the first period of the unbroken chain, found by walking renews_purchase_id while each period starts exactly
 // where its predecessor ends, so month-end clamping does not drift. The walk is bounded at 120 periods.
 // A later revision or restored producer reuses the existing paid cycle start, never the current clock.
-// A recurring fact is checked against the plan paid for now. After a granted upgrade, a later revision
-// of a transaction that already paid a cycle is checked against the plan that cycle's order kept,
-// because the purchase now pays for the upgrade's target. credits admits approved proration credits.
-func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, credits bool) (*payment.NativeValidatedCycle, error) {
-	paid := p.PaidPlan()
-	if p.PlanCatalog != nil {
-		var snapshot []byte
-		err := tx.QueryRowContext(ctx, `SELECT o.plan_snapshot FROM gettok_native_paid_cycles c JOIN payment_orders o ON o.id=c.order_id
-WHERE c.financial_scope=$1 AND c.transaction_ref=$2`, payment.NativeFinancialScope(message.Scope), message.Aggregate.ID).Scan(&snapshot)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		if err == nil {
-			var kept payment.NativeCatalogOffer
-			if json.Unmarshal(snapshot, &kept) != nil {
-				return nil, payment.ErrNativeEvidenceHeld
-			}
-			paid = kept
-		}
-	}
+// The fact must pay for paid, the plan cyclePlan picked. credits admits approved proration credits.
+func (s *NativeStore) validateCycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, paid payment.NativeCatalogOffer, credits bool) (*payment.NativeValidatedCycle, error) {
 	expected := payment.NativePaymentExpectation{
 		UserID: p.UserID, Offer: paid.Offer,
 		ExpectedMinorUnits: paid.ExpectedMinorUnits, SDKIntentID: p.SDKIntentID, SDKBindingID: p.SDKBindingID, ProviderSubscriptionRef: p.ProviderSubscriptionRef,
@@ -801,17 +798,33 @@ SELECT starts_at FROM chain ORDER BY depth DESC LIMIT 1`, p.ID, start).Scan(&anc
 	return payment.ValidateNativeOneTimeCycle(message, expected, p.ID, start, anchor)
 }
 
-// ReplayHeld revisits bounded renewals that arrived before their original paid binding.
-// It never automatically revisits adverse, conflicting or unsupported evidence.
-// Operators can call this owner capability after restoring custody; the original
-// bytes and detached purchase key remain the only replay authority.
+// replayableReasons lists the held reasons that later evidence of the same purchase
+// can resolve. A renewal that arrived before its original paid binding waits for
+// it. With plan changes on, Paddle may also deliver a change's charges out of
+// order: a renewal at a requested target price waits for the upgrade charge or the
+// lifecycle confirmation that explains it, a renewal at the plan paid for now
+// waits for the confirmed cancel of a pending downgrade, and an upgrade charge
+// from the target of an earlier upgrade waits for that upgrade's charge. A price
+// no request names stays held for an operator.
+func (s *NativeStore) replayableReasons() []string {
+	if s.planChanges {
+		return []string{"awaiting_initial_cycle", "plan_change_unconfirmed", "plan_change_pending_mismatch", "plan_change_awaiting_source"}
+	}
+	return []string{"awaiting_initial_cycle"}
+}
+
+// ReplayHeld revisits bounded renewals whose held reason later evidence of the
+// same purchase can resolve (replayableReasons). It never automatically revisits
+// adverse, conflicting or unsupported evidence. Operators can call this owner
+// capability after restoring custody; the original bytes and detached purchase
+// key remain the only replay authority.
 func (s *NativeStore) ReplayHeld(ctx context.Context, key string, limit int) error {
 	if limit < 1 || limit > 100 {
 		return payment.ErrNativeEvidenceInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT body,body_digest,purchase_key FROM gettok_native_payment_receipts
-WHERE producer_namespace=$1 AND disposition='held' AND reason='awaiting_initial_cycle' AND ($2='' OR purchase_key=$2)
-ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit)
+WHERE producer_namespace=$1 AND disposition='held' AND reason=ANY($4) AND ($2='' OR purchase_key=$2)
+ORDER BY created_at,message_id LIMIT $3`, s.producer, key, limit, pq.Array(s.replayableReasons()))
 	if err != nil {
 		return err
 	}

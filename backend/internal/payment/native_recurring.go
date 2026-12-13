@@ -102,21 +102,31 @@ type NativePurchase struct {
 	SubscriptionRevision    int64              `json:"-"`                                 // last applied lifecycle revision
 	SubscriptionVersion     string             `json:"-"`                                 // original provider lifecycle version
 	SubscriptionStatus      string             `json:"-"`                                 // last observed recurring state
-	// PlanCatalog is the plan paid for now when a granted upgrade replaced the
-	// original Catalog; nil means Catalog is still paid for. Read it through PaidPlan.
+	// PlanCatalog is the plan paid for now when a granted upgrade or a renewal at the
+	// pending plan replaced the original Catalog; nil means Catalog is still paid
+	// for. Read it through PaidPlan.
 	PlanCatalog *NativeCatalogOffer `json:"-"`
-	// PendingCatalog, PendingEffectiveAt and PendingRequestKey describe a confirmed
-	// downgrade that starts with the renewal at PendingEffectiveAt. The change_plan
-	// request named by PendingRequestKey sets all three together, or all stay empty.
+	// PendingCatalog, PendingEffectiveAt and PendingRequestKey describe a downgrade
+	// that subscription evidence confirmed and that starts with the renewal at
+	// PendingEffectiveAt, the end of the current paid period. The change_plan request
+	// named by PendingRequestKey sets all three together, a confirmed change back to
+	// the plan paid for now clears them, and the renewal that grants the pending plan
+	// moves it into PlanCatalog.
 	PendingCatalog     *NativeCatalogOffer `json:"-"` // plan of the next renewal
 	PendingEffectiveAt *time.Time          `json:"-"` // paid period end when scheduled
 	PendingRequestKey  string              `json:"-"` // stored management key
 	// PlanChange is the latest change_plan request of the purchase, so the payer can
 	// retry an uncertain one with its key. Only Current loads it; other reads leave nil.
 	PlanChange *NativePlanChangeRequest `json:"-"`
+	// PlanChangeAwaitingAt is when the latest change_plan request that was not
+	// refused and that no evidence has confirmed yet was last answered, or nil when
+	// there is none. Only Current loads it; nativePlanChangeBlocked turns it into
+	// change_pending.
+	PlanChangeAwaitingAt *time.Time `json:"-"`
 	// PlanChangeBlocked names why the service refuses a new plan change right now:
-	// renewal_too_close, past_due or downgrade_pending (upgrades only). The service
-	// sets it in Current while plan changes are open; it stays empty otherwise.
+	// renewal_too_close, past_due, change_pending or downgrade_pending (upgrades
+	// only). The service sets it in Current while plan changes are open; it stays
+	// empty otherwise.
 	PlanChangeBlocked string `json:"-"`
 }
 
@@ -181,10 +191,11 @@ type NativePurchaseRepository interface {
 	// dispatch and returns the stored request. A key already used by another action
 	// or for another target returns ErrNativePurchaseConflict.
 	SavePlanChange(ctx context.Context, purchase NativePurchase, requestKey string, target NativeCatalogOffer) (*NativePlanChangeRequest, error)
-	// SavePlanChangeResult records the host outcome of a stored change_plan request.
-	// Its first succeeded next_renewal result schedules or clears the pending plan
-	// and never changes a grant. A final state is never replaced.
-	SavePlanChangeResult(ctx context.Context, purchase NativePurchase, requestKey string, outcome NativePlanChange) error
+	// SavePlanChangeResult records the host outcome of a stored change_plan request
+	// and returns the outcome stored for it. A final state, which evidence may have
+	// set first, is never replaced and is returned instead. It changes neither a
+	// grant nor the pending plan; only payment evidence does.
+	SavePlanChangeResult(ctx context.Context, purchase NativePurchase, requestKey string, outcome NativePlanChange) (NativePlanChange, error)
 	// PendingCollection lists this scope's recent one-time purchases that still wait
 	// for provider evidence and already have an SDK intent to read, ordered by ID
 	// after the given ID. An empty ID starts from the beginning. It is bounded.
@@ -438,7 +449,7 @@ func (s *NativeRecurring) Order(ctx context.Context, userID, orderID int64) (*Na
 }
 
 // PaidPlan returns the catalog snapshot of the plan paid for now: the target of
-// the latest granted upgrade, or the original Catalog when none was granted.
+// the latest granted upgrade or applied downgrade, or the original Catalog.
 func (p NativePurchase) PaidPlan() NativeCatalogOffer {
 	if p.PlanCatalog != nil {
 		return *p.PlanCatalog

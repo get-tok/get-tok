@@ -50,9 +50,11 @@ export type NativePlanChangeBilling = 'prorated_now' | 'next_renewal'
 
 // NativePlanChangeBlock is why the server refuses plan changes right now:
 // renewal_too_close in the last 30 minutes before a renewal, past_due until the
-// payment method is updated and downgrade_pending, which refuses only upgrades,
-// while a downgrade is scheduled.
-export type NativePlanChangeBlock = 'renewal_too_close' | 'past_due' | 'downgrade_pending'
+// payment method is updated, change_pending until Paddle confirms the previous
+// change (at most three days), and downgrade_pending, which refuses only
+// upgrades, while a downgrade is scheduled.
+export type NativePlanChangeBlock =
+  'renewal_too_close' | 'past_due' | 'change_pending' | 'downgrade_pending'
 
 // NativePlanChangeRequest is the latest plan change request the server retains
 // for the purchase, so an unknown result can be retried after a reload.

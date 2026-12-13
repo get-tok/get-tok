@@ -118,10 +118,13 @@ func WithSimulatedSandboxCollection() NativeStoreOption {
 	return func(s *NativeStore) { s.simulated = true }
 }
 
-// WithPlanChanges lets the store grant verified upgrade charges (plan_change
-// completions) of monthly purchases. The composition sets it from the plan change
-// switch alone, not from checkout, so an upgrade already charged still grants
-// after new checkout closes. Without it such charges stay held.
+// WithPlanChanges lets the store follow plan changes of monthly purchases: it
+// grants verified upgrade charges (plan_change completions), schedules downgrades
+// that subscription evidence confirmed, and grants a renewal at the pending plan.
+// The composition sets it from the plan change switch alone, not from checkout,
+// so a change Paddle already made still settles after new checkout closes.
+// Without it such charges and renewals stay held, and lifecycle evidence
+// schedules nothing.
 func WithPlanChanges() NativeStoreOption {
 	return func(s *NativeStore) { s.planChanges = true }
 }
@@ -340,7 +343,8 @@ func (s *NativeStore) FindRequest(ctx context.Context, userID int64, key string)
 // purchase with its latest unpaid follower attached as Renewal, in whatever state, so the payer
 // sees a payable request, a review or an expiry, and a new attempt gets a new request key. A paid
 // follower is an ordinary latest purchase. A recurring purchase carries its latest change_plan
-// request as PlanChange, so the payer can retry an uncertain one with the same key.
+// request as PlanChange, so the payer can retry an uncertain one with the same key, and
+// PlanChangeAwaitingAt for a succeeded change no evidence has confirmed yet.
 func (s *NativeStore) Current(ctx context.Context, userID int64) (*payment.NativePurchase, error) {
 	current, err := scanNativePurchase(s.db.QueryRowContext(ctx, `SELECT `+nativePurchaseColumns+` FROM gettok_native_purchases p WHERE p.user_id=$1
 AND (p.renews_purchase_id IS NULL OR EXISTS(SELECT 1 FROM gettok_native_paid_cycles c WHERE c.purchase_id=p.id))
@@ -350,6 +354,10 @@ ORDER BY p.created_at DESC,p.id DESC LIMIT 1`, userID))
 	}
 	if current.Catalog.Offer.Profile != "one_time" {
 		current.PlanChange, err = s.latestPlanChange(ctx, current.ID)
+		if err != nil {
+			return nil, err
+		}
+		current.PlanChangeAwaitingAt, err = s.planChangeAwaitingAt(ctx, current.ID)
 		if err != nil {
 			return nil, err
 		}

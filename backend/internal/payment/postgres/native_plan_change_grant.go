@@ -52,13 +52,16 @@ type nativePlanChangeAmendment struct {
 // The fact must match a change_plan request of the purchase that targets its offer,
 // was not refused or billed at renewal, and has funded no other charge; a request
 // whose host response was lost still counts, because only this purchase's request
-// can make the SDK charge it. Its source is the plan paid for now. A charge already
+// can make the SDK charge it. Its source is the plan paid for now; a source that is
+// the target of another upgrade whose charge is not granted yet is held as
+// plan_change_awaiting_source, which that charge's receipt replays. A charge already
 // granted is checked against the plans its row kept and is applied again without
 // change. The proration must end where the current paid cycle and its grant end,
 // before any later period is granted; otherwise the fact is held for an operator.
 // A granted charge creates a completed
 // order for the collected total, its plan change row and the amendment, switches
-// the plan paid for now to the target and marks the request succeeded. credits
+// the plan paid for now to the target and marks the request succeeded and
+// confirmed. credits
 // admits Paddle's proration credit for a later upgrade on an upgrade transaction.
 func (s *NativeStore) applyPlanChange(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase, credits bool) (string, string, error) {
 	financial := payment.NativeFinancialScope(message.Scope)
@@ -99,6 +102,12 @@ ORDER BY m.created_at DESC,m.request_key DESC LIMIT 1 FOR UPDATE`, p.ID, message
 	}
 	change, err := payment.ValidateNativePlanChange(message, expected, source, target)
 	switch {
+	case errors.Is(err, payment.ErrNativePlanChangeUnrecorded) && !granted:
+		awaited, err := nativeAwaitedSource(ctx, tx, p.ID, key, message.Completion)
+		if err != nil || !awaited {
+			return "held", "plan_change_unrecorded", err
+		}
+		return "held", "plan_change_awaiting_source", nil
 	case errors.Is(err, payment.ErrNativePlanChangeUnrecorded):
 		return "held", "plan_change_unrecorded", nil
 	case errors.Is(err, payment.ErrNativePlanChangeAmountMismatch):
@@ -139,7 +148,7 @@ FOR UPDATE OF g`, p.ID, financial, change.ProviderSubscriptionRef, change.EndsAt
 
 // grantPlanChange writes one verified upgrade charge: its completed order, its plan
 // change row, the guarded amendment of the locked grant, the purchase's new paid
-// plan and the request's succeeded state. Any failure rolls back the receipt.
+// plan and the request's confirmed succeeded state. Any failure rolls back the receipt.
 func grantPlanChange(ctx context.Context, tx *sql.Tx, p *payment.NativePurchase, change *payment.NativeValidatedPlanChange, a nativePlanChangeAmendment) error {
 	identity, err := json.Marshal([]any{a.financial, "plan_change", change.TransactionRef})
 	if err != nil {
@@ -178,14 +187,15 @@ updated_at=clock_timestamp() FROM gettok_native_plan_changes c WHERE c.id=$1 AND
 		return err
 	}
 	// A request whose host response was lost now has the outcome the host would have
-	// stored for it; a final state stays as it is.
+	// stored for it, and the funded request is confirmed, which ends change_pending.
 	outcome := payment.NativePlanChange{State: "succeeded", Billing: "prorated_now"}
 	stored, err := json.Marshal(outcome)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_management_requests SET state=$3,billing=$4,result=$5::jsonb,updated_at=clock_timestamp()
-WHERE purchase_id=$1 AND request_key=$2 AND state IN ('unknown','pending')`, p.ID, a.key, outcome.State, outcome.Billing, string(stored))
+	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_management_requests SET state=$3,billing=$4,
+result=CASE WHEN state IN ('unknown','pending') THEN $5::jsonb ELSE result END,confirmed_at=COALESCE(confirmed_at,clock_timestamp()),updated_at=clock_timestamp()
+WHERE purchase_id=$1 AND request_key=$2 AND state<>'rejected'`, p.ID, a.key, outcome.State, outcome.Billing, string(stored))
 	return err
 }
 
@@ -241,28 +251,22 @@ AND reason IN ('adverse_evidence','adverse_unfunded','evidence_conflict','paid_c
 	return adverse, err
 }
 
-// nativePlannedOffers returns the target offers of the purchase's change_plan
-// requests that were not refused. A lifecycle observation may name any of them,
-// because the SDK binding follows a change before or without GetTok's own grant.
-func nativePlannedOffers(ctx context.Context, tx *sql.Tx, purchaseID string) ([]payment.NativeOffer, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT target_catalog->'offer' FROM gettok_native_management_requests
-WHERE purchase_id=$1 AND kind='change_plan' AND state<>'rejected' ORDER BY created_at,request_key`, purchaseID)
-	if err != nil {
-		return nil, err
+// nativeAwaitedSource reports whether an upgrade charge that does not start from
+// the plan paid for now starts from the target of another upgrade request of the
+// purchase whose own charge is not granted yet. Paddle may deliver the second
+// charge first; once the first is granted, that target is the plan paid for now
+// and a replay can grant the second. key is the request the charge matched.
+func nativeAwaitedSource(ctx context.Context, tx *sql.Tx, purchaseID, key string, fact *payment.NativeCompletion) (bool, error) {
+	if fact == nil || fact.PlanChange == nil || fact.PlanChange.SourceOffer.OfferID == "" {
+		return false, nil
 	}
-	defer func() { _ = rows.Close() }()
-	var offers []payment.NativeOffer
-	for rows.Next() {
-		var raw []byte
-		var offer payment.NativeOffer
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if json.Unmarshal(raw, &offer) == nil {
-			offers = append(offers, offer)
-		}
-	}
-	return offers, rows.Err()
+	var awaited bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gettok_native_management_requests m
+WHERE m.purchase_id=$1 AND m.kind='change_plan' AND m.request_key<>$2 AND m.state<>'rejected' AND (m.billing IS NULL OR m.billing='prorated_now')
+AND m.target_catalog->'offer'->>'offerId'=$3
+AND NOT EXISTS(SELECT 1 FROM gettok_native_plan_changes c WHERE c.purchase_id=m.purchase_id AND c.request_key=m.request_key))`,
+		purchaseID, key, fact.PlanChange.SourceOffer.OfferID).Scan(&awaited)
+	return awaited, err
 }
 
 // nativeProrationCreditExpected reports whether the approved proration credits on

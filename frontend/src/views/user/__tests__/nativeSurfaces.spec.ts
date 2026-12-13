@@ -802,6 +802,7 @@ describe('native plan changes', () => {
   it.each([
     ['renewal_too_close', '30 minutes before the renewal'],
     ['past_due', 'Update the payment method'],
+    ['change_pending', 'has not confirmed your last plan change'],
     ['downgrade_pending', 'while a downgrade is scheduled'],
   ])('keeps changes blocked by %s unavailable', async (reason, text) => {
     const scheduled = reason === 'downgrade_pending'

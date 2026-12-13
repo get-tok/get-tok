@@ -251,6 +251,8 @@ const { t } = useI18n({
         'Plans cannot be changed in the 30 minutes before the renewal. Try again after the plan renews.',
       blockedPastDue:
         'The renewal payment is overdue. Update the payment method before changing plans.',
+      blockedChange:
+        'Paddle has not confirmed your last plan change yet. Other plan changes wait until it does, which usually takes a few minutes.',
       blockedDowngrade:
         'Upgrades are unavailable while a downgrade is scheduled. Keep your current plan to cancel the downgrade first.',
       blockedOther: 'Plan changes are unavailable right now.',
@@ -321,6 +323,8 @@ const { t } = useI18n({
         '更换为 {plan} 的请求尚无最终结果。请重试以获取结果；重试会重复同一请求，不会重复收费。在此之前无法进行其他套餐更换。',
       blockedRenewal: '续订前 30 分钟内无法更换套餐。请在套餐续订后重试。',
       blockedPastDue: '续订付款已逾期。请先更新付款方式，再更换套餐。',
+      blockedChange:
+        'Paddle 尚未确认你上一次的套餐更换。确认前无法进行其他套餐更换，通常只需几分钟。',
       blockedDowngrade: '已计划降级时无法升级。请先保留当前套餐以取消降级。',
       blockedOther: '暂时无法更换套餐。',
       upgradeTitle: '升级到 {plan}？',
@@ -358,6 +362,7 @@ const { t } = useI18n({
 const blockedNotes: Partial<Record<string, string>> = {
   renewal_too_close: 'blockedRenewal',
   past_due: 'blockedPastDue',
+  change_pending: 'blockedChange',
   downgrade_pending: 'blockedDowngrade',
 }
 const rejectedNotes: Partial<Record<string, string>> = {

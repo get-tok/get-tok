@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -12,7 +13,8 @@ import (
 // modifying paid grants. Provider timestamps and SDK publication revisions jointly
 // prevent stale status from undoing a newer cancellation. An observation may bind
 // an original stream while payment remains pending, but only verified transaction
-// evidence can create the native paid allowance for its exact period.
+// evidence can create the native paid allowance for its exact period. With plan
+// changes on, a newer observation also schedules or cancels a pending downgrade.
 
 // applyLifecycle commits a monotonic recurring observation while preserving native holds.
 // Delayed older versions are retained as observed without changing status. Equal
@@ -20,13 +22,23 @@ import (
 // of selecting an arbitrary winner. Future cancellation changes collection only;
 // an active observation cannot convert an unpaid purchase into a paid grant.
 // The caller holds payer and purchase locks throughout this receipt transaction.
-// The binding may name the target of any change_plan request of the purchase.
+//
+// The binding may name the plan paid for now, the pending plan or the target of any
+// change_plan request of the purchase that was not refused. With plan changes on, a
+// newer observation applies the renewal-time change it confirms
+// (payment.ScheduleNativePlanChange) in the same transaction, and a malformed
+// confirmation holds the observation as subscription_plan_change_invalid before
+// anything is written.
 func (s *NativeStore) applyLifecycle(ctx context.Context, tx *sql.Tx, message *payment.NativeEvidenceEnvelope, p *payment.NativePurchase) (string, string, error) {
-	planned, err := nativePlannedOffers(ctx, tx, p.ID)
+	recorded, err := nativeRecordedPlanChanges(ctx, tx, p.ID)
 	if err != nil {
 		return "", "", err
 	}
-	observation, err := payment.ValidateNativeLifecycle(message, *p, planned...)
+	targets := make([]payment.NativeOffer, 0, len(recorded))
+	for _, request := range recorded {
+		targets = append(targets, request.Target.Offer)
+	}
+	observation, err := payment.ValidateNativeLifecycle(message, *p, targets...)
 	if err != nil {
 		return "held", "subscription_binding_mismatch", nil
 	}
@@ -47,6 +59,20 @@ func (s *NativeStore) applyLifecycle(ctx context.Context, tx *sql.Tx, message *p
 		}
 		if message.Revision <= p.SubscriptionRevision {
 			return "held", "subscription_revision_regressed", nil
+		}
+	}
+	if s.planChanges {
+		schedule, err := payment.ScheduleNativePlanChange(message, *p, recorded)
+		if errors.Is(err, payment.ErrNativeEvidenceHeld) {
+			return "held", "subscription_plan_change_invalid", nil
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if schedule != nil {
+			if err := schedulePlanChange(ctx, tx, p, schedule); err != nil {
+				return "", "", err
+			}
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_purchases SET sdk_intent_id=COALESCE(sdk_intent_id,$2),sdk_binding_id=COALESCE(sdk_binding_id,$3),

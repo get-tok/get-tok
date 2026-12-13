@@ -16,27 +16,39 @@ import (
 // is an upgrade charged now (prorated_now), any other change waits for the next
 // renewal (next_renewal), which also cancels a scheduled downgrade.
 //
-// Nothing here changes a grant. An upgrade raises the current grant only when its
-// verified charge arrives as payment evidence, and a downgrade takes effect at the
-// renewal it waits for. The stored request is what lets that evidence prove the
-// change was asked for here: its key is stable, a repeat returns the stored
-// outcome, a final one without calling the host again, and the same key with
-// another target is a conflict. Refusals found before dispatch store nothing, so
-// the payer can try again once the reason goes away.
+// Nothing here changes a grant or the pending plan. An upgrade raises the current
+// grant only when its verified charge arrives as payment evidence, and a downgrade
+// is scheduled only when the subscription evidence shows Paddle holding its price,
+// then takes effect at the renewal it waits for. The stored request is what lets
+// that evidence prove the change was asked for here: its key is stable, a repeat
+// returns the stored outcome, a final one without calling the host again, and the
+// same key with another target is a conflict. Refusals found before dispatch store
+// nothing, so the payer can try again once the reason goes away.
 
 const (
 	// nativePlanChangeCutoff is how close to the renewal Paddle refuses item
 	// changes: "You can't make changes to a subscription if the next billing
 	// period is within 30 minutes". GetTok refuses at the same distance.
 	nativePlanChangeCutoff = 30 * time.Minute
+	// nativePlanChangeConfirmWindow bounds how long a change that no evidence has
+	// confirmed yet blocks new changes (change_pending). With on_payment_failure
+	// prevent_change, Paddle collects an upgrade's prorated charge while it applies
+	// the change and applies nothing when that payment fails, and a renewal-time
+	// change replaces the price at once, so both notifications already exist when
+	// the host answers. Paddle retries a live notification "up to 60 attempts in
+	// total over about two days"; the third day covers the payment host's own
+	// delivery. After it the payer may ask again, and the SDK refuses a change from
+	// a price Paddle no longer holds.
+	nativePlanChangeConfirmWindow = 72 * time.Hour
 )
 
 // NativePlanChange is one plan change outcome in the browser contract's terms.
 // State is succeeded, pending, rejected or unknown. Billing is prorated_now or
 // next_renewal and is set only for succeeded. Reason is set only for rejected:
-// renewal_too_close, past_due, downgrade_pending, same_plan, catalog_mismatch,
-// conflict or unavailable. A host adapter fills the raw SDK result kind and code
-// into State and Reason; the service maps them before anything is stored.
+// renewal_too_close, past_due, change_pending, downgrade_pending, same_plan,
+// catalog_mismatch, conflict or unavailable. A host adapter fills the raw SDK
+// result kind and code into State and Reason; the service maps them before
+// anything is stored.
 type NativePlanChange struct {
 	State   string `json:"state"`             // outcome state
 	Billing string `json:"billing,omitempty"` // host-chosen billing
@@ -59,12 +71,14 @@ type NativePlanChangeRequest struct {
 // with a contract reason, not errors.
 //
 // A new key is checked against the plan paid for now (PaidPlan), the purchase
-// state, the 30 minute renewal cutoff and a pending downgrade, then stored with
-// the target snapshot before the host is called, so a lost response stays
-// recoverable under the same key. A known key skips those checks and returns its
-// stored outcome; only a pending or unknown one asks the host again, which
-// replays the original operation instead of dispatching another. A transport
-// failure is stored as unknown, never as a refusal.
+// state, the 30 minute renewal cutoff, an earlier change still waiting for its
+// evidence and a pending downgrade, then stored with the target snapshot before
+// the host is called, so a lost response stays recoverable under the same key. A
+// known key skips those checks and returns its stored outcome; only a pending or
+// unknown one asks the host again, which replays the original operation instead
+// of dispatching another. A transport failure is stored as unknown, never as a
+// refusal. The answer is always the outcome stored for the key, which evidence
+// may have made final first, so it matches what Current reports for that key.
 func (s *NativeRecurring) ChangePlan(ctx context.Context, userID int64, offerID, requestKey string) (NativePlanChange, error) {
 	if !s.PlanChangesEnabled() {
 		return NativePlanChange{}, ErrNativePaymentsDisabled
@@ -109,11 +123,7 @@ func (s *NativeRecurring) ChangePlan(ctx context.Context, userID int64, offerID,
 		// open under its key; the payer's retry replays it instead of a refusal.
 		outcome = NativePlanChange{State: "unknown"}
 	}
-	outcome = nativePlanChangeOutcome(outcome)
-	if err := route.Store.SavePlanChangeResult(ctx, *purchase, request.RequestKey, outcome); err != nil {
-		return NativePlanChange{}, err
-	}
-	return outcome, nil
+	return route.Store.SavePlanChangeResult(ctx, *purchase, request.RequestKey, nativePlanChangeOutcome(outcome))
 }
 
 // planChangesOpen reports whether the scope admits new plan changes: its
@@ -126,15 +136,17 @@ func (s *NativeRecurring) planChangesOpen(scope NativePaymentScope) bool {
 // planChangeTarget returns the catalog target of a new plan change request, or
 // the contract reason that refuses it before anything is stored.
 //
-// The purchase must be active and its paid period must end more than 30 minutes
-// from now. Target and paid plan both need a rank, read like the payment host
-// does: the current catalog entry of the paid plan's offer, else its snapshot.
+// The purchase must be active, its paid period must end more than 30 minutes
+// from now, and no earlier change may still wait for the evidence that confirms
+// it (change_pending). Target and paid plan both need a rank, read like the
+// payment host does: the current catalog entry of the paid plan's offer, else its
+// snapshot.
 // The paid plan itself is a valid target only while a downgrade is pending,
 // because that request cancels the downgrade; the pending plan is never a target
 // again, and an upgrade waits until a pending downgrade is canceled, since Paddle
 // already holds the lower price and would prorate from it.
 func (s *NativeRecurring) planChangeTarget(p *NativePurchase, offerID string, now time.Time) (NativeCatalogOffer, string) {
-	if blocked := nativePlanChangeBlocked(p, now); blocked == "past_due" || blocked == "renewal_too_close" {
+	if blocked := nativePlanChangeBlocked(p, now); blocked != "" && blocked != "downgrade_pending" {
 		return NativeCatalogOffer{}, blocked
 	}
 	if p.State != "active" || p.PaidUntil == nil {
@@ -172,8 +184,17 @@ func (s *NativeRecurring) planRank(offer NativeOffer) *int64 {
 
 // nativePlanChangeBlocked names why a monthly purchase cannot change plans now,
 // or returns "". Paddle refuses item changes while payment is past due and in the
-// last 30 minutes before the renewal; a pending downgrade blocks upgrades only,
-// which the caller applies to the requested direction.
+// last 30 minutes before the renewal.
+//
+// change_pending blocks every new change while an earlier one that was not refused
+// waits for the evidence that confirms it: the granted charge of an upgrade, or
+// the subscription showing the price of a renewal-time change. Until then the plan
+// paid for now and the pending plan still look unchanged, so a second change
+// would start from a plan Paddle no longer holds and its evidence could not match.
+// An uncertain request is retried under its own key, which this block never
+// refuses; nativePlanChangeConfirmWindow ends the block for a confirmation that
+// never arrives. A pending downgrade blocks upgrades only, which the caller
+// applies to the requested direction.
 func nativePlanChangeBlocked(p *NativePurchase, now time.Time) string {
 	switch {
 	case p.Catalog.Offer.Profile != "monthly":
@@ -182,6 +203,8 @@ func nativePlanChangeBlocked(p *NativePurchase, now time.Time) string {
 		return "past_due"
 	case p.PaidUntil != nil && !p.PaidUntil.After(now.Add(nativePlanChangeCutoff)):
 		return "renewal_too_close"
+	case p.PlanChangeAwaitingAt != nil && now.Before(p.PlanChangeAwaitingAt.Add(nativePlanChangeConfirmWindow)):
+		return "change_pending"
 	case p.PendingCatalog != nil:
 		return "downgrade_pending"
 	}
