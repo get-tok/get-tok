@@ -124,9 +124,10 @@ type NativePurchase struct {
 	// change_pending.
 	PlanChangeAwaitingAt *time.Time `json:"-"`
 	// PlanChangeBlocked names why the service refuses a new plan change right now:
-	// renewal_too_close, past_due, change_pending or downgrade_pending (upgrades
-	// only). The service sets it in Current while plan changes are open; it stays
-	// empty otherwise.
+	// past_due, unavailable (not active or without a paid period),
+	// renewal_too_close, change_pending or downgrade_pending (upgrades only). The
+	// service sets it in Current while plan changes are open; it stays empty
+	// otherwise.
 	PlanChangeBlocked string `json:"-"`
 }
 
@@ -191,6 +192,11 @@ type NativePurchaseRepository interface {
 	// dispatch and returns the stored request. A key already used by another action
 	// or for another target returns ErrNativePurchaseConflict.
 	SavePlanChange(ctx context.Context, purchase NativePurchase, requestKey string, target NativeCatalogOffer) (*NativePlanChangeRequest, error)
+	// DispatchPlanChange counts one host call for the change_plan request stored
+	// under the management key and reports whether the call may go out: only while
+	// the request is still pending or unknown, has had fewer than limit calls and
+	// was stored less than lifetime ago. Counting changes nothing else on the request.
+	DispatchPlanChange(ctx context.Context, purchase NativePurchase, requestKey string, limit int, lifetime time.Duration) (bool, error)
 	// SavePlanChangeResult records the host outcome of a stored change_plan request
 	// and returns the outcome stored for it. A final state, which evidence may have
 	// set first, is never replaced and is returned instead. It changes neither a

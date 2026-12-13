@@ -30,12 +30,14 @@ type nativePlanCatalog struct {
 
 // nativePlanChangeHostFixture answers plan changes like the payment host would.
 // The billing follows the plan ranks; failures maps an offer to the number of
-// lost responses before its change succeeds, and calls counts every request.
+// lost responses before its change succeeds, answers replaces the rank rule's
+// answer for an offer with a raw one, and calls counts every request.
 type nativePlanChangeHostFixture struct {
-	mu       sync.Mutex        // Serializes concurrent plan change calls.
-	plans    nativePlanCatalog // Ranked plans the billing rule reads.
-	failures map[string]int    // Remaining lost responses per target offer.
-	calls    map[string]int    // ChangePlan calls per stored management key.
+	mu       sync.Mutex                          // Serializes concurrent plan change calls.
+	plans    nativePlanCatalog                   // Ranked plans the billing rule reads.
+	failures map[string]int                      // Remaining lost responses per target offer.
+	answers  map[string]payment.NativePlanChange // Raw host answer per target offer after lost responses.
+	calls    map[string]int                      // ChangePlan calls per stored management key.
 }
 
 // Start is never needed: the payer's purchase is prepared directly in the store.
@@ -62,6 +64,9 @@ func (h *nativePlanChangeHostFixture) ChangePlan(_ context.Context, purchase pay
 	if h.failures[offerID] > 0 {
 		h.failures[offerID]--
 		return payment.NativePlanChange{}, errors.New("synthetic lost response")
+	}
+	if answer, ok := h.answers[offerID]; ok {
+		return answer, nil
 	}
 	ranks := map[string]int64{}
 	for _, plan := range []payment.NativeCatalogOffer{h.plans.basic, h.plans.lite, h.plans.std, h.plans.max} {
@@ -143,7 +148,7 @@ func (f *nativeFinancialFixture) planService(t *testing.T, plans nativePlanCatal
 
 // newPlanHost returns a host fixture for the fixture plans with no lost responses.
 func newPlanHost(plans nativePlanCatalog) *nativePlanChangeHostFixture {
-	return &nativePlanChangeHostFixture{plans: plans, failures: map[string]int{}, calls: map[string]int{}}
+	return &nativePlanChangeHostFixture{plans: plans, failures: map[string]int{}, answers: map[string]payment.NativePlanChange{}, calls: map[string]int{}}
 }
 
 // TestNativePaymentsPlanChangeRequestIsIdempotent changes plans through the
@@ -213,9 +218,10 @@ WHERE purchase_id=$1 AND kind='change_plan' AND state='succeeded' AND billing='p
 }
 
 // TestNativePaymentsPlanChangeRefusals refuses requests before anything is stored:
-// inside the last 30 minutes before the renewal, while past due, for the same or
-// an unknown plan, any change while an accepted one waits for its confirmation,
-// and an upgrade while a downgrade is pending. Confirmed by lifecycle evidence, a
+// inside the last 30 minutes before the renewal, while past due, once canceled,
+// for the same or an unknown plan, any change while an accepted one waits for its
+// confirmation, and an upgrade while a downgrade is pending; the browser view
+// names the same block. Confirmed by lifecycle evidence, a
 // downgrade and its cancellation set and clear the pending plan; a request 31
 // minutes before the renewal still reaches the host.
 func TestNativePaymentsPlanChangeRefusals(t *testing.T) {
@@ -243,6 +249,13 @@ func TestNativePaymentsPlanChangeRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuse("monthly-std", "refused-past-due-0001", "past_due")
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE gettok_native_purchases SET state='cancel_scheduled' WHERE id=$1`, f.purchase.ID); err != nil {
+		t.Fatal(err)
+	}
+	refuse("monthly-std", "refused-canceled-0001", "unavailable")
+	if current, err := service.Current(f.ctx, user); err != nil || current.PlanChangeBlocked != "unavailable" {
+		t.Fatalf("blocked view of a canceled purchase %+v %v", current, err)
+	}
 	if _, err := f.db.ExecContext(f.ctx, `UPDATE gettok_native_purchases SET state='active' WHERE id=$1`, f.purchase.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -280,11 +293,47 @@ func TestNativePaymentsPlanChangeRefusals(t *testing.T) {
 	refuse("monthly-v1", "refused-same-plan-02", "same_plan")
 }
 
+// TestNativePaymentsPlanChangeKeepsADispatchedRequestOpen loses the host's answer
+// to an upgrade, then gets answers that do not come from its operation: unsupported
+// after the host's plan changes were switched off, and the SDK's unavailable. The
+// request stays unknown, so the charge Paddle may already have collected is still
+// granted, and the retry then returns that outcome without calling the host. The
+// same unsupported answer to a new key is a final refusal.
+func TestNativePaymentsPlanChangeKeepsADispatchedRequestOpen(t *testing.T) {
+	f, plans := newNativePlanChangeFixture(t)
+	f.openPlanChanges(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ends := now.Add(15 * 24 * time.Hour)
+	f.activateUntil(t, ends)
+	host := newPlanHost(plans)
+	service := f.planService(t, plans, host, true)
+	user := f.purchase.UserID
+	unknown := payment.NativePlanChange{State: "unknown"}
+	host.answers["monthly-std"] = payment.NativePlanChange{State: "unsupported"}
+	f.changePlan(t, service, "monthly-std", "switched-off-new-01", payment.NativePlanChange{State: "rejected", Reason: "unavailable"})
+	host.failures["monthly-std"] = 1
+	f.changePlan(t, service, "monthly-std", "dispatched-upgrade-01", unknown)
+	f.changePlan(t, service, "monthly-std", "dispatched-upgrade-01", unknown)
+	host.answers["monthly-std"] = payment.NativePlanChange{State: "rejected", Reason: "unavailable"}
+	f.changePlan(t, service, "monthly-std", "dispatched-upgrade-01", unknown)
+	if receipt := f.receive(t, f.upgradeFact(t, 5, 1, f.purchase.Catalog, plans.std, "0.5", "1000", "-500", now, ends)); receipt.Disposition != "applied" {
+		t.Fatalf("upgrade charge of the open request %+v", receipt)
+	}
+	if grant := f.grantFrom(t, ends.AddDate(0, -1, 0)); grant.limit != "20.00000000" || grant.plan != plans.std.PlanID {
+		t.Fatalf("grant after the charge %+v", grant)
+	}
+	f.changePlan(t, service, "monthly-std", "dispatched-upgrade-01", payment.NativePlanChange{State: "succeeded", Billing: "prorated_now"})
+	if calls := host.calls[payment.NativeManagementKey(user, "dispatched-upgrade-01")]; calls != 3 || host.calls[payment.NativeManagementKey(user, "switched-off-new-01")] != 1 {
+		t.Fatalf("host calls %+v", host.calls)
+	}
+}
+
 // TestNativePaymentsPlanChangeGuard updates a paid grant directly to show that the
 // database guard, not only the Go code, limits the amendment. Without the marker,
-// with a wrong amount or with a row committed by an earlier transaction the update
-// fails; the exact amendment and the exact withdrawal of the unused extra pass. A
-// second charge row for the same request is refused by its unique key.
+// with a wrong amount, with a row committed by an earlier transaction or applied a
+// second time in its own transaction the update fails; the exact amendment and the
+// exact withdrawal of the unused extra pass, and the withdrawal applies only once.
+// A second charge row for the same request is refused by its unique key.
 func TestNativePaymentsPlanChangeGuard(t *testing.T) {
 	f, plans := newNativePlanChangeFixture(t)
 	f.activateUntil(t, time.Now().Add(10*24*time.Hour))
@@ -305,7 +354,7 @@ func TestNativePaymentsPlanChangeGuard(t *testing.T) {
 	amend := `UPDATE user_subscriptions g SET monthly_limit_usd=g.monthly_limit_usd+$2::numeric,plan_id=(c.target_catalog->>'planId')::bigint,
 paid_terms=c.target_catalog->'terms',daily_limit_usd=(c.target_catalog->>'dailyLimitUsd')::numeric,weekly_limit_usd=(c.target_catalog->>'weeklyLimitUsd')::numeric
 FROM gettok_native_plan_changes c WHERE c.id=$1 AND g.id=c.grant_id`
-	attempt := func(name string, commitRow bool, marker string, extra string) error {
+	attempt := func(name string, commitRow bool, marker string, extra string, times int) error {
 		t.Helper()
 		tx, err := f.db.BeginTx(f.ctx, nil)
 		if err != nil {
@@ -321,8 +370,8 @@ VALUES($1,$2,'change_plan',$3::jsonb,'succeeded','prorated_now')`, f.purchase.ID
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.ExecContext(f.ctx, `INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,order_id,source_catalog,target_catalog,rate,extra_usd)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.NativeFinancialScope(f.scope), f.purchase.ID, key, grant, "txn_guard_"+name, order, string(source), string(target)); err != nil {
+		if _, err := tx.ExecContext(f.ctx, `INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,source_catalog,target_catalog,rate,extra_usd)
+VALUES($1,$2,$3,$4,$5,$6,$1,$7,$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.NativeFinancialScope(f.scope), f.purchase.ID, key, grant, "txn_guard_"+name, order, string(source), string(target)); err != nil {
 			t.Fatal(err)
 		}
 		if commitRow {
@@ -339,27 +388,33 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.Native
 				t.Fatal(err)
 			}
 		}
-		if _, err := tx.ExecContext(f.ctx, amend, name, extra); err != nil {
-			return err
+		for range times {
+			if _, err := tx.ExecContext(f.ctx, amend, name, extra); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	}
 	immutable := func(err error) bool {
 		return err != nil && strings.Contains(err.Error(), "externally paid grant terms are immutable")
 	}
-	if err := attempt("no-marker", false, "", "10"); !immutable(err) {
+	if err := attempt("no-marker", false, "", "10", 1); !immutable(err) {
 		t.Fatalf("amendment without the marker: %v", err)
 	}
-	if err := attempt("wrong-amount", false, "wrong-amount", "11"); !immutable(err) {
+	if err := attempt("wrong-amount", false, "wrong-amount", "11", 1); !immutable(err) {
 		t.Fatalf("amendment by a wrong amount: %v", err)
 	}
-	if err := attempt("other-marker", false, "no-such-row", "10"); !immutable(err) {
+	if err := attempt("other-marker", false, "no-such-row", "10", 1); !immutable(err) {
 		t.Fatalf("amendment naming another row: %v", err)
 	}
-	if err := attempt("earlier-row", true, "earlier-row", "10"); !immutable(err) {
+	if err := attempt("earlier-row", true, "earlier-row", "10", 1); !immutable(err) {
 		t.Fatalf("amendment for a row of an earlier transaction: %v", err)
 	}
-	if err := attempt("exact", false, "exact", "10"); err != nil {
+	// The first update moves the grant to the target plan, so the row's source no longer matches.
+	if err := attempt("twice", false, "twice", "10", 2); !immutable(err) {
+		t.Fatalf("amendment applied twice: %v", err)
+	}
+	if err := attempt("exact", false, "exact", "10", 1); err != nil {
 		t.Fatalf("exact amendment refused: %v", err)
 	}
 	var limit, daily float64
@@ -375,37 +430,46 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,'0.5',10)`, name, payment.Native
 	if _, err := f.db.ExecContext(f.ctx, `WITH o AS (INSERT INTO payment_orders(user_id,user_email,user_name,amount,pay_amount,payment_type,payment_trade_no,order_type,plan_id,provider_key,status,expires_at,plan_snapshot,billing_snapshot,out_trade_no)
 SELECT user_id,user_email,user_name,amount,pay_amount,payment_type,'txn_guard_second',order_type,plan_id,provider_key,status,expires_at,plan_snapshot,billing_snapshot,'guard-second'
 FROM payment_orders WHERE out_trade_no='guard-exact' RETURNING id)
-INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,order_id,source_catalog,target_catalog,rate,extra_usd)
-SELECT 'second',c.financial_scope,c.purchase_id,c.request_key,c.grant_id,'txn_guard_second',o.id,c.source_catalog,c.target_catalog,c.rate,c.extra_usd
+INSERT INTO gettok_native_plan_changes(id,financial_scope,purchase_id,request_key,grant_id,transaction_ref,operation_id,order_id,source_catalog,target_catalog,rate,extra_usd)
+SELECT 'second',c.financial_scope,c.purchase_id,c.request_key,c.grant_id,'txn_guard_second','second',o.id,c.source_catalog,c.target_catalog,c.rate,c.extra_usd
 FROM gettok_native_plan_changes c,o WHERE c.id='exact'`); err == nil || !strings.Contains(err.Error(), "gettok_native_plan_changes_purchase_id_request_key_key") {
 		t.Fatalf("second charge for one request: %v", err)
 	}
-	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=13.0000000001 WHERE id=$1`, grant); err != nil {
-		t.Fatal(err)
-	}
-	withdraw := func(amount string) error {
+	// withdraw records a withdrawal of amount with the limit it leaves, as the
+	// evidence transaction does, then lowers the grant by amount the given times.
+	withdraw := func(amount string, times int) error {
 		t.Helper()
 		tx, err := f.db.BeginTx(f.ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(f.ctx, `UPDATE gettok_native_plan_changes SET withdrawn_usd=$2::numeric,withdrawn_at=clock_timestamp(),withdrawn_xact=pg_current_xact_id() WHERE id=$1`, "exact", amount); err != nil {
+		if _, err := tx.ExecContext(f.ctx, `UPDATE gettok_native_plan_changes c SET withdrawn_usd=$2::numeric,withdrawn_limit_usd=g.monthly_limit_usd-$2::numeric,
+withdrawn_at=clock_timestamp(),withdrawn_xact=pg_current_xact_id() FROM user_subscriptions g WHERE c.id=$1 AND g.id=c.grant_id`, "exact", amount); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tx.ExecContext(f.ctx, `SELECT set_config('gettok.native_plan_change','exact',true)`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_limit_usd=monthly_limit_usd-$2::numeric WHERE id=$1`, grant, amount); err != nil {
-			return err
+		for range times {
+			if _, err := tx.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_limit_usd=monthly_limit_usd-$2::numeric WHERE id=$1`, grant, amount); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	}
+	// With nothing used, limit 20 covers the extra of 10 twice; only one withdrawal applies.
+	if err := withdraw("10", 2); !immutable(err) {
+		t.Fatalf("withdrawal applied twice: %v", err)
+	}
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE user_subscriptions SET monthly_usage_usd=13.0000000001 WHERE id=$1`, grant); err != nil {
+		t.Fatal(err)
+	}
 	// Usage 13.0000000001 rounds up to 13.00000001, so 6.99999999 of the extra is unused.
-	if err := withdraw("10"); !immutable(err) {
+	if err := withdraw("10", 1); !immutable(err) {
 		t.Fatalf("withdrawal below usage: %v", err)
 	}
-	if err := withdraw("6.99999999"); err != nil {
+	if err := withdraw("6.99999999", 1); err != nil {
 		t.Fatalf("exact withdrawal refused: %v", err)
 	}
 	if err := f.db.QueryRowContext(f.ctx, `SELECT monthly_limit_usd FROM user_subscriptions WHERE id=$1`, grant).Scan(&limit); err != nil {

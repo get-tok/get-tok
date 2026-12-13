@@ -6,6 +6,9 @@
 -- state, when payment evidence confirms the change: the upgrade charge is granted,
 -- or the subscription shows Paddle holding the renewal-time price. A request that
 -- was not refused and has no confirmed_at blocks new changes for a bounded time.
+-- dispatches counts the calls that sent a change_plan request to the payment host;
+-- the service stops sending one after a fixed number of calls or once its
+-- created_at, which nothing updates, is older than the confirmation window.
 ALTER TABLE gettok_native_management_requests
     DROP CONSTRAINT gettok_native_management_requests_kind_check,
     ADD CONSTRAINT gettok_native_management_requests_kind_check
@@ -13,6 +16,7 @@ ALTER TABLE gettok_native_management_requests
     ADD COLUMN target_catalog JSONB,
     ADD COLUMN billing TEXT CHECK (billing IN ('prorated_now','next_renewal')),
     ADD COLUMN confirmed_at TIMESTAMPTZ,
+    ADD COLUMN dispatches INTEGER NOT NULL DEFAULT 0 CHECK (dispatches >= 0),
     ADD CONSTRAINT gettok_native_management_requests_plan_change
         CHECK ((kind = 'change_plan') = (target_catalog IS NOT NULL) AND (billing IS NULL OR kind = 'change_plan')
            AND (confirmed_at IS NULL OR (kind = 'change_plan' AND state = 'succeeded' AND billing IS NOT NULL)));
@@ -39,8 +43,11 @@ ALTER TABLE gettok_native_purchases
 -- at most one charge. extra_usd is the target allowance minus the source
 -- allowance, times the proration rate Paddle reported, rounded down to eight
 -- decimals; the check recomputes it from the two snapshots and refuses a row
--- whose snapshots lack an allowance. granted_xact and
--- withdrawn_xact name the transaction that may change the grant for this row.
+-- whose snapshots lack an allowance. operation_id is the SDK plan change operation
+-- the charge reports, kept for reconciliation with the payment host. granted_xact
+-- and withdrawn_xact name the transaction that may change the grant for this row;
+-- withdrawn_limit_usd is the monthly limit the withdrawal leaves, which makes the
+-- withdrawal apply once.
 CREATE TABLE gettok_native_plan_changes (
     id TEXT PRIMARY KEY,
     financial_scope TEXT NOT NULL,
@@ -48,6 +55,7 @@ CREATE TABLE gettok_native_plan_changes (
     request_key TEXT NOT NULL,
     grant_id BIGINT NOT NULL REFERENCES user_subscriptions(id),
     transaction_ref TEXT NOT NULL,
+    operation_id TEXT NOT NULL CHECK (operation_id <> '' AND length(operation_id) <= 256),
     order_id BIGINT NOT NULL UNIQUE REFERENCES payment_orders(id),
     source_catalog JSONB NOT NULL,
     target_catalog JSONB NOT NULL,
@@ -55,12 +63,14 @@ CREATE TABLE gettok_native_plan_changes (
     extra_usd NUMERIC(20,8) NOT NULL CHECK (extra_usd >= 0),
     granted_xact xid8 NOT NULL DEFAULT pg_current_xact_id(),
     withdrawn_usd NUMERIC(20,8) CHECK (withdrawn_usd >= 0 AND withdrawn_usd <= extra_usd),
+    withdrawn_limit_usd NUMERIC(20,8) CHECK (withdrawn_limit_usd >= 0),
     withdrawn_at TIMESTAMPTZ,
     withdrawn_xact xid8,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (extra_usd = COALESCE(floor(((target_catalog->>'allowanceUsd')::numeric - (source_catalog->>'allowanceUsd')::numeric)
         * rate::numeric * 100000000) / 100000000, -1)),
-    CHECK ((withdrawn_usd IS NULL) = (withdrawn_at IS NULL) AND (withdrawn_usd IS NULL) = (withdrawn_xact IS NULL)),
+    CHECK ((withdrawn_usd IS NULL) = (withdrawn_at IS NULL) AND (withdrawn_usd IS NULL) = (withdrawn_xact IS NULL)
+       AND (withdrawn_usd IS NULL) = (withdrawn_limit_usd IS NULL)),
     FOREIGN KEY (purchase_id, request_key) REFERENCES gettok_native_management_requests(purchase_id, request_key),
     UNIQUE (financial_scope, transaction_ref),
     UNIQUE (purchase_id, request_key)
@@ -73,10 +83,13 @@ CREATE INDEX gettok_native_plan_changes_grant ON gettok_native_plan_changes(gran
 --     unchanged from migration 334;
 --   * gettok.native_plan_change naming a plan change row inserted by this same
 --     transaction for this grant raises the monthly limit by exactly its extra_usd
---     and switches plan, paid terms and the daily and weekly limits to its target;
+--     and switches plan, paid terms and the daily and weekly limits to its target,
+--     only while the grant still has the row's source plan and offer, so it applies
+--     once;
 --   * the same marker naming a row whose withdrawal this same transaction recorded
---     lowers the monthly limit by exactly withdrawn_usd, which must equal the extra
---     still unused: the limit never drops below usage rounded up to eight decimals.
+--     lowers the monthly limit by exactly withdrawn_usd to withdrawn_limit_usd, so
+--     it applies once too; withdrawn_usd must equal the extra still unused: the
+--     limit never drops below usage rounded up to eight decimals.
 -- Every other change, or any change without the matching marker, still fails.
 CREATE OR REPLACE FUNCTION gettok_guard_native_paid_grant() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -113,10 +126,13 @@ BEGIN
             WHERE id = current_setting('gettok.native_plan_change', true) AND grant_id = OLD.id;
             IF FOUND AND change.withdrawn_xact = pg_current_xact_id() THEN
                 withdrawn := COALESCE(NEW.monthly_limit_usd = OLD.monthly_limit_usd - change.withdrawn_usd AND
+                    NEW.monthly_limit_usd = change.withdrawn_limit_usd AND
                     change.withdrawn_usd = LEAST(change.extra_usd, GREATEST(0::numeric,
                         OLD.monthly_limit_usd - ceil(OLD.monthly_usage_usd * 100000000) / 100000000)), false);
             ELSIF FOUND AND change.granted_xact = pg_current_xact_id() AND change.withdrawn_xact IS NULL THEN
-                amended := COALESCE(NEW.monthly_limit_usd = OLD.monthly_limit_usd + change.extra_usd AND
+                amended := COALESCE(OLD.plan_id = (change.source_catalog->>'planId')::bigint AND
+                    OLD.paid_terms->>'offerId' = change.source_catalog->'terms'->>'offerId' AND
+                    NEW.monthly_limit_usd = OLD.monthly_limit_usd + change.extra_usd AND
                     NEW.plan_id = (change.target_catalog->>'planId')::bigint AND
                     NEW.paid_terms = change.target_catalog->'terms' AND
                     NEW.daily_limit_usd IS NOT DISTINCT FROM round((change.target_catalog->>'dailyLimitUsd')::numeric, 8) AND

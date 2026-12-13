@@ -823,11 +823,17 @@ applied: they carry neither a paid fact nor an adverse one, like the read of a
 waiting payment right after checkout. A keyless read of a payment that was
 never applied stays listed, because it may be the only trace of funds, and so
 does a paid fact without a key (`uncorrelated_paid_evidence`). Plan change holds
-`plan_change_unconfirmed`, `plan_change_pending_mismatch` and
-`plan_change_awaiting_source` are listed too: they usually resolve on their own
-when the next receipt of the purchase replays them, so look at one only when it
-stays held after the lifecycle observation or upgrade charge it waits for
-([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)):
+`plan_change_unconfirmed`, `plan_change_pending_mismatch`,
+`plan_change_awaiting_source` and `plan_change_credit_awaiting_upgrade` are
+listed too: they usually resolve on their own when the next receipt of the
+purchase replays them, so look at one only when it stays held after the
+lifecycle observation or upgrade charge it waits for
+([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)).
+A proration credit waits as `plan_change_credit_awaiting_upgrade` for at most 72
+hours from its first receipt; then a worker that runs every five minutes while
+`plan_changes` is on holds it as adverse, so one that stays listed longer means
+that worker is not running
+([early credit](native_gettok_plan_changes.md#native_plan_change_credit)):
 
 ```sql
 SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at

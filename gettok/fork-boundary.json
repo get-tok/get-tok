@@ -81,6 +81,7 @@
     "backend/internal/app/native_payments_live_scenario_test.go": "A",
     "backend/internal/app/native_payments_live_terms_scenario_test.go": "A",
     "backend/internal/app/native_payments_test.go": "A",
+    "backend/internal/app/native_plan_change_sweep.go": "A",
     "backend/internal/app/native_subscription_scenario_integration_test.go": "A",
     "backend/internal/app/native_text_profile.go": "A",
     "backend/internal/app/native_usage_recovery.go": "A",

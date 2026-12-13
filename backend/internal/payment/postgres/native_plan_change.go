@@ -91,6 +91,27 @@ RETURNING `+nativePlanChangeColumns, p.ID, payment.NativeManagementKey(p.UserID,
 	return request, nil
 }
 
+// DispatchPlanChange counts one host call for the stored change_plan request under
+// key, the management key, and reports whether the call may go out: the request is
+// still pending or unknown, has been sent fewer than limit times and was created
+// less than lifetime ago, by database time. Neither the state nor updated_at
+// changes, so counting never extends the change_pending block or the window in
+// which a proration credit may wait for this request's charge. A single-row update
+// takes no purchase lock, so it cannot wait on an evidence transaction in reverse.
+func (s *NativeStore) DispatchPlanChange(ctx context.Context, p payment.NativePurchase, key string, limit int, lifetime time.Duration) (bool, error) {
+	if p.Scope != s.scope || limit < 1 || lifetime <= 0 {
+		return false, payment.ErrNativePurchaseConflict
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE gettok_native_management_requests SET dispatches=dispatches+1
+WHERE purchase_id=$1 AND request_key=$2 AND kind='change_plan' AND state IN ('unknown','pending') AND dispatches<$3
+AND created_at>clock_timestamp()-make_interval(secs=>$4::double precision)`, p.ID, key, limit, lifetime.Seconds())
+	if err != nil {
+		return false, err
+	}
+	counted, err := result.RowsAffected()
+	return counted == 1, err
+}
+
 // SavePlanChangeResult records a mapped host outcome for a stored change_plan
 // request, given its stored management key, and returns the outcome stored for
 // that key. A request already succeeded or rejected keeps its state and returns

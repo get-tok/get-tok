@@ -65,6 +65,7 @@ type NativePlanChangeCredit struct {
 // NativeValidatedPlanChange is a checked upgrade charge ready for native storage.
 type NativeValidatedPlanChange struct {
 	TransactionRef          string    // unique external paid transaction
+	OperationID             string    // SDK plan change operation behind the charge
 	ProviderSubscriptionRef string    // pinned external recurring stream
 	StartsAt                time.Time // inclusive proration start
 	EndsAt                  time.Time // exclusive proration end, the paid period end
@@ -97,7 +98,7 @@ type nativeAdjustment struct {
 //
 // A fact for another binding or stream, from another source plan or for another
 // target is ErrNativePlanChangeUnrecorded. A fact that fails the checks every paid
-// fact shares is ErrNativeEvidenceHeld. Wrong amounts, a negative allowance
+// fact shares, or names no SDK operation, is ErrNativeEvidenceHeld. Wrong amounts, a negative allowance
 // difference or a malformed rate are ErrNativePlanChangeAmountMismatch: the charge
 // must be the target price times the rate and a credit line the negative source
 // price times the rate, each within one minor unit on its subtotal or amount,
@@ -119,7 +120,8 @@ func ValidateNativePlanChange(message *NativeEvidenceEnvelope, expected NativePa
 		return nil, ErrNativeEvidenceHeld
 	}
 	line := fact.Lines[0]
-	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != target.Offer.Lines[0].BenefitSlotID || line.Period == nil {
+	if line.ProviderLineRef == "" || line.Quantity != 1 || line.BenefitSlotID != target.Offer.Lines[0].BenefitSlotID || line.Period == nil ||
+		change.OperationID == "" || len(change.OperationID) > 256 {
 		return nil, ErrNativeEvidenceHeld
 	}
 	start, err := time.Parse(time.RFC3339Nano, line.Period.StartsAt)
@@ -155,7 +157,7 @@ func ValidateNativePlanChange(message *NativeEvidenceEnvelope, expected NativePa
 		return nil, ErrNativePlanChangeAmountMismatch
 	}
 	return &NativeValidatedPlanChange{
-		TransactionRef: fact.TransactionRef, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(),
+		TransactionRef: fact.TransactionRef, OperationID: change.OperationID, ProviderSubscriptionRef: fact.ProviderSubscriptionRef, StartsAt: start.UTC(), EndsAt: end.UTC(),
 		Rate: change.Rate, MinorUnits: fact.Total.MinorUnits, ExtraUSD: extra,
 	}, nil
 }
