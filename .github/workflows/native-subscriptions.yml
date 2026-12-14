@@ -27,7 +27,7 @@ concurrency:
 
 env:
   # This immutable consumer revision selects the qualified implementation.
-  GETTOK_DESKTOP_REVISION: 0c180f0aa37a519317e202d30e4eab43889445ea
+  GETTOK_DESKTOP_REVISION: 52b5d0ffc2b12ba98369d1f8f21598100261bc00
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
