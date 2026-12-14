@@ -226,6 +226,11 @@ func TestNativePaidSuccessorHandoffPreservesRecipient(t *testing.T) {
 	input := identity.NativeRecipientRequest{OperationID: strings.Repeat("o", 32), SubscriptionID: strconv.FormatInt(grants[0], 10), GroupID: strconv.FormatInt(group, 10), ModelID: "synthetic-text", RuntimeID: "opencode"}
 	original, err := service.EnsureRecipient(ctx, tokens.Connection, binding, input)
 	require.NoError(t, err)
+	catalog, err := resources.Models(ctx, tokens.Connection)
+	require.NoError(t, err)
+	require.Len(t, catalog.Models, 1)
+	require.Equal(t, "Native handoff", catalog.Models[0].GroupName)
+	require.Equal(t, strconv.FormatInt(group, 10), catalog.Models[0].GroupID)
 	keyID, err := strconv.ParseInt(original.KeyID, 10, 64)
 	require.NoError(t, err)
 	// This read/admission fixture begins with consumed original allowance. The
@@ -311,4 +316,60 @@ func TestNativePaidSuccessorHandoffPreservesRecipient(t *testing.T) {
 	require.Equal(t, 1, keysCount)
 	require.NoError(t, authority.Revoke(ctx, refreshed.Connection, binding, original.Revision))
 	require.ErrorIs(t, authority.CheckKey(ctx, keyID, original.Credential), identity.ErrNativeUnauthorized)
+}
+
+// TestNativeModelProfilesReflectPurchasedGroups reads the real PostgreSQL catalog
+// with two public profiles on one paid grant. Purchased private groups still
+// require current access, unpurchased groups stay hidden, and renamed labels are
+// presentation metadata that cannot change the retained group or grant identity.
+func TestNativeModelProfilesReflectPurchasedGroups(t *testing.T) {
+	db := postgrescontainer.New(t)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	ctx := t.Context()
+	var user, economy, standard, private, unpurchased, plan, order, grant int64
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash) VALUES('native-profiles@example.invalid','synthetic') RETURNING id`).Scan(&user))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO groups(name) VALUES('Economy') RETURNING id`).Scan(&economy))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO groups(name) VALUES('Standard') RETURNING id`).Scan(&standard))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO groups(name,is_exclusive) VALUES('Private',true) RETURNING id`).Scan(&private))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO groups(name) VALUES('Unpurchased') RETURNING id`).Scan(&unpurchased))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO subscription_plans(name,price) VALUES('Shared profiles',10) RETURNING id`).Scan(&plan))
+	terms := billing.NativePaidTerms{PlanName: "Shared profiles", OfferID: "native-profiles", OfferVersion: "1", PolicyVersion: "1", GroupIDs: []int64{economy, standard, private}, GroupRates: map[int64]float64{economy: 1, standard: 2, private: 1}, Models: []string{"same-model"}, MaxInputBytes: 4096, MaxOutputTokens: 128, MaxAccepted: 2, MaxRequestCostUSD: 2}
+	raw, err := json.Marshal(terms)
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO payment_orders(user_id,amount,pay_amount,expires_at,out_trade_no,payment_type,order_type,status) VALUES($1,10,10,NOW()+INTERVAL '1 day','native-profiles','paddle_native','subscription','COMPLETED') RETURNING id`, user).Scan(&order))
+	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_purchases(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,state) VALUES('native-profiles',$1,$2,$3,'native-profiles','synthetic','{}','{}',$4,'1000',10,'active')`, user, order, plan, string(raw))
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,native_paid_cycle_id,funding_policy,paid_terms,monthly_window_start,monthly_limit_usd) VALUES($1,$2,NOW()-INTERVAL '1 hour',NOW()+INTERVAL '1 day','active','native-profiles',$3,$4,NOW()-INTERVAL '1 hour',10) RETURNING id`, user, plan, billing.NativeSubscriptionOnlyV1, string(raw)).Scan(&grant))
+	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_paid_cycles(id,purchase_id,order_id,financial_scope,provider_subscription_ref,transaction_ref,starts_at,ends_at,grant_id,minor_units) SELECT 'native-profiles','native-profiles',$1,'synthetic','native-profiles','native-profiles',starts_at,expires_at,id,'1000' FROM user_subscriptions WHERE id=$2`, order, grant)
+	require.NoError(t, err)
+	subscriptions := billingpostgres.NewUserSubscriptionRepository(client)
+	users := identitypostgres.NewUserStore(client, db)
+	keys := apikey.NewAPIKeyService(keypostgres.NewKeyStore(client, db, nil), users, routingpostgres.NewGroupStore(client, db, routingpostgres.GroupStoreOptions{}), subscriptions, nil, nil, nil)
+	resources := nativeClientResources{db: db, subscriptions: subscriptions, keys: keys, calendar: timezone.NewCalendar(time.UTC), origin: "https://native-profiles.example.invalid"}
+	connection := identity.NativeConnection{AccountID: strconv.FormatInt(user, 10), GrantID: "synthetic-profile-grant"}
+	catalog, err := resources.Models(ctx, connection)
+	require.NoError(t, err)
+	require.Len(t, catalog.Models, 2)
+	labels := make(map[string]string)
+	for _, model := range catalog.Models {
+		require.Equal(t, "same-model", model.ID)
+		require.Equal(t, strconv.FormatInt(grant, 10), model.SubscriptionID)
+		labels[model.GroupID] = model.GroupName
+	}
+	require.Equal(t, map[string]string{strconv.FormatInt(economy, 10): "Economy", strconv.FormatInt(standard, 10): "Standard"}, labels)
+	require.NotContains(t, labels, strconv.FormatInt(private, 10))
+	require.NotContains(t, labels, strconv.FormatInt(unpurchased, 10))
+	// Current catalog presentation can change without modifying purchased terms.
+	// Refresh must read the renamed label and remove a group whose current access closed.
+	_, err = db.ExecContext(ctx, `UPDATE groups SET name='Economy renamed' WHERE id=$1`, economy)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE groups SET status='inactive' WHERE id=$1`, standard)
+	require.NoError(t, err)
+	refreshed, err := resources.Models(ctx, connection)
+	require.NoError(t, err)
+	require.Len(t, refreshed.Models, 1)
+	require.Equal(t, strconv.FormatInt(economy, 10), refreshed.Models[0].GroupID)
+	require.Equal(t, "Economy renamed", refreshed.Models[0].GroupName)
+	require.Equal(t, strconv.FormatInt(grant, 10), refreshed.Models[0].SubscriptionID)
 }

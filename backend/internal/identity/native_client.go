@@ -182,15 +182,16 @@ type NativeSubscriptionStatus struct {
 
 // NativeModel describes a qualified runtime, protocol and funding combination.
 type NativeModel struct {
-	ID             string  `json:"id"`             // exact requestable model identifier
-	DisplayName    string  `json:"displayName"`    // operator configured model name
-	GroupID        string  `json:"groupId"`        // permitted native routing group
-	SubscriptionID string  `json:"subscriptionId"` // selected eligible subscription identifier
-	RuntimeID      string  `json:"runtimeId"`      // actual qualified execution runtime
-	Protocol       string  `json:"protocol"`       // qualified inference wire protocol
-	Endpoint       string  `json:"endpoint"`       // canonical inference gateway base
-	Available      bool    `json:"available"`      // qualified and presently selectable combination
-	Reason         *string `json:"reason"`         // unavailable explanation or null
+	ID             string  `json:"id"`                  // exact requestable model identifier
+	DisplayName    string  `json:"displayName"`         // operator configured model name
+	GroupID        string  `json:"groupId"`             // permitted native routing group
+	GroupName      string  `json:"groupName,omitempty"` // optional display name of the permitted group
+	SubscriptionID string  `json:"subscriptionId"`      // selected eligible subscription identifier
+	RuntimeID      string  `json:"runtimeId"`           // actual qualified execution runtime
+	Protocol       string  `json:"protocol"`            // qualified inference wire protocol
+	Endpoint       string  `json:"endpoint"`            // canonical inference gateway base
+	Available      bool    `json:"available"`           // qualified and presently selectable combination
+	Reason         *string `json:"reason"`              // unavailable explanation or null
 }
 
 // NativeModelCatalog carries the configured combinations for this approved account.
