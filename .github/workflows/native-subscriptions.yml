@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # This immutable consumer revision is updated with its reviewed implementation.
+  # This immutable consumer revision selects the qualified implementation.
   GETTOK_DESKTOP_REVISION: 631787c30f2bfd8b5179249dd589e4f87a8e9973
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
@@ -128,16 +128,10 @@ jobs:
             pnpm test
             pnpm test:packed
           ' 2>&1 | tee "$RUNNER_TEMP/native-payments-qualification.log"
-      - name: Prepare the pinned consumer's test-only denial witness
+      - name: Verify the reviewed native denial witness source
         run: |
-          native_fixture_patch=desktop-fixture/scripts/e2e/gettok-native/gettok-denial-witness.patch
-          expected_patch_files="$(printf '%s\n' 'backend/internal/app/native_subscription_scenario_integration_test.go' 'integrations/payments-host/src/test/synthetic-host.ts')"
-          test "$(git apply --numstat "$native_fixture_patch" | cut -f3)" = "$expected_patch_files"
-          git diff --exit-code HEAD -- backend/internal/app/native_subscription_scenario_integration_test.go integrations/payments-host/src/test/synthetic-host.ts
-          git apply --check "$native_fixture_patch"
-          git apply "$native_fixture_patch"
-          sha256sum "$native_fixture_patch" > "$RUNNER_TEMP/native-fixture-patch-source.txt"
-          pnpm --dir integrations/payments-host build
+          git diff --exit-code HEAD -- backend/go.mod backend/internal/app/native_subscription_scenario_integration_test.go integrations/payments-host/src/test/synthetic-host.ts tools/architecture/catalog.go tools/architecture/policy_test.go
+          sha256sum backend/go.mod backend/internal/app/native_subscription_scenario_integration_test.go integrations/payments-host/src/test/synthetic-host.ts tools/architecture/catalog.go tools/architecture/policy_test.go > "$RUNNER_TEMP/native-fixture-source.txt"
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: integrations/native-client/package.json
@@ -175,6 +169,7 @@ jobs:
         working-directory: desktop-fixture
         run: |
           node scripts/ci/install-dependencies-with-retry.mjs
+          pnpm --filter @agent-teams/legacy-agent-host build
           node scripts/legacy-agent-host/stage-node.ts > "$RUNNER_TEMP/native-host-node-source.txt"
           pnpm typecheck:workspace
           pnpm build
