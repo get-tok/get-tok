@@ -359,8 +359,8 @@ func TestNativeJoinedInputObserver(t *testing.T) {
 }
 
 // TestNativeJoinedDesktopEnv preserves the operator's explicit package-manager
-// launch setting without forwarding unrelated credentials. An optional fixture
-// script exercises the same Go child boundary with the real Desktop startup.
+// launch setting without forwarding unrelated credentials. The joined journey
+// exercises the actual Go child boundary with the pinned Desktop startup.
 func TestNativeJoinedDesktopEnv(t *testing.T) {
 	t.Setenv("pnpm_config_verify_deps_before_run", "false")
 	require.Contains(
@@ -389,23 +389,6 @@ func TestNativeJoinedDesktopEnv(t *testing.T) {
 			require.False(t, strings.HasPrefix(value, "OPENAI_API_KEY="))
 		}
 	})
-
-	script := os.Getenv("GETTOK_NATIVE_E2E_STARTUP_SMOKE_SCRIPT")
-	if script == "" {
-		return
-	}
-	require.True(t, filepath.IsAbs(script))
-	node, err := exec.LookPath("node")
-	require.NoError(t, err)
-	process := startTestProcess(
-		t, node, filepath.Dir(script),
-		nativeJoinedDesktopEnv("TEST-startup-fixture.json"),
-		"--", script,
-	)
-	// The ordinary startup and owned shutdown budgets fit within this smoke cap.
-	require.NoError(t, process.wait(t, 5*time.Minute), process.output.text())
-	require.Contains(t, process.output.text(), `"passed":true`)
-	t.Log(process.output.text())
 }
 
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
@@ -566,10 +549,10 @@ func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string
 		request.Body = observedBody
 		controller := http.NewResponseController(w)
 		readDeadlineSet := false
-		// Restore connection ownership after the response and witness finish.
-		// Reset failure on an already closed connection cannot create evidence.
+		// Restore connection ownership only after a complete original transfer.
+		// On an incomplete transfer, net/http still owns its final body drain.
 		defer func() {
-			if readDeadlineSet {
+			if readDeadlineSet && requestBody.complete && !observedBody.readFailed {
 				_ = controller.SetReadDeadline(time.Time{})
 			}
 		}()
@@ -590,6 +573,11 @@ func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string
 			readDeadlineSet = true
 			remaining := request.ContentLength - int64(len(requestBody.body))
 			_, _ = io.CopyN(io.Discard, observedBody, remaining)
+			if !requestBody.complete || observedBody.readFailed {
+				// Close while the same deadline is active; a keep-alive body drain
+				// must not extend the original refusal observation budget.
+				_ = observedBody.Close()
+			}
 		}
 		status := 0
 		writer := httpsnoop.Wrap(w, httpsnoop.Hooks{
@@ -748,20 +736,20 @@ func nativeJoinedDenialWitness(t *testing.T) {
 		{"after admission read", http.StatusPaymentRequired, rejected, prompt, true, true},
 		{"successful stream", http.StatusOK, rejected, prompt, true, false},
 		{"generic billing limit is not native exhaustion", http.StatusPaymentRequired, genericRefusal, prompt, true, false},
-		{"retryable capacity refusal", http.StatusTooManyRequests, capacityRefusal, prompt, false, false},
-		{"paid code with retryable status", http.StatusTooManyRequests, rejected, prompt, false, false},
-		{"capacity code with terminal status", http.StatusPaymentRequired, capacityRefusal, prompt, false, false},
-		{"legacy envelope with terminal status", http.StatusPaymentRequired, legacyRefusal, prompt, false, false},
-		{"wrong error type", http.StatusPaymentRequired, strings.Replace(rejected, "insufficient_quota", "rate_limit_error", 1), prompt, false, false},
-		{"missing public tag", http.StatusPaymentRequired, rejected, `{"messages":[]}`, false, false},
-		{"tag only in history", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + `"},{"role":"assistant","content":"done"},{"role":"user","content":"unrelated"}]}`, false, false},
+		{"retryable capacity refusal", http.StatusTooManyRequests, capacityRefusal, prompt, true, false},
+		{"paid code with retryable status", http.StatusTooManyRequests, rejected, prompt, true, false},
+		{"capacity code with terminal status", http.StatusPaymentRequired, capacityRefusal, prompt, true, false},
+		{"legacy envelope with terminal status", http.StatusPaymentRequired, legacyRefusal, prompt, true, false},
+		{"wrong error type", http.StatusPaymentRequired, strings.Replace(rejected, "insufficient_quota", "rate_limit_error", 1), prompt, true, false},
+		{"missing public tag", http.StatusPaymentRequired, rejected, `{"messages":[]}`, true, false},
+		{"tag only in history", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + `"},{"role":"assistant","content":"done"},{"role":"user","content":"unrelated"}]}`, true, false},
 		{"current tag with different history tag", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_22345678-1234-1234-1234-123456789abc"},{"role":"assistant","content":"done"},{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + `"}]}`, true, true},
 		{"current text part", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":[{"type":"text","text":"HOST_GETTOK_DENIAL_` + messageID + ` private-prompt"}]}]}`, true, true},
-		{"tag only in non-text part", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"HOST_GETTOK_DENIAL_` + messageID + `"}},{"type":"text","text":"unrelated"}]}]}`, false, false},
-		{"ambiguous tags", http.StatusPaymentRequired, rejected, strings.Replace(prompt, " private-prompt", " HOST_GETTOK_DENIAL_22345678-1234-1234-1234-123456789abc", 1), false, false},
+		{"tag only in non-text part", http.StatusPaymentRequired, rejected, `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"HOST_GETTOK_DENIAL_` + messageID + `"}},{"type":"text","text":"unrelated"}]}]}`, true, false},
+		{"ambiguous tags", http.StatusPaymentRequired, rejected, strings.Replace(prompt, " private-prompt", " HOST_GETTOK_DENIAL_22345678-1234-1234-1234-123456789abc", 1), true, false},
 		{"retained context beyond former witness limit", http.StatusPaymentRequired, rejected, strings.Replace(prompt, "HOST_GETTOK_DENIAL_", strings.Repeat("x", 96*1024)+" HOST_GETTOK_DENIAL_", 1), true, true},
-		{"oversized prompt", http.StatusPaymentRequired, rejected, strings.Replace(prompt, "private-prompt", strings.Repeat("x", nativeJoinedDenialCaptureLimit), 1), false, false},
-		{"oversized response", http.StatusPaymentRequired, strings.Replace(rejected, "private-response", strings.Repeat("x", nativeJoinedDenialCaptureLimit), 1), prompt, false, false},
+		{"oversized prompt", http.StatusPaymentRequired, rejected, strings.Replace(prompt, "private-prompt", strings.Repeat("x", nativeJoinedDenialCaptureLimit), 1), true, false},
+		{"oversized response", http.StatusPaymentRequired, strings.Replace(rejected, "private-response", strings.Repeat("x", nativeJoinedDenialCaptureLimit), 1), prompt, true, false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			filename := filepath.Join(t.TempDir(), "denial.json")
@@ -903,33 +891,35 @@ func nativeJoinedDenialWitness(t *testing.T) {
 	// A complete JSON prefix cannot qualify an incompletely transferred request.
 	// The real connection deadline bounds observation and preserves the original
 	// refusal even when the client advertises more bytes and stops uploading.
-	t.Run("known incomplete HTTP body stays bounded", func(t *testing.T) {
-		filename := filepath.Join(t.TempDir(), "denial.json")
-		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusPaymentRequired)
-			_, err := io.WriteString(w, rejected)
+	for _, connectionHeader := range []string{"close", "keep-alive"} {
+		t.Run("known incomplete HTTP body stays bounded/"+connectionHeader, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "denial.json")
+			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusPaymentRequired)
+				_, err := io.WriteString(w, rejected)
+				require.NoError(t, err)
+			})
+			server := httptest.NewServer(nativeJoinedObserveDenials(t, next, filename))
+			defer server.Close()
+			connection, err := net.Dial("tcp", server.Listener.Addr().String())
 			require.NoError(t, err)
+			defer func() { _ = connection.Close() }()
+			require.NoError(t, connection.SetDeadline(time.Now().Add(time.Second)))
+			started := time.Now()
+			_, err = fmt.Fprintf(connection, "POST /v1/chat/completions HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\nConnection: %s\r\n\r\n%s", len(prompt)+100, connectionHeader, prompt)
+			require.NoError(t, err)
+			response, err := http.ReadResponse(bufio.NewReader(connection), nil)
+			require.NoError(t, err)
+			defer func() { _ = response.Body.Close() }()
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusPaymentRequired, response.StatusCode)
+			require.Equal(t, rejected, string(body))
+			require.Less(t, time.Since(started), time.Second)
+			_, err = os.ReadFile(filename)
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
-		server := httptest.NewServer(nativeJoinedObserveDenials(t, next, filename))
-		defer server.Close()
-		connection, err := net.Dial("tcp", server.Listener.Addr().String())
-		require.NoError(t, err)
-		defer func() { _ = connection.Close() }()
-		require.NoError(t, connection.SetDeadline(time.Now().Add(time.Second)))
-		started := time.Now()
-		_, err = fmt.Fprintf(connection, "POST /v1/chat/completions HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(prompt)+100, prompt)
-		require.NoError(t, err)
-		response, err := http.ReadResponse(bufio.NewReader(connection), nil)
-		require.NoError(t, err)
-		defer func() { _ = response.Body.Close() }()
-		body, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusPaymentRequired, response.StatusCode)
-		require.Equal(t, rejected, string(body))
-		require.Less(t, time.Since(started), time.Second)
-		_, err = os.ReadFile(filename)
-		require.ErrorIs(t, err, os.ErrNotExist)
-	})
+	}
 	t.Run("pending unread body cannot delay original response", func(t *testing.T) {
 		filename := filepath.Join(t.TempDir(), "denial.json")
 		body, sender := io.Pipe()
