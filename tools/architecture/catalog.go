@@ -470,6 +470,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 		"internal/app/runtime_shared_billing.go":                  "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
 		"internal/app/runtime_shared_billing_test.go":             "github.com/get-tok/get-tok/backend/shared-billing",
 		"internal/app/runtime_shared_billing_integration_test.go": "github.com/get-tok/get-tok/backend/shared-billing github.com/get-tok/get-tok/backend/shared-billing/flexprice github.com/get-tok/get-tok/backend/shared-billing/postgres",
+
+		// The joined native test observes actual response writes without replacing optional HTTP writer interfaces.
+		"internal/app/native_subscription_scenario_integration_test.go": "github.com/felixge/httpsnoop",
 	}
 
 	// File permissions bind imports to reviewed source files; neighboring files

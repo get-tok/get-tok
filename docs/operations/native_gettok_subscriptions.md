@@ -22,6 +22,69 @@ allowance does not itself revoke permission to read account status or open the
 existing portal. A revoked account or application grant still denies its scoped
 operations. Browser redirects and local timers are not payment evidence.
 
+## Native model catalog and product profiles
+
+The native model catalog lists only models that belong to the current paid
+grant's permitted Groups and the current account's native Group access. Each
+model retains its exact `groupId` for admission and may include `groupName`
+as a display label. The name is presentation metadata; authorization always
+uses the Group identity and the immutable purchased `GroupIDs`.
+
+A Desktop client may present one Group as its default without a selector, or
+offer a profile choice when more than one named Group is available. It must
+submit the selected model's exact `groupId` and `subscriptionId` when
+creating a managed recipient. The catalog never grants access to a Group that
+is absent from the purchased terms. Older clients may ignore the additive
+`groupName` field; clients that do not receive a usable label must not invent
+one from an identifier or an upstream provider name.
+
+The current catalog resolves one paid grant for the account. It refuses
+overlapping usable grants rather than combining their models. Multiple profiles
+therefore share that grant's `subscriptionId`, paid period and allowance. The
+same model may appear under several Groups; its model ID alone is not a profile
+identity. Group names are read from the current authorized Groups, so a rename
+appears on the next refresh without rewriting purchased terms. Disabled Groups
+and private Groups outside the account's current access disappear even if their
+IDs remain in the original purchase.
+
+### Configuring Economy and Standard
+
+Use the existing Group, shared price configuration and subscription offer
+owners. These names are operator choices, not reserved values or a new profile
+registry:
+
+1. Create the intended Groups and give them customer-facing names, such as
+   Economy and Standard. Associate each with the existing eligible providers,
+   models and shared retail price configuration. Keep private Groups restricted
+   through the ordinary Group access rules.
+2. Configure provider procurement estimates in `ProviderStatsPricingRules` and
+   customer prices in `PricingConfig`. A provider cost rule does not set the
+   customer's retail quote. Review input, output, cache and any request-specific
+   units separately; margin depends on the actual workload and provider route.
+3. Configure the native offer catalog with every intended Group in
+   `terms.groupIds` and an explicit `terms.groupRates` entry for each Group
+   (`GroupIDs` and `GroupRates` in the paid-terms contract). Both profiles belong to one paid
+   grant and consume its common allowance; changing the selected profile does
+   not reset counters or permit wallet fallback. A verified purchase snapshots
+   these multipliers. Later Group multiplier edits cannot change that grant's
+   retained rates or an accepted completion's attribution.
+4. Read the native catalog using the actual account's connection. Confirm the
+   labels, repeated model IDs under distinct Groups, exact Group/subscription
+   identities and expected unavailable states. A catalog label does not confer
+   permission to bind an unpurchased or currently inaccessible Group.
+5. Inspect the customer marketplace quote after configuration. Its relative
+   cost indicator compares the public text basket within one Group, before
+   filtering, and never uses provider costs or discloses margin. The
+   [comparison rules](../interfaces/model_catalog_and_marketplace.md#价格展示)
+   describe excluded cards and fixed qualitative thresholds.
+
+Existing paid terms with an omitted Group multiplier retain the established
+`1.0` fallback. This change does not make legacy terms invalid or rewrite them.
+New multi-profile offers should include every multiplier explicitly so their
+commercial configuration is reviewable before purchase. Retail tariffs still
+follow the deployment qualification and draining rules below; this profile
+display does not introduce immutable tariff snapshots or automated repricing.
+
 The subscription portal rereads the allowance list after an accepted native
 purchase observation, including an explicit status refresh or purchase recovery.
 The allowance read independently determines which paid grants are displayed.
@@ -307,6 +370,17 @@ export GETTOK_NATIVE_SERVICE_BINARY="$RUNNER_TEMP/native-financial.test"
     pnpm test:packed
   '
 ) 2>&1 | tee "$RUNNER_TEMP/native-payments-qualification.log"
+```
+
+Before continuing, run the `Prepare the pinned consumer's test-only denial witness`
+step from the [Native subscription qualification workflow](../../.github/workflows/native-subscriptions.yml)
+from the repository root. It verifies the two permitted fixture paths and their
+clean state, checks and applies the patch from the pinned `desktop-fixture/`,
+records its digest, and rebuilds the payments host. This preparation must finish
+before compiling the joined fixture; the pinned Desktop consumer requires that
+witness.
+
+```bash
 (
   cd integrations/native-client
   pnpm install --frozen-lockfile
@@ -329,8 +403,8 @@ node frontend/scripts/test-native-checkout-tls.mjs 2>&1 | tee "$RUNNER_TEMP/nati
 (
   cd desktop-fixture
   node scripts/ci/install-dependencies-with-retry.mjs
-  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts
   pnpm typecheck:workspace
+  node --test test/scripts/gettokNativeFailure.test.mts test/scripts/gettokNativeEvidence.test.mts test/scripts/gettokNativeLaunchDiagnostics.test.mts test/scripts/gettokNativeLifecycle.test.mts test/scripts/gettokNativePreparation.test.mts
   pnpm build
   export GETTOK_NATIVE_E2E_PNPM="$(command -v pnpm)"
   test -x "$GETTOK_NATIVE_E2E_PNPM"
@@ -360,7 +434,7 @@ printf '%s' 'synthetic-native-keyring-password' | gnome-keyring-daemon --foregro
 native_keyring_pid=$!
 trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 20 org.freedesktop.secrets
-  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+  tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 80m
 NATIVE_RUN
 ) 2>&1 | tee "$RUNNER_TEMP/native-joined-qualification.log"
 ```

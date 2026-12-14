@@ -43,8 +43,26 @@ test('invalid amounts, unsafe revisions and foreign gateways stay unusable',asyn
  const invalid={...base,windows:[{...base.windows[0],remaining:'NaN'}]}
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply(invalid)}).status('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply({...connection,revision:9007199254740992})}).connection('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
- const models={contractVersion:1,observedAt:base.observedAt,models:[{id:'fixture/model',displayName:'Fixture',groupId:'1',subscriptionId:'1',runtimeId:'opencode',protocol:'openai-chat',endpoint:'https://foreign.invalid/v1',available:true,reason:null}]}
+ const models={contractVersion:1,observedAt:base.observedAt,models:[{id:'fixture/model',displayName:'Fixture',groupId:'1',groupName:'Economy',subscriptionId:'1',runtimeId:'opencode',protocol:'openai-chat',endpoint:'https://foreign.invalid/v1',available:true,reason:null}]}
  await assert.rejects(createNativeClient({baseUrl:'https://native.invalid',transport:reply(models)}).models('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
+})
+
+// Named profiles carry display metadata beside exact, precision-safe identities.
+// The installed client retains labels and accepts older catalogs while rejecting malformed optional metadata.
+test('installed model catalogs preserve profile labels and older unlabeled responses',async()=>{
+ const model={id:'fixture/model',displayName:'Fixture',groupId:'9007199254740993',groupName:'Эконом',subscriptionId:'9007199254740995',runtimeId:'opencode',protocol:'openai-chat',endpoint:'https://native.invalid/v1',available:true,reason:null}
+ const catalog={contractVersion:1,observedAt:'2026-12-12T00:00:00Z',models:[model,{...model,groupId:'9007199254740994',groupName:'Standard'}]}
+ // reply emits one native success envelope through the installed consumer transport.
+ const reply=data=>async()=>new Response(JSON.stringify({code:0,data}),{headers:{'Content-Type':'application/json'}})
+ const client=createNativeClient({baseUrl:'https://native.invalid',transport:reply(catalog)})
+ assert.deepEqual((await client.models('synthetic')).models,catalog.models)
+ const {groupName:_label,...legacy}=model
+ const oldClient=createNativeClient({baseUrl:'https://native.invalid',transport:reply({...catalog,models:[legacy]})})
+ assert.equal((await oldClient.models('synthetic')).models[0].groupName,undefined)
+ for(const groupName of [null,1,'','x'.repeat(4097)]) {
+  const invalid=createNativeClient({baseUrl:'https://native.invalid',transport:reply({...catalog,models:[{...model,groupName}]})})
+  await assert.rejects(invalid.models('synthetic'),error=>error.reason==='NATIVE_INVALID_RESPONSE')
+ }
 })
 
 test('response bounds, redirect refusal, cancellation and package isolation are real',async()=>{
