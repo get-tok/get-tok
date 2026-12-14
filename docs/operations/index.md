@@ -10,6 +10,11 @@
 
 - [Native GetTok subscription operations](native_gettok_subscriptions.md)：原生应用凭据、精确付费周期、订阅专用结算、暂停及恢复边界。读取时机：部署或恢复 Desktop 订阅接入、处理付款证据或排查已接受请求时读取。
 - [Paddle sandbox agent handoff](native_gettok_paddle_handoff.md): Russian-language owner-requested assignment for merchant setup, SDK provider qualification and native paid-period acceptance. Read when handing the authorized sandbox work to another agent.
+- [Live Paddle merchant](native_gettok_paddle_live.md): live seller 285500 prices, closed production checkout switch, notification destination, API key and secrets, and the owner inputs still open. Read before deploying the payment host or opening production checkout.
+- [Native plan versions](native_gettok_plan_versions.md): where plan terms, prices, the upstream tariff and routing live, what each change reaches, how to publish a new version, and the planned move of existing subscribers at renewal. Read before changing a plan, a price or the upstream provider.
+- [Native refunds and abuse limits](native_gettok_refunds.md): what Paddle decides as merchant of record, the 14-day and 10% refund rule, the operator check before a refund, abuse signals and the maximum loss per plan. Read before publishing refund terms, issuing a refund or reviewing refund abuse.
+- [Native plan changes](native_gettok_plan_changes.md): mid-period upgrade with Paddle proration, downgrade at the next renewal confirmed by lifecycle evidence, allowance math, `change_pending`, held and replayed evidence, and what remains before enabling the `plan_changes` switch. Read before enabling plan changes, changing their code or reviewing a held plan change receipt.
+- [Paddle completion plan](native_gettok_paddle_completion_plan.md): proposal for the actual renewal, merchant-term Desktop journey and production checkout with SDK release. Read before planning Paddle work after the merchant 47300 evaluation.
 - [Native subscription scope and financial review](native_gettok_evidence/identity_r1_r7_review.md)：源码摘要、独立审查发现及对应复查。读取时机：评估原生订阅的状态归属、并发、延迟结算和验证范围时读取。
 - [Native payment custody and restore review](native_gettok_evidence/payments_r8_review.md)：独立检查付款证据、原始交易归属和完整数据库恢复。读取时机：评估付款确认、重放及恢复边界的验证结果时读取。
 - [Native qualification workflow review](native_gettok_evidence/qualification_r10_review.md)：独立检查真实服务编排、固定源码与客户端包、系统凭据库及证据脱敏。读取时机：评估原生订阅 CI、源码输入和端到端验证范围时读取。

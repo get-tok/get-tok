@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -34,6 +35,7 @@ func (h nativePaymentsHost) Start(ctx context.Context, p payment.NativePurchase)
 	result := payment.NativeCheckout{State: response.Kind, OperationID: response.OperationID}
 	if response.Kind == "succeeded" && response.Value != nil {
 		result.IntentID = response.Value.IntentID
+		result.TransactionRef = response.Value.TransactionRef
 		result.CheckoutURL = response.Value.Checkout.URL
 		if transfer := response.Value.Checkout.Transfer; transfer != nil {
 			result.Transfer = &payment.NativeTransfer{Address: transfer.Address, Asset: transfer.Asset, Amount: transfer.Amount}
@@ -56,6 +58,19 @@ func (h nativePaymentsHost) Start(ctx context.Context, p payment.NativePurchase)
 		}
 	}
 	return result, nil
+}
+
+// Refresh asks the host to read the purchase's own provider transactions again.
+// A typed refusal is returned as an error so the caller retries on its next pass.
+func (h nativePaymentsHost) Refresh(ctx context.Context, p payment.NativePurchase) error {
+	response, err := h.client.RefreshPurchase(ctx, nativehost.PurchaseQuery{BuyerID: strconv.FormatInt(p.UserID, 10), IntentID: p.SDKIntentID})
+	if err != nil {
+		return err
+	}
+	if response.Kind != "succeeded" {
+		return errors.New("native payment refresh was not completed")
+	}
+	return nil
 }
 
 // Manage requests one supported recurring action against the saved payer binding.
@@ -85,6 +100,21 @@ func (h nativePaymentsHost) Manage(ctx context.Context, p payment.NativePurchase
 	result := payment.NativeCheckout{State: response.Kind, OperationID: response.OperationID}
 	if response.Value != nil {
 		result.CheckoutURL = response.Value.Checkout.URL
+	}
+	return result, nil
+}
+
+// ChangePlan sends one plan change against the saved payer binding and returns the
+// host's raw result kind, billing and refusal code or capability; the service maps
+// them to the browser contract. A transport failure is returned as an error.
+func (h nativePaymentsHost) ChangePlan(ctx context.Context, p payment.NativePurchase, key, offerID string) (payment.NativePlanChange, error) {
+	response, err := h.client.ChangePlan(ctx, nativehost.PlanChangeCommand{BuyerID: strconv.FormatInt(p.UserID, 10), BindingID: p.SDKBindingID, RequestKey: key, OfferID: offerID})
+	if err != nil {
+		return payment.NativePlanChange{State: "unknown"}, err
+	}
+	result := payment.NativePlanChange{State: response.Kind, Reason: response.Code}
+	if response.Value != nil {
+		result.Billing = response.Value.Billing
 	}
 	return result, nil
 }

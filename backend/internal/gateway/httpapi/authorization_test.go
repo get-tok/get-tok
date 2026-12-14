@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // Key request admission translates the limiter result into either standard or
@@ -163,8 +166,9 @@ func TestGetAPIKeyIDFromContext(t *testing.T) {
 }
 
 // TestSubscriptionLimitRefusalSeparatesNativePaymentFromThrottling verifies
-// that known native Chat exhaustion is terminal and preserves its owner code.
-// Ordinary subscriptions and other endpoints retain their original 429 shape.
+// that known native Chat exhaustion is terminal and reaches the native owner.
+// Ordinary subscriptions and other endpoints retain their original 429 shape,
+// and a missing native owner still produces the terminal 402 code.
 func TestSubscriptionLimitRefusalSeparatesNativePaymentFromThrottling(t *testing.T) {
 	cycle := "paid-cycle"
 	native := &billing.UserSubscription{
@@ -191,19 +195,32 @@ func TestSubscriptionLimitRefusalSeparatesNativePaymentFromThrottling(t *testing
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(tc.method, tc.path, nil)
-			abortSubscriptionLimitExceeded(c, tc.subscription, failure)
+			var owned *billing.UserSubscription
+			abortSubscriptionLimitExceeded(c, tc.subscription, failure, func(c *gin.Context, sub *billing.UserSubscription, err error) {
+				owned = sub
+				require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
+				AbortNativePaidQuotaError(c, err, "")
+			})
 			require.True(t, c.IsAborted())
 			require.Equal(t, tc.status, recorder.Code)
 			if tc.nativeChat {
-				require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"monthly usage limit exceeded","param":null}}`, recorder.Body.String())
+				require.Same(t, native, owned)
+				require.Contains(t, recorder.Body.String(), NativeAllowanceExhaustedCode)
 				require.NotContains(t, recorder.Body.String(), "429")
 			} else {
+				require.Nil(t, owned)
 				require.Contains(t, recorder.Body.String(), "USAGE_LIMIT_EXCEEDED")
 				require.Contains(t, recorder.Body.String(), "429")
 				require.NotContains(t, recorder.Body.String(), "insufficient_quota")
 			}
 		})
 	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	abortSubscriptionLimitExceeded(c, native, failure, nil)
+	require.Equal(t, http.StatusPaymentRequired, recorder.Code)
+	require.Contains(t, recorder.Body.String(), NativeAllowanceExhaustedCode)
 }
 
 // TestNativeAdmissionCapacityRefusalKeeps429 verifies the ambiguous post-check
@@ -217,8 +234,10 @@ func TestNativeAdmissionCapacityRefusalKeeps429(t *testing.T) {
 	require.JSONEq(t, `{"error":{"type":"rate_limit_error","code":"NATIVE_ALLOWANCE_UNAVAILABLE","message":"The paid allowance or accepted-request capacity is unavailable.","param":null}}`, recorder.Body.String())
 }
 
-// TestNativeLockedQuotaRefusalUsesPublicMessage verifies the final-admission
-// domain errors have the same terminal wire contract as the HTTP precheck.
+// TestNativeLockedQuotaRefusalUsesPublicMessage verifies that bare final-admission
+// sentinels keep the terminal 402 code and public message with null details.
+// This is the fallback when a caller has no grant to describe. Any other cause
+// gets a fixed phrase: the generic "internal error" text would be retried.
 func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
 	for _, tc := range []struct {
 		cause   error
@@ -227,15 +246,91 @@ func TestNativeLockedQuotaRefusalUsesPublicMessage(t *testing.T) {
 		{billing.ErrMonthlyLimitExceeded, "monthly usage limit exceeded"},
 		{billing.ErrDailyLimitExceeded, "daily usage limit exceeded"},
 		{billing.ErrWeeklyLimitExceeded, "weekly usage limit exceeded"},
+		{fmt.Errorf("checking allowance: %w", billing.ErrWeeklyLimitExceeded), "weekly usage limit exceeded"},
+		{errors.New("unexpected cause"), "usage limit exceeded"},
 	} {
 		t.Run(tc.message, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
-			AbortNativePaidQuotaError(c, tc.cause)
+			AbortNativePaidQuotaError(c, tc.cause, "")
 			require.True(t, c.IsAborted())
 			require.Equal(t, http.StatusPaymentRequired, recorder.Code)
-			require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"`+tc.message+`","param":null}}`, recorder.Body.String())
-			require.NotContains(t, recorder.Body.String(), "429")
+			require.Equal(t, NativeAllowanceExhaustedCode, recorder.Header().Get("X-GetTok-Error-Code"))
+			require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"native_subscription_allowance_exhausted","message":"`+tc.message+`","param":null,
+				"gettok":{"window":null,"resets_at":null,"period_ends_at":null,"plan":null,"upgrade_url":null}}}`, recorder.Body.String())
 		})
 	}
+}
+
+// TestNativeAllowanceRefusalPublishesPlanDetails pins the wire contract read by
+// Desktop: code, binding window, refill, period end, plan and plan link. A full
+// paid period wins over a full daily window and has no refill, and no response
+// carries Retry-After or any text OpenCode retries automatically.
+func TestNativeAllowanceRefusalPublishesPlanDetails(t *testing.T) {
+	cycle := "paid-cycle"
+	start := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	daily, period := 2.0, 6.0
+	grant := func(dailyUsed, periodUsed float64) *billing.UserSubscription {
+		return &billing.UserSubscription{
+			PlanID:            500,
+			NativePaidCycleID: &cycle,
+			FundingPolicy:     billing.NativeSubscriptionOnlyV1,
+			StartsAt:          start,
+			ExpiresAt:         start.AddDate(0, 1, 0),
+			DailyWindowStart:  &today,
+			DailyLimitUSD:     &daily,
+			MonthlyLimitUSD:   &period,
+			DailyUsageUSD:     dailyUsed,
+			MonthlyUsageUSD:   periodUsed,
+			PaidTerms:         billing.NativePaidTerms{PlanName: "Lite", OfferID: "gettok-lite"},
+		}
+	}
+	calendar := timezone.NewCalendar(time.UTC)
+	const upgrade = "https://gettok.example/subscriptions?intent=upgrade"
+	refuse := func(sub *billing.UserSubscription, cause error) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		AbortNativePaidQuotaError(c, billing.NewNativeAllowanceExhausted(sub, cause, calendar), upgrade)
+		require.Equal(t, http.StatusPaymentRequired, recorder.Code)
+		require.Empty(t, recorder.Header().Get("Retry-After"))
+		require.False(t, TriggersClientRetry(recorder.Body.String()), recorder.Body.String())
+		return recorder
+	}
+	// The copied OpenCode lists must keep catching their documented triggers,
+	// including the 1.19.5 forms without word boundaries and context overflow.
+	for _, text := range []string{"HTTP 503", "Rate limit reached", "Internal server error", "socket hang up", "timeout", "read timed out", "thread timeout", "RESOURCE_EXHAUSTED", "Try again later", "try again inside", "currently at capacity", "Too many tokens", "Token limit exceeded", "maximum context length is 8192 tokens"} {
+		require.True(t, TriggersClientRetry(text), text)
+	}
+	require.False(t, TriggersClientRetry("Your Agent Teams Pro Plus plan reached its limit: weekly usage limit exceeded."))
+
+	// The precheck reports the daily sentinel first; the paid period still binds.
+	period6 := refuse(grant(2, 6), billing.ErrDailyLimitExceeded)
+	require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"native_subscription_allowance_exhausted","param":null,
+		"message":"Your Lite plan reached its limit: monthly usage limit exceeded. The paid period ends at 2027-01-01 10:00 UTC. Manage your plan: `+upgrade+`",
+		"gettok":{"window":"paid_period","resets_at":null,"period_ends_at":"2027-01-01T10:00:00Z","plan":{"name":"Lite"},"upgrade_url":"`+upgrade+`"}}}`, period6.Body.String())
+
+	day := refuse(grant(2, 1), billing.ErrDailyLimitExceeded)
+	require.JSONEq(t, `{"error":{"type":"insufficient_quota","code":"native_subscription_allowance_exhausted","param":null,
+		"message":"Your Lite plan reached its limit: daily usage limit exceeded. It resets at 2026-12-11 00:00 UTC. Manage your plan: `+upgrade+`",
+		"gettok":{"window":"daily","resets_at":"2026-12-11T00:00:00Z","period_ends_at":"2027-01-01T10:00:00Z","plan":{"name":"Lite"},"upgrade_url":"`+upgrade+`"}}}`, day.Body.String())
+}
+
+// TestSubscriptionLimitRefusalDescribesCheckedRecord verifies that the native
+// owner receives the record the failed check observed after window maintenance,
+// not the stale selection, so the refusal reports its current usage.
+func TestSubscriptionLimitRefusalDescribesCheckedRecord(t *testing.T) {
+	cycle := "paid-cycle"
+	selected := &billing.UserSubscription{NativePaidCycleID: &cycle, FundingPolicy: billing.NativeSubscriptionOnlyV1, StartsAt: time.Unix(1000, 0), ExpiresAt: time.Unix(2000, 0)}
+	checked := *selected
+	failure := &admission.ConsumptionFailure{Kind: admission.SubscriptionLimitExceeded, Cause: billing.ErrDailyLimitExceeded, Subscription: &checked}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	var owned *billing.UserSubscription
+	abortSubscriptionLimitExceeded(c, selected, failure, func(c *gin.Context, sub *billing.UserSubscription, err error) {
+		owned = sub
+		AbortNativePaidQuotaError(c, err, "")
+	})
+	require.Same(t, &checked, owned)
 }

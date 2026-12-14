@@ -5,16 +5,23 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/payment"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -263,4 +270,69 @@ func TestNativeGroupFallbackPreservesAdmission(t *testing.T) {
 	require.Contains(t, err.Error(), "admitted group")
 	require.Nil(t, resolved)
 	require.Nil(t, subscription)
+}
+
+// TestNativeLockedAdmissionRefusal answers the final locked admission. An
+// exhausted window gets the terminal 402 with the plan link, while other
+// failures such as full accepted-request capacity stay a retryable 429.
+func TestNativeLockedAdmissionRefusal(t *testing.T) {
+	policy := &nativeGatewayPolicy{upgradeURL: "https://gettok.example/subscriptions?intent=upgrade"}
+	for _, tc := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{billing.ErrDailyLimitExceeded, http.StatusPaymentRequired, `"upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"`},
+		{billing.ErrNativeAdmissionInvalid, http.StatusTooManyRequests, `"code":"NATIVE_ALLOWANCE_UNAVAILABLE"`},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		policy.refuseAdmission(c, tc.err)
+		require.True(t, c.IsAborted())
+		require.Equal(t, tc.status, recorder.Code)
+		require.Contains(t, recorder.Body.String(), tc.body)
+	}
+}
+
+// TestNativeGatewayPolicyUpgradeURL builds the plan link that exhausted-allowance
+// refusals publish: the configured public origin plus the cabinet plan page
+// when native authority is enabled, and no link when it is disabled.
+func TestNativeGatewayPolicyUpgradeURL(t *testing.T) {
+	for _, tc := range []struct {
+		enabled bool
+		want    string
+	}{
+		{true, "https://gettok.example/subscriptions?intent=upgrade"},
+		{false, ""},
+	} {
+		cfg := &config.Config{}
+		cfg.NativeClient.Enabled = tc.enabled
+		cfg.NativeClient.Origin = "https://gettok.example"
+		policy := provideNativeGatewayPolicy(nil, nil, nil, nil, cfg, nil, nil, lifecycle.New(), timezone.NewCalendar(time.UTC))
+		require.Equal(t, tc.want, policy.upgradeURL)
+	}
+}
+
+// TestNativeGatewayPolicyPinsLiveTariff turns the per-request tariff pin on for
+// the production payment environment only, so removing it from the composition
+// fails here even though the startup check would still pass.
+func TestNativeGatewayPolicyPinsLiveTariff(t *testing.T) {
+	for environment, pinned := range map[string]bool{"production": true, "sandbox": false, "": false} {
+		cfg := &config.Config{}
+		cfg.NativePayments.Environment = environment
+		policy := provideNativeGatewayPolicy(nil, nil, nil, nil, cfg, nil, nil, lifecycle.New(), timezone.NewCalendar(time.UTC))
+		require.Equal(t, pinned, policy.pinnedTariff, environment)
+	}
+}
+
+// TestNativeOfferNamesStayTerminal refuses purchasable plan names that would
+// make OpenCode retry the exhausted-allowance refusal that repeats them.
+func TestNativeOfferNamesStayTerminal(t *testing.T) {
+	offer := func(name string) payment.NativeCatalogOffer {
+		return payment.NativeCatalogOffer{Offer: payment.NativeOffer{OfferID: "gettok-test"}, Terms: billing.NativePaidTerms{PlanName: name}}
+	}
+	require.NoError(t, validateNativeOfferNames([]payment.NativeCatalogOffer{offer("Agent Teams Lite"), offer("Agent Teams Pro Plus")}))
+	for _, name := range []string{"Pro 500", "Rate Limit Plus", "Overloaded", "Too Many Tokens"} {
+		require.ErrorContains(t, validateNativeOfferNames([]payment.NativeCatalogOffer{offer("Agent Teams Lite"), offer(name)}), "retry automatically", name)
+	}
 }

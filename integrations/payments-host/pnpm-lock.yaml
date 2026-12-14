@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@agent-teams/payments-core@0.5.1': file:vendor/agent-teams-payments-core-0.5.1.tgz
+  '@agent-teams/payments-core@0.8.0': file:vendor/agent-teams-payments-core-0.8.0.tgz
 
 patchedDependencies:
   drizzle-orm@1.0.0-rc.5: c0ac842c102d0e7a339e79a1676c02fa0dd803a11f6cc82e4b42007c8e153efb
@@ -15,14 +15,17 @@ importers:
   .:
     dependencies:
       '@agent-teams/payments-core':
-        specifier: file:vendor/agent-teams-payments-core-0.5.1.tgz
-        version: file:vendor/agent-teams-payments-core-0.5.1.tgz
+        specifier: file:vendor/agent-teams-payments-core-0.8.0.tgz
+        version: file:vendor/agent-teams-payments-core-0.8.0.tgz
+      '@agent-teams/payments-nowpayments':
+        specifier: file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz
+        version: file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz
       '@agent-teams/payments-paddle':
-        specifier: file:vendor/agent-teams-payments-paddle-0.5.1.tgz
-        version: file:vendor/agent-teams-payments-paddle-0.5.1.tgz
+        specifier: file:vendor/agent-teams-payments-paddle-0.8.0.tgz
+        version: file:vendor/agent-teams-payments-paddle-0.8.0.tgz
       '@agent-teams/payments-postgres':
-        specifier: file:vendor/agent-teams-payments-postgres-0.5.1.tgz
-        version: file:vendor/agent-teams-payments-postgres-0.5.1.tgz(@opentelemetry/api@1.10.0)(@types/pg@8.20.0)(pg-boss@12.38.0(@opentelemetry/api@1.10.0))(pg@8.23.1)
+        specifier: file:vendor/agent-teams-payments-postgres-0.8.0.tgz
+        version: file:vendor/agent-teams-payments-postgres-0.8.0.tgz(@opentelemetry/api@1.10.0)(@types/pg@8.20.0)(pg-boss@12.38.0(@opentelemetry/api@1.10.0))(pg@8.23.1)
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -33,9 +36,6 @@ importers:
       '@agent-teams/engineering-foundation':
         specifier: 4.2.2
         version: 4.2.2
-      '@agent-teams/payments-nowpayments':
-        specifier: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz
-        version: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz
       '@types/node':
         specifier: 24.13.3
         version: 24.13.3
@@ -59,24 +59,24 @@ packages:
     resolution: {integrity: sha512-9kn3vOqPyiENER+ymrJjhcMhDo5PhpA/FZ3s5+iBvhaR2IREzj0isRsQESvMVPO9YqldJ6mHek+tQvlCMglbuA==}
     engines: {node: ^24.18.0 || ^26.0.0, pnpm: '>=11.17.0 <12'}
 
-  '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.5.1.tgz':
-    resolution: {integrity: sha512-lv+3LCpzmbG3i/ebaKIo4jBLrO5tl6NlZfNMsnVIZYgepx4ALlkzw4sOv15kpHvYTvZKt856N7lVqlnemi0dPA==, tarball: file:vendor/agent-teams-payments-core-0.5.1.tgz}
-    version: 0.5.1
+  '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.8.0.tgz':
+    resolution: {integrity: sha512-XZAXIAIJk27q/N6JWGivEoPGewg6IVTN2hsYqW8Dotdsl7QzYOdm3CcQNZ4n6QY66beFwL2Mvp93jSA3i5VGbg==, tarball: file:vendor/agent-teams-payments-core-0.8.0.tgz}
+    version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
-  '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz':
-    resolution: {integrity: sha512-/3Gtg9nhHVFe2h5+6Dsva6Ji40K0Tr+TVAsBlbIjI9i8A9Cy4OWgjoQTLIQXFb2LEuMqjNHwLLld8/UqndbnFQ==, tarball: file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz}
-    version: 0.5.1
+  '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz':
+    resolution: {integrity: sha512-/jINkbitxCNWB01DXuqudtXx2pd3CjrJBzTlykqraip1KgRy7DAX6pFYBCW0R8Eg16Ro/J2VgOd1PtWF5RHTnw==, tarball: file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz}
+    version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
-  '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.5.1.tgz':
-    resolution: {integrity: sha512-cZeQsfa4SkJDkAb80mA4t38bDotVJ2q5xsPOmJcOhae/Yf9hlP+cX2idwRosEnbbusRvlLxSzhY6lXjErwIhwg==, tarball: file:vendor/agent-teams-payments-paddle-0.5.1.tgz}
-    version: 0.5.1
+  '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.8.0.tgz':
+    resolution: {integrity: sha512-MIho8PhJY3r0iA4++Da6hLh7qqU/5GGhpy6VI/HVlzFBpZpd6dCBLbc8U2mkavtExSmdI0OuzuSoVqzrRs1brg==, tarball: file:vendor/agent-teams-payments-paddle-0.8.0.tgz}
+    version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
-  '@agent-teams/payments-postgres@file:vendor/agent-teams-payments-postgres-0.5.1.tgz':
-    resolution: {integrity: sha512-II6cSYXALGwHqwfW5ZnHGYbp/tYZOn5p0spa38za4ScBUAzQPCQZveEUeX3lC55wm5IizBogZduAwQd6k2LSwQ==, tarball: file:vendor/agent-teams-payments-postgres-0.5.1.tgz}
-    version: 0.5.1
+  '@agent-teams/payments-postgres@file:vendor/agent-teams-payments-postgres-0.8.0.tgz':
+    resolution: {integrity: sha512-X274kBVPe08qhkZDcSSsp1LFKUkOsqs/SanGdPWnge59/uf8Gn7GsM+cwyLi7UXcRBMH1/BmcU0TXlUiQ+ey6w==, tarball: file:vendor/agent-teams-payments-postgres-0.8.0.tgz}
+    version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
     peerDependencies:
       '@types/pg': 8.20.0
@@ -795,20 +795,20 @@ snapshots:
       typescript: 7.0.2
       yaml: 2.9.0
 
-  '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.5.1.tgz': {}
+  '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.8.0.tgz': {}
 
-  '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.5.1.tgz':
+  '@agent-teams/payments-nowpayments@file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz':
     dependencies:
-      '@agent-teams/payments-core': file:vendor/agent-teams-payments-core-0.5.1.tgz
+      '@agent-teams/payments-core': file:vendor/agent-teams-payments-core-0.8.0.tgz
 
-  '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.5.1.tgz':
+  '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.8.0.tgz':
     dependencies:
-      '@agent-teams/payments-core': file:vendor/agent-teams-payments-core-0.5.1.tgz
+      '@agent-teams/payments-core': file:vendor/agent-teams-payments-core-0.8.0.tgz
       '@paddle/paddle-node-sdk': 3.13.0
 
-  '@agent-teams/payments-postgres@file:vendor/agent-teams-payments-postgres-0.5.1.tgz(@opentelemetry/api@1.10.0)(@types/pg@8.20.0)(pg-boss@12.38.0(@opentelemetry/api@1.10.0))(pg@8.23.1)':
+  '@agent-teams/payments-postgres@file:vendor/agent-teams-payments-postgres-0.8.0.tgz(@opentelemetry/api@1.10.0)(@types/pg@8.20.0)(pg-boss@12.38.0(@opentelemetry/api@1.10.0))(pg@8.23.1)':
     dependencies:
-      '@agent-teams/payments-core': file:vendor/agent-teams-payments-core-0.5.1.tgz
+      '@agent-teams/payments-core': file:vendor/agent-teams-payments-core-0.8.0.tgz
       drizzle-orm: 1.0.0-rc.5(patch_hash=c0ac842c102d0e7a339e79a1676c02fa0dd803a11f6cc82e4b42007c8e153efb)(@opentelemetry/api@1.10.0)(@types/pg@8.20.0)(pg@8.23.1)
     optionalDependencies:
       '@types/pg': 8.20.0

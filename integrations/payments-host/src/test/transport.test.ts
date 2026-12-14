@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { test } from 'node:test';
 import { digest } from '@agent-teams/payments-core';
 import type { EvidenceMessage, OfferSnapshot, PaymentScope, VerifiedInput } from '@agent-teams/payments-core';
 import { deliverEvidence, evidenceBytes, privateEndpoint } from '../transport.js';
-import { handlePaymentRequest, startHttpHost } from '../http.js';
+import { handlePaymentRequest, loopbackPeer, startHttpHost } from '../http.js';
 import type { HttpPayments } from '../http.js';
 
 // transport.test.ts exercises actual loopback HTTP and the SDK's canonical
@@ -100,6 +101,7 @@ await test('callback rejects mismatched receipt and malformed SDK digest', async
 // A valid request preserves the original stable key, and an unauthorized buyer cannot read an operation by identifier alone.
 await test('private HTTP rejects scope, shape and changed terms before SDK roles', async () => {
   const commands: unknown[] = [];
+  const refreshes: unknown[] = [];
   const payments: HttpPayments = {
     async startPurchase(command) { commands.push(command); return { kind: 'pending', operationId: 'retained-operation' }; },
     async readOperation() { return undefined; },
@@ -108,7 +110,9 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
     async readSubscriptionSelection() { return undefined; },
     async requestCancellation() { return { kind: 'succeeded', value: { kind: 'scheduled', effectiveAt: '2027-01-01T00:00:00Z' } }; },
     async openPaymentUpdate() { return { kind: 'unsupported', capability: 'payment_update' }; },
+    async changePlan() { throw new Error('Unexpected plan change'); },
     async ingestVerifiedInput() { throw new Error('Unexpected webhook'); },
+    async refreshPurchase(buyerId, intentId) { refreshes.push({ buyerId, intentId }); return { kind: 'succeeded', value: 1 }; },
   };
   const host = await startHttpHost({ payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer, verifyWebhook: async () => ({ kind: 'rejected', code: 'validation' }) });
   const base = `http://127.0.0.1:${host.port}`;
@@ -127,6 +131,50 @@ await test('private HTTP rejects scope, shape and changed terms before SDK roles
     const foreign = await fetch(`${base}/v1/operations/read`, { method: 'POST', headers: headers(), body: JSON.stringify({ buyerId: 'payer-b', operationId: 'retained-operation' }) });
     assert.deepEqual(await foreign.json(), { kind: 'rejected', code: 'ownership_mismatch' });
     assert.equal((await fetch(`${base}/v1/recovery`, { method: 'POST', headers: headers(), body: '{}' })).status, 404);
+    // A lost provider notification is recovered only through the buyer's own purchase reads.
+    const refreshBody = JSON.stringify({ buyerId: 'payer-a', intentId: 'intent-a' });
+    assert.equal((await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: { ...headers(), authorization: 'Bearer wrong' }, body: refreshBody })).status, 401);
+    assert.equal((await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: headers(), body: JSON.stringify({ buyerId: 'payer-a' }) })).status, 400);
+    assert.equal(refreshes.length, 0);
+    const refreshed = await fetch(`${base}/v1/purchases/refresh`, { method: 'POST', headers: headers(), body: refreshBody });
+    assert.deepEqual(await refreshed.json(), { kind: 'succeeded', value: 1 });
+    assert.deepEqual(refreshes, [{ buyerId: 'payer-a', intentId: 'intent-a' }]);
+  } finally {
+    await host.close();
+  }
+});
+
+// Commands are admitted for the IPv4 loopback range and IPv6 loopback, including the
+// IPv4-mapped form Node reports on a dual-stack listener, and for no other peer.
+await test('loopback peers cover IPv4, IPv6 and mapped forms only', () => {
+  for (const address of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) assert.equal(loopbackPeer(address), true, address);
+  for (const address of [undefined, '', '10.0.0.1', '::ffff:10.0.0.1', '::2', '0.0.0.0', '::']) assert.equal(loopbackPeer(address), false, String(address));
+});
+
+// A listener opened on every interface, as the shared-namespace deployment does for
+// its published webhook port, still serves commands only to a loopback peer. Another
+// peer reaches the webhook path, while a command with a valid bearer gets 404.
+await test('private commands require a loopback peer on an all-interface listener', async (t) => {
+  const peer = Object.values(networkInterfaces()).flat().find((address) => address?.family === 'IPv4' && !address.internal)?.address;
+  if (peer === undefined) {
+    t.skip('no non-loopback IPv4 interface');
+    return;
+  }
+  const commands: unknown[] = [];
+  const payments = {
+    async startPurchase(command: unknown) { commands.push(command); return { kind: 'pending', operationId: 'retained-operation' }; },
+  } as unknown as HttpPayments;
+  let verified = 0;
+  const host = await startHttpHost({ payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer, verifyWebhook: async () => { verified += 1; return { kind: 'rejected', code: 'validation' }; }, hostname: '0.0.0.0' });
+  const body = JSON.stringify({ buyerId: 'payer-a', offerId: 'fixed-v1', requestKey: 'order-a', expectedOffer: offer });
+  try {
+    assert.equal((await fetch(`http://${peer}:${host.port}/v1/purchases`, { method: 'POST', headers: headers(), body })).status, 404);
+    assert.equal(commands.length, 0);
+    assert.equal((await fetch(`http://${peer}:${host.port}/webhooks/paddle`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+    assert.equal(verified, 1);
+    const local = await fetch(`http://127.0.0.1:${host.port}/v1/purchases`, { method: 'POST', headers: headers(), body });
+    assert.deepEqual(await local.json(), { kind: 'pending', operationId: 'retained-operation' });
+    assert.equal(commands.length, 1);
   } finally {
     await host.close();
   }
@@ -151,11 +199,13 @@ await test('webhook ACK follows raw custody and durable reconciliation admission
     async readSubscriptionSelection() { return undefined; },
     async requestCancellation() { throw new Error('Unexpected mutation'); },
     async openPaymentUpdate() { throw new Error('Unexpected mutation'); },
+    async changePlan() { throw new Error('Unexpected mutation'); },
     async ingestVerifiedInput(value) {
       assert.equal(value, input);
       phases.push('custody');
       return rejectCustody ? { kind: 'rejected', code: 'unavailable' } : { kind: 'succeeded', value: undefined };
     },
+    async refreshPurchase() { throw new Error('Unexpected provider read'); },
   };
   const options = { payments, scope, serviceSecret: secret, resolvePurchaseOffer: async () => offer,
     async verifyWebhook() { phases.push('verify'); return { kind: 'succeeded' as const, value: input }; },

@@ -31,7 +31,11 @@ An older list response cannot replace a newer accepted observation.
 
 1. Apply the complete production migration set before opening traffic. Migrations
    324 through 326 add native authority, recurring-payment and manual-cycle
-   records alongside the existing owners; they do not create a second migrator.
+   records alongside the existing owners, 335 retains the provider transaction
+   a crypto checkout names, 336 links an advance one-time purchase to the
+   one it renews, and 337 adds plan change requests with their confirmation
+   time, the pending plan and the upgrade amendment record; they do not create
+   a second migrator.
 2. Configure the canonical native origin and an authority epoch retained outside
    database backups. Remote origins require HTTPS; loopback HTTP is for isolated
    local qualification.
@@ -40,10 +44,20 @@ An older list response cannot replace a newer accepted observation.
 4. Keep new checkout disabled until the selected merchant, catalog and request
    profile have been reviewed for the intended test. Select only an admitted
    sandbox profile under [Paddle sandbox evaluation](#paddle_sandbox_evaluation).
-   Production checkout remains unavailable.
+   Production checkout admits only the live merchant profile described in
+   [Live Paddle merchant](native_gettok_paddle_live.md) and stays closed until
+   its switch is set.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
+6. Keep `plan_changes` false (the default) until
+   [Native plan changes](native_gettok_plan_changes.md) says they may be enabled.
+   It opens mid-period plan changes only while `checkout_enabled` is also true
+   and the payment host has `planChanges: true`. On the evidence side it alone
+   decides whether upgrade charges are granted, lifecycle observations schedule
+   downgrades and a renewal at the pending plan is granted. With it off, those
+   charges and renewals stay held as `paid_profile_mismatch` and observations
+   schedule nothing.
 
 The native inference profile uses a payer-wide outstanding-admission bound, finite
 input/output limits and a single upstream attempt. A disconnected or timed-out
@@ -78,6 +92,10 @@ retain their existing behavior.
 | --- | --- | --- |
 | Verified paid cycle | One immutable native grant with original start/end instants | Keep exact cycle and originating order identity |
 | Pending or failed renewal | No new paid grant | Retain the prior paid interval and show the observed lifecycle state |
+| Early renewal of the same subscription | The successor paid cycle is stored, the current grant then ends at the renewal start, and one grant covers the exact renewal period | The code accepts any full-price renewal of the same purchase and provider subscription whose period starts inside the current unheld grant and ends after it. It does not see Paddle's `proration_billing_mode`. The qualified operator action is moving the billing date earlier with `do_not_bill`: the full price is charged on the new date and the unused old time is not credited. Other proration modes are expected, but not verified, to add a separate proration charge or credit adjustment; that evidence goes to hold for review. Work accepted before the renewal evidence arrived settles against its own paid cycle. Any other overlap stays held as `overlapping_paid_period` |
+| Refund, dispute or conflict on an early renewal | Hold the successor grant and give the predecessor grant its paid end back, with an active status while that end is ahead | The restored end never passes the start of another usable grant of the payer, so a later paid renewal keeps the only allowance for its period. After a conflict the purchase itself is `held`, so the restored predecessor is not usable until an operator resolves the conflict |
+| Adverse subscription evidence or an evidence conflict on a canceled subscription (a refund or dispute of one period only holds that period's grant, see "Old-period refund or dispute") | The purchase moves to `held`. If the payer already bought again, `held` would collide with the newer live purchase, so the purchase stays `canceled`; its grants, and any grant a later renewal fact of it creates, get the refund hold instead | `native canceled purchase restricted for operator review` names the purchase whenever it restricts a grant. The held-purchase query below only covers one-time purchases; find these with `SELECT p.id FROM gettok_native_purchases p WHERE p.state = 'canceled' AND EXISTS (SELECT 1 FROM gettok_native_payment_receipts r WHERE r.financial_scope = p.financial_scope AND r.disposition = 'held' AND r.reason IN ('adverse_subscription_evidence', 'evidence_conflict') AND (r.purchase_key = p.request_key OR (r.aggregate_type = 'subscription' AND r.aggregate_id = p.provider_subscription_ref)))`. `native-payments-release` does not handle monthly purchases. Settle the case with the provider first; the review receipts stay held, so every later grant of the purchase is restricted again and any hold cleared by hand applies only to grants that exist |
+| Renewal overlapping a held grant | Held as `overlapping_paid_period`, even though the overlapping grant itself is on hold | Known manual-review case, for example when a refund and a renewal arrive out of order; resolve it by hand |
 | Period-end cancellation | Future collection stops through the SDK | Existing paid interval and accepted work retain their facts |
 | Duplicate delivery | Return the retained matching result | Do not issue another grant or reset counters |
 | Conflicting identity/body | Retain the conflicting evidence and withhold ACK | Reconcile the original operation; do not create another purchase |
@@ -97,6 +115,69 @@ Measured-completion recovery is bounded to 25 records per pass and ten automatic
 attempts per record. Unrepaired work remains retained for inspection. A stopped
 worker or exhausted retry count does not erase the obligation or prove zero cost.
 The full native authority must remain enabled until this work has drained.
+
+<a id="native_allowance_refusal"></a>
+## Exhausted allowance refusal
+
+A native Chat request whose daily, weekly or paid-period allowance is used up
+gets one terminal response, both from the HTTP precheck and from the locked
+admission. Desktop reads it to show the plan, when allowance comes back and a
+link to the plan page. Any other locked admission failure gets the separate 429
+response in the second row; whether it clears depends on its cause.
+
+| Case | Status | `error.code` | `error.type` | Retry |
+| --- | --- | --- | --- | --- |
+| Exhausted daily, weekly or paid-period allowance | 402 | `native_subscription_allowance_exhausted` | `insufficient_quota` | Never automatic |
+| Any other locked admission failure: a full outstanding-admission envelope, a database or central-authority failure, or a grant, key or request the paid terms do not admit | 429 | `NATIVE_ALLOWANCE_UNAVAILABLE` | `rate_limit_error` | A full envelope clears once accepted work settles, and a database or authority failure once that service recovers; the other causes need a new grant or a changed request |
+
+The 402 body keeps the OpenAI error envelope and adds an `error.gettok` object.
+The `X-GetTok-Error-Code` header repeats the code.
+
+```json
+{"error":{"message":"Your Lite plan reached its limit: monthly usage limit exceeded. The paid period ends at 2027-01-12 10:00 UTC. Manage your plan: https://gettok.example/subscriptions?intent=upgrade",
+  "type":"insufficient_quota","param":null,"code":"native_subscription_allowance_exhausted",
+  "gettok":{"window":"paid_period","resets_at":null,"period_ends_at":"2027-01-12T10:00:00Z",
+    "plan":{"name":"Lite"},
+    "upgrade_url":"https://gettok.example/subscriptions?intent=upgrade"}}}
+```
+
+1. `window` is the binding window: `paid_period`, `weekly` or `daily`, the same
+   names as the native status API. When several windows are full, the one that
+   stays closed longest is reported, so a full paid period wins.
+2. `resets_at` is the refill inside the current paid period. It is `null` for
+   `paid_period`, and for a daily or weekly window whose next refill would
+   fall at or after `period_ends_at`, because only a renewal, which may not
+   follow, adds allowance after that.
+3. `window`, `period_ends_at` and `plan` are `null` together only when the
+   refusal has no grant to describe. `upgrade_url` is `null` when native
+   authority has no configured origin.
+4. `upgrade_url` is the configured `native_client.origin` plus
+   `/subscriptions?intent=upgrade`. It opens the plan page, which offers an
+   upgrade inside the paid period only while `plan_changes` is on, see
+   [Native plan changes](native_gettok_plan_changes.md). Clients open the URL
+   as given.
+5. The message always contains the phrase `<window> usage limit exceeded`, with
+   `monthly` for the paid period. Some runtimes pass only the message text to
+   Desktop, and older Desktop builds match that phrase. A refusal without a
+   known quota cause says `usage limit exceeded`, never the generic
+   `internal error` text.
+6. The response has no `Retry-After` header and no numeric identifiers.
+   OpenCode 1.19.4-1.19.5 retries errors whose message or body matches its
+   retry phrases (`429`, `500`, `502`, `503`, `504`, `524`, `rate limit`,
+   `server error`, `overloaded`, `request timeout`, `try again later`,
+   `resource exhausted` and similar) and honors `Retry-After`. It also
+   compacts the context and sends again when the message looks like a context
+   overflow (`too many tokens`, `token limit exceeded` and similar). Either
+   would turn this terminal refusal into hidden retries. The gateway keeps a
+   copy of both lists (`TriggersClientRetry`). Startup refuses a purchasable
+   plan name that matches them, because the refusal repeats the name, and logs
+   a warning for a matching `native_client.origin`, such as one with port
+   `5000`. Compare the copy with OpenCode's `session/retry.ts` and
+   `llm/provider-error.ts` at the new tag before Desktop moves its OpenCode
+   pin.
+7. Changes to these fields go into the upgrade notes, so Desktop can follow
+   them. Ordinary, non-native subscriptions keep their 429
+   `USAGE_LIMIT_EXCEEDED` response.
 
 ## Backup, restore and rollback
 
@@ -322,7 +403,7 @@ for the final sandbox capture.
 Actual monthly renewal and the complete Desktop paid-usage journey remain
 **NOT RUN / NOT QUALIFIED**. A separate evaluation requires an authorized
 Paddle sandbox merchant and canonical account ID, sandbox API key, immutable
-monthly USD price with quantity one and inclusive total, an owned test-customer
+monthly USD price with quantity one and no USD override, an owned test-customer
 email, a working sandbox checkout destination, and an HTTPS notification
 destination with its endpoint ID and signing secret. The test deployment also
 needs isolated native/SDK databases, independent private command and receipt
@@ -333,7 +414,8 @@ or customer data is an acceptable substitute.
 | --- | --- | --- |
 | `synthetic_usd_v1` | Sandbox with a native catalog | Existing controlled fixture qualification |
 | `paddle_sandbox_evaluation_47300_v1` | Sandbox, application `gettok`, merchant `47300`, with a native catalog | Explicit permission for the bounded external evaluation only |
-| Other profiles or production checkout | Refused | No admitted collection profile |
+| `paddle_production_285500_v1` | Production, application `gettok`, merchant `285500`, with a native catalog | Live merchant; see [Live Paddle merchant](native_gettok_paddle_live.md) |
+| Other profiles, or any other production checkout | Refused | No admitted collection profile |
 
 Both `enabled` and `checkout_enabled` default to false. Keep
 `checkout_enabled:false` until the native deployment configuration and catalog
@@ -347,6 +429,81 @@ price `pri_01m95qv6h547q1vs490m27b65x`, USD 20 per month inclusive, quantity one
 no trial or discount, and USD 20 native test allowance with no automatic wallet
 overage. Bind those terms in the reviewed native catalog and matching host offer;
 the profile name alone does not validate the catalog or provider evidence.
+
+| Offer version | Request terms | Status |
+| --- | --- | --- |
+| 1 | `gpt-4o-mini`, 65,536 input bytes, 1,024 output tokens, USD 0.10 per request | Replaced by version 2 in both catalogs; existing purchases keep these saved terms and refuse every Desktop OpenCode request |
+| 2 | `gpt-4o-mini`, 262,144 input bytes, 16,384 output tokens, four outstanding admissions, USD 0.10 per request | Reviewed example for new purchases |
+
+Desktop OpenCode requested up to 149,812 bytes and sent output caps of 8,192
+and 32,000 tokens in the joined journey. Admission refuses a larger cap instead
+of lowering it. Version 2 admits any cap up to 16,384, the `gpt-4o-mini` output
+limit in the model catalog. A purchased maximum above the model limit would sell
+requests the upstream rejects, or that a provider rule strips and dispatch then
+refuses. Requests with the 32,000 cap therefore stay refused on `gpt-4o-mini`
+until Desktop sends at most 16,384 for that model, for example by declaring the
+model output limit in its GetTok provider configuration. A model with a larger
+output limit, such as `gpt-4.1-nano` (32,768), would need its own reviewed
+revision and tariff.
+
+With checkout enabled, startup checks every purchasable offer against the loaded
+model catalog. It refuses to start when an offer's `maxOutputTokens` exceeds a
+model's output limit or a model has no known limit. Disabled checkout skips the
+check, so retained purchases and evidence custody do not depend on it.
+
+The [example catalog](../../deploy/native-payments/paddle-sandbox-47300-v2.catalog.example.json)
+and [host offers](../../deploy/native-payments/paddle-sandbox-47300-v2.host-offers.example.json)
+use placeholder plan and group IDs; replace them with the deployment's records.
+
+A monthly offer may carry `planRank`, the plan order the Payments SDK uses for
+[plan changes](native_gettok_plan_changes.md); a higher rank costs more and
+plans at the same price share a rank. The native catalog's `offer` and the host
+`offers` must carry the same rank or none. The host compares the complete
+snapshot, so a rank in only one of them refuses every fresh checkout of that
+offer with `catalog_mismatch`. Adding a rank to an existing offer needs no new
+version and no data migration: orders keep the snapshot saved without a rank,
+and the SDK reads ranks from the current catalog by offer ID. Change both files
+with checkout disabled, as below. After that, do not renumber or reorder ranks
+in place; the SDK 0.8 migration guide explains why. A rank outside 0 to 2^53-1
+stops both services at startup.
+
+Both the native catalog and the host `offers` list hold one revision per offer
+ID, and each refuses a repeated ID at startup. Version 2 therefore replaces
+version 1 instead of being added beside it:
+
+1. Keep `checkout_enabled:false` while the deployment changes.
+2. Replace the version 1 entry with the version 2 entry in the native catalog
+   and in the host `offers`, with the same offer ID, plan and provider price.
+3. Restart the host and the native service, then enable checkout again.
+
+Existing purchases do not read today's catalog. Each order keeps the offer and
+terms snapshot saved when it was prepared. A retried purchase request repeats
+the original SDK intent with that saved offer, and the host resolves a retained
+request from its intent rather than from the catalog. Paid evidence, renewals,
+the current subscription view and cancellation keep using the saved version 1
+terms. `TestNativePaymentsOfferReplacementKeepsSavedTerms` follows these steps
+in PostgreSQL, and the installed service qualification reopens the host with
+only version 2 and replays a retained intent without another provider mutation.
+
+There is no automatic move from version 1 to version 2. A version 1 subscriber
+keeps version 1 terms on every renewal. A new purchase is refused while the
+payer has a live purchase or an unexpired paid period. To move, the subscriber
+cancels at period end, and buys version 2 after the paid period ends; the
+cancellation grants and refunds nothing.
+
+The version 2 ceiling assumes a qualified fixed tariff of USD 0.15 input, 0.075
+cache read and 0.60 output per million tokens, giving a worst case of USD 0.0492
+per request: 262,144 input tokens and 16,384 output tokens. It also assumes
+`groupRates` `{"1": 1}`, a group multiplier of one, so the allowance is charged
+at the upstream tariff with no markup. With a USD 20 price and a USD 20
+allowance, a payer who uses the whole allowance costs as much as the price, so
+payment fees and taxes make that period a loss; only unused allowance leaves a
+margin. A deployment that needs a margin must set a larger group rate or a
+smaller allowance in a reviewed revision. The embedded commercial catalog
+entry for `gpt-4o-mini` carries a priority service-tier multiplier, so the
+exposure guard refuses it. The qualified route must supply a fixed tariff without
+service-tier prices.
+
 Do not label external evaluation as synthetic. Public SDK host evaluation can
 establish a narrower provider boundary, but cannot qualify joined native checkout.
 The loopback-only joined fixture above must not receive external credentials.
@@ -382,7 +539,7 @@ actual sandbox checkout or recurring collection.
    card. Retain redacted provider transaction/subscription/notification IDs.
 5. Verify SDK intake custody, original intent/request-key correlation, delivery
    identity and native receipt ACK. Require one native purchase, paid cycle and
-   grant with the exact provider period, buyer, inclusive money and saved offer.
+   grant with the exact provider period, buyer, pre-tax price and saved offer.
    A checkout return or HTTP 200 alone is not the acceptance condition. Redeliver
    the same notification and lose one consumer ACK; the original effect must
    remain single. Restart both owners and confirm pending work resumes.
@@ -470,18 +627,245 @@ owner must decide whether the commercial period uses a provider-authoritative
 paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
-The current NOWPayments candidate is pinned to Payments SDK revision
-`c69b004d5822c34c4ce11966333745eeddb24b45`. Its package remains private and
-accepts only an injected synthetic transport. The installed-service E2E uses
-`ManualScopeOptions` and intercepted sandbox HTTP to verify the fixed USD quote,
-USDT TRC20 transfer instructions, signed IPN, independent authenticated payment
-read, SDK PostgreSQL custody, native receipt, lost-ACK retry and one paid cycle.
-It uses no live provider credential or real transaction.
+The NOWPayments provider is pinned to Payments SDK revision
+`9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). Its package remains private. The
+synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
+HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
+independent authenticated payment read, SDK PostgreSQL custody, native receipt,
+lost-ACK retry and one paid cycle. Two more runs send keyless adverse evidence
+through the same path: an expiry with nothing received releases the purchase and
+a later deposit stays held, and a short payment holds the purchase.
 
 When the native manual scope is enabled, GetTok registers the separate
 `/internal/payments/evidence/nowpayments` callback with its own secret and
-receiver. The normal `integrations/payments-host/src/main.ts` entrypoint still
-composes Paddle only; it does not deploy this manual provider scope. Keep manual
-checkout disabled. External NOWPayments A0 sandbox and production qualification
-remain **NOT RUN / NOT QUALIFIED**. Synthetic CI evidence does not establish
-merchant, network, fee or finality behavior.
+receiver, and a lifecycle worker asks the host every 30 seconds to re-read recent
+waiting one-time purchases through `/v1/purchases/refresh`. The normal
+`integrations/payments-host/src/main.ts` entrypoint composes the NOWPayments
+sandbox provider when its configuration has a `manual` block. Keep manual
+checkout disabled outside a reviewed sandbox evaluation.
+
+| Refresh worker | Behavior |
+| --- | --- |
+| Order | A per-scope cursor walks waiting purchases from the last two days in ID order, so abandoned checkouts cannot starve a newer paid purchase |
+| Backoff | Each purchase waits 30 seconds after its first read, then twice as long after every read, up to 30 minutes |
+| Budget | At most 20 reads per scope and pass; each read waits up to 20 seconds, above the host's 15 second provider timeout; a pass stops before a read it cannot finish within 60 seconds |
+| Logs | `native payment refresh pass failed` with counts and `failed_passes`, then up to five `native payment refresh failed` lines with `purchase_id`, `stage` and `error_kind`; no error text, provider body or credential |
+
+The cursor and backoff live in memory. A restart reads every waiting purchase
+once more, which is harmless because a read never grants by itself.
+
+`native_payments.manual.simulated_sandbox_collection` must be `true` before a
+receipt with a `nowpayments-direct-sandbox-simulated` profile can grant. The
+setting is valid only with `nowpayments_sandbox_evaluation_v1`, and the store
+refuses it for any other provider, environment or transfer policy. Without it,
+such a receipt is held as `simulated_collection_disabled`, even when the payment
+host's own `simulatedSandboxCollection` is on. Every simulated grant logs
+`native payment granted a sandbox-simulated collection` with the purchase,
+transaction and message identities.
+
+Two opt-in live tests in `service.integration.test.ts`
+(`GETTOK_NOWPAYMENTS_SANDBOX_LIVE=true` with a sandbox API key, IPN secret and a
+public HTTPS relay) passed on 11 December 2026 against the real NOWPayments
+sandbox: a genuine signed IPN reached one native paid cycle, and with every IPN
+dropped the refresh route recovered the same single paid cycle. The sandbox
+reports zero collected value for its simulated payments, so these runs use the
+sandbox-only `simulatedSandboxCollection` setting. Production qualification is
+**NOT QUALIFIED**: no real production payment has been observed yet.
+
+### Paying the next period in advance
+
+A one-time period does not renew by itself. During the last seven days of a
+running one-time period (`NativeManualRenewalWindow`), the purchase panel shows
+when the next period can be paid and offers the one-time offer again. The
+payer can then start one more one-time purchase in the same scope, and that
+purchase records the running one in `renews_purchase_id` (migration 336). When
+its payment is accepted while the running period still lasts, the new period
+starts exactly where the running one ends, so paying early neither shortens it
+nor leaves a gap. Calendar months count from the first period of an unbroken
+chain, so a chain that starts on January 31 runs to February 28 and then
+March 31 instead of drifting to the 28th. Paid after the running period ended,
+it starts at the accepted receipt time as before.
+
+The renewal stays closed while any of the following is true:
+
+- the running period has a refund hold or a held receipt, including keyless
+  adverse evidence for its paid transaction. A keyless receipt held as
+  `purchase_correlation_unavailable` does not count once the purchase's own
+  receipt for the same transaction is applied. That reason only marks evidence
+  with neither a paid fact nor an adverse one, such as the read of a waiting
+  payment that NOWPayments reports right after checkout. A paid fact without a
+  key is held as `uncorrelated_paid_evidence` and keeps the renewal closed;
+- another purchase of the payer is live, such as an advance purchase already
+  waiting for the running one, or an earlier purchase that a refund hold keeps
+  active after its period ended;
+- another paid grant of the payer has not expired yet. A paid advance period
+  therefore offers its own renewal only after the period before it ends.
+
+The purchase panel and the purchase request check the same rule, so the panel
+does not offer a renewal that the request would refuse.
+
+Until the advance purchase is paid, the purchase view keeps showing the running
+period and attaches the advance purchase as `renewal`, with its transfer request
+or review state. An advance purchase that expires with nothing received is
+released automatically, and a stuck one can be released with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md);
+either way the renewal reopens, and once the running period ends the payer can
+buy again. A late deposit for an abandoned advance purchase is held and never
+granted.
+
+Known limitation: the renewal rule is checked when the advance purchase is
+bought, not when it is paid. If the running period gets a refund hold after
+that (for example its payment is disputed) and the advance purchase is paid
+anyway, the new period still starts where the held period would have ended.
+The payer has no usable paid access between the hold and that start, at most
+the seven-day renewal window. Look at such a payer together with the hold; the
+held receipts query below lists the running period's payment.
+
+GetTok's existing 7, 3 and 1 day expiry emails are the renewal reminders. Once
+the next period is paid in advance, the running period gets no expiry email,
+because another usable grant of the same plan continues it. That rule covers
+every grant, ordinary subscriptions included; see
+[expiry reminders](../domains/payments_and_entitlements.md#subscription_expiry_reminders).
+
+<a id="native_collection_policy"></a>
+### Collection policy
+
+One fixed-quote crypto period follows the usual crypto checkout rules. The
+payment host applies the defaults below when its `manual` block leaves a field
+out; an explicit value wins.
+
+| Question | GetTok rule | NOWPayments basis |
+| --- | --- | --- |
+| Who pays the fees | The buyer. `feePaidByUser` defaults to `true`, so `pay_amount` includes the NOWPayments service fee and estimated network fee, and the merchant receives about the USD tariff | `is_fee_paid_by_user`: "Required for fixed-rate exchanges with all fees paid by users" |
+| Exchange rate | Always fixed (`is_fixed_rate`). An unpaid quote expires after 10 minutes, the purchase is released, and the next purchase gets a new quote. The panel tells the buyer to pay in one transfer within that time | "the rate of exchange will be frozen for 10 minutes. If there are no incoming payments during this period, the payment status changes to "expired"" |
+| Shortfall tolerance | Up to 1% of the quoted crypto amount (`underpaymentToleranceBps` 100, at most 500) still pays the quote, flagged for review | The dashboard Payment cover example: a 1% cover accepts a payment where the buyer "forgets to include the network fee" |
+| Overpayment | One paid period; the surplus never becomes quota or balance and is refunded on request | No automatic credit exists |
+| Shortfall beyond the tolerance | No paid period and no top-up window; the purchase is held for an operator | `partially_paid` "Appears when the funds have arrived in your wallet"; a later deposit to the same address is a separate re-deposit, and NOWPayments does "not recommend configuring your system to automatically provide services" from it |
+| Payer slot | Reserved while the quote can still be paid. Released automatically only when the provider expires the payment with nothing received; otherwise an operator releases it after settling the funds | `failed` does not say whether funds arrived, and `refunded` follows a refund the operator already handles |
+
+Sources: the NOWPayments [API reference](https://documenter.getpostman.com/view/7907941/2s93JusNJt)
+(create payment, payment statuses, "Repeated Deposits and Wrong-Asset Deposits")
+and the [Payment cover](https://nowpayments.io/blog/nowpayments-tech-update)
+announcement. The SDK's own tolerance default stays exact; 1% is GetTok's
+choice because the buyer already pays the estimated network fee and the
+remaining gap is rounding or a wallet fee.
+
+NOWPayments sends no IPN after a payment expires, while deposits can still
+arrive. A deposit to an expired quote may therefore never reach GetTok, and the
+held receipts query below cannot show it. Review expired payments with funds,
+re-deposits and wrong-asset deposits in the NOWPayments dashboard as well, and
+keep its repeated and wrong-asset deposit statuses at Partially paid.
+
+### Paid value and review
+
+The real authenticated payment read has no `actually_paid_at_fiat`, and the IPN
+reports it as 0, so the SDK proves the fixed USD quote from the fixed-rate
+payment itself: the read must report the quoted `price_amount` in USD,
+`usdttrc20`, the same order and payment, and `actually_paid` of at least
+`pay_amount` less the host's `underpaymentToleranceBps` (see
+[Collection policy](#native_collection_policy)).
+
+| Collection | GetTok outcome | Operator signal | Operator action |
+| --- | --- | --- | --- |
+| Exactly the quoted crypto amount | One paid period | None | None |
+| More than the quote | One paid period, surplus not credited; receipt reason `collection_overpaid` | `native payment granted a collection that needs review`, `review=overpaid` | Refund the surplus from the NOWPayments dashboard when the payer asks |
+| Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
+| Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
+| Expired with nothing received, but GetTok gets a later revision of the payment first: any later read or notification, such as GetTok's own refresh, withdraws the SDK's unfunded mark for good | Receipt held as `adverse_evidence`; the purchase moves to `held`, and the marked expiry, if it still arrives, no longer releases it | `native purchase held for operator review` | Check the payment in the NOWPayments dashboard; if nothing arrived, release the purchase |
+| Short beyond the tolerance, failed, refunded, or expired after an earlier held receipt of the purchase showed funds (whatever it was held for) | Receipt held as `adverse_evidence` (`adverse_unfunded` for the expiry); the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
+| Late deposit to an expired or released purchase, a paid transaction the checkout did not name, or any other held paid fact | Receipt held (for example `adverse_evidence`, `late_one_time_payment` or `checkout_transaction_mismatch`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
+| Evidence for a payment no checkout named | Receipt held; no purchase changes | `native payment evidence held without a matching purchase` | Look the payment up in the NOWPayments dashboard |
+| Sandbox simulation (zero paid) | One paid period only with `simulated_sandbox_collection`; receipt reason `collection_simulated` | `native payment granted a sandbox-simulated collection` | Sandbox only |
+
+Adverse evidence without a completion, such as an expired or short payment,
+reaches GetTok without a purchase key. The provider transaction the checkout
+named (`checkout_transaction_ref`, migration 335) is how it finds the purchase.
+That link can only hold or release the purchase; a grant still needs the
+purchase key and a qualifying completion. Evidence can arrive before the
+checkout saved its transaction, for example when the start response was lost
+and the quote expired before the payer recovered the purchase. It is held
+without a purchase at first, and saving the checkout applies it with the same
+rules, so the recovered purchase is released or held instead of showing the
+expired quote. Once the checkout saved its transaction, a paid fact for a
+different transaction never grants the one-time purchase, even with its key.
+
+A held or expired one-time purchase no longer shows its transfer request,
+leaves the refresh queue, and cannot be granted by a later clean read or a late
+deposit to the old address. A held purchase still reserves the payer slot until
+an operator settles the funds and releases it with
+[`native-payments-release`](../../backend/cmd/native-payments-release/README.md),
+which records the operator and reason in `payment_audit_logs`
+(`NATIVE_PURCHASE_RELEASED`). Find held one-time purchases with a read-only
+query:
+
+```sql
+SELECT p.id
+FROM gettok_native_purchases p
+JOIN gettok_native_payment_receipts r ON r.financial_scope = p.financial_scope
+ AND r.aggregate_type = 'transaction'
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE p.state = 'held' AND p.offer->>'profile' = 'one_time' AND r.disposition = 'held' AND p.user_id = $1
+GROUP BY p.id;
+```
+
+Drop the `p.user_id` condition to list every payer; `r.reason` and
+`r.aggregate_id` give the reason and the provider transaction.
+
+That query only finds purchases that are still `held`. A deposit that arrives
+after the purchase expired or was released leaves the purchase as it is, so
+review every held payment receipt as well, together with the NOWPayments
+dashboard check in [Collection policy](#native_collection_policy) for deposits
+the provider never reported. Receipts for an expiry with nothing
+received (`adverse_unfunded`) and recurring renewals that wait for their first
+cycle (`awaiting_initial_cycle`) need no action. Neither do keyless reads held
+as `purchase_correlation_unavailable` for a payment whose purchase receipt was
+applied: they carry neither a paid fact nor an adverse one, like the read of a
+waiting payment right after checkout. A keyless read of a payment that was
+never applied stays listed, because it may be the only trace of funds, and so
+does a paid fact without a key (`uncorrelated_paid_evidence`). Plan change holds
+`plan_change_unconfirmed`, `plan_change_pending_mismatch`,
+`plan_change_awaiting_source` and `plan_change_credit_awaiting_upgrade` are
+listed too: they usually resolve on their own when the next receipt of the
+purchase replays them, so look at one only when it stays held after the
+lifecycle observation or upgrade charge it waits for
+([Native plan changes](native_gettok_plan_changes.md#native_plan_change_renewal)).
+A proration credit waits as `plan_change_credit_awaiting_upgrade` for at most 72
+hours from its first receipt; then a worker that runs every five minutes, with
+`plan_changes` on or off, holds it as adverse, so one that stays listed longer
+means that worker is not running or its replay fails (warning
+`native plan change credit sweep failed`)
+([early credit](native_gettok_plan_changes.md#native_plan_change_credit)):
+
+```sql
+SELECT r.aggregate_id AS transaction_ref, r.reason, p.id AS purchase_id, p.state, r.created_at
+FROM gettok_native_payment_receipts r
+LEFT JOIN gettok_native_purchases p ON p.financial_scope = r.financial_scope
+ AND (p.request_key = r.purchase_key OR p.checkout_transaction_ref = r.aggregate_id)
+WHERE r.disposition = 'held' AND r.aggregate_type = 'transaction'
+  AND r.reason NOT IN ('adverse_unfunded', 'awaiting_initial_cycle')
+  AND NOT (r.reason = 'purchase_correlation_unavailable' AND r.purchase_key = '' AND EXISTS (
+    SELECT 1 FROM gettok_native_payment_receipts a
+    WHERE a.financial_scope = r.financial_scope AND a.aggregate_type = 'transaction'
+      AND a.aggregate_id = r.aggregate_id AND a.disposition = 'applied'))
+ORDER BY r.created_at DESC;
+```
+
+Granted
+collections that need a look carry a receipt reason starting with
+`collection_`:
+
+```sql
+SELECT r.reason
+FROM gettok_native_payment_receipts r
+JOIN gettok_native_paid_cycles c ON c.financial_scope = r.financial_scope AND c.transaction_ref = r.aggregate_id
+WHERE r.disposition = 'applied' AND r.reason LIKE 'collection_%' AND c.purchase_id = $1;
+```
+
+| Manual profile | Retained transfer destination | Meaning |
+| --- | --- | --- |
+| `synthetic_crypto_usd_v1` | Only `synthetic...` fixture addresses | Controlled fixture qualification |
+| `nowpayments_sandbox_evaluation_v1` | A provider-issued TRON address with a valid Base58Check checksum | Bounded NOWPayments sandbox evaluation; requires the payment host to compose the sandbox provider |
+
+Both profiles are sandbox only and the purchase page labels the instruction as a
+test that must not receive real funds. The evaluation profile does not qualify
+the provider or permit production checkout.

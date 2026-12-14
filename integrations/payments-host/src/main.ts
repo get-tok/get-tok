@@ -4,9 +4,13 @@ import { pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { assertIdentifier, assertScope } from '@agent-teams/payments-core';
 import type { OfferSnapshot, PaymentScope } from '@agent-teams/payments-core';
+// Type only, erased from the build, so a Paddle-only host still never loads the NOWPayments adapter.
+import type { NowPaymentsSandboxOptions } from '@agent-teams/payments-nowpayments';
 import { createNodePostgresPaymentDatabase } from '@agent-teams/payments-postgres/node-postgres';
-import { migrateHost, startRuntime, RuntimeStartupError } from './runtime.js';
-import type { HostNamespace } from './runtime.js';
+import { startCatchUpScans, validateCatchUpConfig } from './catch-up.js';
+import type { CatchUpScanConfig } from './catch-up.js';
+import { migrateHost, startRuntime, RuntimeStartupError, validateManualNamespace, validOffer } from './runtime.js';
+import type { HostNamespace, ManualScopeOptions } from './runtime.js';
 import { privateEndpoint, validSecret } from './transport.js';
 
 // main.ts starts the opt-in GetTok payment host from an operator-owned
@@ -35,7 +39,74 @@ export type HostConfig = Readonly<{
   hostname?: string; // Listener bind address override.
   port?: number; // Listener port; zero is dynamic.
   maxConcurrentMutations?: number; // Per-process external mutation ceiling.
+  catchUpScan?: CatchUpScanConfig; // Optional periodic event-type scan chains.
+  // planChanges opens /v1/subscriptions/change-plan for the recurring scope when true. Omitted or
+  // false keeps the route answering unsupported, so no plan change reaches Paddle before GetTok grants it.
+  planChanges?: boolean;
+  manual?: ManualHostConfig; // Optional NOWPayments sandbox one-time scope.
 }>;
+
+/** ManualHostConfig is the separately owned NOWPayments sandbox scope: its own merchant, schemas, producer and consumer. */
+export type ManualHostConfig = Readonly<{
+  scope: PaymentScope; // NOWPayments sandbox financial namespace.
+  producerNamespace: string; // Stable manual evidence producer.
+  consumerId: string; // Stable manual native receipt consumer.
+  paymentSchema: string; // Manual SDK correctness schema.
+  jobSchema: string; // Manual SDK worker schema.
+  callbackUrl: string; // Private native evidence endpoint for the manual scope.
+  webhookEndpointId: string; // IPN endpoint identity.
+  ipnCallbackUrl: string; // Public HTTPS URL ending at /webhooks/nowpayments.
+  // feePaidByUser and underpaymentToleranceBps are always resolved after reading: an omitted field takes
+  // defaultFeePaidByUser or defaultUnderpaymentToleranceBps, an explicit one keeps the operator's value.
+  feePaidByUser: boolean; // true adds the NOWPayments fees to the buyer's payment, false takes them from the payout.
+  underpaymentToleranceBps: number; // Accepted crypto shortfall in basis points of the quoted amount; the SDK caps it at 500.
+  simulatedSandboxCollection?: boolean; // Sandbox only: accept the sandbox's simulated zero collection.
+  offers: readonly OfferSnapshot[]; // Immutable one-time fixed-quote offers.
+}>;
+
+const schemaPattern = /^[a-z][a-z0-9_]{0,47}$/u;
+
+/** defaultFeePaidByUser and defaultUnderpaymentToleranceBps are GetTok's NOWPayments collection policy
+ * for a manual block that leaves them out. The buyer pays the NOWPayments fees on top of the fixed USD
+ * quote, so the merchant keeps the tariff, and a shortfall of up to 1% of the quoted crypto amount
+ * (rounding or a wallet fee) still pays the quote and is flagged for review. The SDK's own default stays
+ * exact because a library cannot choose a merchant's risk. Sources and the operator consequences are in
+ * docs/operations/native_gettok_subscriptions.md, section "Collection policy".
+ */
+const defaultFeePaidByUser = true;
+const defaultUnderpaymentToleranceBps = 100;
+
+/** readManualConfig validates the optional NOWPayments block before any provider or listener exists. */
+function readManualConfig(value: unknown, applicationId: string): ManualHostConfig {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid manual payment configuration');
+  const raw = value as Record<string, unknown>;
+  assertScope(raw['scope']);
+  const scope = raw['scope'] as PaymentScope;
+  if (scope.provider !== 'nowpayments' || scope.environment !== 'sandbox' || scope.applicationId !== applicationId) {
+    throw new TypeError('Manual payments require a NOWPayments sandbox scope of the same application');
+  }
+  for (const field of ['producerNamespace', 'consumerId', 'paymentSchema', 'jobSchema', 'webhookEndpointId']) assertIdentifier(raw[field]);
+  if (!schemaPattern.test(raw['paymentSchema'] as string) || !schemaPattern.test(raw['jobSchema'] as string) || raw['paymentSchema'] === raw['jobSchema']) {
+    throw new TypeError('Invalid manual payment schema');
+  }
+  if (typeof raw['callbackUrl'] !== 'string' || typeof raw['ipnCallbackUrl'] !== 'string') throw new TypeError('Missing manual payment endpoints');
+  privateEndpoint(raw['callbackUrl']);
+  // Only an omitted field takes GetTok's policy; an explicit null or mistyped value is refused, so a
+  // broken document never silently changes what the buyer is asked to send. The SDK factory still
+  // enforces the tolerance ceiling when the provider is built.
+  const feePaidByUser = raw['feePaidByUser'] === undefined ? defaultFeePaidByUser : raw['feePaidByUser'];
+  const tolerance = raw['underpaymentToleranceBps'] === undefined ? defaultUnderpaymentToleranceBps : raw['underpaymentToleranceBps'];
+  if (typeof feePaidByUser !== 'boolean' ||
+      (raw['simulatedSandboxCollection'] !== undefined && typeof raw['simulatedSandboxCollection'] !== 'boolean') ||
+      !Number.isSafeInteger(tolerance) || (tolerance as number) < 0) {
+    throw new TypeError('Invalid manual payment fee or collection policy');
+  }
+  const offers = raw['offers'];
+  if (!Array.isArray(offers) || offers.length === 0 || offers.length > 16 || !offers.every((offer) => validOffer(offer, applicationId, 'one_time'))) {
+    throw new TypeError('Unsupported manual payment offer profile');
+  }
+  return { ...(structuredClone(raw) as ManualHostConfig), feePaidByUser, underpaymentToleranceBps: tolerance as number };
+}
 
 /** readConfig loads bounded configuration before any network listener or provider command is constructed.
  * Financial identities and offer revisions come from this server-owned document. Secret values are
@@ -50,23 +121,16 @@ export async function readConfig(path: string): Promise<HostConfig> {
   assertScope(raw['scope']);
   for (const field of ['producerNamespace', 'consumerId', 'paymentSchema', 'jobSchema', 'webhookEndpointId']) assertIdentifier(raw[field]);
   for (const field of ['paymentSchema', 'jobSchema']) {
-    if (!/^[a-z][a-z0-9_]{0,47}$/u.test(raw[field] as string)) throw new TypeError('Invalid payment schema');
+    if (!schemaPattern.test(raw[field] as string)) throw new TypeError('Invalid payment schema');
   }
   if (raw['paymentSchema'] === raw['jobSchema'] || !Array.isArray(raw['offers']) || raw['offers'].length === 0 || raw['offers'].length > 16) {
     throw new TypeError('Invalid payment catalog or schema configuration');
   }
   if (typeof raw['callbackUrl'] !== 'string') throw new TypeError('Missing native evidence endpoint');
   privateEndpoint(raw['callbackUrl']);
-  for (const offer of raw['offers']) {
-    if (offer === null || typeof offer !== 'object' || Array.isArray(offer)) throw new TypeError('Invalid payment offer');
-    for (const field of ['applicationId', 'offerId', 'version', 'policyVersion']) assertIdentifier(Reflect.get(offer, field));
-    if (offer.applicationId !== raw['scope'].applicationId || offer.profile !== 'monthly' ||
-        offer.currency !== 'USD' || offer.allowZeroTotal !== false || !Array.isArray(offer.lines) ||
-        offer.lines.length !== 1 || offer.lines[0]?.quantity !== 1) {
-      throw new TypeError('Unsupported initial recurring offer profile');
-    }
-    assertIdentifier(offer.lines[0].providerPriceRef);
-    assertIdentifier(offer.lines[0].benefitSlotId);
+  const applicationId = (raw['scope'] as PaymentScope).applicationId;
+  if (!raw['offers'].every((offer) => validOffer(offer, applicationId, 'monthly'))) {
+    throw new TypeError('Unsupported initial recurring offer profile');
   }
   if (raw['port'] !== undefined && (!Number.isSafeInteger(raw['port']) || Number(raw['port']) < 0 || Number(raw['port']) > 65535)) {
     throw new TypeError('Invalid payment listener port');
@@ -75,7 +139,14 @@ export async function readConfig(path: string): Promise<HostConfig> {
   if (raw['maxConcurrentMutations'] !== undefined && (!Number.isSafeInteger(raw['maxConcurrentMutations']) || Number(raw['maxConcurrentMutations']) < 1 || Number(raw['maxConcurrentMutations']) > 32)) {
     throw new TypeError('Invalid payment mutation ceiling');
   }
-  return structuredClone(raw) as HostConfig;
+  if (raw['catchUpScan'] !== undefined) validateCatchUpConfig(raw['catchUpScan']);
+  if (raw['planChanges'] !== undefined && typeof raw['planChanges'] !== 'boolean') throw new TypeError('Invalid plan change setting');
+  const manual = raw['manual'] === undefined ? undefined : readManualConfig(raw['manual'], applicationId);
+  if (manual !== undefined && (manual.paymentSchema === raw['paymentSchema'] || manual.jobSchema === raw['jobSchema'] ||
+      manual.paymentSchema === raw['jobSchema'] || manual.jobSchema === raw['paymentSchema'])) {
+    throw new TypeError('Manual payment schemas must be separate');
+  }
+  return { ...(structuredClone(raw) as HostConfig), ...(manual === undefined ? {} : { manual }) };
 }
 
 /** requiredEnvironment reads a required setting without placing its value in diagnostic messages. */
@@ -83,6 +154,36 @@ function requiredEnvironment(name: string): string {
   const value = process.env[name];
   if (value === undefined || value === '') throw new Error(`Missing ${name}`);
   return value;
+}
+
+/** manualScope composes the NOWPayments sandbox provider from its own four secret references.
+ * The provider pins the sandbox API origin and refuses production scope; the runtime then keeps its
+ * schemas, producer and credentials separate from the Paddle scope.
+ */
+async function manualScope(config: ManualHostConfig, namespace: HostNamespace): Promise<ManualScopeOptions> {
+  // Loaded only for a configured manual scope, so a Paddle-only host never imports the NOWPayments adapter.
+  const { createNowPaymentsSandboxProvider } = await import('@agent-teams/payments-nowpayments');
+  const serviceSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET');
+  const callbackSecret = requiredEnvironment('GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET');
+  const provider = createNowPaymentsSandboxProvider(manualProviderOptions(config,
+    requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY'), requiredEnvironment('GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET')));
+  return { ...namespace, offers: config.offers, serviceSecret, callbackSecret, callbackUrl: config.callbackUrl, provider };
+}
+
+/** manualProviderOptions maps the read manual block onto the NOWPayments provider options. It is the
+ * only place the fee payer and the shortfall tolerance reach the SDK, so a test can prove the resolved
+ * collection policy is what the provider charges with; the SDK factory still enforces its ceiling.
+ */
+export function manualProviderOptions(config: ManualHostConfig, apiKey: string, ipnSecret: string): NowPaymentsSandboxOptions {
+  return {
+    scope: config.scope,
+    apiKey,
+    ipnCallbackUrl: config.ipnCallbackUrl,
+    feePaidByUser: config.feePaidByUser,
+    underpaymentToleranceBps: config.underpaymentToleranceBps,
+    ...(config.simulatedSandboxCollection === undefined ? {} : { simulatedSandboxCollection: config.simulatedSandboxCollection }),
+    webhook: { endpointId: config.webhookEndpointId, secret: ipnSecret },
+  };
 }
 
 /** main runs explicit migrations or owns one enabled payment process until its resources drain.
@@ -107,26 +208,34 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
   const pool = new Pool({ connectionString, max: 6, connectionTimeoutMillis: 10_000 });
   pool.on('error', () => process.stderr.write('Payment database connection unavailable\n'));
-  const namespace: HostNamespace = {
-    database: createNodePostgresPaymentDatabase(pool),
-    paymentSchema: config.paymentSchema,
-    jobSchema: config.jobSchema,
-    scope: config.scope,
-    producerNamespace: config.producerNamespace,
-    consumerId: config.consumerId,
+  const database = createNodePostgresPaymentDatabase(pool);
+  const hostNamespace = (owner: Pick<HostConfig, 'paymentSchema' | 'jobSchema' | 'scope' | 'producerNamespace' | 'consumerId'>): HostNamespace => ({
+    database,
+    paymentSchema: owner.paymentSchema,
+    jobSchema: owner.jobSchema,
+    scope: owner.scope,
+    producerNamespace: owner.producerNamespace,
+    consumerId: owner.consumerId,
     onError() {
       process.stderr.write('Payment worker requires reconciliation\n');
     },
-  };
+  });
+  const namespace = hostNamespace(config);
   if (command === 'migrate') {
     try {
+      if (config.manual !== undefined) validateManualNamespace(namespace, hostNamespace(config.manual));
       await migrateHost(namespace);
+      if (config.manual !== undefined) await migrateHost(hostNamespace(config.manual));
     } finally {
       // Migration has no accepted request workers, so its borrowed pool closes after the explicit schema operation completes or fails.
       await pool.end();
     }
     return;
   }
+  const manual = config.manual === undefined ? undefined : await manualScope(config.manual, hostNamespace(config.manual)).catch(async (error: unknown) => {
+    await pool.end();
+    throw error;
+  });
   const host = await startRuntime({
     ...namespace,
     offers: config.offers,
@@ -137,6 +246,8 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     ...(config.hostname === undefined ? {} : { hostname: config.hostname }),
     ...(config.port === undefined ? {} : { port: config.port }),
     ...(config.maxConcurrentMutations === undefined ? {} : { maxConcurrentMutations: config.maxConcurrentMutations }),
+    ...(config.planChanges === true ? { planChanges: true } : {}),
+    ...(manual === undefined ? {} : { manual }),
   }).catch(async (error: unknown) => {
     // Completed startup cleanup releases the borrowed pool; unresolved physical
     // drains retain it so accepted operations cannot observe premature closure.
@@ -144,11 +255,18 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     throw error;
   });
   process.stdout.write(`Payment host listening on port ${host.port}\n`);
+  // Without periodic windows, a completed payment whose event was not yet listed
+  // when its immediate webhook scan ran stays incomplete until an operator scan.
+  const stopCatchUp = config.catchUpScan === undefined || host.scans === undefined
+    ? undefined
+    : startCatchUpScans(config.catchUpScan, host.scans, (line) => process.stderr.write(line));
+  if (stopCatchUp === undefined) process.stderr.write('Periodic catch-up scans are disabled; schedule operator scans for delayed events\n');
   await new Promise<void>((resolve, reject) => {
     let shuttingDown: Promise<void> | undefined;
     const shutdown = (): void => {
       // Share termination work so later signals cannot close a database pool while accepted native callbacks still depend on it.
       shuttingDown ??= (async () => {
+        await stopCatchUp?.();
         await host.close();
         await pool.end();
         process.removeListener('SIGTERM', shutdown);

@@ -79,6 +79,9 @@ const (
 	// issuance and determine which recorded quantities refund planning interprets.
 	OrderTypeBalance      = "balance"      // balance entitlement purchase
 	OrderTypeSubscription = "subscription" // subscription plan purchase
+	// OrderTypeNativeRecurring marks orders owned by native payment custody.
+	// Provider-registry expiry, cancellation and fulfillment cannot settle them.
+	OrderTypeNativeRecurring = "native_recurring"
 
 	// EntityStatusActive is the account state accepted by checkout after its
 	// buyer-profile read; other observed account states reject creation.

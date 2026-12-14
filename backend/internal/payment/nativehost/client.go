@@ -29,7 +29,9 @@ const (
 	// Contract and response bounds protect the private cross-language API while retaining exact SDK result states.
 	contractVersion = "1"
 	responseLimit   = 2 * 1024 * 1024
-	defaultTimeout  = 12 * time.Second
+	// The host bounds each SDK operation and provider read at 15 seconds. Waiting longer lets
+	// the host report its own pending or unknown outcome instead of this client timing out first.
+	defaultTimeout = 20 * time.Second
 )
 
 // Config supplies one fixed financial namespace and the private host transport.
@@ -99,6 +101,22 @@ type SubscriptionCommand struct {
 	BuyerID    string `json:"buyerId"`    // Authorized native payer identity.
 	BindingID  string `json:"bindingId"`  // Stable SDK recurring binding.
 	RequestKey string `json:"requestKey"` // Persisted management operation identity.
+}
+
+// PlanChangeCommand asks for one recurring binding to move to another catalog offer.
+// It carries no billing: the host picks it from the catalog plan ranks.
+type PlanChangeCommand struct {
+	BuyerID    string `json:"buyerId"`    // Authorized native payer identity.
+	BindingID  string `json:"bindingId"`  // Stable SDK recurring binding.
+	RequestKey string `json:"requestKey"` // Persisted management operation identity.
+	OfferID    string `json:"offerId"`    // Target server catalog offer.
+}
+
+// PlanChangeOutcome is the SDK's succeeded plan change: the billing the host chose,
+// prorated_now or next_renewal, and the provider price the subscription now holds.
+type PlanChangeOutcome struct {
+	Billing          string `json:"billing"`          // Host-chosen billing mode.
+	ProviderPriceRef string `json:"providerPriceRef"` // Provider price after the change.
 }
 
 // Checkout carries SDK checkout instructions without declaring the payment completed.
@@ -205,6 +223,17 @@ func (c *Client) ReadPurchase(ctx context.Context, query PurchaseQuery) (Result[
 	return call[json.RawMessage](ctx, c, "/v1/purchases/read", query, false)
 }
 
+// RefreshPurchase asks the host to read the buyer's own purchase transactions from the
+// provider and admit them through SDK custody. It recovers a lost or delayed provider
+// notification. The returned count is diagnostic; quota still comes only from the
+// independently validated evidence callback.
+func (c *Client) RefreshPurchase(ctx context.Context, query PurchaseQuery) (Result[int64], error) {
+	if !validIdentifier(query.BuyerID) || !validIdentifier(query.IntentID) {
+		return Result[int64]{}, errors.New("invalid payment purchase identity")
+	}
+	return call[int64](ctx, c, "/v1/purchases/refresh", query, false)
+}
+
 // ReadSubscription returns the SDK's buyer-scoped public recurring observation snapshot.
 // Absence and unsupported fields remain part of that SDK representation. This
 // read cannot activate native allowance or replace the original paid-cycle evidence.
@@ -233,6 +262,18 @@ func (c *Client) OpenPaymentUpdate(ctx context.Context, command SubscriptionComm
 		return Result[Checkout]{}, errors.New("invalid recurring management identity")
 	}
 	return call[Checkout](ctx, c, "/v1/subscriptions/payment-update", command, true)
+}
+
+// ChangePlan sends one plan change of an authorized recurring binding under its retained
+// management key. The host refuses it as unsupported unless its own plan change flag is on;
+// a repeated key returns the original operation's result. A transport error leaves the
+// change uncertain, so the caller keeps the key for a later replay and never treats it
+// as refused.
+func (c *Client) ChangePlan(ctx context.Context, command PlanChangeCommand) (Result[PlanChangeOutcome], error) {
+	if !validIdentifier(command.BuyerID) || !validIdentifier(command.BindingID) || !validIdentifier(command.RequestKey) || !validIdentifier(command.OfferID) {
+		return Result[PlanChangeOutcome]{}, errors.New("invalid recurring plan change identity")
+	}
+	return call[PlanChangeOutcome](ctx, c, "/v1/subscriptions/change-plan", command, true)
 }
 
 // Error returns only a safe boundary description without exposing private payloads.

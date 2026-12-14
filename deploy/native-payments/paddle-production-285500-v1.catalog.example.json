@@ -1,0 +1,222 @@
+[
+  {
+    "planId": 0,
+    "offer": {
+      "applicationId": "gettok",
+      "offerId": "gettok-lite-monthly-usd6",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knmc41ty0bxp01axxa4fjc",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ],
+      "planRank": 10
+    },
+    "terms": {
+      "planName": "Agent Teams Lite",
+      "offerId": "gettok-lite-monthly-usd6",
+      "offerVersion": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "groupIds": [],
+      "groupRates": {},
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 524288,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 2,
+      "maxRequestCostUsd": 1.16
+    },
+    "expectedMinorUnits": "600",
+    "allowanceUsd": 3.5,
+    "taxMode": "location"
+  },
+  {
+    "planId": 0,
+    "offer": {
+      "applicationId": "gettok",
+      "offerId": "gettok-standard-monthly-usd16",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knp6xx4k3vmw7eb3ks8dvb",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ],
+      "planRank": 20
+    },
+    "terms": {
+      "planName": "Agent Teams Standard",
+      "offerId": "gettok-standard-monthly-usd16",
+      "offerVersion": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "groupIds": [],
+      "groupRates": {},
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 4,
+      "maxRequestCostUsd": 2.18
+    },
+    "expectedMinorUnits": "1600",
+    "allowanceUsd": 10,
+    "taxMode": "location"
+  },
+  {
+    "planId": 0,
+    "offer": {
+      "applicationId": "gettok",
+      "offerId": "gettok-pro-monthly-usd50",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knqgnem8nedbtq771vad8f",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ],
+      "planRank": 30
+    },
+    "terms": {
+      "planName": "Agent Teams Pro",
+      "offerId": "gettok-pro-monthly-usd50",
+      "offerVersion": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "groupIds": [],
+      "groupRates": {},
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 8,
+      "maxRequestCostUsd": 2.18
+    },
+    "expectedMinorUnits": "5000",
+    "allowanceUsd": 33,
+    "taxMode": "location"
+  },
+  {
+    "planId": 0,
+    "offer": {
+      "applicationId": "gettok",
+      "offerId": "gettok-pro-plus-monthly-usd100",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knrntphe0aec2gdsk67hmk",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ],
+      "planRank": 40
+    },
+    "terms": {
+      "planName": "Agent Teams Pro Plus",
+      "offerId": "gettok-pro-plus-monthly-usd100",
+      "offerVersion": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "groupIds": [],
+      "groupRates": {},
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 12,
+      "maxRequestCostUsd": 2.18
+    },
+    "expectedMinorUnits": "10000",
+    "allowanceUsd": 68,
+    "taxMode": "location"
+  },
+  {
+    "planId": 0,
+    "offer": {
+      "applicationId": "gettok",
+      "offerId": "gettok-max-monthly-usd200",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "monthly",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [
+        {
+          "providerPriceRef": "pri_01m9knsw2enq6ywjctcth5t2dx",
+          "benefitSlotId": "native_allowance",
+          "quantity": 1
+        }
+      ],
+      "planRank": 50
+    },
+    "terms": {
+      "planName": "Agent Teams Max",
+      "offerId": "gettok-max-monthly-usd200",
+      "offerVersion": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "groupIds": [],
+      "groupRates": {},
+      "models": [
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "XiaomiMiMo/MiMo-V2.6-Pro",
+        "XiaomiMiMo/MiMo-V2.6-Flash",
+        "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo"
+      ],
+      "maxInputBytes": 1048576,
+      "maxOutputTokens": 32768,
+      "maxAccepted": 20,
+      "maxRequestCostUsd": 2.18
+    },
+    "expectedMinorUnits": "20000",
+    "allowanceUsd": 140,
+    "taxMode": "location"
+  }
+]

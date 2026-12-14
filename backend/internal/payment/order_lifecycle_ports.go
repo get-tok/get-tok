@@ -63,9 +63,9 @@ type LifeStore interface {
 	// provider query before its payment can be confirmed.
 	PendingReconciliation(context.Context, time.Time, int) ([]*Order, error)
 	// ExpiredPending reads pending orders whose expiration is at or before the
-	// supplied time. Lifecycle closing still queries any provider state and
-	// checks cancellation-failure cooldown before attempting the local
-	// transition.
+	// supplied time, excluding native orders owned by native payment custody.
+	// Lifecycle closing still queries any provider state and checks
+	// cancellation-failure cooldown before attempting the local transition.
 	ExpiredPending(context.Context, time.Time) ([]*Order, error)
 	// ProcessingIDs returns all provider processing order IDs in ascending local
 	// ID order.

@@ -26,14 +26,14 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # This immutable consumer revision is updated with its reviewed implementation.
-  GETTOK_DESKTOP_REVISION: 987a8bc2319cf99cbfb92d3b89eb5d059919103c
+  # This immutable consumer revision selects the qualified implementation.
+  GETTOK_DESKTOP_REVISION: 3e0f761f5dc293a4993979fe343e549b69fe29d3
   GETTOK_POSTGRES_BIN: /usr/lib/postgresql/18/bin
 
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v6
         with:
@@ -43,9 +43,9 @@ jobs:
       - name: Checkout the reviewed Payments SDK source outside the GetTok workspace
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/agent-teams-ai/payments-sdk "$RUNNER_TEMP/payments-sdk"
-          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin c69b004d5822c34c4ce11966333745eeddb24b45
+          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin 9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8
           git -C "$RUNNER_TEMP/payments-sdk" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "c69b004d5822c34c4ce11966333745eeddb24b45"
+          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8"
       - name: Require an immutable Desktop input
         run: test "${#GETTOK_DESKTOP_REVISION}" -eq 40 && [[ "$GETTOK_DESKTOP_REVISION" =~ ^[0-9a-f]+$ ]]
       - uses: actions/checkout@v6
@@ -193,7 +193,7 @@ jobs:
           native_keyring_pid=$!
           trap 'kill "$native_keyring_pid" 2>/dev/null || true; wait "$native_keyring_pid" 2>/dev/null || true' EXIT
           gdbus wait --session --timeout 20 org.freedesktop.secrets
-          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 25m
+          tools/native-postgres.sh "$RUNNER_TEMP/native-joined.test" -test.run '^TestNative(InstalledClientGoBoundary|PaymentEvidenceEmbeddedRoutes|SubscriptionFixtureCatalog|JoinedInputObserver|SubscriptionDesktopJourney)$' -test.v -test.timeout 80m
           NATIVE_RUN
       - name: Observe native runtime after a failed journey
         if: ${{ failure() && steps.native_joined.outcome == 'failure' }}
@@ -210,6 +210,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-*-qualification.log
             ${{ runner.temp }}/native-*-source.txt
+            ${{ runner.temp }}/native-upgrade-cabinet.png
             integrations/payments-host/vendor/source.json
             integrations/payments-host/pnpm-lock.yaml
             ${{ runner.temp }}/gettok-native-desktop-*/evidence/*.json

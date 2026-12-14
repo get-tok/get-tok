@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -42,6 +43,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
@@ -61,6 +63,11 @@ import (
 // reach their loopback listeners. PostgreSQL uses the existing migrated fixture,
 // Redis runs as an owned child, and production Initialize/Run serves every route.
 // Browser purchase commits before the payment SDK drains and Desktop authorizes.
+// After Desktop exhausts the allowance, a fresh browser opens the plan link that
+// refusals publish (the configured origin plus nativeUpgradePath), signs in and
+// must land on the plan table with the exhausted current plan. Desktop revokes
+// its grants when it finishes, so the link is built from the same production
+// constant rather than read from a later refusal.
 // Other children finish before the application drains and disposable storage
 // closes. A missing real OS keychain fails qualification; the fixture never
 // substitutes an insecure credential store.
@@ -70,8 +77,20 @@ const (
 	// purchased input admission; neither the real handler nor its limit uses it.
 	nativeJoinedInputCaptureLimit = 1 << 20
 
+	// nativeJoinedDesktopBudget bounds how long the parent test waits for the
+	// actual Desktop child to exit. Desktop team launch runs five sequential
+	// OpenCode model probes of about 95 seconds each, so a passing journey takes
+	// 25 minutes or more. The budget stays below the 80-minute -test.timeout in
+	// native-subscriptions.yml, so an expired wait fails with captured Desktop
+	// output and still runs test cleanup instead of aborting the binary.
+	nativeJoinedDesktopBudget = 70 * time.Minute
+
 	// nativeJoinedDenialCaptureLimit bounds the test-only capture to the synthetic request envelope.
 	nativeJoinedDenialCaptureLimit = 256 * 1024
+
+	// nativeJoinedDenialObserveBudget bounds selected-refusal correlation without
+	// extending admission or waiting indefinitely for a partly uploaded request.
+	nativeJoinedDenialObserveBudget = 200 * time.Millisecond
 
 	// nativeJoinedModelCatalog fixes the synthetic tariff in the ordinary catalog
 	// source. Explicit free output and cache buckets cannot inherit commercial rates.
@@ -118,12 +137,15 @@ type nativeJoinedDenialCapture struct {
 	complete bool   // original request body reached a verified end
 }
 
-// nativeJoinedDenialBody observes bytes as the actual handler consumes them.
-// It retains the original closer and never drains unread request input.
+// nativeJoinedDenialBody records reads from the original request stream.
+// Handler reads and bounded selected-refusal correlation share this capture; the
+// wrapper retains the original closer and never substitutes request bytes.
 type nativeJoinedDenialBody struct {
 	source        io.ReadCloser              // original request stream
 	capture       *nativeJoinedDenialCapture // bounded observer state
 	contentLength int64                      // advertised request size, or -1 if unknown
+	// A non-EOF read failure invalidates correlation even when the captured prefix is complete JSON.
+	readFailed bool
 }
 
 // nativeJoinedPayment describes one privately started synthetic SDK payment host.
@@ -159,9 +181,14 @@ type nativeJoinedIncompleteBody struct {
 	sent bool   // the prefix has been delivered
 }
 
-// Read records consumed bytes without changing the original read result.
+// Read records actual request bytes and their original I/O result. A non-EOF
+// read failure invalidates correlation even when its captured prefix is complete
+// JSON with the advertised content length.
 func (body *nativeJoinedDenialBody) Read(p []byte) (int, error) {
 	n, err := body.source.Read(p)
+	if err != nil && err != io.EOF {
+		body.readFailed = true
+	}
 	if n > 0 {
 		_, _ = body.capture.Write(p[:n])
 		if body.contentLength >= 0 && int64(len(body.capture.body)) == body.contentLength {
@@ -331,6 +358,56 @@ func TestNativeJoinedInputObserver(t *testing.T) {
 	}
 }
 
+// TestNativeJoinedDesktopEnv preserves the operator's explicit package-manager
+// launch setting without forwarding unrelated credentials. An optional fixture
+// script exercises the same Go child boundary with the real Desktop startup.
+func TestNativeJoinedDesktopEnv(t *testing.T) {
+	t.Setenv("pnpm_config_verify_deps_before_run", "false")
+	require.Contains(
+		t,
+		nativeJoinedDesktopEnv("TEST-fixture.json"),
+		"pnpm_config_verify_deps_before_run=false",
+	)
+
+	t.Run("explicit enabled setting", func(t *testing.T) {
+		t.Setenv("pnpm_config_verify_deps_before_run", "true")
+		require.Contains(
+			t,
+			nativeJoinedDesktopEnv("TEST-fixture.json"),
+			"pnpm_config_verify_deps_before_run=true",
+		)
+	})
+	t.Run("unset setting stays absent", func(t *testing.T) {
+		t.Setenv("pnpm_config_verify_deps_before_run", "")
+		for _, value := range nativeJoinedDesktopEnv("TEST-fixture.json") {
+			require.False(t, strings.HasPrefix(value, "pnpm_config_verify_deps_before_run="))
+		}
+	})
+	t.Run("unrelated credential stays absent", func(t *testing.T) {
+		t.Setenv("OPENAI_API_KEY", "TEST-not-inherited")
+		for _, value := range nativeJoinedDesktopEnv("TEST-fixture.json") {
+			require.False(t, strings.HasPrefix(value, "OPENAI_API_KEY="))
+		}
+	})
+
+	script := os.Getenv("GETTOK_NATIVE_E2E_STARTUP_SMOKE_SCRIPT")
+	if script == "" {
+		return
+	}
+	require.True(t, filepath.IsAbs(script))
+	node, err := exec.LookPath("node")
+	require.NoError(t, err)
+	process := startTestProcess(
+		t, node, filepath.Dir(script),
+		nativeJoinedDesktopEnv("TEST-startup-fixture.json"),
+		"--", script,
+	)
+	// The ordinary startup and owned shutdown budgets fit within this smoke cap.
+	require.NoError(t, process.wait(t, 5*time.Minute), process.output.text())
+	require.Contains(t, process.output.text(), `"passed":true`)
+	t.Log(process.output.text())
+}
+
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
 // application, then drains the payment SDK before actual Desktop executes its
 // recipients. Native SQL observations verify fulfillment, settlement and final
@@ -353,7 +430,7 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	root := nativeJoinedRoot(t)
 	node, err := exec.LookPath("node")
 	require.NoError(t, err)
-	port := freeServerPort(t)
+	port := nativeJoinedPort(t)
 	fixture, plan := nativeJoinedSeed(t, db)
 	fixture.Origin = fmt.Sprintf("http://127.0.0.1:%d", port)
 	readyFile := filepath.Join(directory, "payment-ready.json")
@@ -404,9 +481,9 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 	// The existing child owner retains forced reaping for unsuccessful drains.
 	t.Cleanup(func() { nativeJoinedStopPaymentHost(t, host) })
 	nativeJoinedReady(t, fixture.Origin)
-	fixtureFile := filepath.Join(directory, "browser-input.json")
-	nativeJoinedWrite(t, fixtureFile, fixture)
-	browser := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + fixtureFile, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
+	browserFile := filepath.Join(directory, "browser-input.json")
+	nativeJoinedWrite(t, browserFile, fixture)
+	browser := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + browserFile, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
 	require.NoError(t, browser.wait(t, 2*time.Minute), browser.output.text())
 	require.Contains(t, browser.output.text(), `"nativePurchaseBrowser":"passed"`)
 	require.NoError(t, db.QueryRow(`SELECT cycle.grant_id::text FROM gettok_native_paid_cycles cycle JOIN gettok_native_purchases purchase ON purchase.id=cycle.purchase_id WHERE purchase.user_id=$1 AND purchase.state='active'`, fixture.UserID).Scan(&fixture.SubscriptionID))
@@ -423,24 +500,40 @@ func TestNativeSubscriptionDesktopJourney(t *testing.T) {
 		t.Fatal("payment host must finish draining before Desktop qualification")
 	}
 	t.Log(`{"nativePaymentHost":"stopped","phase":"before-desktop"}`)
-	fixtureFile = filepath.Join(directory, "desktop-input.json")
+	fixtureFile := filepath.Join(directory, "desktop-input.json")
 	nativeJoinedWrite(t, fixtureFile, fixture)
 	desktopDirectory := filepath.Join(root, "desktop-fixture")
 	desktop := startTestProcess(t, node, desktopDirectory, nativeJoinedDesktopEnv(fixtureFile), "--", filepath.Join(desktopDirectory, "scripts/e2e/gettok-native-desktop.mts"))
-	// This aggregate test budget covers actual CLI launches, restart, cancellation,
-	// refusal and retained analytics. Keep each consumer operation's own deadline.
-	require.NoError(t, desktop.wait(t, 20*time.Minute), desktop.output.text())
+	// This aggregate test budget covers actual CLI launches with their model
+	// probes, restart, cancellation, refusal and retained analytics. Keep each
+	// consumer operation's own deadline.
+	require.NoError(t, desktop.wait(t, nativeJoinedDesktopBudget), desktop.output.text())
 	nativeJoinedFinancialWitness(t, db, fixture, paidIdentity)
-	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual"}`)
+	// The exhausted payer follows the refusal's plan link into the cabinet; the
+	// policy test pins that refusals publish exactly this link. CI retains the
+	// screenshot beside the other qualification evidence.
+	screenshot := filepath.Join(directory, "native-upgrade-cabinet.png")
+	if evidence := os.Getenv("GETTOK_NATIVE_E2E_TMP"); evidence != "" {
+		screenshot = filepath.Join(evidence, "native-upgrade-cabinet.png")
+	}
+	upgrade := startTestProcess(t, node, directory, []string{"GETTOK_NATIVE_E2E_FIXTURE=" + browserFile, "GETTOK_NATIVE_E2E_STEP=upgrade", "GETTOK_NATIVE_E2E_UPGRADE_URL=" + cfg.NativeClient.Origin + nativeUpgradePath, "GETTOK_NATIVE_E2E_SCREENSHOT=" + screenshot, "GETTOK_NATIVE_E2E_BROWSER=" + os.Getenv("GETTOK_NATIVE_E2E_BROWSER")}, "--", filepath.Join(root, "frontend/scripts/test-native-purchase.mjs"))
+	require.NoError(t, upgrade.wait(t, 2*time.Minute), upgrade.output.text())
+	require.Contains(t, upgrade.output.text(), `"nativeUpgradeBrowser":"passed"`)
+	t.Log(`{"nativeSubscriptionJourney":"passed","payment":"sdk-evidence","gateway":"production","desktop":"actual","upgradePage":"exhausted"}`)
 }
 
 // nativeJoinedObserveDenials observes the original inference handler without
-// replacing its response or admission decisions. The existing HTTP wrapper
-// preserves flushing, cancellation and optional writer interfaces, while request
-// and response copies are limited to 256 KiB each. Only a complete request with
-// one public turn tag and the actual paid-limit HTTP 402 can publish evidence.
-// Correlation uses only bytes the actual owner consumed. Missing correlation
-// cannot delay the original response; request bodies and credentials never reach disk.
+// replacing its response or admission decisions. The HTTP wrapper preserves
+// flushing, cancellation and optional writer interfaces. Request and response
+// copies are limited to 256 KiB each, and only the actual paid-limit HTTP 402
+// can publish a witness for one exact current user turn.
+//
+// Admission may reject before decoding the request. Once the handler selects
+// HTTP 402, a declared finite HTTP/1 request can complete correlation under a
+// short read deadline before net/http commits and drains it. Unknown or oversized lengths, unsupported
+// deadline control and incomplete transfers cannot establish a witness. The
+// handler's status and body remain unchanged; captured prompts and credentials
+// remain private and never enter the retained evidence.
 func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string) http.Handler {
 	t.Helper()
 	tag := regexp.MustCompile(`HOST_GETTOK_DENIAL_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
@@ -455,7 +548,7 @@ func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string
 			} `json:"error"`
 		}
 		if json.Unmarshal(response.body, &envelope) != nil ||
-			envelope.Error.Type != "insufficient_quota" || envelope.Error.Code != "USAGE_LIMIT_EXCEEDED" {
+			envelope.Error.Type != "insufficient_quota" || envelope.Error.Code != gatewayhttp.NativeAllowanceExhaustedCode {
 			return ""
 		}
 		return envelope.Error.Code
@@ -471,12 +564,42 @@ func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string
 			source: originalBody, capture: &requestBody, contentLength: request.ContentLength,
 		}
 		request.Body = observedBody
+		controller := http.NewResponseController(w)
+		readDeadlineSet := false
+		// Restore connection ownership after the response and witness finish.
+		// Reset failure on an already closed connection cannot create evidence.
+		defer func() {
+			if readDeadlineSet {
+				_ = controller.SetReadDeadline(time.Time{})
+			}
+		}()
+		// observeSelectedRefusal reads one bounded HTTP/1 body after its handler
+		// selects402. Unsupported deadlines, unknown lengths and failed transfers
+		// never establish correlation for the retained current-turn witness.
+		observeSelectedRefusal := func() {
+			if requestBody.complete || requestBody.overflow || request.ProtoMajor != 1 ||
+				request.ContentLength <= 0 || request.ContentLength > nativeJoinedDenialCaptureLimit {
+				return
+			}
+			// The handler already selected refusal. Observe only this finite
+			// original body before net/http may drain it while committing402;
+			// a real connection deadline keeps incomplete uploads unavailable.
+			if err := controller.SetReadDeadline(time.Now().Add(nativeJoinedDenialObserveBudget)); err != nil {
+				return
+			}
+			readDeadlineSet = true
+			remaining := request.ContentLength - int64(len(requestBody.body))
+			_, _ = io.CopyN(io.Discard, observedBody, remaining)
+		}
 		status := 0
 		writer := httpsnoop.Wrap(w, httpsnoop.Hooks{
 			WriteHeader: func(next httpsnoop.WriteHeaderFunc) httpsnoop.WriteHeaderFunc {
 				return func(code int) {
 					if status == 0 && code >= http.StatusOK {
 						status = code
+						if code == http.StatusPaymentRequired {
+							observeSelectedRefusal()
+						}
 					}
 					next(code)
 				}
@@ -505,7 +628,8 @@ func nativeJoinedObserveDenials(t *testing.T, next http.Handler, filename string
 		if code == "" {
 			return
 		}
-		if !requestBody.complete || requestBody.overflow || !json.Valid(requestBody.body) {
+		if !requestBody.complete || requestBody.overflow || observedBody.readFailed || !json.Valid(requestBody.body) ||
+			request.ContentLength >= 0 && int64(len(requestBody.body)) != request.ContentLength {
 			return
 		}
 		// Only text in the active user turn can correlate this refusal.
@@ -608,9 +732,10 @@ func (capture *nativeJoinedDenialCapture) Write(body []byte) (int, error) {
 func nativeJoinedDenialWitness(t *testing.T) {
 	const messageID = "12345678-1234-1234-1234-123456789abc"
 	const prompt = `{"messages":[{"role":"user","content":"HOST_GETTOK_DENIAL_` + messageID + ` private-prompt"}]}`
-	const rejected = `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"private-response","param":null}}`
+	const rejected = `{"error":{"type":"insufficient_quota","code":"native_subscription_allowance_exhausted","message":"private-response","param":null}}`
+	const genericRefusal = `{"error":{"type":"insufficient_quota","code":"USAGE_LIMIT_EXCEEDED","message":"private-response","param":null}}`
 	const capacityRefusal = `{"error":{"type":"rate_limit_error","code":"NATIVE_ALLOWANCE_UNAVAILABLE","message":"private-response","param":null}}`
-	const legacyRefusal = `{"code":"USAGE_LIMIT_EXCEEDED","message":"private-response"}`
+	const legacyRefusal = `{"code":"native_subscription_allowance_exhausted","message":"private-response"}`
 	for _, scenario := range []struct {
 		name     string // individual observation boundary
 		status   int    // actual handler status
@@ -622,6 +747,7 @@ func nativeJoinedDenialWitness(t *testing.T) {
 		{"before body read", http.StatusPaymentRequired, rejected, prompt, false, false},
 		{"after admission read", http.StatusPaymentRequired, rejected, prompt, true, true},
 		{"successful stream", http.StatusOK, rejected, prompt, true, false},
+		{"generic billing limit is not native exhaustion", http.StatusPaymentRequired, genericRefusal, prompt, true, false},
 		{"retryable capacity refusal", http.StatusTooManyRequests, capacityRefusal, prompt, false, false},
 		{"paid code with retryable status", http.StatusTooManyRequests, rejected, prompt, false, false},
 		{"capacity code with terminal status", http.StatusPaymentRequired, capacityRefusal, prompt, false, false},
@@ -676,7 +802,7 @@ func nativeJoinedDenialWitness(t *testing.T) {
 			require.Len(t, observed, 4)
 			require.Equal(t, messageID, observed["messageId"])
 			require.Equal(t, float64(http.StatusPaymentRequired), observed["status"])
-			require.Equal(t, "USAGE_LIMIT_EXCEEDED", observed["code"])
+			require.Equal(t, gatewayhttp.NativeAllowanceExhaustedCode, observed["code"])
 			for _, private := range []string{"private-prompt", "private-response", "private-credential"} {
 				require.NotContains(t, string(evidence), private)
 			}
@@ -685,36 +811,124 @@ func nativeJoinedDenialWitness(t *testing.T) {
 			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 		})
 	}
-	t.Run("real HTTP server preserves consumed-body refusal", func(t *testing.T) {
-		filename := filepath.Join(t.TempDir(), "denial.json")
-		next := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-			_, err := io.Copy(io.Discard, request.Body)
+	// A real HTTP response controller bounds post-admission observation. Both
+	// consumed and early refusals must retain the exact request tag and response.
+	for _, consumeBody := range []bool{false, true} {
+		t.Run(fmt.Sprintf("real HTTP refusal consumed=%t", consumeBody), func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "denial.json")
+			next := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if consumeBody {
+					_, err := io.Copy(io.Discard, request.Body)
+					require.NoError(t, err)
+				}
+				w.WriteHeader(http.StatusPaymentRequired)
+				_, err := io.WriteString(w, rejected)
+				require.NoError(t, err)
+				flusher, ok := w.(http.Flusher)
+				if !ok {
+					t.Error("response writer lost its original Flush interface")
+					return
+				}
+				flusher.Flush()
+			})
+			server := httptest.NewServer(nativeJoinedObserveDenials(t, next, filename))
+			defer server.Close()
+			client := server.Client()
+			client.Timeout = 5 * time.Second
+			response, err := client.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(prompt))
 			require.NoError(t, err)
+			defer func() { _ = response.Body.Close() }()
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusPaymentRequired, response.StatusCode)
+			require.Equal(t, rejected, string(body))
+			evidence, err := os.ReadFile(filename)
+			require.NoError(t, err)
+			require.Contains(t, string(evidence), messageID)
+			require.NotContains(t, string(evidence), "private-prompt")
+		})
+	}
+	// The optional operator owns one real native CLI outside this Go process.
+	// This server records its actual tagged request and unchanged early refusal;
+	// the done file only keeps that server alive until the CLI has observed it.
+	t.Run("actual native CLI refusal", func(t *testing.T) {
+		directory := os.Getenv("GETTOK_NATIVE_E2E_DENIAL_SMOKE_DIR")
+		if directory == "" {
+			t.Skip("real native CLI refusal is an explicit isolated operator check")
+		}
+		require.True(t, filepath.IsAbs(directory))
+		require.NoError(t, os.MkdirAll(directory, 0o700))
+		filename := filepath.Join(directory, "denial.json")
+		var arrivals atomic.Int32
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			arrivals.Add(1)
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusPaymentRequired)
-			_, err = io.WriteString(w, rejected)
+			_, err := io.WriteString(w, rejected)
 			require.NoError(t, err)
-			flusher, ok := w.(http.Flusher)
-			if !ok {
-				t.Error("response writer lost its original Flush interface")
-				return
-			}
-			flusher.Flush()
 		})
 		server := httptest.NewServer(nativeJoinedObserveDenials(t, next, filename))
 		defer server.Close()
-		client := server.Client()
-		client.Timeout = 5 * time.Second
-		response, err := client.Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(prompt))
+		fixture, err := json.Marshal(map[string]string{
+			"origin": server.URL, "messageId": messageID,
+		})
+		require.NoError(t, err)
+		// Publish complete metadata once, so the independently started native
+		// client cannot observe a partially written loopback fixture description.
+		temporary := filepath.Join(directory, "fixture.json.tmp")
+		file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		require.NoError(t, err)
+		_, err = file.Write(fixture)
+		require.NoError(t, err)
+		require.NoError(t, file.Sync())
+		require.NoError(t, file.Close())
+		require.NoError(t, os.Link(temporary, filepath.Join(directory, "fixture.json")))
+		require.NoError(t, os.Remove(temporary))
+		// The native process owns completion; no fixture file creates a Runtime
+		// input result or replaces the actual server refusal witness below.
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(filepath.Join(directory, "done.json"))
+			return err == nil
+		}, time.Minute, 25*time.Millisecond)
+		require.Equal(t, int32(1), arrivals.Load())
+		evidence, err := os.ReadFile(filename)
+		require.NoError(t, err)
+		var observed map[string]any
+		require.NoError(t, json.Unmarshal(evidence, &observed))
+		require.Len(t, observed, 4)
+		require.Equal(t, messageID, observed["messageId"])
+		require.Equal(t, float64(http.StatusPaymentRequired), observed["status"])
+		require.Equal(t, gatewayhttp.NativeAllowanceExhaustedCode, observed["code"])
+	})
+	// A complete JSON prefix cannot qualify an incompletely transferred request.
+	// The real connection deadline bounds observation and preserves the original
+	// refusal even when the client advertises more bytes and stops uploading.
+	t.Run("known incomplete HTTP body stays bounded", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "denial.json")
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, err := io.WriteString(w, rejected)
+			require.NoError(t, err)
+		})
+		server := httptest.NewServer(nativeJoinedObserveDenials(t, next, filename))
+		defer server.Close()
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		require.NoError(t, err)
+		defer func() { _ = connection.Close() }()
+		require.NoError(t, connection.SetDeadline(time.Now().Add(time.Second)))
+		started := time.Now()
+		_, err = fmt.Fprintf(connection, "POST /v1/chat/completions HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(prompt)+100, prompt)
+		require.NoError(t, err)
+		response, err := http.ReadResponse(bufio.NewReader(connection), nil)
 		require.NoError(t, err)
 		defer func() { _ = response.Body.Close() }()
 		body, err := io.ReadAll(response.Body)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusPaymentRequired, response.StatusCode)
 		require.Equal(t, rejected, string(body))
-		evidence, err := os.ReadFile(filename)
-		require.NoError(t, err)
-		require.Contains(t, string(evidence), messageID)
-		require.NotContains(t, string(evidence), "private-prompt")
+		require.Less(t, time.Since(started), time.Second)
+		_, err = os.ReadFile(filename)
+		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("pending unread body cannot delay original response", func(t *testing.T) {
 		filename := filepath.Join(t.TempDir(), "denial.json")
@@ -748,6 +962,28 @@ func nativeJoinedDenialWitness(t *testing.T) {
 			t.Fatal("denial observer waited for unread request bytes")
 		}
 		require.True(t, response.Flushed)
+		require.Equal(t, http.StatusPaymentRequired, response.Code)
+		require.Equal(t, rejected, response.Body.String())
+		_, err := os.ReadFile(filename)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+	// A consumed JSON body cannot witness a request whose original stream failed.
+	// The I/O error remains disqualifying even when every advertised JSON byte
+	// arrived before a later read exposed the interrupted transfer.
+	t.Run("consumed complete JSON with read failure", func(t *testing.T) {
+		filename := filepath.Join(t.TempDir(), "denial.json")
+		request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		request.ContentLength = int64(len(prompt))
+		request.Body = &nativeJoinedIncompleteBody{body: []byte(prompt)}
+		next := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			_, err := io.ReadAll(request.Body)
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, err = io.WriteString(w, rejected)
+			require.NoError(t, err)
+		})
+		response := httptest.NewRecorder()
+		nativeJoinedObserveDenials(t, next, filename).ServeHTTP(response, request)
 		require.Equal(t, http.StatusPaymentRequired, response.Code)
 		require.Equal(t, rejected, response.Body.String())
 		_, err := os.ReadFile(filename)
@@ -1044,6 +1280,19 @@ func nativeJoinedAssertTariff(t *testing.T, resolved *billing.ResolvedPricing, t
 	}
 }
 
+// nativeJoinedPort picks a loopback port whose digits cannot turn the plan link
+// in an exhausted-allowance refusal into one OpenCode retries as a server error.
+// Production origins carry no port; this keeps the fixture just as terminal.
+func nativeJoinedPort(t *testing.T) int {
+	t.Helper()
+	for {
+		port := freeServerPort(t)
+		if !gatewayhttp.TriggersClientRetry(strconv.Itoa(port)) {
+			return port
+		}
+	}
+}
+
 // nativeJoinedReady waits for the actual HTTP lifecycle to accept requests.
 // Every probe has a short budget and closes its body. Failure leaves cleanup
 // responsible for canceling the application and reaping its owned processes.
@@ -1064,10 +1313,26 @@ func nativeJoinedReady(t *testing.T, origin string) {
 // nativeJoinedDesktopEnv passes only explicit runtime and genuine keychain inputs.
 // The Desktop launcher creates its own isolated home and application profile.
 // Neither browser session material nor native tokens cross this fixture boundary.
-// CI and PNPM_HOME preserve the verified package install across both child hops.
+// CI, PNPM_HOME and the explicit package-manager launch guard retain the verified
+// package graph across both child hops without copying authentication state.
 func nativeJoinedDesktopEnv(fixture string) []string {
 	values := []string{"GETTOK_NATIVE_E2E_FIXTURE=" + fixture}
-	for _, key := range []string{"CI", "PNPM_HOME", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "XDG_RUNTIME_DIR", "GETTOK_NATIVE_E2E_PNPM", "GETTOK_NATIVE_E2E_PLAYWRIGHT", "ELECTRON_OVERRIDE_DIST_PATH", "GETTOK_NATIVE_E2E_BROWSER", "GETTOK_NATIVE_E2E_TMP"} {
+	for _, key := range []string{
+		"CI",
+		"PNPM_HOME",
+		"pnpm_config_verify_deps_before_run",
+		"DISPLAY",
+		"XAUTHORITY",
+		"DBUS_SESSION_BUS_ADDRESS",
+		"XDG_CURRENT_DESKTOP",
+		"DESKTOP_SESSION",
+		"XDG_RUNTIME_DIR",
+		"GETTOK_NATIVE_E2E_PNPM",
+		"GETTOK_NATIVE_E2E_PLAYWRIGHT",
+		"ELECTRON_OVERRIDE_DIST_PATH",
+		"GETTOK_NATIVE_E2E_BROWSER",
+		"GETTOK_NATIVE_E2E_TMP",
+	} {
 		if value := os.Getenv(key); value != "" {
 			values = append(values, key+"="+value)
 		}

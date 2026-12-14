@@ -564,7 +564,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	download := provideBatchDownload(batchImageRepository, providerStore, batchImageDownloadLimiter, cfg, batchimageRegistry)
 	cleanup := provideBatchCleanup(batchImageRepository, providerStore, cfg, batchimageRegistry)
 	batchImageHandler := provideBatchHTTP(batchimagePublic, download, cleanup, appTaskRequestActivity)
-	appNativeGatewayPolicy := provideNativeGatewayPolicy(appNativeClientRuntime, settlementStore, apiKeyService, priceResolver, cfg, postgresStore, dashboardAggregationService, manager)
+	appNativeGatewayPolicy := provideNativeGatewayPolicy(appNativeClientRuntime, settlementStore, apiKeyService, priceResolver, cfg, postgresStore, dashboardAggregationService, manager, calendar)
 	apiKeyAuthMiddleware := provideAPIKeyAuth(apiKeyService, subscriptionService, cfg, appNativeGatewayPolicy)
 	routeMiddleware := provideGatewayRouteMiddleware(apiKeyAuthMiddleware, apiKeyService, subscriptionService, opsService, cfg, errorLogQueue, appMessageHTTPBindings, modelAttributeService, gatewayRuntimeSettings, appNativeGatewayPolicy)
 	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, geminiNativeHandler, openAITextHandler, openAITokensHandler, responsesWSHandler, modelsHandler, messagesHandler, mediaHandler, auxiliaryHandler, liveHandler, searchHandler, publicUsageHandler, batchImageHandler, routeMiddleware)
@@ -575,7 +575,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	appPaymentRouteMount := providePaymentRouteMount(paymentHandler, paymentWebhookHandler, httpapiAdminHandler, planHandler)
 	httpapiPublicHandler := providePluginPublicHandler(pluginManager, packageFiles, grants, userService)
 	appPluginRouteMount := providePluginRouteMount(httpapiPublicHandler)
-	appNativePaymentsRuntime, err := provideNativePayments(cfg, db)
+	appNativePaymentsRuntime, err := provideNativePayments(cfg, db, providerService, priceResolver, manager)
 	if err != nil {
 		return nil, err
 	}

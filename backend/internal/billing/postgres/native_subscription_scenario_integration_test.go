@@ -45,6 +45,14 @@ type nativeFundsFixture struct {
 // stream so concurrent cases exercise real row serialization without sharing money.
 func seedNativeFunds(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64) nativeFundsFixture {
 	t.Helper()
+	return seedNativeFundsWindows(t, db, start, end, balance, allowance, nil, nil)
+}
+
+// seedNativeFundsWindows adds optional daily and weekly ceilings to the paid
+// grant. Paid limits are immutable after insert, so a case must choose them
+// here; each window with a ceiling starts at the current UTC day.
+func seedNativeFundsWindows(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64, daily, weekly *float64) nativeFundsFixture {
+	t.Helper()
 	ctx := context.Background()
 	id := fmt.Sprintf("native-billing-%d", nativeFixtureSequence.Add(1))
 	f := nativeFundsFixture{db: db, store: NewSettlementStore(db, timezone.NewCalendar(time.UTC), nil), cycle: id + "-cycle", purchase: id, epoch: "synthetic-authority-epoch-0000000001"}
@@ -58,7 +66,15 @@ func seedNativeFunds(t *testing.T, db *sql.DB, start, end time.Time, balance, al
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_purchases(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,state) VALUES($1,$2,$3,$4,$1,'synthetic-scope','{}','{}',$5, '1000',$6,'active')`, id, f.user, order, plan, string(raw), allowance)
 	require.NoError(t, err)
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,monthly_limit_usd,native_paid_cycle_id,funding_policy,paid_terms,source_order_id) VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9) RETURNING id`, f.user, plan, start, end, allowance, f.cycle, billing.NativeSubscriptionOnlyV1, string(raw), order).Scan(&f.grant))
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	var dailyStart, weeklyStart *time.Time
+	if daily != nil {
+		dailyStart = &day
+	}
+	if weekly != nil {
+		weeklyStart = &day
+	}
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,monthly_limit_usd,native_paid_cycle_id,funding_policy,paid_terms,source_order_id,daily_limit_usd,daily_window_start,weekly_limit_usd,weekly_window_start) VALUES($1,$2,$3,$4,'active',$3,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, f.user, plan, start, end, allowance, f.cycle, billing.NativeSubscriptionOnlyV1, string(raw), order, daily, dailyStart, weekly, weeklyStart).Scan(&f.grant))
 	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_paid_cycles(id,purchase_id,financial_scope,provider_subscription_ref,transaction_ref,starts_at,ends_at,grant_id,order_id,minor_units) VALUES($1,$2,'synthetic-scope',$2,$2,$3,$4,$5,$6,'1000')`, f.cycle, id, start, end, f.grant, order)
 	require.NoError(t, err)
 	secret := "sk-gtkn-" + id
@@ -137,6 +153,16 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 				refused, err := f.admit()
 				require.Nil(t, refused)
 				require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
+				// The locked refusal also names the exhausted window, its paid
+				// period end and plan, which Desktop shows beside the plan link.
+				var exhausted *billing.NativeAllowanceExhausted
+				require.ErrorAs(t, err, &exhausted)
+				var periodEnd time.Time
+				require.NoError(t, db.QueryRow(`SELECT expires_at FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&periodEnd))
+				require.Equal(t, billing.NativeAllowanceWindowPaidPeriod, exhausted.Window)
+				require.Nil(t, exhausted.ResetsAt, "a paid period does not refill before it ends")
+				require.True(t, periodEnd.Equal(exhausted.PeriodEndsAt))
+				require.Equal(t, f.purchase, exhausted.PlanName)
 			}
 			var saved, used, actual, covered, operator float64
 			require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, f.user).Scan(&saved))
@@ -148,6 +174,55 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 			var count int
 			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, f.user).Scan(&count))
 			require.Equal(t, 2, count, "refusals must not retain additional accepted work")
+		})
+	}
+}
+
+// TestNativeLockedRefusalNamesBindingWindow refuses a payer at the locked
+// admission with a full daily window, alone, together with a full weekly
+// window, and together with a full paid period. The locked check meets the
+// daily ceiling before the weekly one, but the refusal names the weekly window
+// because it refills later; the paid period wins because it does not refill.
+func TestNativeLockedRefusalNamesBindingWindow(t *testing.T) {
+	db := postgrescontainer.New(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	daily, weekly := 1.0, 3.0
+	for _, tc := range []struct {
+		name       string
+		weeklyUsed float64
+		periodUsed float64
+		window     string
+		sentinel   error
+		anchor     string        // column of the reported window start; empty means no refill
+		refill     time.Duration // refill offset from that stored start
+	}{
+		{"daily", 1, 2, billing.NativeAllowanceWindowDaily, billing.ErrDailyLimitExceeded, "daily_window_start", 24 * time.Hour},
+		{"daily and weekly", 3, 3, billing.NativeAllowanceWindowWeekly, billing.ErrWeeklyLimitExceeded, "weekly_window_start", billing.SubscriptionWeeklyWindow},
+		{"daily and paid period", 1, 20, billing.NativeAllowanceWindowPaidPeriod, billing.ErrMonthlyLimitExceeded, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := seedNativeFundsWindows(t, db, now.Add(-24*time.Hour), now.Add(10*24*time.Hour), 0, 20, &daily, &weekly)
+			_, err := db.Exec(`UPDATE user_subscriptions SET daily_usage_usd=1, weekly_usage_usd=$2, monthly_usage_usd=$3 WHERE id=$1`, f.grant, tc.weeklyUsed, tc.periodUsed)
+			require.NoError(t, err)
+			refused, err := f.admit()
+			require.Nil(t, refused)
+			require.ErrorIs(t, err, tc.sentinel)
+			var exhausted *billing.NativeAllowanceExhausted
+			require.ErrorAs(t, err, &exhausted)
+			require.Equal(t, tc.window, exhausted.Window)
+			if tc.anchor != "" {
+				// The expected refill comes from the stored anchor, so a run that
+				// crosses UTC midnight before seeding does not change the answer.
+				var anchor time.Time
+				require.NoError(t, db.QueryRow(`SELECT `+tc.anchor+` FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&anchor))
+				require.NotNil(t, exhausted.ResetsAt)
+				require.Equal(t, anchor.UTC().Add(tc.refill), exhausted.ResetsAt.UTC())
+			} else {
+				require.Nil(t, exhausted.ResetsAt)
+			}
+			var count int
+			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, f.user).Scan(&count))
+			require.Zero(t, count, "a quota refusal must not retain accepted work")
 		})
 	}
 }
@@ -185,6 +260,100 @@ func TestNativeLateCompletionAndImmutablePeriod(t *testing.T) {
 	require.Zero(t, usage)
 	_, err = f.admit()
 	require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+}
+
+// renewEarly applies an early renewal the way the native evidence transaction
+// does: the successor paid cycle is stored first, the current grant then ends
+// at the renewal start under the transaction-local guard marker, with the same
+// status rule as production (an end already reached expires the grant), and
+// the successor grant covers the new provider period. It returns the new grant.
+func (f nativeFundsFixture) renewEarly(t *testing.T, start, end time.Time) int64 {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := f.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	cycle := f.cycle + "-early"
+	var order, grant int64
+	require.NoError(t, tx.QueryRowContext(ctx, `INSERT INTO payment_orders(user_id,amount,pay_amount,expires_at,out_trade_no,payment_type,order_type,status) VALUES($1,10,10,$2,$3,'paddle_native','subscription','COMPLETED') RETURNING id`, f.user, end, cycle).Scan(&order))
+	_, err = tx.ExecContext(ctx, `INSERT INTO gettok_native_paid_cycles(id,purchase_id,financial_scope,provider_subscription_ref,transaction_ref,starts_at,ends_at,order_id,minor_units) VALUES($1,$2,'synthetic-scope',$2,$1,$3,$4,$5,'1000')`, cycle, f.purchase, start, end, order)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `SELECT set_config('gettok.native_grant_end_cycle',$1,true)`, f.cycle)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `UPDATE user_subscriptions SET expires_at=$2,
+ status=CASE WHEN status IN ($3::text,$4::text) AND $2<=clock_timestamp() THEN $5::text ELSE status END WHERE id=$1`,
+		f.grant, start, billing.SubscriptionStatusActive, billing.SubscriptionStatusPending, billing.SubscriptionStatusExpired)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `SELECT set_config('gettok.native_grant_end_cycle','',true)`)
+	require.NoError(t, err)
+	require.NoError(t, tx.QueryRowContext(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,starts_at,expires_at,status,monthly_window_start,monthly_limit_usd,native_paid_cycle_id,funding_policy,paid_terms,source_order_id)
+ SELECT user_id,plan_id,$2,$3,'active',$2,monthly_limit_usd,$4,funding_policy,paid_terms,$5 FROM user_subscriptions WHERE id=$1 RETURNING id`, f.grant, start, end, cycle, order).Scan(&grant))
+	_, err = tx.ExecContext(ctx, `UPDATE gettok_native_paid_cycles SET grant_id=$2 WHERE id=$1`, cycle, grant)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	return grant
+}
+
+// TestNativeEarlyRenewalSettlesDelayedWork accepts work on the current grant
+// after the provider already started an early renewal, but before its evidence
+// arrived. Applying that renewal ends the grant at the renewal start, which is
+// before the acceptance time. The work must still settle once against its own
+// immutable paid cycle; otherwise it stays held, keeps the payer's outstanding
+// slots full and locks the payer out of the newly paid grant.
+func TestNativeEarlyRenewalSettlesDelayedWork(t *testing.T) {
+	db := postgrescontainer.New(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	f := seedNativeFunds(t, db, now.Add(-20*24*time.Hour), now.Add(10*24*time.Hour), 0, 4)
+	renewalStart := now.Add(-time.Hour)
+	var delayed []*billing.NativeUsageAttribution
+	for range 2 {
+		native, err := f.admit()
+		require.NoError(t, err)
+		require.True(t, native.AcceptedAt.After(renewalStart))
+		delayed = append(delayed, native)
+	}
+	next := f.renewEarly(t, renewalStart, renewalStart.Add(30*24*time.Hour))
+	var ends time.Time
+	var status string
+	require.NoError(t, db.QueryRow(`SELECT expires_at,status FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&ends, &status))
+	require.True(t, ends.Equal(renewalStart), "early renewal must end the current grant at the renewal start")
+	// Settlement reads the paid cycle, so an expired status does not block it.
+	require.Equal(t, billing.SubscriptionStatusExpired, status)
+	for _, native := range delayed {
+		command := f.command(native, 1)
+		result, err := f.store.Apply(ctx, command)
+		require.NoError(t, err)
+		require.True(t, result.Applied)
+		require.Equal(t, 1.0, result.SubscriptionAmountUSD)
+		require.Equal(t, 1.0, result.NativeActualCostUSD)
+		replay, err := f.store.Apply(ctx, command)
+		require.NoError(t, err)
+		require.False(t, replay.Applied)
+		require.Equal(t, result.SubscriptionAmountUSD, replay.SubscriptionAmountUSD)
+		require.Equal(t, result.NativeActualCostUSD, replay.NativeActualCostUSD)
+	}
+	var usage float64
+	require.NoError(t, db.QueryRow(`SELECT monthly_usage_usd FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&usage))
+	require.Equal(t, 2.0, usage)
+	var outstanding int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1 AND state<>'settled'`, f.user).Scan(&outstanding))
+	require.Zero(t, outstanding)
+	// The ended grant admits nothing new; the successor admits the payer.
+	_, err := f.admit()
+	require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+	prepared, err := f.store.PrepareNativeGrant(ctx, f.user, f.key, f.group, f.epoch, "sk-gtkn-"+f.purchase)
+	require.NoError(t, err)
+	require.Equal(t, next, prepared.ID)
+	f.grant = next
+	native, err := f.admit()
+	require.NoError(t, err)
+	require.Equal(t, f.cycle+"-early", native.CycleID)
+	result, err := f.store.Apply(ctx, f.command(native, 1))
+	require.NoError(t, err)
+	require.True(t, result.Applied)
+	require.NoError(t, db.QueryRow(`SELECT monthly_usage_usd FROM user_subscriptions WHERE id=$1`, next).Scan(&usage))
+	require.Equal(t, 1.0, usage)
 }
 
 // TestNativeDayThirtyOneTaskRelease protects the existing task refund path.

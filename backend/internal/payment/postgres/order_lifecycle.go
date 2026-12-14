@@ -83,9 +83,17 @@ func (s *OrderStore) ProcessingOrders(ctx context.Context, pageIDs []int64) ([]*
 
 // ExpiredPending reads pending orders whose expiration is at or before now. It
 // applies no row bound or sort order here; lifecycle still checks retry
-// cooldown and provider state before closing them.
+// cooldown and provider state before closing them. Native orders are excluded
+// because native payment custody owns their state and the provider registry
+// cannot resolve or cancel them.
 func (s *OrderStore) ExpiredPending(ctx context.Context, now time.Time) ([]*payment.Order, error) {
-	rows, err := s.client.PaymentOrder.Query().Where(paymentorder.StatusEQ(payment.OrderStatusPending), paymentorder.ExpiresAtLTE(now)).All(ctx)
+	rows, err := s.client.PaymentOrder.Query().
+		Where(
+			paymentorder.StatusEQ(payment.OrderStatusPending),
+			paymentorder.ExpiresAtLTE(now),
+			paymentorder.OrderTypeNEQ(payment.OrderTypeNativeRecurring),
+		).
+		All(ctx)
 	return orderValues(rows), err
 }
 

@@ -175,7 +175,7 @@ exception was changed by these checks.
 
 ## Reproduction and CI inputs
 
-Use Go 1.27.4, Node 26.12.1 (the package also permits the stated Node 24 LTS
+Use Go 1.27.5, Node 26.12.1 (the package also permits the stated Node 24 LTS
 range), pnpm 11.25.0 and PostgreSQL 18.1 tools. The PostgreSQL binary directory
 must contain `initdb`, `pg_ctl`, `createdb`, `dropdb`, `pg_dump` and `pg_restore`.
 The launcher creates and removes only fresh disposable test databases. Run it
