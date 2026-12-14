@@ -317,8 +317,8 @@ func TestNativeJoinedInputObserver(t *testing.T) {
 }
 
 // TestNativeJoinedDesktopEnv preserves the operator's explicit package-manager
-// launch setting without forwarding unrelated credentials. An optional fixture
-// script exercises the same Go child boundary with the real Desktop startup.
+// launch setting without forwarding unrelated credentials. The joined journey
+// exercises the actual Go child boundary with the pinned Desktop startup.
 func TestNativeJoinedDesktopEnv(t *testing.T) {
 	t.Setenv("pnpm_config_verify_deps_before_run", "false")
 	require.Contains(
@@ -347,23 +347,6 @@ func TestNativeJoinedDesktopEnv(t *testing.T) {
 			require.False(t, strings.HasPrefix(value, "OPENAI_API_KEY="))
 		}
 	})
-
-	script := os.Getenv("GETTOK_NATIVE_E2E_STARTUP_SMOKE_SCRIPT")
-	if script == "" {
-		return
-	}
-	require.True(t, filepath.IsAbs(script))
-	node, err := exec.LookPath("node")
-	require.NoError(t, err)
-	process := startTestProcess(
-		t, node, filepath.Dir(script),
-		nativeJoinedDesktopEnv("TEST-startup-fixture.json"),
-		"--", script,
-	)
-	// The ordinary startup and owned shutdown budgets fit within this smoke cap.
-	require.NoError(t, process.wait(t, 5*time.Minute), process.output.text())
-	require.Contains(t, process.output.text(), `"passed":true`)
-	t.Log(process.output.text())
 }
 
 // TestNativeSubscriptionDesktopJourney buys a paid interval through the rendered
