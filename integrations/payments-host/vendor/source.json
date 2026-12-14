@@ -1,14 +1,14 @@
 {
   "repository": "https://github.com/agent-teams-ai/payments-sdk",
-  "revision": "9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8",
+  "revision": "7cd339f1155b4192a691059a5c68c2a716a3eb69",
   "version": "0.8.0",
-  "kind": "release_source",
-  "npmPublished": true,
+  "kind": "source_candidate",
+  "npmPublished": false,
   "node": "v26.12.1",
   "compiler": "7.0.2",
   "artifacts": {
-    "agent-teams-payments-core-0.8.0.tgz": "d1d1a6a2c028f9298c4a2d4be6c7ce2ab18f9030b5e78068949ae86d4b1ec9d0",
-    "agent-teams-payments-paddle-0.8.0.tgz": "75c1d56929a98dba92ad65d02927a5aa7172f744faba680e683ac97fbbb9803b",
+    "agent-teams-payments-core-0.8.0.tgz": "d48432b18483e6f250c7ab5d9e564b8b8f0fdd63d35e6be48c289955b6c48952",
+    "agent-teams-payments-paddle-0.8.0.tgz": "eefc34f536f959f71c0e4c8284ae5eb098bfa0d5f7a6c942084194f5d80d3705",
     "agent-teams-payments-postgres-0.8.0.tgz": "6c41191a6a87e5e24a8f3cca35025016a5674939ebbc97c04f6692df0ad69817",
     "agent-teams-payments-nowpayments-0.8.0.tgz": "fbdb6339c38c3ea5424c376b362bd87458a661224411f0fef74eec7a8861f2a6",
     "drizzle-orm@1.0.0-rc.5.patch": "c0ac842c102d0e7a339e79a1676c02fa0dd803a11f6cc82e4b42007c8e153efb"

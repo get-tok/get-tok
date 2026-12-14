@@ -60,7 +60,7 @@ packages:
     engines: {node: ^24.18.0 || ^26.0.0, pnpm: '>=11.17.0 <12'}
 
   '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.8.0.tgz':
-    resolution: {integrity: sha512-XZAXIAIJk27q/N6JWGivEoPGewg6IVTN2hsYqW8Dotdsl7QzYOdm3CcQNZ4n6QY66beFwL2Mvp93jSA3i5VGbg==, tarball: file:vendor/agent-teams-payments-core-0.8.0.tgz}
+    resolution: {integrity: sha512-eJ10HzxTrB9MdzB7orL3xTPGfawLtPe/X3uyKwue3Fq7zKiVkatTT89V8pHl9ktnk19xvgAyt6YeLB2jbG2pWA==, tarball: file:vendor/agent-teams-payments-core-0.8.0.tgz}
     version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
@@ -70,7 +70,7 @@ packages:
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 
   '@agent-teams/payments-paddle@file:vendor/agent-teams-payments-paddle-0.8.0.tgz':
-    resolution: {integrity: sha512-MIho8PhJY3r0iA4++Da6hLh7qqU/5GGhpy6VI/HVlzFBpZpd6dCBLbc8U2mkavtExSmdI0OuzuSoVqzrRs1brg==, tarball: file:vendor/agent-teams-payments-paddle-0.8.0.tgz}
+    resolution: {integrity: sha512-zAD0hM8CCso6Mhmzu3DhIiNMr24kZuMlUm1bqO3sR+yvlNIpyI7rlOWlxIpQ2G3/ZbpNYdMtZQ0TvwBYwGtd3A==, tarball: file:vendor/agent-teams-payments-paddle-0.8.0.tgz}
     version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 

@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 // check-installed.ts packs the actual private service and installs that archive
 // in a clean external consumer. SDK dependencies include the three public
-// archives and the private NOWPayments candidate from the reviewed host artifact.
+// archives and the private NOWPayments candidate from the pinned host artifact.
 // The consumer resolves public exports and strict declarations without source aliases.
+// The kit must match its source contract and archive digests, with an explicit
+// unpublished state for candidate bytes.
 //
 // Normal transport tests run against installed files. When the shared database
 // launcher supplies the actual Go bridge binary, the installed service also
@@ -61,7 +64,7 @@ try {
   const archive = join(artifacts, archives[0]!);
   await command('tar', ['-xf', archive, '-C', artifacts], artifacts);
   // The packed host composes the sandbox-only NOWPayments provider at runtime, so the private candidate is a
-  // production dependency pinned to its reviewed vendored archive. Its factory refuses production scope.
+  // runtime dependency on its pinned vendored archive. Its factory refuses production scope.
   const packedRoot = join(artifacts, 'package');
   const manifest = JSON.parse(await readFile(join(packedRoot, 'package.json'), 'utf8')) as {
     dependencies?: Record<string, string>;
@@ -69,14 +72,32 @@ try {
   };
   assert.equal(manifest.dependencies?.['@agent-teams/payments-nowpayments'],
     'file:vendor/agent-teams-payments-nowpayments-0.8.0.tgz',
-    'The NOWPayments sandbox provider must resolve to the reviewed vendored archive');
+    'The NOWPayments sandbox provider must resolve to the pinned vendored archive');
   assert.equal(manifest.devDependencies?.['@agent-teams/payments-nowpayments'], undefined,
     'The NOWPayments candidate must be declared once, as a runtime dependency');
   const vendor = join(packedRoot, 'vendor');
   const sdk = Object.fromEntries(['core', 'paddle', 'postgres', 'nowpayments'].map((name) => [
     `@agent-teams/payments-${name}`, `file:${join(vendor, `agent-teams-payments-${name}-0.8.0.tgz`)}`,
   ]));
-  // The external consumer installs the same four reviewed archives as runtime dependencies, as the packed host does.
+  // The packed kit must identify its real source and archive bytes before the
+  // external consumer installs it. An unpublished candidate cannot claim npm publication.
+  const sdkSource = JSON.parse(await readFile(join(vendor, 'source.json'), 'utf8')) as Record<string, unknown>;
+  const contract = JSON.parse(await readFile(join(packedRoot, 'contract.json'), 'utf8')) as Record<string, unknown>;
+  const contractSource = contract['x-sdk-source'] as Record<string, unknown>;
+  for (const field of ['repository', 'revision', 'version', 'kind', 'npmPublished']) {
+    assert.equal(sdkSource[field], contractSource[field], `Packed source metadata differs at ${field}`);
+  }
+  assert.match(String(sdkSource['revision']), /^[0-9a-f]{40}$/u);
+  assert.ok(['release_source', 'source_candidate'].includes(String(sdkSource['kind'])));
+  assert.equal(sdkSource['npmPublished'], sdkSource['kind'] === 'release_source');
+  const sourceArtifacts = sdkSource['artifacts'] as Record<string, string>;
+  const delivered = [...Object.values(sdk).map((value) => basename(new URL(value).pathname)), 'drizzle-orm@1.0.0-rc.5.patch'];
+  assert.deepEqual(Object.keys(sourceArtifacts).sort(), delivered.sort());
+  for (const [file, expected] of Object.entries(sourceArtifacts)) {
+    const actual = createHash('sha256').update(await readFile(join(vendor, file))).digest('hex');
+    assert.equal(actual, expected, `Packed source digest differs for ${file}`);
+  }
+  // The external consumer installs the same four pinned archives as runtime dependencies, as the packed host does.
   await writeFile(join(consumer, 'package.json'), JSON.stringify({
     name: 'native-host-installed-consumer', private: true, type: 'module', packageManager: 'pnpm@11.25.0',
     dependencies: { '@get-tok/payments-host': `file:${archive}`, ...sdk },

@@ -7,10 +7,11 @@
   },
   "x-sdk-source": {
     "repository": "https://github.com/agent-teams-ai/payments-sdk",
-    "revision": "9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8",
+    "revision": "7cd339f1155b4192a691059a5c68c2a716a3eb69",
     "version": "0.8.0",
     "evidenceAuthority": "packages/payments-core public exports; never private SDK SQL or runtime reflection",
-    "kind": "release_source"
+    "kind": "source_candidate",
+    "npmPublished": false
   },
   "x-qualification": "Synthetic USD monthly fixed-price recurring and synthetic USD one-time fixed-quote profiles. Reviewed Paddle sandbox evaluation remains merchant-scoped. NOWPayments is a private candidate; the host composes only its sandbox provider and refuses a production scope until a real payment qualifies the production factory. Production collection is not qualified.",
   "paths": {

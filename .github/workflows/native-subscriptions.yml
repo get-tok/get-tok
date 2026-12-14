@@ -40,12 +40,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout the reviewed Payments SDK source outside the GetTok workspace
+      - name: Checkout the pinned Payments SDK candidate outside the GetTok workspace
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/agent-teams-ai/payments-sdk "$RUNNER_TEMP/payments-sdk"
-          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin 9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8
+          git -C "$RUNNER_TEMP/payments-sdk" fetch --depth=1 origin 7cd339f1155b4192a691059a5c68c2a716a3eb69
           git -C "$RUNNER_TEMP/payments-sdk" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8"
+          test "$(git -C "$RUNNER_TEMP/payments-sdk" rev-parse HEAD)" = "7cd339f1155b4192a691059a5c68c2a716a3eb69"
       - name: Require an immutable Desktop input
         run: test "${#GETTOK_DESKTOP_REVISION}" -eq 40 && [[ "$GETTOK_DESKTOP_REVISION" =~ ^[0-9a-f]+$ ]]
       - uses: actions/checkout@v6

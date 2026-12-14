@@ -4,12 +4,19 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 // prepare-sdk.ts builds the three public Payments SDK archives and the private
-// NOWPayments candidate from one reviewed immutable source revision. The host
-// consumes public package exports only; the candidate remains sandbox-only.
-// Source and artifact hashes remain available for independent review.
+// NOWPayments candidate from one pinned immutable source revision. The host
+// consumes public package exports through local file dependencies. These archive
+// bytes contain an unpublished fix even though their package versions still match
+// the earlier release, so the manifest explicitly refuses an npm publication claim.
+//
+// The command checks the clean source identity before installing or building it,
+// packs every host dependency from that same workspace, and hashes the delivered
+// archives and preserved Drizzle patch. CI separately checks the regenerated host
+// lockfile against those archives. Production switches remain under their existing
+// configuration owners and are unaffected by preparing this candidate kit.
 
-/** sdkRevision, sdkVersion and packageNames identify the reviewed SDK source and exact host package boundary. */
-const sdkRevision = '9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8';
+/** sdkRevision, sdkVersion and packageNames identify the pinned SDK source and exact host package boundary. */
+const sdkRevision = '7cd339f1155b4192a691059a5c68c2a716a3eb69';
 const sdkVersion = '0.8.0';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 
@@ -28,19 +35,19 @@ async function prepareSdk(): Promise<void> {
   if (source === undefined || pnpm === undefined || !pnpm.includes('pnpm')) throw new Error('Run pnpm sdk:prepare /path/to/clean/payments-sdk');
   const sdk = resolve(source);
   if (command('git', ['rev-parse', 'HEAD'], sdk).trim() !== sdkRevision || command('git', ['status', '--porcelain', '--untracked-files=all'], sdk).trim() !== '') {
-    throw new Error('Payments SDK source does not match the clean reviewed revision');
+    throw new Error('Payments SDK source does not match the clean pinned revision');
   }
   const target = resolve(import.meta.dirname, '../vendor');
   await mkdir(target, { recursive: true });
   const store = process.env['GETTOK_PAYMENTS_PACKAGE_STORE'];
-  // Remove inherited pnpm workspace roots; cwd now selects the reviewed SDK workspace and its lockfile.
+  // Remove inherited pnpm workspace roots; cwd now selects the pinned SDK workspace and its lockfile.
   const sdkEnvironment: NodeJS.ProcessEnv = { ...process.env, INIT_CWD: sdk, PWD: sdk };
   for (const name of Object.keys(sdkEnvironment)) {
     if (/^(?:npm|pnpm)_config_(?:workspace_dir|local_prefix|prefix)$/iu.test(name)) delete sdkEnvironment[name];
   }
   console.info(`Installing Payments SDK workspace ${sdkRevision}`);
   command(process.execPath, [pnpm, 'install', '--frozen-lockfile', '--ignore-scripts', '--network-concurrency=2', '--child-concurrency=1', ...(store === undefined ? [] : ['--store-dir', store])], sdk, sdkEnvironment);
-  console.info('Building the reviewed Payments SDK workspace');
+  console.info('Building the pinned Payments SDK workspace');
   command(process.execPath, [pnpm, 'build'], sdk, sdkEnvironment);
   const artifacts: Record<string, string> = {};
   for (const name of packageNames) {
@@ -58,7 +65,7 @@ async function prepareSdk(): Promise<void> {
   const patch = 'drizzle-orm@1.0.0-rc.5.patch';
   await copyFile(join(sdk, 'patches', patch), join(target, patch));
   artifacts[patch] = createHash('sha256').update(await readFile(join(target, patch))).digest('hex');
-  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: sdkVersion, kind: 'release_source', npmPublished: true, node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
+  await writeFile(join(target, 'source.json'), `${JSON.stringify({ repository: 'https://github.com/agent-teams-ai/payments-sdk', revision: sdkRevision, version: sdkVersion, kind: 'source_candidate', npmPublished: false, node: process.version, compiler: '7.0.2', artifacts }, null, 2)}\n`);
 }
 
 await prepareSdk();

@@ -630,8 +630,9 @@ owner must decide whether the commercial period uses a provider-authoritative
 paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
-The NOWPayments provider is pinned to Payments SDK revision
-`9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). Its package remains private. The
+The NOWPayments provider comes from the same pinned SDK source as Paddle;
+[the host artifact manifest](../../integrations/payments-host/vendor/source.json)
+records its unpublished candidate revision and archive hashes. Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,

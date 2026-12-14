@@ -6,20 +6,22 @@ The recurring profile is **synthetic USD monthly, one fixed price, quantity one,
 
 ## Artifacts and Foundation workflow
 
-The dependency owner is `agent-teams-ai/payments-sdk` at exact revision `9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8`, the `v0.8.0` release commit. It adds mid-period plan changes (`changePlan`, `plan_change` completions, `planRank`) and decoder profile 5, which reads Paddle `subscription_update` charges; each Paddle line still carries the tax split GetTok uses to check the plan price before tax. Three public package archives and one private NOWPayments candidate are version `0.8.0`, built from that tag by the repository's own build/pack commands so the private candidate comes from the same source. The three public archives are byte-identical to the `v0.8.0` release assets listed in its `SHA256SUMS`, and the same versions are on npm. `vendor/source.json` records source, toolchain and archive SHA-256. The NOWPayments package remains private and is not part of the SDK release set. The release includes official Paddle SDK `3.13.0` and decoder 5. The original SDK Drizzle patch is unchanged. There are no private SDK source imports or SDK edits.
+The dependency owner is `agent-teams-ai/payments-sdk` at candidate revision `7cd339f1155b4192a691059a5c68c2a716a3eb69` ([SDK PR 46](https://github.com/agent-teams-ai/payments-sdk/pull/46)). Its local package version remains `0.8.0`, but these archives contain unpublished fixes and differ from the npm and `v0.8.0` release bytes. The host installs three public package archives and the private NOWPayments candidate through explicit local file dependencies. `vendor/source.json` records the exact source and archive digests with `kind: source_candidate` and `npmPublished: false`; installation does not require a new registry release.
+
+The candidate uses Paddle decoder profile 6. It proves first-minute full-price signed pairs with null proration and attributes them to one dispatched change in the billed period; explicit prorated evidence retains its existing path. The official Paddle SDK remains `3.13.0`, and the SDK Drizzle patch is unchanged. The NOWPayments package remains private. There are no private SDK source imports or SDK source edits in this repository. Keep production rollout closed until the owner reviews this candidate and approves a qualified deployment.
 
 Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.25.0`, TypeScript `7.0.2`. Foundation `4.2.2` is an exact development dependency. This is a private **Service** with one GetTok-owned REST contract, `contract.json`, an authored TS host facade and an authored Go client at `backend/internal/payment/nativehost`. There are no generated leaves, second IDL or placeholder generator.
 
 ```sh
 git clone https://github.com/agent-teams-ai/payments-sdk /tmp/payments-sdk
-git -C /tmp/payments-sdk checkout --detach 9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8
+git -C /tmp/payments-sdk checkout --detach 7cd339f1155b4192a691059a5c68c2a716a3eb69
 pnpm sdk:prepare /tmp/payments-sdk
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm sdk:check
 pnpm sdk:pack
 ```
 
-`sdk:check` performs strict compilation, installed Foundation boundary/dev-only/registry checks, transport tests and an external packed consumer. That consumer extracts SDK archives from the packed host, installs explicit exact overrides and the original patch, hides the author build, resolves public declarations and tests installed behavior. Retain the entire release kit; local archives are not represented as nonexistent registry releases. `sdk:prepare` accepts only a clean exact SDK checkout and repeats its native commands.
+`sdk:check` performs strict compilation, installed Foundation boundary/dev-only/registry checks, transport tests and an external packed consumer. That consumer extracts SDK archives from the packed host, checks their source contract and SHA-256 digests, installs explicit exact overrides and the original patch, hides the author build, resolves public declarations and tests installed behavior. Candidate source metadata must state that its bytes are unpublished. Retain the entire release kit; local archives are not represented as nonexistent registry releases. `sdk:prepare` accepts only a clean exact SDK checkout and repeats its native commands.
 
 Foundation governs all `src` and `tools` TypeScript. Production imports are limited to public payment packages, `pg` and declared Node builtins. Configured local checks establish only their executed scope. Repository CI and branch protection must require the complete checks before adoption is declared complete.
 
