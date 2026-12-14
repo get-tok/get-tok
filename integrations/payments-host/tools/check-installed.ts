@@ -49,10 +49,16 @@ async function command(executable: string, args: string[], cwd: string, timeout 
   }
 }
 
-/** pnpm preserves the currently invoked pinned native package manager for this consumer gate. */
+/** pnpm runs the package manager selected by the calling package script for the isolated consumer.
+ * JavaScript entries retain this Node runtime, while native executables run directly with the same arguments and deadline.
+ */
 async function pnpm(args: string[], cwd: string): Promise<string> {
   const entry = process.env['npm_execpath'];
-  return entry === undefined ? command('pnpm', args, cwd) : command(process.execPath, [entry, ...args], cwd);
+  if (entry === undefined) return command('pnpm', args, cwd);
+  // Script distributions use JavaScript entry extensions. Native pnpm and executable shims provide
+  // their own runtime, so passing those entry points to Node would parse binary data.
+  const script = entry.endsWith('.js') || entry.endsWith('.cjs') || entry.endsWith('.mjs');
+  return script ? command(process.execPath, [entry, ...args], cwd) : command(entry, args, cwd);
 }
 
 try {
