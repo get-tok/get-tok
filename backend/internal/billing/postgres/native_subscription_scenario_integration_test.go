@@ -40,18 +40,25 @@ type nativeFundsFixture struct {
 	cycle, purchase, epoch  string           // synthetic paid and authority identities
 }
 
+// nativeFundsProfile adds a purchased group and its frozen rate to a fixture.
+type nativeFundsProfile struct {
+	group int64   // Additional permitted routing group.
+	rate  float64 // Purchased multiplier for that group.
+}
+
 // seedNativeFunds creates synthetic paid custody for the actual billing adapter.
 // No external charge is issued. Each fixture has its own payer and recurring
 // stream so concurrent cases exercise real row serialization without sharing money.
-func seedNativeFunds(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64) nativeFundsFixture {
+// Optional profiles join the terms before the immutable paid grant is inserted.
+func seedNativeFunds(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64, profiles ...nativeFundsProfile) nativeFundsFixture {
 	t.Helper()
-	return seedNativeFundsWindows(t, db, start, end, balance, allowance, nil, nil)
+	return seedNativeFundsWindows(t, db, start, end, balance, allowance, nil, nil, profiles...)
 }
 
 // seedNativeFundsWindows adds optional daily and weekly ceilings to the paid
 // grant. Paid limits are immutable after insert, so a case must choose them
 // here; each window with a ceiling starts at the current UTC day.
-func seedNativeFundsWindows(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64, daily, weekly *float64) nativeFundsFixture {
+func seedNativeFundsWindows(t *testing.T, db *sql.DB, start, end time.Time, balance, allowance float64, daily, weekly *float64, profiles ...nativeFundsProfile) nativeFundsFixture {
 	t.Helper()
 	ctx := context.Background()
 	id := fmt.Sprintf("native-billing-%d", nativeFixtureSequence.Add(1))
@@ -62,6 +69,10 @@ func seedNativeFundsWindows(t *testing.T, db *sql.DB, start, end time.Time, bala
 	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO subscription_plans(name,price) VALUES($1,10) RETURNING id`, id).Scan(&plan))
 	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO payment_orders(user_id,amount,pay_amount,expires_at,out_trade_no,payment_type,order_type,plan_id,status) VALUES($1,10,10,$2,$3,'paddle_native','subscription',$4,'COMPLETED') RETURNING id`, f.user, end, id, plan).Scan(&order))
 	terms := billing.NativePaidTerms{PlanName: id, OfferID: id, OfferVersion: "1", PolicyVersion: "1", GroupIDs: []int64{f.group}, GroupRates: map[int64]float64{f.group: 1}, Models: []string{"synthetic-text"}, MaxInputBytes: 4096, MaxOutputTokens: 128, MaxAccepted: 2, MaxRequestCostUSD: 2}
+	for _, profile := range profiles {
+		terms.GroupIDs = append(terms.GroupIDs, profile.group)
+		terms.GroupRates[profile.group] = profile.rate
+	}
 	raw, err := json.Marshal(terms)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO gettok_native_purchases(id,user_id,order_id,plan_id,request_key,financial_scope,scope,offer,terms,expected_minor_units,allowance_usd,state) VALUES($1,$2,$3,$4,$1,'synthetic-scope','{}','{}',$5, '1000',$6,'active')`, id, f.user, order, plan, string(raw), allowance)
@@ -176,6 +187,88 @@ func TestNativeSubscriptionOnlyConcurrentCustody(t *testing.T) {
 			require.Equal(t, 2, count, "refusals must not retain additional accepted work")
 		})
 	}
+}
+
+// TestNativeProfilesShareAllowanceAndFrozenRates admits work through two managed
+// groups on one paid grant. Current group edits cannot change purchased rates;
+// concurrent completions consume the same allowance and replay retains those
+// exact charges after the transaction owner is reconstructed.
+func TestNativeProfilesShareAllowanceAndFrozenRates(t *testing.T) {
+	db := postgrescontainer.New(t)
+	ctx := t.Context()
+	var standard, outside int64
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO groups(name) VALUES('Standard profile') RETURNING id`).Scan(&standard))
+	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO groups(name) VALUES('Unpurchased profile') RETURNING id`).Scan(&outside))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	f := seedNativeFunds(t, db, now.Add(-time.Hour), now.Add(24*time.Hour), 100, 3, nativeFundsProfile{group: standard, rate: 2})
+	// recipient supplies a managed credential for a requested group in this fixture.
+	// A matching credential alone grants no purchased access; admission checks the
+	// requested group against the unchanged paid terms before retaining work.
+	recipient := func(group int64, label string) billing.NativeAdmissionRequest {
+		var key int64
+		secret := "sk-gtkn-" + f.purchase + "-" + label
+		require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO api_keys(user_id,key,name,group_id,billing_mode,preferred_subscription_id,managed_by) VALUES($1,$2,$3,$4,'subscription',$5,'gtkn:abcdefghijklmnopqrstuvwxyza') RETURNING id`, f.user, secret, label, group, f.grant).Scan(&key))
+		_, err := db.ExecContext(ctx, `INSERT INTO gettok_native_recipients(grant_id,binding_id,operation_id,payload_hash,user_id,key_id,key_secret,subscription_id,group_id,model_id,runtime_id,endpoint,state) VALUES($1,$2,$2,'digest',$3,$4,$5,$6,$7,'synthetic-text','opencode','http://127.0.0.1:19000/v1','active')`, f.purchase, label, f.user, key, secret, f.grant, group)
+		require.NoError(t, err)
+		return billing.NativeAdmissionRequest{UserID: f.user, KeyID: key, KeyCredential: secret, GrantID: f.grant, GroupID: group, Model: "synthetic-text", InputBytes: 128, OutputTokens: 64, AuthorityEpoch: f.epoch, CurrentAccountVersion: func(string, string) int64 { return 1 }}
+	}
+	standardRequest := recipient(standard, "standard")
+	outsideRequest := recipient(outside, "outside")
+	refused, err := f.store.AdmitNativeUsage(ctx, outsideRequest)
+	require.Nil(t, refused)
+	require.ErrorIs(t, err, billing.ErrNativeAdmissionInvalid)
+	prepared, err := f.store.PrepareNativeGrant(ctx, f.user, standardRequest.KeyID, standard, f.epoch, standardRequest.KeyCredential)
+	require.NoError(t, err)
+	require.Equal(t, f.grant, prepared.ID)
+	require.Equal(t, map[int64]float64{f.group: 1, standard: 2}, prepared.Terms.GroupRates)
+	economyAdmission, err := f.admit()
+	require.NoError(t, err)
+	standardAdmission, err := f.store.AdmitNativeUsage(ctx, standardRequest)
+	require.NoError(t, err)
+	require.Equal(t, economyAdmission.GrantID, standardAdmission.GrantID)
+	// A later group edit affects ordinary current quotes, while accepted native
+	// work retains the purchased multipliers in its immutable paid grant.
+	_, err = db.ExecContext(ctx, `UPDATE groups SET rate_multiplier=9 WHERE id IN ($1,$2)`, f.group, standard)
+	require.NoError(t, err)
+	economyCommand := f.command(economyAdmission, 1)
+	standardCommand := f.command(standardAdmission, 1)
+	standardCommand.APIKeyID = standardRequest.KeyID
+	standardCommand.GroupID = &standard
+	commands := []*billing.UsageBillingCommand{economyCommand, standardCommand}
+	results := make([]*billing.UsageBillingApplyResult, len(commands))
+	errors := make([]error, len(commands))
+	var completions sync.WaitGroup
+	for index, command := range commands {
+		completions.Go(func() { results[index], errors[index] = f.store.Apply(ctx, command) })
+	}
+	completions.Wait()
+	for index, result := range results {
+		require.NoError(t, errors[index])
+		require.True(t, result.Applied)
+		require.Equal(t, float64(index+1), result.NativeActualCostUSD)
+		require.Equal(t, float64(index+1), result.SubscriptionAmountUSD)
+		require.Zero(t, result.BalanceAmountUSD)
+		require.Zero(t, result.OperatorCoveredUSD)
+	}
+	restarted := NewSettlementStore(db, timezone.NewCalendar(time.UTC), nil)
+	for index, command := range commands {
+		replay, err := restarted.Apply(ctx, command)
+		require.NoError(t, err)
+		require.False(t, replay.Applied)
+		require.Equal(t, results[index].NativeActualCostUSD, replay.NativeActualCostUSD)
+	}
+	_, err = f.admit()
+	require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
+	_, err = restarted.AdmitNativeUsage(ctx, standardRequest)
+	require.ErrorIs(t, err, billing.ErrMonthlyLimitExceeded)
+	var used, balance float64
+	var retained int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT monthly_usage_usd FROM user_subscriptions WHERE id=$1`, f.grant).Scan(&used))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT balance FROM users WHERE id=$1`, f.user).Scan(&balance))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM gettok_native_admissions WHERE user_id=$1`, f.user).Scan(&retained))
+	require.Equal(t, 3.0, used)
+	require.Equal(t, 100.0, balance)
+	require.Equal(t, 2, retained)
 }
 
 // TestNativeLockedRefusalNamesBindingWindow refuses a payer at the locked

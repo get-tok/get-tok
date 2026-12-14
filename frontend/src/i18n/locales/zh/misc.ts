@@ -5,6 +5,17 @@
 
 export default {
   marketplace: {
+    relativeCost: '相对使用成本',
+    relativeCostFreeHint:
+      '基础文本输入和输出报价明确为零。缓存、媒体、工具及可选请求参数仍可能产生费用。',
+    relativeCostHint:
+      '基础文本估算成本为本组最低非零价模型的 {ratio} 倍。固定按 80% 输入、20% 输出计算，使用标准服务档位报价，不另加 Max 或分时倍率；不包含缓存、媒体和上下文阶梯。低：不超过 2 倍；中：大于 2 倍且不超过 5 倍；高：大于 5 倍。实际请求费用会有所不同。',
+    relativeCostLevels: {
+      free: '基础文本免费',
+      low: '低',
+      medium: '中',
+      high: '高',
+    },
     exclusive: '专属',
     title: '模型广场',
     subtitle: '查看可用模型',

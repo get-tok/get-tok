@@ -206,6 +206,8 @@ export interface components {
             endpoint: string;
             /** @description decimal permitted routing group */
             groupId: string;
+            /** @description display name of the permitted routing group */
+            groupName?: string;
             /** @description exact requestable model identifier */
             id: string;
             /** @description qualified inference wire protocol */

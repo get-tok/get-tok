@@ -989,6 +989,10 @@
             "type": "string",
             "description": "decimal permitted routing group"
           },
+          "groupName": {
+            "type": "string",
+            "description": "display name of the permitted routing group"
+          },
           "subscriptionId": {
             "type": "string",
             "description": "decimal selected native subscription"

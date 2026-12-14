@@ -343,6 +343,55 @@
                     {{ t('marketplace.pricingUnavailable') }}
                   </p>
 
+                  <div
+                    v-if="card.relativeCost"
+                    class="mb-3 space-y-1"
+                    data-testid="marketplace-relative-cost"
+                  >
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                      <HelpTooltip
+                        trigger="both"
+                        width-class="w-72"
+                        :closable="false"
+                        :content="
+                          card.relativeCost.level === 'free'
+                            ? t('marketplace.relativeCostFreeHint')
+                            : t('marketplace.relativeCostHint', {
+                                ratio: card.relativeCost.ratio.toFixed(1),
+                              })
+                        "
+                      >
+                        <template #trigger>
+                          <button
+                            type="button"
+                            class="text-ink-secondary underline decoration-dotted underline-offset-2"
+                          >
+                            {{ t('marketplace.relativeCost') }}
+                          </button>
+                        </template>
+                      </HelpTooltip>
+                      <span class="font-medium text-ink">
+                        {{ t(`marketplace.relativeCostLevels.${card.relativeCost.level}`) }}
+                      </span>
+                    </div>
+                    <div
+                      v-if="card.relativeCost.level !== 'free'"
+                      role="progressbar"
+                      :aria-label="t('marketplace.relativeCost')"
+                      :aria-valuetext="
+                        t(`marketplace.relativeCostLevels.${card.relativeCost.level}`)
+                      "
+                      :aria-valuemin="0"
+                      :aria-valuemax="100"
+                      :aria-valuenow="Math.round(card.relativeCost.fillPercent)"
+                      class="h-1.5 overflow-hidden rounded-full bg-surface-strong"
+                    >
+                      <div
+                        class="h-full rounded-full bg-primary-500"
+                        :style="{ width: `${card.relativeCost.fillPercent}%` }"
+                      />
+                    </div>
+                  </div>
                   <!-- The child panel owns disclosure and quote selectors while this page supplies the authorized model. -->
                   <ModelPricingPanel :model="card.model" />
                 </div>
@@ -421,6 +470,10 @@ import type {
   MarketplaceModelPricing,
   MarketplacePricingInterval,
 } from '@/api/marketplace.types'
+import {
+  buildMarketplaceRelativeCosts,
+  type MarketplaceRelativeCost,
+} from '@/utils/marketplaceRelativeCost'
 
 import { useAppStore, useAuthStore } from '@/stores'
 
@@ -462,6 +515,7 @@ interface IndexedMarketplaceModel {
   pricingMode: ReturnType<typeof pricingKind> // Classified billing unit kind.
   searchTerms: readonly string[] // Lowercased model identifiers and aliases.
   hasAttributeDetails: boolean // Attribute or protocol disclosure visibility.
+  relativeCost?: MarketplaceRelativeCost // Standard token-cost comparison within this group.
 }
 
 // IndexedMarketplaceGroup pairs a sorted group record with resolved brand
@@ -484,6 +538,7 @@ interface MarketplaceCardItem {
   model: MarketplaceGroup['models'][number] // Visible model record.
   hasAttributeDetails: boolean // Attribute or protocol disclosure visibility.
   compactRows: readonly PricingRow[] // Memoized compact quote summary rows.
+  relativeCost?: MarketplaceRelativeCost // Optional group-relative standard token cost.
 }
 
 // VisibleMarketplaceGroup combines a group's header record and precomputed
@@ -622,6 +677,7 @@ const indexedGroups = computed<IndexedMarketplaceGroup[]>(() => {
       .filter((value): value is string => Boolean(value))
       .map((value) => value.toLowerCase())
 
+    const relativeCosts = buildMarketplaceRelativeCosts(group.models)
     const models: IndexedMarketplaceModel[] = group.models.map((model) => ({
       model,
       pricingMode: pricingKind(model.pricing),
@@ -630,6 +686,7 @@ const indexedGroups = computed<IndexedMarketplaceGroup[]>(() => {
         .map((value) => value.toLowerCase()),
       hasAttributeDetails:
         Boolean(model.attributes) || marketplaceProtocols(model.protocols).length > 0,
+      relativeCost: relativeCosts.get(model.id),
     }))
 
     return {
@@ -774,6 +831,7 @@ const filteredGroups = computed<VisibleMarketplaceGroup[]>(() => {
         model: item.model,
         hasAttributeDetails: item.hasAttributeDetails,
         compactRows: getCompactPricingRows(pricingCache, item.model.pricing),
+        relativeCost: item.relativeCost,
       })
     }
 

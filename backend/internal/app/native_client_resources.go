@@ -248,7 +248,7 @@ func (r nativeClientResources) Models(ctx context.Context, c identity.NativeConn
 			continue
 		}
 		for _, model := range sub.PaidTerms.Models {
-			result.Models = append(result.Models, identity.NativeModel{ID: model, DisplayName: model, GroupID: strconv.FormatInt(group.ID, 10), SubscriptionID: strconv.FormatInt(sub.ID, 10), RuntimeID: "opencode", Protocol: "openai-chat", Endpoint: r.origin + "/v1", Available: true})
+			result.Models = append(result.Models, identity.NativeModel{ID: model, DisplayName: model, GroupID: strconv.FormatInt(group.ID, 10), GroupName: group.Name, SubscriptionID: strconv.FormatInt(sub.ID, 10), RuntimeID: "opencode", Protocol: "openai-chat", Endpoint: r.origin + "/v1", Available: true})
 		}
 	}
 	return result, nil
