@@ -1,13 +1,13 @@
 {
   "repository": "https://github.com/agent-teams-ai/payments-sdk",
-  "revision": "6d8fefc1fcbaffc6ed33d863ab0e5680d0aee72b",
+  "revision": "25b5a851daeb53225d409e8aebadd5a3b420f2cd",
   "version": "0.8.0",
   "kind": "source_candidate",
   "npmPublished": false,
   "node": "v26.12.1",
   "compiler": "7.0.2",
   "artifacts": {
-    "agent-teams-payments-core-0.8.0.tgz": "396dc8fcd28d3292088d1878b25c0d6f419a13b3793dd19ee4afdeacc51c68d2",
+    "agent-teams-payments-core-0.8.0.tgz": "31216132f942ad1c24154bca93637648ea3b124f33dc85b6b0ca1dd4b89b590e",
     "agent-teams-payments-paddle-0.8.0.tgz": "e3854ed2f85982fff35c6d59d99def4433ea9747397208e0d8dfde259999898d",
     "agent-teams-payments-postgres-0.8.0.tgz": "6c41191a6a87e5e24a8f3cca35025016a5674939ebbc97c04f6692df0ad69817",
     "agent-teams-payments-nowpayments-0.8.0.tgz": "fbdb6339c38c3ea5424c376b362bd87458a661224411f0fef74eec7a8861f2a6",

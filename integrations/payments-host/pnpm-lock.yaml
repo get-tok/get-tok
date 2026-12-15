@@ -60,7 +60,7 @@ packages:
     engines: {node: ^24.18.0 || ^26.0.0, pnpm: '>=11.17.0 <12'}
 
   '@agent-teams/payments-core@file:vendor/agent-teams-payments-core-0.8.0.tgz':
-    resolution: {integrity: sha512-QRwM7kV60QuJ1+GO64mAM0f28sltAbopiyyW4RZH59gm3i8e5CFFGlveRo+8KQ3V6fFLIec2vY6JydLiqw+2Xg==, tarball: file:vendor/agent-teams-payments-core-0.8.0.tgz}
+    resolution: {integrity: sha512-dCyn0IHMSvRXmGwo4l7AeIp7nHIWL9N3GMsO8sjM7JTkJkMCygm0AXdJJN68OYi5oovPgYGAcSuBVh77TxdIpw==, tarball: file:vendor/agent-teams-payments-core-0.8.0.tgz}
     version: 0.8.0
     engines: {node: '>=24.22.1 <25 || >=26.12.1 <27'}
 

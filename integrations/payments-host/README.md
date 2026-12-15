@@ -6,7 +6,7 @@ The recurring profile is **synthetic USD monthly, one fixed price, quantity one,
 
 ## Artifacts and Foundation workflow
 
-The dependency owner is `agent-teams-ai/payments-sdk` at candidate revision `6d8fefc1fcbaffc6ed33d863ab0e5680d0aee72b` ([SDK PR 46](https://github.com/agent-teams-ai/payments-sdk/pull/46)). Its local package version remains `0.8.0`, but these archives contain unpublished fixes and differ from the npm and `v0.8.0` release bytes. The host installs three public package archives and the private NOWPayments candidate through explicit local file dependencies. `vendor/source.json` records the exact source and archive digests with `kind: source_candidate` and `npmPublished: false`; installation does not require a new registry release.
+The dependency owner is `agent-teams-ai/payments-sdk` at candidate revision `25b5a851daeb53225d409e8aebadd5a3b420f2cd` ([SDK PR 46](https://github.com/agent-teams-ai/payments-sdk/pull/46)). Its local package version remains `0.8.0`, but these archives contain unpublished fixes and differ from the npm and `v0.8.0` release bytes. The host installs three public package archives and the private NOWPayments candidate through explicit local file dependencies. `vendor/source.json` records the exact source and archive digests with `kind: source_candidate` and `npmPublished: false`; installation does not require a new registry release.
 
 The candidate uses Paddle decoder profile 6. It proves first-minute full-price signed pairs with null proration and attributes them to one dispatched change in the billed period; explicit prorated evidence retains its existing path. The official Paddle SDK remains `3.13.0`, and the SDK Drizzle patch is unchanged. The NOWPayments package remains private. There are no private SDK source imports or SDK source edits in this repository. Keep production rollout closed until the owner reviews this candidate and approves a qualified deployment.
 
@@ -14,7 +14,7 @@ Runtimes follow the pinned SDK: Node `>=24.22.1 <25 || >=26.12.1 <27`, pnpm `11.
 
 ```sh
 git clone https://github.com/agent-teams-ai/payments-sdk /tmp/payments-sdk
-git -C /tmp/payments-sdk checkout --detach 6d8fefc1fcbaffc6ed33d863ab0e5680d0aee72b
+git -C /tmp/payments-sdk checkout --detach 25b5a851daeb53225d409e8aebadd5a3b420f2cd
 pnpm sdk:prepare /tmp/payments-sdk
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm sdk:check
