@@ -132,6 +132,7 @@ func writeNativePurchase(c *gin.Context, p *payment.NativePurchase) {
 // payer's owner prefix. currentOfferId and currentPlanName name the plan paid for now,
 // which differs from offerId after an upgrade; the pending fields describe a scheduled
 // downgrade, and planChange the latest plan change request with its browser key.
+// The retained purchase scope identifies the environment of its transfer instructions.
 func nativePurchaseView(p *payment.NativePurchase) (gin.H, bool) {
 	if p == nil || p.UserID <= 0 {
 		return nil, false
@@ -145,6 +146,7 @@ func nativePurchaseView(p *payment.NativePurchase) (gin.H, bool) {
 		"purchaseId": p.ID, "orderId": strconv.FormatInt(p.OrderID, 10), "offerId": p.Catalog.Offer.OfferID, "planName": p.Catalog.Terms.PlanName,
 		"requestKey": key, "state": p.State, "checkoutUrl": p.CheckoutURL, "cancellationEffectiveAt": p.CancellationEffectiveAt,
 		"profile": p.Catalog.Offer.Profile, "checkoutTransfer": p.CheckoutTransfer, "paidUntil": p.PaidUntil,
+		"environment":    p.Scope.Environment,
 		"renewalOpensAt": p.RenewalOpensAt, "currentOfferId": paid.Offer.OfferID, "currentPlanName": paid.Terms.PlanName,
 		"pendingOfferId": nil, "pendingPlanName": nil, "pendingEffectiveAt": nil, "planChange": nil, "planChangeBlocked": nil,
 	}
@@ -188,6 +190,7 @@ func nativePlanChangeView(result payment.NativePlanChange) gin.H {
 }
 
 // offers presents server-owned commercial choices without accepting a caller-supplied quote.
+// Each offer names the environment of the scope that sells it, so the panel can mark sandbox offers as tests.
 func (h *NativePaymentsHandler) offers(c *gin.Context) {
 	if _, ok := nativePaymentUser(c); !ok {
 		return
@@ -198,6 +201,7 @@ func (h *NativePaymentsHandler) offers(c *gin.Context) {
 		item := gin.H{
 			"id": offer.Offer.OfferID, "name": offer.Terms.PlanName, "currency": offer.Offer.Currency,
 			"profile": offer.Offer.Profile, "amountMinor": offer.ExpectedMinorUnits, "allowanceUsd": offer.AllowanceUSD, "dailyLimitUsd": offer.DailyLimitUSD, "weeklyLimitUsd": offer.WeeklyLimitUSD,
+			"environment": h.service.OfferEnvironment(offer.Offer.OfferID),
 		}
 		if offer.Offer.PlanRank != nil {
 			item["planRank"] = *offer.Offer.PlanRank

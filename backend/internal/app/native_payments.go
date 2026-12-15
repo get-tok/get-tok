@@ -191,12 +191,17 @@ func validateNativeOfferNames(offers []payment.NativeCatalogOffer) error {
 }
 
 // manualTransferPolicy maps the validated manual profile to the destinations its store may retain.
-// Only the explicit NOWPayments sandbox evaluation admits a provider-issued payable address.
+// Only the explicit NOWPayments sandbox evaluation and the NOWPayments production profile admit a
+// provider-issued payable address; the store refuses either policy outside its own environment.
 func manualTransferPolicy(profile string) payment.NativeTransferPolicy {
-	if profile == config.ManualNOWPaymentsSandboxProfile {
+	switch profile {
+	case config.ManualNOWPaymentsSandboxProfile:
 		return payment.NativeTransferSandboxTron
+	case config.ManualNOWPaymentsProductionProfile:
+		return payment.NativeTransferProductionTron
+	default:
+		return payment.NativeTransferSynthetic
 	}
-	return payment.NativeTransferSynthetic
 }
 
 // nativePaymentConnection composes one provider scope without granting access to the other scope's credentials.

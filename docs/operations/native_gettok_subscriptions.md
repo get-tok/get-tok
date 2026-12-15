@@ -107,9 +107,9 @@ An older list response cannot replace a newer accepted observation.
 4. Keep new checkout disabled until the selected merchant, catalog and request
    profile have been reviewed for the intended test. Select only an admitted
    sandbox profile under [Paddle sandbox evaluation](#paddle_sandbox_evaluation).
-   Production checkout admits only the live merchant profile described in
-   [Live Paddle merchant](native_gettok_paddle_live.md) and stays closed until
-   its switch is set.
+   Recurring checkout uses the [live Paddle merchant](native_gettok_paddle_live.md).
+   The [NOWPayments production profile](#nowpayments_production) keeps one-time checkout closed,
+   and the host refuses a production manual block until qualification.
 5. Stop new checkout and affected admissions before draining. Preserve incoming
    payment evidence, accepted completions, measured-work recovery and recipient
    revocation until their retained work has completed or has an assigned operator.
@@ -682,10 +682,13 @@ model name or its fixture prices identify any DeepInfra product.
    route enablement remains a separate decision outside this task.
 
 
+<a id="manual_one_time_sandbox"></a>
 ## Manual one-time sandbox qualification
 
 The manual profile reuses native purchases, receipts, paid cycles and grants. It
-accepts a fixed USD quote and authenticated collection evidence only in sandbox.
+accepts a fixed USD quote and authenticated collection evidence in sandbox, and
+in production only under the closed
+[NOWPayments production profile](#nowpayments_production).
 The first retained qualifying receipt anchors one UTC calendar month; later
 revisions reuse that interval. No external subscription reference is synthesized.
 The original payer lock and unique native purchase slot apply across collection
@@ -701,8 +704,9 @@ owner must decide whether the commercial period uses a provider-authoritative
 paid timestamp or the persisted first-accepted receipt time. Provider
 `updated_at` is not treated as proof of paid time.
 
-The NOWPayments provider is pinned to Payments SDK revision
-`9b0c4bb2bf7e0ac594c88bcd05ccf314a3c700d8` (`v0.8.0`). Its package remains private. The
+The NOWPayments provider comes from the same pinned SDK source as Paddle;
+[the host artifact manifest](../../integrations/payments-host/vendor/source.json)
+records its unpublished candidate revision and archive hashes. Its package remains private. The
 synthetic installed-service E2E uses `ManualScopeOptions` and intercepted sandbox
 HTTP to verify the fixed USD quote, USDT TRC20 transfer instructions, signed IPN,
 independent authenticated payment read, SDK PostgreSQL custody, native receipt,
@@ -811,7 +815,7 @@ out; an explicit value wins.
 | Question | GetTok rule | NOWPayments basis |
 | --- | --- | --- |
 | Who pays the fees | The buyer. `feePaidByUser` defaults to `true`, so `pay_amount` includes the NOWPayments service fee and estimated network fee, and the merchant receives about the USD tariff | `is_fee_paid_by_user`: "Required for fixed-rate exchanges with all fees paid by users" |
-| Exchange rate | Always fixed (`is_fixed_rate`). An unpaid quote expires after 10 minutes, the purchase is released, and the next purchase gets a new quote. The panel tells the buyer to pay in one transfer within that time | "the rate of exchange will be frozen for 10 minutes. If there are no incoming payments during this period, the payment status changes to "expired"" |
+| Exchange rate | Always fixed (`is_fixed_rate`). An unpaid payment expires after a time NOWPayments sets: its documentation names 10 minutes for the frozen rate, sandbox payments on 12 December 2026 expired about 20 minutes after creation, and production is not verified. The purchase is released only while the unfunded mark remains in place; if a later revision withdraws it, an operator must review and release the held purchase before another quote. The panel asks the buyer to pay at once, in one transfer, within about 10 minutes | API reference: "the rate of exchange will be frozen for 10 minutes. If there are no incoming payments during this period, the payment status changes to "expired""; [fixed-rate article](https://nowpayments.io/blog/fixed-rate): "It's important to note that the rate freezing period is 10 minutes." |
 | Shortfall tolerance | Up to 1% of the quoted crypto amount (`underpaymentToleranceBps` 100, at most 500) still pays the quote, flagged for review | The dashboard Payment cover example: a 1% cover accepts a payment where the buyer "forgets to include the network fee" |
 | Overpayment | One paid period; the surplus never becomes quota or balance and is refunded on request | No automatic credit exists |
 | Shortfall beyond the tolerance | No paid period and no top-up window; the purchase is held for an operator | `partially_paid` "Appears when the funds have arrived in your wallet"; a later deposit to the same address is a separate re-deposit, and NOWPayments does "not recommend configuring your system to automatically provide services" from it |
@@ -824,9 +828,13 @@ announcement. The SDK's own tolerance default stays exact; 1% is GetTok's
 choice because the buyer already pays the estimated network fee and the
 remaining gap is rounding or a wallet fee.
 
-NOWPayments sends no IPN after a payment expires, while deposits can still
-arrive. A deposit to an expired quote may therefore never reach GetTok, and the
-held receipts query below cannot show it. Review expired payments with funds,
+The sandbox does send an IPN when a payment expires. On 12 December 2026 two
+sandbox payments each got an `expired` notification about 20 minutes after they
+were created, and the one with a GetTok purchase released it. Production delivery
+of that IPN is not verified. Deposits can still arrive after expiry, nothing
+shows that NOWPayments notifies about them, and GetTok's refresh re-reads only
+waiting purchases. Such a deposit may therefore never reach GetTok, and the held
+receipts query below cannot show it. Review expired payments with funds,
 re-deposits and wrong-asset deposits in the NOWPayments dashboard as well, and
 keep its repeated and wrong-asset deposit statuses at Partially paid.
 
@@ -845,6 +853,7 @@ payment itself: the read must report the quoted `price_amount` in USD,
 | More than the quote | One paid period, surplus not credited; receipt reason `collection_overpaid` | `native payment granted a collection that needs review`, `review=overpaid` | Refund the surplus from the NOWPayments dashboard when the payer asks |
 | Short, inside the tolerance | One paid period; receipt reason `collection_underpaid_tolerated` | Same line, `review=underpaid_tolerated` | Accept the shortfall or follow up |
 | Expired with nothing received | Receipt held as `adverse_unfunded`; the purchase moves to `expired` and the payer can buy again; `payment_audit_logs` gets `NATIVE_PURCHASE_EXPIRED_UNPAID` | `native one-time purchase expired without payment` | None |
+| Expired with nothing credited, but the authenticated read names an incoming transaction (`payin_hash`) | Receipt held as `adverse_evidence`; the purchase moves to `held` instead of `expired` | `native purchase held for operator review` | Check the transaction in the NOWPayments dashboard; refund or credit it, or release the purchase if nothing arrived. The IPN carries no `payin_hash`, so a signed `expired` IPN that arrives before any read still releases the purchase, but a later read is conditional: expiry does not trigger a read and refresh excludes expired purchases. Only an in-flight read or another notification may reveal a late deposit; otherwise reconcile in the provider dashboard |
 | Expired with nothing received, but GetTok gets a later revision of the payment first: any later read or notification, such as GetTok's own refresh, withdraws the SDK's unfunded mark for good | Receipt held as `adverse_evidence`; the purchase moves to `held`, and the marked expiry, if it still arrives, no longer releases it | `native purchase held for operator review` | Check the payment in the NOWPayments dashboard; if nothing arrived, release the purchase |
 | Short beyond the tolerance, failed, refunded, or expired after an earlier held receipt of the purchase showed funds (whatever it was held for) | Receipt held as `adverse_evidence` (`adverse_unfunded` for the expiry); the purchase moves to `held` | `native purchase held for operator review` | Settle the funds outside GetTok, then release the purchase |
 | Late deposit to an expired or released purchase, a paid transaction the checkout did not name, or any other held paid fact | Receipt held (for example `adverse_evidence`, `late_one_time_payment` or `checkout_transaction_mismatch`); the purchase keeps its state and nothing is granted | `native payment held for review with possibly collected funds` | Refund or credit the deposit outside GetTok |
@@ -939,7 +948,91 @@ WHERE r.disposition = 'applied' AND r.reason LIKE 'collection_%' AND c.purchase_
 | --- | --- | --- |
 | `synthetic_crypto_usd_v1` | Only `synthetic...` fixture addresses | Controlled fixture qualification |
 | `nowpayments_sandbox_evaluation_v1` | A provider-issued TRON address with a valid Base58Check checksum | Bounded NOWPayments sandbox evaluation; requires the payment host to compose the sandbox provider |
+| `nowpayments_production_v1` | A provider-issued TRON address with a valid Base58Check checksum, production store only | Real USDT TRC20 payments; closed, see [NOWPayments production profile](#nowpayments_production) |
 
-Both profiles are sandbox only and the purchase page labels the instruction as a
-test that must not receive real funds. The evaluation profile does not qualify
-the provider or permit production checkout.
+The first two profiles are sandbox only and the purchase page labels the
+instruction as a test that must not receive real funds. The evaluation profile
+does not qualify the provider or permit production checkout.
+
+<a id="nowpayments_production"></a>
+## NOWPayments production profile
+
+Status on 13 December 2026: `nowpayments_production_v1` is prepared and closed.
+GetTok admits closed custody but refuses open checkout. The payment host refuses
+the production scope, and no real payment has been made. The pinned SDK revision already has a
+separate production factory, but it is unqualified and the host does not compose
+it.
+
+| Layer | Behavior |
+| --- | --- |
+| GetTok configuration | `native_payments.manual` with this profile is a production NOWPayments scope. It needs enabled recurring custody in `production` (the live Paddle block), its own `payment_account_id`, producer namespace and both secrets. GetTok rejects `checkout_enabled: true` until production qualification and integration; the example keeps the switch off |
+| Sandbox separation | The synthetic and sandbox evaluation profiles cannot sit next to production custody, this profile cannot sit next to sandbox custody, and `simulated_sandbox_collection` is refused |
+| Custody | Only this profile's store uses the `production_tron` transfer policy: a provider-issued TRON address with a valid checksum, USDT TRC20 only. A sandbox-simulated receipt is held as `simulated_collection_disabled` |
+| Payment host | Checks a production `manual` block like a sandbox one, then `serve` and `migrate` stop with `Production NOWPayments is not available: the Payments SDK has no qualified production NOWPayments provider yet`. The sandbox provider refuses a production scope too |
+| Purchase panel | A purchase issued in production shows the transfer without the sandbox warning, names USDT on TRON (TRC20) as the only accepted asset and keeps the single-transfer rule with its approximate 10-minute window. Production one-time offers read "Pay with crypto" |
+
+| File | Use |
+| --- | --- |
+| [GetTok config block](../../deploy/native-payments/nowpayments-production-v1.gettok-config.example.yaml) | Production `native_payments` block; the recurring keys repeat the live Paddle block and the `manual` block is what this profile adds |
+| [Native catalog](../../deploy/native-payments/nowpayments-production-v1.catalog.example.json) | Copy to `/app/data/native-payments/nowpayments-production-v1.catalog.json` once the plan terms are filled in |
+| [Host manual block](../../deploy/native-payments/nowpayments-production-v1.host-manual.example.json) | The `manual` value of the production payment host configuration |
+
+The examples offer the five live plan prices (6, 16, 50, 100 and 200 USD) as
+one-month crypto quotes. That pairing is a placeholder for the owner's price
+decision. Plan terms stay empty, so GetTok refuses to start with the unfilled
+catalog. `nowpayments-production` is GetTok's name for the one NOWPayments
+production account, not a dashboard value; keep it fixed, because it is part of
+every receipt's financial scope.
+
+Leave `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED` unset until the qualified host and
+GetTok release in step 7 are installed. The current GetTok rejects an open switch
+during configuration validation, before admitting a purchase.
+
+Owner steps, in order:
+
+1. **Account.** Open or verify the production NOWPayments account that will
+   collect GetTok payments.
+2. **Payout wallet.** Add the USDT TRC20 wallet that receives the funds. The
+   NOWPayments help page places it under Store Settings, Outcome Wallet.
+3. **API key and IPN secret.** NOWPayments help pages place both in Store
+   Settings ("Add new key", then the Instant Payment Notifications section);
+   other current guides name the path Settings -> Payments -> API keys and
+   Settings -> Payments -> Instant payment notifications. Check the path in the
+   live dashboard. The IPN secret is shown only once. Store the values as
+   `GETTOK_PAYMENTS_NOWPAYMENTS_API_KEY` and
+   `GETTOK_PAYMENTS_NOWPAYMENTS_IPN_SECRET` for the payment host only, together
+   with new `GETTOK_PAYMENTS_MANUAL_SERVICE_SECRET` and
+   `GETTOK_PAYMENTS_MANUAL_CALLBACK_SECRET` for both GetTok and the host.
+4. **Dashboard collection settings.** Apply [Collection policy](#native_collection_policy):
+   repeated and wrong-asset deposits stay at Partially paid.
+5. **Public webhook.** NOWPayments must reach the payment host over public
+   HTTPS: route `https://gettok.org/webhooks/nowpayments` to the host's
+   `/webhooks/nowpayments`. The reverse proxy for this route is prepared in
+   platform-infra PR #526. Both SDK merchant factories send `ipnCallbackUrl` as
+   `ipn_callback_url` with every payment they create.
+6. **Commercial decisions.** Fill in the catalog and host offers: prices, plan
+   terms and allowance. Decide the paid-time rule from
+   [Manual one-time sandbox qualification](#manual_one_time_sandbox): the first
+   accepted receipt or a provider paid time. The current one-time cycle uses the later of the retained receipt time and the previous period end, or reuses an existing paid-cycle start. Implement and qualify the selected rule before enabling checkout; selecting provider paid time requires a code change and a qualified release.
+7. **Production factory qualification.** The pinned SDK revision already has
+   `createNowPaymentsProductionProvider`, a separate factory fixed to
+   `https://api.nowpayments.io/v1` that refuses a sandbox scope, any
+   `simulatedSandboxCollection` value and an injected transport. It is not
+   qualified: one small real payment, made by the Payments SDK qualification
+   against the production API outside GetTok, has to confirm the paid-value
+   rule. The vendored SDK README says the rule "is only observed against the
+   sandbox; production stays unqualified until a real payment confirms it and
+   the owner enables the production profile". After that GetTok moves to the SDK
+   release that carries the factory, composes it in the payment host with the
+   production secrets, and replaces the host refusal, the sandbox-only
+   namespace check and the GetTok checkout refusal together.
+8. **Enable decision.** Before enabling checkout, verify the selected paid-time rule is implemented and qualified. Before rolling back a Paddle-capable host, stop new plan changes and retain candidate reconciliation until all dispatched operations settle or are explicitly reconciled; the NOWPayments switch does not close Paddle upgrades. With the host running, set
+   `GETTOK_NATIVE_MANUAL_CHECKOUT_ENABLED=true` and recreate the GetTok
+   container. Pay once on the smallest plan and check one paid cycle and grant
+   with the exact period. To close checkout again, remove the variable and
+   recreate the container; evidence custody and recovery keep running.
+
+Sources for steps 2 and 3: NOWPayments
+[How to set up an account](https://nowpayments.io/help/about-nowpayments/how-to-start/how-to-set-up-an-account)
+and [What is IPN](https://nowpayments.io/help/what-is/what-is-ipn), read on
+12 December 2026.

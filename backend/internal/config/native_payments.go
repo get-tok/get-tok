@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"net/url"
 	"regexp"
@@ -9,11 +10,9 @@ import (
 // native_payments.go validates the optional native recurring and manual payment deployment.
 // Checkout enablement is independent from receipt custody and management, so an
 // operator can stop new collection while retaining recovery for existing orders.
-// Recurring checkout admits synthetic fixtures, the reviewed Paddle sandbox
-// merchant and the live Paddle merchant, each only in its own environment.
-// Production checkout stays closed until checkout_enabled is set. Manual
-// checkout admits the synthetic fixture or an explicit NOWPayments sandbox
-// evaluation, and requires independent financial identities and credentials.
+// Recurring checkout admits the reviewed Paddle merchant for each environment.
+// Manual checkout uses independent accounts and credentials. Its profile fixes the
+// environment, which must match the recurring scope. Both checkout switches default off.
 
 const (
 	// ManualSyntheticProfile is the controlled fixture profile with non-payable transfer destinations.
@@ -21,6 +20,10 @@ const (
 	// ManualNOWPaymentsSandboxProfile admits provider-issued NOWPayments sandbox TRC20 destinations.
 	// It is a bounded external sandbox evaluation, not provider qualification or production admission.
 	ManualNOWPaymentsSandboxProfile = "nowpayments_sandbox_evaluation_v1"
+	// ManualNOWPaymentsProductionProfile admits provider-issued NOWPayments TRC20 destinations on
+	// mainnet for real one-time payments. Checkout and the host both refuse the profile
+	// until a qualified production provider is integrated.
+	ManualNOWPaymentsProductionProfile = "nowpayments_production_v1"
 	// PaddleProductionProfile admits live Paddle checkout for application gettok
 	// and the live merchant (Paddle seller 285500) in the production environment.
 	PaddleProductionProfile = "paddle_production_285500_v1"
@@ -62,7 +65,7 @@ type NativePaymentsConfig struct {
 	CallbackSecretEnv    string                     `yaml:"callback_secret_env"`   // Independent receipt credential reference.
 	CatalogFile          string                     `yaml:"catalog_file"`          // Bounded server-owned immutable catalog.
 	QualificationProfile string                     `yaml:"qualification_profile"` // Explicit supported fixture qualification.
-	Manual               NativeManualPaymentsConfig `yaml:"manual"`                // Optional separate synthetic custody scope.
+	Manual               NativeManualPaymentsConfig `yaml:"manual"`                // Optional separate one-time custody scope.
 	// PlanChanges opens mid-period plan changes for recurring purchases. Payers can
 	// request one only while checkout_enabled is also on, and the payment host must
 	// have its own planChanges flag on. The manual scope never takes it. Default false.
@@ -73,16 +76,20 @@ type NativePaymentsConfig struct {
 // Disabled installations require no payment secrets. Enabled custody supports
 // retained production evidence, while new checkout requires an admitted profile
 // for its environment. The optional manual scope must remain isolated from
-// recurring custody.
+// recurring custody and share its environment, so a sandbox evaluation can never
+// run next to production custody and production crypto never next to a sandbox.
 func (c NativePaymentsConfig) Validate() error {
 	if c.Manual.Enabled {
 		manual := c.ManualSettings()
 		profile := c.Manual.QualificationProfile
-		if !c.Enabled || c.Environment != "sandbox" || (profile != ManualSyntheticProfile && profile != ManualNOWPaymentsSandboxProfile) ||
+		if !c.Enabled || manual.Environment == "" || manual.Environment != c.Environment ||
 			manual.PaymentAccountID == c.PaymentAccountID || manual.ProducerNamespace == c.ProducerNamespace ||
 			manual.ServiceSecretEnv == c.ServiceSecretEnv || manual.ServiceSecretEnv == c.CallbackSecretEnv ||
 			manual.CallbackSecretEnv == c.ServiceSecretEnv || manual.CallbackSecretEnv == c.CallbackSecretEnv {
-			return errors.New("native_payments.manual requires a separate sandbox scope with an admitted manual profile")
+			// The message names the environment the selected profile needs, so an operator who put
+			// a sandbox profile next to production custody, or the reverse, sees which side to fix.
+			// An unknown profile has no environment and keeps the original sandbox wording.
+			return errors.New("native_payments.manual requires a separate " + cmp.Or(manual.Environment, "sandbox") + " scope with an admitted manual profile")
 		}
 		if c.Manual.SimulatedSandboxCollection && profile != ManualNOWPaymentsSandboxProfile {
 			return errors.New("native_payments.manual.simulated_sandbox_collection requires the NOWPayments sandbox evaluation profile")
@@ -97,13 +104,28 @@ func (c NativePaymentsConfig) Validate() error {
 }
 
 // ManualSettings retains the same host and application, but never the recurring financial namespace.
+// The manual profile, not the recurring block, selects the manual environment; an unknown
+// profile yields an empty environment that validation and the payment host client refuse.
 func (c NativePaymentsConfig) ManualSettings() NativePaymentsConfig {
 	m := c.Manual
 	return NativePaymentsConfig{
 		Enabled: m.Enabled, CheckoutEnabled: m.CheckoutEnabled, HostURL: c.HostURL,
-		ApplicationID: c.ApplicationID, PaymentAccountID: m.PaymentAccountID, Environment: "sandbox",
+		ApplicationID: c.ApplicationID, PaymentAccountID: m.PaymentAccountID, Environment: manualProfileEnvironment(m.QualificationProfile),
 		ProducerNamespace: m.ProducerNamespace, ServiceSecretEnv: m.ServiceSecretEnv, CallbackSecretEnv: m.CallbackSecretEnv,
 		CatalogFile: m.CatalogFile, QualificationProfile: m.QualificationProfile,
+	}
+}
+
+// manualProfileEnvironment names the only environment an admitted manual profile runs in,
+// or "" for a profile that is not admitted.
+func manualProfileEnvironment(profile string) string {
+	switch profile {
+	case ManualSyntheticProfile, ManualNOWPaymentsSandboxProfile:
+		return "sandbox"
+	case ManualNOWPaymentsProductionProfile:
+		return "production"
+	default:
+		return ""
 	}
 }
 
@@ -147,6 +169,9 @@ func (c NativePaymentsConfig) validateProfile(profile string) error {
 		return errors.New("native_payments checkout requires a catalog")
 	}
 	if c.Environment == "production" {
+		if profile == ManualNOWPaymentsProductionProfile && c.QualificationProfile == profile {
+			return errors.New("native_payments.manual.checkout_enabled requires a qualified NOWPayments production provider")
+		}
 		if profile != recurringFixtureProfile || c.QualificationProfile != PaddleProductionProfile {
 			return errors.New("native_payments production checkout requires the live Paddle profile")
 		}

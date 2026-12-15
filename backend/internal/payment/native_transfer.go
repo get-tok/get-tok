@@ -14,12 +14,21 @@ import (
 // The synthetic policy keeps fixture deployments on non-payable destinations;
 // the sandbox policy admits a real provider-issued TRON address so a provider
 // sandbox checkout can be completed end to end.
+//
+// The production policy accepts the same address format, so the policy itself
+// carries the environment boundary: AdmitsScope binds each payable policy to its
+// own environment, and the production NOWPayments scope admits nothing else.
+// A store built for that scope therefore cannot fall back to fixture or sandbox
+// destinations, and a sandbox store can never hold a production policy.
 
 const (
 	// NativeTransferSynthetic admits only non-payable fixture destinations.
 	NativeTransferSynthetic NativeTransferPolicy = "synthetic"
 	// NativeTransferSandboxTron admits a provider sandbox TRON (TRC20) address with a valid Base58Check checksum.
 	NativeTransferSandboxTron NativeTransferPolicy = "sandbox_tron"
+	// NativeTransferProductionTron admits a provider-issued TRON (TRC20) mainnet address with a valid
+	// Base58Check checksum. It belongs to the production NOWPayments manual profile only.
+	NativeTransferProductionTron NativeTransferPolicy = "production_tron"
 	// tronAddressVersion is the TRON mainnet address prefix byte that encodes to a leading "T".
 	tronAddressVersion = 0x41
 	// base58Alphabet lists the Base58 digits in ascending value order.
@@ -34,9 +43,22 @@ var (
 // NativeTransferPolicy names which checkout destinations one manual scope may retain.
 type NativeTransferPolicy string
 
-// Known reports whether the policy is one of the supported selections.
-func (p NativeTransferPolicy) Known() bool {
-	return p == NativeTransferSynthetic || p == NativeTransferSandboxTron
+// AdmitsScope reports whether a store of one financial scope may use the policy. Fixture
+// destinations fit any scope except production NOWPayments, the sandbox policy fits sandbox
+// scopes only, and the production policy fits the production NOWPayments scope only. An
+// unknown policy fits nothing.
+func (p NativeTransferPolicy) AdmitsScope(scope NativePaymentScope) bool {
+	production := scope.Environment == "production" && scope.Provider == "nowpayments"
+	switch p {
+	case NativeTransferSynthetic:
+		return !production
+	case NativeTransferSandboxTron:
+		return scope.Environment == "sandbox"
+	case NativeTransferProductionTron:
+		return production
+	default:
+		return false
+	}
 }
 
 // ValidFor checks the exact USDT TRC20 instruction under one policy without converting asset units to floating point.
@@ -47,7 +69,7 @@ func (t NativeTransfer) ValidFor(policy NativeTransferPolicy) bool {
 	switch policy {
 	case NativeTransferSynthetic:
 		return syntheticTransferAddress.MatchString(t.Address)
-	case NativeTransferSandboxTron:
+	case NativeTransferSandboxTron, NativeTransferProductionTron:
 		return validTronAddress(t.Address)
 	default:
 		return false
