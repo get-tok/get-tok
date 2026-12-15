@@ -19,6 +19,7 @@ import { apiClient } from './client'
 export interface NativeOffer {
   id: string // Native catalog offer identity.
   profile?: 'monthly' | 'one_time' // Collection semantics; omitted by legacy catalogs.
+  environment?: 'sandbox' | 'production' // Selling scope's environment; omitted by older servers.
   name: string // Purchased plan display name.
   currency: string // Quoted payment currency.
   amountMinor: string // Exact payment minor units.
@@ -92,6 +93,7 @@ export type NativePurchaseGate = 'open' | 'loading' | 'unknown' | 'held'
 export interface NativePurchaseView {
   purchaseId: string // Native purchase identity.
   profile?: 'monthly' | 'one_time'
+  environment?: 'sandbox' | 'production' // Environment the purchase was issued in; omitted by older servers.
   checkoutTransfer?: { address: string; asset: string; amount: string } | null
   paidUntil?: string | null
   renewalOpensAt?: string | null // Earliest advance payment of the next one-time period.

@@ -189,6 +189,36 @@ func TestNativeSimulatedCollectionNeedsExplicitSandboxOptIn(t *testing.T) {
 	}
 }
 
+// TestNativeOneTimeCycleProductionScopes checks which production scope may grant a one-time
+// period. A real NOWPayments production collection grants, while the same evidence in a
+// production Paddle scope or with an unknown environment is held, and a sandbox-simulated
+// collection stays held in production even when the expectation opts in.
+func TestNativeOneTimeCycleProductionScopes(t *testing.T) {
+	production := NativePaymentScope{ApplicationID: "gettok", Provider: "nowpayments", PaymentAccountID: "nowpayments-production", Environment: "production"}
+	accepted := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	paid, expected := simulatedOneTimeEvidence(production)
+	paid.Completion.Source.APIProfile = "nowpayments-direct-quoted-v1"
+	if cycle, err := ValidateNativeOneTimeCycle(paid, expected, "purchase-1", accepted, time.Time{}); err != nil || !cycle.StartsAt.Equal(accepted) {
+		t.Fatalf("production NOWPayments collection refused: %+v %v", cycle, err)
+	}
+	for name, change := range map[string]func(*NativeEvidenceEnvelope){
+		"production paddle":   func(m *NativeEvidenceEnvelope) { m.Scope.Provider = "paddle"; m.Completion.Scope = m.Scope },
+		"unknown environment": func(m *NativeEvidenceEnvelope) { m.Scope.Environment = "live"; m.Completion.Scope = m.Scope },
+	} {
+		changed, _ := simulatedOneTimeEvidence(production)
+		changed.Completion.Source.APIProfile = "nowpayments-direct-quoted-v1"
+		change(changed)
+		if _, err := ValidateNativeOneTimeCycle(changed, expected, "purchase-1", accepted, time.Time{}); !errors.Is(err, ErrNativeEvidenceHeld) {
+			t.Fatalf("%s one-time collection was not held: %v", name, err)
+		}
+	}
+	simulated, opted := simulatedOneTimeEvidence(production)
+	opted.SimulatedCollection = true
+	if _, err := ValidateNativeOneTimeCycle(simulated, opted, "purchase-1", accepted, time.Time{}); !errors.Is(err, ErrNativeEvidenceHeld) {
+		t.Fatalf("production granted a sandbox-simulated collection: %v", err)
+	}
+}
+
 // TestNativePaidMonthAfterKeepsTheChainAnchor walks a chain of advance renewals that starts on
 // January 31. Each period ends on the 31st or the month's last day, never drifting to the 28th,
 // and an anchor that the period's start does not follow neither shortens nor stretches it.

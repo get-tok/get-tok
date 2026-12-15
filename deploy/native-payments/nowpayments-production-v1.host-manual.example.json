@@ -1,0 +1,109 @@
+{
+  "scope": {
+    "applicationId": "gettok",
+    "provider": "nowpayments",
+    "paymentAccountId": "nowpayments-production",
+    "environment": "production"
+  },
+  "producerNamespace": "gettok-nowpayments-production-v1",
+  "consumerId": "gettok-native-nowpayments-production-v1",
+  "paymentSchema": "nowpayments_production_payments",
+  "jobSchema": "nowpayments_production_jobs",
+  "callbackUrl": "http://127.0.0.1:8080/internal/payments/evidence/nowpayments",
+  "webhookEndpointId": "nowpayments-production-ipn",
+  "ipnCallbackUrl": "https://gettok.org/webhooks/nowpayments",
+  "feePaidByUser": true,
+  "underpaymentToleranceBps": 100,
+  "offers": [
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-lite-crypto-month-usd6",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "one_time",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [],
+      "fixedQuote": {
+        "quoteId": "gettok-lite-crypto-month-usd6-quote-1",
+        "benefitSlotId": "native_allowance",
+        "amount": {
+          "currency": "USD",
+          "minorUnits": "600"
+        }
+      }
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-standard-crypto-month-usd16",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "one_time",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [],
+      "fixedQuote": {
+        "quoteId": "gettok-standard-crypto-month-usd16-quote-1",
+        "benefitSlotId": "native_allowance",
+        "amount": {
+          "currency": "USD",
+          "minorUnits": "1600"
+        }
+      }
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-pro-crypto-month-usd50",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "one_time",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [],
+      "fixedQuote": {
+        "quoteId": "gettok-pro-crypto-month-usd50-quote-1",
+        "benefitSlotId": "native_allowance",
+        "amount": {
+          "currency": "USD",
+          "minorUnits": "5000"
+        }
+      }
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-pro-plus-crypto-month-usd100",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "one_time",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [],
+      "fixedQuote": {
+        "quoteId": "gettok-pro-plus-crypto-month-usd100-quote-1",
+        "benefitSlotId": "native_allowance",
+        "amount": {
+          "currency": "USD",
+          "minorUnits": "10000"
+        }
+      }
+    },
+    {
+      "applicationId": "gettok",
+      "offerId": "gettok-max-crypto-month-usd200",
+      "version": "1",
+      "policyVersion": "gettok-live-text-v1",
+      "profile": "one_time",
+      "currency": "USD",
+      "allowZeroTotal": false,
+      "lines": [],
+      "fixedQuote": {
+        "quoteId": "gettok-max-crypto-month-usd200-quote-1",
+        "benefitSlotId": "native_allowance",
+        "amount": {
+          "currency": "USD",
+          "minorUnits": "20000"
+        }
+      }
+    }
+  ]
+}

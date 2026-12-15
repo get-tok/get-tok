@@ -272,8 +272,10 @@ describe('native browser surfaces', () => {
     expect(wrapper?.text()).toContain('Sandbox test only — do not send real funds.')
     expect(wrapper?.text()).not.toContain('Synthetic test only')
     expect(wrapper?.text()).toContain('TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z')
-    // The payer learns the fixed-rate quote window and that a second transfer is not added.
-    expect(wrapper?.text()).toContain('in one transfer within 10 minutes of starting the purchase')
+    // The payer learns the approximate fixed-rate window and that a second transfer is not added.
+    expect(wrapper?.text()).toContain(
+      'in one transfer, within about 10 minutes of starting the purchase',
+    )
     expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
     controls.current.mockResolvedValue({
       ...retained,
@@ -285,6 +287,52 @@ describe('native browser surfaces', () => {
     await click('Refresh status')
     expect(wrapper?.text()).not.toContain('0x0000000000000000000000000000000000000001')
     expect(wrapper?.text()).not.toContain('Sandbox test only')
+  })
+
+  // Only a purchase the server reports as issued in production drops the sandbox warning.
+  // It still names the one accepted asset and keeps the fixed-rate window and one-transfer
+  // rule; the matching production offer is labeled as a real crypto payment.
+  it('shows a production TRON transfer as a real payment request', async () => {
+    controls.offers.mockResolvedValue({
+      enabled: true,
+      offers: [
+        {
+          id: 'crypto-month',
+          profile: 'one_time',
+          environment: 'production',
+          name: 'Crypto plan',
+          currency: 'USD',
+          amountMinor: '1600',
+          allowanceUsd: 16,
+        },
+      ],
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Pay with crypto')
+    expect(wrapper?.text()).not.toContain('Crypto (test)')
+    wrapper?.unmount()
+    controls.current.mockResolvedValue({
+      purchaseId: 'manual-production',
+      orderId: '3',
+      offerId: 'crypto-month',
+      planName: 'Crypto plan',
+      profile: 'one_time',
+      environment: 'production',
+      state: 'pending',
+      checkoutTransfer: {
+        address: 'TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z',
+        asset: 'usdttrc20',
+        amount: '16.000000',
+      },
+    })
+    await render(NativeSubscriptionPanel)
+    expect(wrapper?.text()).toContain('Pay with USDT on the TRON network (TRC20) only.')
+    expect(wrapper?.text()).not.toContain('Sandbox test only')
+    expect(wrapper?.text()).toContain('16.000000 usdttrc20')
+    expect(wrapper?.text()).toContain(
+      'in one transfer, within about 10 minutes of starting the purchase',
+    )
+    expect(wrapper?.text()).toContain('A second transfer is not added to this payment.')
   })
 
   // The gateway's upgrade link lands here with an exhausted paid grant. The

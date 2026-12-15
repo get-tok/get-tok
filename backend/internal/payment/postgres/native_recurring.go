@@ -106,7 +106,8 @@ type nativeScanner interface {
 
 // WithTransferPolicy selects which direct-transfer destinations the store retains.
 // The default is NativeTransferSynthetic, so only an explicitly configured
-// provider sandbox evaluation can persist a payable destination.
+// provider sandbox evaluation or the production NOWPayments profile can persist a
+// payable destination. NewNativeStore refuses a policy its scope does not admit.
 func WithTransferPolicy(policy payment.NativeTransferPolicy) NativeStoreOption {
 	return func(s *NativeStore) { s.transfers = policy }
 }
@@ -132,6 +133,9 @@ func WithPlanChanges() NativeStoreOption {
 // NewNativeStore binds native custody to one configured provider namespace.
 // It does not migrate or close the borrowed pool. Migration and process lifetime
 // remain with the existing application composition and its migration role.
+// The transfer policy must fit the scope (see NativeTransferPolicy.AdmitsScope), so
+// production NOWPayments custody exists only with NativeTransferProductionTron, and
+// simulated collection stays limited to the NOWPayments sandbox transfer policy.
 func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer string, options ...NativeStoreOption) (*NativeStore, error) {
 	if db == nil || !payment.ValidNativePaymentScope(scope) || producer == "" {
 		return nil, payment.ErrNativePurchaseConflict
@@ -140,7 +144,7 @@ func NewNativeStore(db *sql.DB, scope payment.NativePaymentScope, producer strin
 	for _, option := range options {
 		option(store)
 	}
-	if !store.transfers.Known() || (store.transfers != payment.NativeTransferSynthetic && scope.Environment != "sandbox") ||
+	if !store.transfers.AdmitsScope(scope) ||
 		(store.simulated && (store.transfers != payment.NativeTransferSandboxTron || scope.Environment != "sandbox" || scope.Provider != "nowpayments")) ||
 		(store.planChanges && scope.Provider != "paddle") {
 		return nil, payment.ErrNativePurchaseConflict
@@ -422,7 +426,10 @@ func (s *NativeStore) SaveCheckout(ctx context.Context, p payment.NativePurchase
 	}
 	var transfer any
 	if value.Transfer != nil {
-		if p.Catalog.Offer.Profile != "one_time" || p.Scope.Environment != "sandbox" || !value.Transfer.ValidFor(s.transfers) || value.CheckoutURL != "" {
+		// Outside sandbox only the production NOWPayments store, which NewNativeStore binds to
+		// NativeTransferProductionTron, may retain a destination the buyer is asked to pay.
+		payable := p.Scope.Environment == "sandbox" || s.transfers == payment.NativeTransferProductionTron
+		if p.Catalog.Offer.Profile != "one_time" || !payable || !value.Transfer.ValidFor(s.transfers) || value.CheckoutURL != "" {
 			return payment.ErrNativePurchaseConflict
 		}
 		encoded, err := json.Marshal(value.Transfer)

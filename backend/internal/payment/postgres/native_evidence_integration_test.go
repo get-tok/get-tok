@@ -61,6 +61,14 @@ func newNativeFinancialFixture(t *testing.T) *nativeFinancialFixture {
 // newNativeFinancialProfileFixture retains a distinct payer and one selected sandbox catalog profile.
 func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinancialFixture {
 	t.Helper()
+	return newNativeFinancialScopeFixture(t, profile, "sandbox")
+}
+
+// newNativeFinancialScopeFixture retains a distinct payer and one catalog profile in the selected
+// environment. A production one-time fixture builds its store with the production transfer policy,
+// the only policy NewNativeStore admits for the production NOWPayments scope.
+func newNativeFinancialScopeFixture(t *testing.T, profile, environment string) *nativeFinancialFixture {
+	t.Helper()
 	db := openNativeTestDatabase(t)
 	db.SetMaxOpenConns(6)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -76,12 +84,16 @@ func newNativeFinancialProfileFixture(t *testing.T, profile string) *nativeFinan
 	if err := db.QueryRowContext(ctx, `INSERT INTO subscription_plans(name,price,monthly_limit_usd) VALUES('Native fixture',10,10) RETURNING id`).Scan(&planID); err != nil {
 		t.Fatal(err)
 	}
-	scope := payment.NativePaymentScope{ApplicationID: "native-test", Provider: "paddle", PaymentAccountID: "merchant-fixture", Environment: "sandbox"}
+	scope := payment.NativePaymentScope{ApplicationID: "native-test", Provider: "paddle", PaymentAccountID: "merchant-fixture", Environment: environment}
+	var options []NativeStoreOption
 	if profile == "one_time" {
 		scope.Provider = "nowpayments"
+		if environment == "production" {
+			options = append(options, WithTransferPolicy(payment.NativeTransferProductionTron))
+		}
 	}
 	producer := "native-fixture-" + identity
-	store, err := NewNativeStore(db, scope, producer)
+	store, err := NewNativeStore(db, scope, producer, options...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2036,6 +2048,69 @@ func TestNativePaymentsManualTransferPolicy(t *testing.T) {
 	}
 	if got := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1`); got != 0 {
 		t.Fatalf("checkout instruction issued a grant: %d", got)
+	}
+}
+
+// TestNativePaymentsProductionManualProfile runs the NOWPayments production profile through
+// PostgreSQL custody. Its store retains a provider-issued TRON destination and grants one period
+// for a real collection, while a sandbox-simulated receipt stays held and no other transfer policy,
+// simulated collection or neighboring scope can claim the production policy.
+func TestNativePaymentsProductionManualProfile(t *testing.T) {
+	f := newNativeFinancialScopeFixture(t, "one_time", "production")
+	sandbox := f.scope
+	sandbox.Environment = "sandbox"
+	paddle := f.scope
+	paddle.Provider = "paddle"
+	for name, build := range map[string]func() (*NativeStore, error){
+		"synthetic transfers": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, f.scope, f.producer)
+		},
+		"sandbox transfers": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, f.scope, f.producer, WithTransferPolicy(payment.NativeTransferSandboxTron))
+		},
+		"simulated collection": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, f.scope, f.producer, WithTransferPolicy(payment.NativeTransferProductionTron), WithSimulatedSandboxCollection())
+		},
+		"production policy in sandbox": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, sandbox, f.producer, WithTransferPolicy(payment.NativeTransferProductionTron))
+		},
+		"production policy for paddle": func() (*NativeStore, error) {
+			return NewNativeStore(f.db, paddle, f.producer, WithTransferPolicy(payment.NativeTransferProductionTron))
+		},
+	} {
+		if _, err := build(); !errors.Is(err, payment.ErrNativePurchaseConflict) {
+			t.Fatalf("%s admitted: %v", name, err)
+		}
+	}
+
+	issued := payment.NativeCheckout{
+		State:    "succeeded",
+		IntentID: "intent-" + strconv.FormatInt(f.purchase.UserID, 10),
+		Transfer: &payment.NativeTransfer{Address: "TPunMjVSCg4tGmhJXJby7nYhdYVdhhBD6z", Asset: "usdttrc20", Amount: "10.000000"},
+	}
+	if err := f.store.SaveCheckout(f.ctx, *f.purchase, issued); err != nil {
+		t.Fatalf("production store refused a provider-issued TRON destination: %v", err)
+	}
+	saved, err := f.store.FindRequest(f.ctx, f.purchase.UserID, f.purchase.RequestKey)
+	if err != nil || saved.CheckoutTransfer == nil || *saved.CheckoutTransfer != *issued.Transfer || saved.State != "pending" {
+		t.Fatalf("production transfer not retained exactly: purchase=%+v err=%v", saved, err)
+	}
+
+	simulated := f.manualCompletion(t, 0, 1)
+	simulated.Completion.Source.APIProfile = "nowpayments-direct-sandbox-simulated-v1"
+	if got := f.receive(t, simulated); got.Disposition != "held" {
+		t.Fatalf("production granted a sandbox-simulated collection: %+v", got)
+	}
+	if got := f.receive(t, f.manualCompletion(t, 0, 2)); got.Disposition != "applied" {
+		t.Fatalf("production NOWPayments collection was not granted: %+v", got)
+	}
+	var financial string
+	if err := f.db.QueryRowContext(f.ctx, `SELECT financial_scope FROM gettok_native_paid_cycles WHERE purchase_id=$1`, f.purchase.ID).Scan(&financial); err != nil {
+		t.Fatal(err)
+	}
+	grants := f.count(t, `SELECT count(*) FROM user_subscriptions WHERE user_id=$1 AND native_paid_cycle_id IS NOT NULL`)
+	if financial != payment.NativeFinancialScope(f.scope) || grants != 1 {
+		t.Fatalf("production paid cycle scope=%s grants=%d", financial, grants)
 	}
 }
 

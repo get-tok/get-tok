@@ -773,6 +773,47 @@ await test('NOWPayments expired unpaid payment releases the one-time purchase an
   }
 });
 
+// The SDK marks an expiry unfunded only while nothing names an incoming transaction. A read that
+// reports expired with zero actually_paid but names a payin_hash saw a deposit the provider has not
+// credited, so the purchase must stay held for an operator instead of being released for a new quote.
+// The run follows the sandbox evidence: a waiting IPN wakes the authenticated read, and the read
+// carries the expiry, because the IPN itself never carries payin_hash.
+await test('NOWPayments expiry whose read names an incoming transaction holds the one-time purchase', {
+  skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
+  timeout: 300_000,
+}, async (t) => {
+  let observed: Record<string, unknown> = {};
+  const owner = await startNowPaymentsOwner(() => observed);
+  const { info } = owner;
+  try {
+    await startNowPaymentsCheckout(owner);
+    observed = nowPaymentsPayment(owner, {
+      payment_status: 'expired',
+      actually_paid: 0,
+      actually_paid_at_fiat: 0,
+      payin_hash: 'a3669d3eae212432dbd08ce34e3d2b5ae6ee80e7a4d04a0650b2d15784430dd5',
+    });
+    await postNowPaymentsIpn(owner.hostUrl, nowPaymentsPayment(owner, { payment_status: 'waiting', actually_paid: 0, actually_paid_at_fiat: 0 }));
+    const held = await waitState(info, (state) => state.state === 'held', 150_000);
+    assert.equal(held.grants, 0);
+    assert.equal(held.cycles.length, 0);
+    assert.ok(owner.providerReads >= 1, 'The expiry must come from the authenticated payment read');
+    await waitExports(info, (receipts) => receipts.some((receipt) => receipt.reason === 'adverse_evidence'));
+    const receipts = await bridgeCall<NativeExport[]>(info, '/exports');
+    assert.ok(
+      receipts.every((receipt) => receipt.purchaseKey === '' && receipt.disposition === 'held' && receipt.reason !== 'adverse_unfunded'),
+      JSON.stringify(receipts.map((receipt) => receipt.reason)),
+    );
+    assert.equal((await bridgeCall<NativeState>(info, '/state')).state, 'held', 'No later evidence may release the purchase');
+    t.diagnostic('SYNTHETIC: NOWPayments waiting IPN → authenticated read reports expired, zero paid, payin_hash → keyless adverse evidence without the unfunded mark → purchase held, no grant.');
+  } catch (error) {
+    t.diagnostic(`NOWPayments worker observations: ${JSON.stringify(owner.workerErrors)}`);
+    throw error;
+  } finally {
+    await owner.close();
+  }
+});
+
 await test('NOWPayments short payment holds the one-time purchase for an operator', {
   skip: process.env['GETTOK_NATIVE_SERVICE_BINARY'] === undefined,
   timeout: 300_000,

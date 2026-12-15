@@ -73,7 +73,7 @@
                 type="button"
                 :disabled="busy"
                 @click="emit('purchase', offer)"
-                >{{ t(offer.profile === 'one_time' ? 'cryptoPurchase' : 'purchase') }}</button
+                >{{ t(purchaseLabel(offer)) }}</button
               >
               <button
                 v-else-if="offer.id === currentOffer?.id && pending"
@@ -215,6 +215,7 @@ const { t } = useI18n({
       current: 'Current plan',
       purchase: 'Subscribe',
       cryptoPurchase: 'Crypto (test)',
+      cryptoPay: 'Pay with crypto',
       manualRenewal: 'Manual renewal, one paid period',
       upgrade: 'Upgrade',
       downgrade: 'Downgrade',
@@ -296,6 +297,7 @@ const { t } = useI18n({
       current: '当前套餐',
       purchase: '订阅',
       cryptoPurchase: '加密货币（测试）',
+      cryptoPay: '使用加密货币支付',
       manualRenewal: '手动续订，单个付费周期',
       upgrade: '升级',
       downgrade: '降级',
@@ -406,6 +408,12 @@ const currentOffer = computed(() =>
     ? props.offers.find((offer) => offer.id === props.currentOfferId)
     : undefined,
 )
+// purchaseLabel names an offer's purchase button; only a production one-time offer drops the test label.
+function purchaseLabel(offer: NativeOffer): string {
+  if (offer.profile !== 'one_time') return 'purchase'
+  return offer.environment === 'production' ? 'cryptoPay' : 'cryptoPurchase'
+}
+
 // holdsPlan is true while the payer has a paid plan that a new purchase cannot replace.
 const holdsPlan = computed(() => !!currentOffer.value || !!props.grant)
 // changesOpen is true when the server accepts plan changes, the live recurring

@@ -21,12 +21,10 @@
         t('nextPeriod', { state: stateText(purchase.renewal.state) })
       }}</p>
       <div v-if="transferInstruction" class="space-y-2 rounded-control border p-3 text-sm">
-        <p class="font-semibold">{{
-          t(transferInstruction.synthetic ? 'syntheticWarning' : 'sandboxWarning')
-        }}</p>
+        <p class="font-semibold">{{ t(transferHeading[transferInstruction.kind]) }}</p>
         <p>{{ transferInstruction.amount }} {{ transferInstruction.asset }}</p>
         <p class="break-all">{{ transferInstruction.address }}</p>
-        <p v-if="!transferInstruction.synthetic">{{
+        <p v-if="transferInstruction.kind !== 'synthetic'">{{
           t('transferRule', { minutes: quoteLockMinutes })
         }}</p>
       </div>
@@ -182,8 +180,10 @@ const { t } = useI18n({
       nextPeriod: 'Payment for the next period: {state}',
       syntheticWarning: 'Synthetic test only — do not send funds.',
       sandboxWarning: 'Sandbox test only — do not send real funds.',
+      productionTransfer:
+        'Pay with USDT on the TRON network (TRC20) only. Other tokens or networks are not credited automatically.',
       transferRule:
-        'Send exactly this amount in one transfer within {minutes} minutes of starting the purchase. After that the quote expires and you need to start a new purchase. A second transfer is not added to this payment.',
+        'Pay right away: send exactly this amount in one transfer, within about {minutes} minutes of starting the purchase. Once the quote expires, start a new purchase. A second transfer is not added to this payment.',
       expired: 'Expired',
       continue: 'Continue to secure payment',
       authority:
@@ -219,8 +219,9 @@ const { t } = useI18n({
       nextPeriod: '下一个周期的付款：{state}',
       syntheticWarning: '仅供模拟测试，请勿转账。',
       sandboxWarning: '仅供沙盒测试，请勿转入真实资金。',
+      productionTransfer: '仅支持 TRON 网络（TRC20）上的 USDT。其他代币或网络的转账不会自动入账。',
       transferRule:
-        '请在发起购买后 {minutes} 分钟内一次性转入上述准确金额。超时后报价失效，需要重新购买。再次转账不会计入本次付款。',
+        '请立即付款：在发起购买后约 {minutes} 分钟内一次性转入上述准确金额。报价过期后需要重新购买。再次转账不会计入本次付款。',
       expired: '已过期',
       continue: '继续安全付款',
       authority: 'GetTok 管理订阅、付费周期和共享额度。返回此页面不代表付款成功。',
@@ -371,14 +372,24 @@ function stateText(state: string): string {
   return t(state === 'pending' ? 'pendingState' : state === 'unknown' ? 'unknownState' : state)
 }
 const stateLabel = computed(() => stateText(purchase.value?.state ?? 'unknown'))
-// quoteLockMinutes is how long NOWPayments holds a fixed-rate quote. Its API documents
-// that a fixed-rate payment with no incoming funds in that time expires, and a later
-// deposit to the same address is a separate re-deposit, so the payer is told to send
-// the whole amount at once and to start a new purchase after the quote expires.
+// quoteLockMinutes is the fixed-rate window NOWPayments documents. The payment's real
+// lifetime is set by the provider (sandbox payments expired after about 20 minutes, and
+// production is not verified), so the panel calls it approximate and asks the payer to pay
+// at once. A later deposit to the same address is a separate re-deposit, so the payer is told
+// to send the whole amount in one transfer and to start a new purchase after the quote expires.
 const quoteLockMinutes = 10
-// transferInstruction shows a retained sandbox-only direct-transfer request. The
-// server admits either a synthetic fixture destination or, for the explicit
-// NOWPayments sandbox evaluation, a checksum-verified TRON address.
+// transferHeading maps each transfer kind to the line above its amount: a synthetic fixture and a
+// sandbox address warn that no real funds belong there, a production address names the only accepted asset.
+const transferHeading = {
+  synthetic: 'syntheticWarning',
+  sandbox: 'sandboxWarning',
+  production: 'productionTransfer',
+} as const
+// transferInstruction shows a retained direct-transfer request. The server admits a
+// synthetic fixture destination, or a checksum-verified TRON address for the NOWPayments
+// sandbox evaluation or production profile. Only a purchase the server reports as issued
+// in production drops the sandbox warning; a missing environment keeps it, so a sandbox
+// address is never shown as payable with real funds.
 const transferInstruction = computed(() => {
   const retained = payable.value
   const transfer = retained?.checkoutTransfer
@@ -393,7 +404,12 @@ const transferInstruction = computed(() => {
     return null
   const synthetic = /^synthetic[A-Za-z0-9]{1,247}$/.test(transfer.address)
   if (!synthetic && !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(transfer.address)) return null
-  return { ...transfer, synthetic }
+  const kind: keyof typeof transferHeading = synthetic
+    ? 'synthetic'
+    : retained.environment === 'production'
+      ? 'production'
+      : 'sandbox'
+  return { ...transfer, kind }
 })
 const checkoutUrl = computed(() => {
   if (purchase.value?.profile === 'one_time') return ''
