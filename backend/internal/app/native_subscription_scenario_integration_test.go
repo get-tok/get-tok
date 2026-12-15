@@ -1042,6 +1042,11 @@ func nativeJoinedPaidTariff(t *testing.T, cfg *config.Config, fixture nativeJoin
 	require.NoError(t, json.Unmarshal([]byte(paidIdentity), &paid))
 	require.NoError(t, paid.Terms.Validate())
 	require.GreaterOrEqual(t, paid.Terms.MaxAccepted, 8, "accepted-request capacity must not mask paid-period exhaustion")
+	// The original default group remains the first profile, so its paid grant
+	// must still authorize that routing identity alongside the complete profile set.
+	groupID, err := strconv.ParseInt(fixture.GroupID, 10, 64)
+	require.NoError(t, err)
+	require.Contains(t, paid.Terms.GroupIDs, groupID)
 	require.Len(t, fixture.Profiles, 2)
 	require.Equal(t, fixture.GroupID, fixture.Profiles[0].GroupID)
 	require.Contains(t, paid.Terms.Models, fixture.ModelID)
