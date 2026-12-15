@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path';
 // configuration owners and are unaffected by preparing this candidate kit.
 
 /** sdkRevision, sdkVersion and packageNames identify the pinned SDK source and exact host package boundary. */
-const sdkRevision = '7cd339f1155b4192a691059a5c68c2a716a3eb69';
+const sdkRevision = '6d8fefc1fcbaffc6ed33d863ab0e5680d0aee72b';
 const sdkVersion = '0.8.0';
 const packageNames = ['core', 'paddle', 'postgres', 'nowpayments'] as const;
 

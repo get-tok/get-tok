@@ -97,7 +97,7 @@ try {
   assert.ok(['release_source', 'source_candidate'].includes(String(sdkSource['kind'])));
   assert.equal(sdkSource['npmPublished'], sdkSource['kind'] === 'release_source');
   const sourceArtifacts = sdkSource['artifacts'] as Record<string, string>;
-  const delivered = [...Object.values(sdk).map((value) => basename(new URL(value).pathname)), 'drizzle-orm@1.0.0-rc.5.patch'];
+  const delivered = [...Object.values(sdk).map((value) => basename(value.slice("file:".length))), 'drizzle-orm@1.0.0-rc.5.patch'];
   assert.deepEqual(Object.keys(sourceArtifacts).sort(), delivered.sort());
   for (const [file, expected] of Object.entries(sourceArtifacts)) {
     const actual = createHash('sha256').update(await readFile(join(vendor, file))).digest('hex');
