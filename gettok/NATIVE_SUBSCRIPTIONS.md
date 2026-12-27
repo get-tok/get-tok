@@ -7,6 +7,10 @@ The requirement baseline is
 Local qualification uses disposable accounts, fixed synthetic prices and controlled
 payment and inference transports. It does not authorize production activation.
 
+The [sandbox delivery plan](plans/native-subscriptions/README.md) covers the
+Desktop journey, plan changes, NOWPayments and proposed Extra Credits. It
+separates implementation work from the evidence needed to open sales.
+
 ## Source and ownership
 
 | Repository | Inspected baseline | Role |
